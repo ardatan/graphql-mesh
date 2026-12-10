@@ -215,11 +215,20 @@ export function executeDataflowPlan(
   let sawAsync = false;
   let failed = false;
   let pumping = false;
-  const {
-    promise: allDone,
-    resolve: resolveAll,
-    reject: rejectAll,
-  } = Promise.withResolvers<void>();
+  // Sync-only plans (local subgraphs / bench) never allocate a completion
+  // promise — that was a fixed per-request tax on the interpretation path.
+  let allDone: Promise<void> | undefined;
+  let resolveAll: (() => void) | undefined;
+  let rejectAll: ((err: unknown) => void) | undefined;
+  const ensureAllDone = (): Promise<void> => {
+    if (allDone == null) {
+      const resolvers = Promise.withResolvers<void>();
+      allDone = resolvers.promise;
+      resolveAll = resolvers.resolve;
+      rejectAll = resolvers.reject;
+    }
+    return allDone;
+  };
 
   const tryFinish = () => {
     if (settled) {
@@ -227,7 +236,7 @@ export function executeDataflowPlan(
     }
     if (remaining === 0 && inFlight === 0) {
       settled = true;
-      resolveAll();
+      resolveAll?.();
     }
   };
 
@@ -237,7 +246,11 @@ export function executeDataflowPlan(
     }
     settled = true;
     failed = true;
-    rejectAll(err);
+    if (rejectAll != null) {
+      rejectAll(err);
+    } else {
+      allDone = Promise.reject(err);
+    }
   };
 
   const release = (index: number) => {
@@ -270,6 +283,7 @@ export function executeDataflowPlan(
     );
     if (isPromise(result)) {
       sawAsync = true;
+      ensureAllDone();
     }
   };
 
@@ -428,5 +442,5 @@ export function executeDataflowPlan(
   if (settled && !sawAsync) {
     return failed ? allDone : undefined;
   }
-  return allDone;
+  return ensureAllDone();
 }

@@ -44,6 +44,7 @@ import {
   tryExecuteEntitiesBatch,
 } from './entityBatch.js';
 import {
+  beginEntityReuseHop,
   entityReuseAllowed,
   rememberEntityForReuse,
   representationHash,
@@ -94,7 +95,7 @@ export function executeFetchNode(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  const executor = getSubschemaExecutor(node.subschema);
+  const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
 
   // First-class `@resolveTo`: fetch a subgraph root field for each parent at
   // flattenPaths and write into parent[responseKey] (optional resultPath).
@@ -550,7 +551,14 @@ export function executeFetchNode(
         );
       }
       if (value !== undefined) {
-        const annotated = annotateValue(unwrapNullabilityAliases(value), errors, node.subschema);
+        const skipDeep = ctx.wireFinalResult === true;
+        const annotated = annotateValue(
+          unwrapNullabilityAliases(value),
+          errors,
+          node.subschema,
+          new WeakSet(),
+          skipDeep,
+        );
         if (annotated != null) {
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
@@ -561,7 +569,8 @@ export function executeFetchNode(
         // Root data bag must carry OBJECT_SUBSCHEMA so projection treats Fetch
         // root leaves (including scalars) as wire — annotateValue cannot stamp
         // primitives. Local Island keys still force fromSubgraph=false in projection.
-        stampSubschema(ctx.data, node.subschema);
+        // Wire path skips when there are no unpathed errors (wire projection).
+        stampSubschema(ctx.data, node.subschema, undefined, skipDeep);
         if (responseKey in ctx.data) {
           ctx.data[responseKey] = mergeRootValues(ctx.data[responseKey], annotated);
         } else {
@@ -722,13 +731,20 @@ export function executeFetchNode(
   // concrete implementers of an @interfaceObject interface (User -> NodeWithName)
   // and union merge stubs (StubMajor under Major) — shared with BatchFetch.
   // Retain concrete gateway paths (with list indices) for batch error remap.
+  // Reuse one located buffer across flatten paths so each hop does not allocate
+  // a fresh collector array for every path entry.
   let parentsWithPaths: ParentWithGatewayPath[] = [];
+  const parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
+  const located: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> = [];
   for (const path of flattenPaths) {
-    for (const { entity: p, gatewayPath } of collectEntitiesAtPathWithPaths(ctx.data, path)) {
+    located.length = 0;
+    collectEntitiesAtPathWithPaths(ctx.data, path, located);
+    for (const { entity: p, gatewayPath } of located) {
       if (matchEntityParent(p, node.entityTypeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
         parentsWithPaths.push({ parent: p, gatewayPath });
+        parents.push(p);
       }
     }
   }
@@ -736,8 +752,12 @@ export function executeFetchNode(
     return;
   }
 
-  // Always-on entity reuse (queries): copy by rep-hash / parent leaves, skip HTTP.
-  if (entityReuseAllowed(ctx)) {
+  // Copy by rep-hash when an earlier hop already remembered this subschema+type.
+  // The first hop skips the hash (cache is empty); the last hop skips remember.
+  const reusePhase = entityReuseAllowed(ctx)
+    ? beginEntityReuseHop(ctx, node.subschema, node.entityTypeName)
+    : { tryReuse: false, remember: false };
+  if (reusePhase.tryReuse) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),
@@ -745,8 +765,11 @@ export function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
+    parents.length = 0;
+    for (const pp of parentsWithPaths) {
+      parents.push(pp.parent);
+    }
   }
-  const parents: Array<Record<string, any>> = parentsWithPaths.map(pp => pp.parent);
 
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[node.entityTypeName];
@@ -801,8 +824,10 @@ export function executeFetchNode(
       () => awaitMaybePromises(jobs),
       () => {
         for (const parent of parents) {
-          stampSubschema(parent, node.subschema);
-          rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parent);
+          stampSubschema(parent, node.subschema, undefined, ctx.wireFinalResult === true);
+          if (reusePhase.remember) {
+            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parent);
+          }
         }
       },
     );
@@ -834,7 +859,13 @@ export function executeFetchNode(
 
   // Hive-style: one batched _entities hop for all parents (single
   // batchDelegateToSchema / DataLoader batch instead of N resolver entries).
-  const batched = tryExecuteEntitiesBatch(node, parentsWithPaths, hopSubschema, ctx);
+  const batched = tryExecuteEntitiesBatch(
+    node,
+    parentsWithPaths,
+    hopSubschema,
+    ctx,
+    reusePhase.remember,
+  );
   if (batched !== undefined) {
     return batched;
   }
@@ -922,7 +953,9 @@ export function executeFetchNode(
         const entity = resolverResult as Record<string, any>;
         for (const { parent: p } of siblings) {
           mergeEntityIntoParent(p, entity, ctx.schema, node.subschema, ctx, node.selectionSet);
-          rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
+          if (reusePhase.remember) {
+            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
+          }
         }
       },
       err => {

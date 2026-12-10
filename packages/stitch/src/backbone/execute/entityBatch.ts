@@ -6,12 +6,12 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry } from '../mergeEntry.js';
+import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import { bindMergeHopVariables, isLeafOnlySelection } from './batchFetchNode.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
-import { rememberEntityForReuse } from './entityReuse.js';
+import { batchedKeyIdentity, rememberEntityForReuse } from './entityReuse.js';
 import { emitSatisfiabilityIfUnresolvable, pushMergeFailureErrors } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeKeyFieldNames, parentHasNullMergeKey } from './mergeKeys.js';
@@ -82,6 +82,8 @@ export function tryExecuteEntitiesBatch(
   parentsWithPaths: ParentWithGatewayPath[],
   hopSubschema: Subschema,
   ctx: BackboneExecutionContext,
+  /** When false, skip remember — a later hop will not read this snapshot. */
+  rememberEntities = true,
 ): MaybePromise<void> | undefined {
   const typeName = node.entityTypeName!;
   const entry = getBatchedMergeEntry(hopSubschema, typeName);
@@ -91,6 +93,9 @@ export function tryExecuteEntitiesBatch(
 
   // Raw-batch eligibility before missing-key preflight so the classic path
   // reports its own errors when this Fetch is ineligible for raw batch.
+  // Nested selections stay on the classic/grouped resolver path: a raw
+  // `_entities` round-trip with deep selections can move more merge work onto
+  // the gateway than N memoized classic resolves on this fixture.
   if (!(node.document && isLeafOnlySelection(node.selectionSet))) {
     return undefined;
   }
@@ -101,7 +106,6 @@ export function tryExecuteEntitiesBatch(
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   const keyFn = entry.key;
-  const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
@@ -137,7 +141,7 @@ export function tryExecuteEntitiesBatch(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+    const identity = batchedKeyIdentity(entry, key);
     let idx = identityToIndex.get(identity);
     if (idx == null) {
       idx = keys.length;
@@ -217,17 +221,19 @@ export function tryExecuteEntitiesBatch(
         ctx,
         node.selectionSet,
       );
-      rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);
+      if (rememberEntities) {
+        rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);
+      }
     }
   };
 
   const args = bindMergeHopVariables(
-    entry.argsFromKeys(keys) as Record<string, any>,
+    mergeArgsFromKeys(entry, keys, hopSubschema.schema),
     node.variableNames,
     ctx,
     node.mergeVariableName,
   );
-  const executor = getSubschemaExecutor(hopSubschema);
+  const executor = getSubschemaExecutor(hopSubschema, ctx.contextValue);
   return handleMaybePromise(
     () =>
       executor({

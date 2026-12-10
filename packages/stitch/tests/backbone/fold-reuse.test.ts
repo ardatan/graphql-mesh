@@ -1,7 +1,8 @@
 import { parse } from 'graphql';
-import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { createDefaultExecutor, Subschema } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet, type ExecutionResult } from '@graphql-tools/utils';
+import { encodeEntityReuseHash, representationHash } from '../../src/backbone/execute/entityReuse';
 import {
   buildStitchPlan,
   entityBatchKey,
@@ -12,6 +13,11 @@ import {
   type StitchPlanNode,
   type StitchRunIf,
 } from '../../src/backbone/index';
+import { getBatchedMergeEntry } from '../../src/backbone/mergeEntry';
+import {
+  getRepresentationIdentity,
+  representationIdentity,
+} from '../../src/backbone/representationIdentity';
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
@@ -21,6 +27,397 @@ async function exec(
 ): Promise<ExecutionResult> {
   return (await executor(request)) as ExecutionResult;
 }
+
+describe('representationIdentity', () => {
+  it('uses a cheap NUL-joined key for a single string scalar after __typename', () => {
+    expect(getRepresentationIdentity({ __typename: 'Product', upc: 'abc' })).toBe(
+      'Product\0' + '3:upc\0sabc',
+    );
+  });
+
+  it('uses a cheap NUL-joined key for a single number scalar after __typename', () => {
+    expect(getRepresentationIdentity({ __typename: 'User', id: 42 })).toBe('User\0' + '2:id\0n42');
+  });
+
+  it('does not collide field names that embed NUL with adjacent scalars', () => {
+    expect(getRepresentationIdentity({ __typename: 'Product', 'a\0sb': 'X' })).not.toBe(
+      getRepresentationIdentity({ __typename: 'Product', a: 'b\0sX' }),
+    );
+  });
+
+  it('gives distinct identities when toJSON returns undefined', () => {
+    const a = {
+      toJSON() {
+        return undefined;
+      },
+    };
+    const b = {
+      toJSON() {
+        return undefined;
+      },
+    };
+    expect(getRepresentationIdentity(a)).not.toBe(getRepresentationIdentity(b));
+    expect(getRepresentationIdentity(a)).toBe(getRepresentationIdentity(a));
+  });
+
+  it('does not collide string and number scalars with the same digits', () => {
+    expect(getRepresentationIdentity({ __typename: 'User', id: '1' })).not.toBe(
+      getRepresentationIdentity({ __typename: 'User', id: 1 }),
+    );
+  });
+
+  it('falls back to JSON.stringify for boolean, null, and multi-field keys', () => {
+    expect(getRepresentationIdentity({ __typename: 'Flag', on: true })).toBe(
+      JSON.stringify({ __typename: 'Flag', on: true }),
+    );
+    expect(getRepresentationIdentity({ __typename: 'Flag', on: null })).toBe(
+      JSON.stringify({ __typename: 'Flag', on: null }),
+    );
+    expect(getRepresentationIdentity({ __typename: 'User', id: '1', region: 'us' })).toBe(
+      JSON.stringify({ __typename: 'User', id: '1', region: 'us' }),
+    );
+  });
+
+  it('falls back to JSON.stringify when __typename is missing', () => {
+    expect(getRepresentationIdentity({ id: '1' })).toBe(JSON.stringify({ id: '1' }));
+  });
+
+  it('preserves Date identity when JSON.stringify fails and stable fallback runs', () => {
+    // Jest setup patches JSON.stringify for bigint; force the catch path explicitly.
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        !(value instanceof Date) &&
+        Object.prototype.hasOwnProperty.call(value, 'at')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const a = getRepresentationIdentity({ tenant: 1, at: new Date(0) });
+      const b = getRepresentationIdentity({ tenant: 1, at: new Date(1000) });
+      expect(a).not.toBe(b);
+      expect(a).toContain('1970-01-01T00:00:00.000Z');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('throws for non-plain objects the stable fallback cannot encode', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'bag')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const bag = Object.create({ tag: 'weird' });
+      bag.x = 1;
+      expect(() => getRepresentationIdentity({ bag })).toThrow(/cannot faithfully encode/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('encodes sparse array holes as null in the stable fallback', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'ids')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const sparse = Array(1);
+      const empty = [] as unknown[];
+      expect(getRepresentationIdentity({ ids: sparse })).toBe(
+        getRepresentationIdentity({ ids: [null] }),
+      );
+      expect(getRepresentationIdentity({ ids: sparse })).not.toBe(
+        getRepresentationIdentity({ ids: empty }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('passes the property key into toJSON like JSON.stringify does', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'payload')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const seen: string[] = [];
+      const payload = {
+        toJSON(key: string) {
+          seen.push(key);
+          return { key };
+        },
+      };
+      const encoded = getRepresentationIdentity({ payload });
+      expect(seen).toEqual(['payload']);
+      expect(encoded).toContain('"key":"payload"');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('passes array indexes into nested toJSON like JSON.stringify does', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'at')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const seen: string[] = [];
+      const value = {
+        toJSON(key: string) {
+          seen.push(key);
+          return key === '0' ? { id: 'a' } : { id: 'b' };
+        },
+      };
+      const encoded = getRepresentationIdentity({ tenant: 1n, at: [value] });
+      expect(seen).toEqual(['0']);
+      expect(encoded).toContain('"id":"a"');
+      expect(encoded).not.toContain('"id":"b"');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('skips the compact path when the key has a callable toJSON', () => {
+    const proto = {
+      toJSON(this: { region?: string }) {
+        return { __typename: 'Product', id: '1', region: this.region };
+      },
+    };
+    const a = Object.create(proto) as {
+      __typename: string;
+      id: string;
+      region?: string;
+    };
+    a.__typename = 'Product';
+    a.id = '1';
+    // Non-enumerable so only `id` would be eligible for compact encoding —
+    // asserts the callable-toJSON guard is what distinguishes these keys.
+    Object.defineProperty(a, 'region', {
+      value: 'us',
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    });
+    const b = Object.create(proto) as {
+      __typename: string;
+      id: string;
+      region?: string;
+    };
+    b.__typename = 'Product';
+    b.id = '1';
+    Object.defineProperty(b, 'region', {
+      value: 'eu',
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    });
+    expect(getRepresentationIdentity(a)).not.toBe(getRepresentationIdentity(b));
+    expect(getRepresentationIdentity(a)).toContain('region');
+  });
+
+  it('tags bigint so it cannot collide with a JSON number', () => {
+    // Jest setup may patch JSON.stringify for bigint; force the catch path.
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'id') &&
+        typeof (value as { id: unknown }).id === 'bigint'
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      expect(getRepresentationIdentity({ id: 1n })).not.toBe(getRepresentationIdentity({ id: 1 }));
+      expect(getRepresentationIdentity({ id: 1n })).toContain('b1');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('preserves an existing cacheKeyFn when present', () => {
+    const cacheKeyFn = (key: { upc: string }) => `fed:${key.upc}`;
+    expect(representationIdentity({ __typename: 'Product', upc: 'abc' }, cacheKeyFn)).toBe(
+      'fed:abc',
+    );
+  });
+
+  it('mergeEntry falls back to representation identity when entry cacheKeyFns differ', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          upc: String
+        }
+        type Query {
+          byId(ids: [ID!]!): [Product]!
+          byUpc(upcs: [String!]!): [Product]!
+        }
+      `,
+    });
+    const subschema = new Subschema({
+      schema,
+      merge: {
+        Product: {
+          entryPoints: [
+            {
+              selectionSet: '{ id }',
+              fieldName: 'byId',
+              key: (obj: { id?: string }) =>
+                obj.id != null ? { __typename: 'Product', id: obj.id } : null,
+              argsFromKeys: (keys: readonly any[]) => ({ ids: keys }),
+              dataLoaderOptions: { cacheKeyFn: (k: { id: string }) => `id:${k.id}` },
+            },
+            {
+              selectionSet: '{ upc }',
+              fieldName: 'byUpc',
+              key: (obj: { upc?: string }) =>
+                obj.upc != null ? { __typename: 'Product', upc: obj.upc } : null,
+              argsFromKeys: (keys: readonly any[]) => ({ upcs: keys }),
+              dataLoaderOptions: { cacheKeyFn: (k: { upc: string }) => `upc:${k.upc}` },
+            },
+          ],
+        },
+      },
+    });
+    const entry = getBatchedMergeEntry(subschema, 'Product');
+    expect(entry).not.toBeNull();
+    const cacheKeyFn = entry!.dataLoaderOptions?.cacheKeyFn;
+    expect(cacheKeyFn).toBeDefined();
+    const rep = { __typename: 'Product', id: '1' };
+    expect(cacheKeyFn!(rep)).toBe(getRepresentationIdentity(rep));
+    expect(cacheKeyFn!(rep)).not.toBe('id:1');
+  });
+
+  it('does not collide a key value containing ::ctx: with a shorter key plus context', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+        }
+        type Query {
+          product(id: ID!): Product
+        }
+      `,
+    });
+    const subschema = new Subschema({
+      schema,
+      name: 'products',
+      merge: {
+        Product: {
+          fieldName: 'product',
+          selectionSet: '{ id }',
+          key: (obj: { id?: string }) =>
+            obj.id != null ? { __typename: 'Product', id: obj.id } : null,
+          argsFromKeys: (keys: readonly any[]) => ({ ids: keys }),
+        },
+      },
+    });
+    const contextG = '[{"arg":"currency","field":"price","value":"USD"}]';
+    const ordinaryWithEmbedded = representationHash(
+      { id: `a::ctx:${contextG}` },
+      subschema,
+      'Product',
+      null,
+    );
+    const shorterWithContext = representationHash({ id: 'a' }, subschema, 'Product', contextG);
+    expect(ordinaryWithEmbedded).not.toBeNull();
+    expect(shorterWithContext).not.toBeNull();
+    expect(ordinaryWithEmbedded).not.toBe(shorterWithContext);
+  });
+
+  it('does not collide a key value containing embedded NULs with a context suffix', () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+        }
+        type Query {
+          product(id: ID!): Product
+        }
+      `,
+    });
+    const subschema = new Subschema({
+      schema,
+      name: 'products',
+      merge: {
+        Product: {
+          fieldName: 'product',
+          selectionSet: '{ id }',
+          key: (obj: { id?: string }) =>
+            obj.id != null ? { __typename: 'Product', id: obj.id } : null,
+          argsFromKeys: (keys: readonly any[]) => ({ ids: keys }),
+        },
+      },
+    });
+    const contextG = 'ctx-payload';
+    // Cheap path embeds NULs in the identity; length-prefixed hash keeps
+    // base/context unambiguous even when the id itself contains \0ctx\0.
+    const ordinaryWithEmbedded = representationHash(
+      { id: `a\0ctx\0${contextG}` },
+      subschema,
+      'Product',
+      null,
+    );
+    const shorterWithContext = representationHash({ id: 'a' }, subschema, 'Product', contextG);
+    expect(ordinaryWithEmbedded).not.toBeNull();
+    expect(shorterWithContext).not.toBeNull();
+    expect(ordinaryWithEmbedded).not.toBe(shorterWithContext);
+    expect(ordinaryWithEmbedded).toBe(
+      encodeEntityReuseHash(
+        'products',
+        'Product',
+        'rep',
+        'Product\0' + '2:id\0sa\0ctx\0ctx-payload',
+        null,
+      ),
+    );
+    expect(shorterWithContext).toBe(
+      encodeEntityReuseHash('products', 'Product', 'rep', 'Product\0' + '2:id\0sa', contextG),
+    );
+  });
+});
 
 describe('backbone aggressive BatchFetch + entityReuse', () => {
   function walkBatches(

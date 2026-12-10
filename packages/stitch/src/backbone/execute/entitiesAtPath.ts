@@ -3,6 +3,7 @@ import {
   OBJECT_SUBSCHEMA_SYMBOL,
   UNPATHED_ERRORS_SYMBOL,
 } from '@graphql-tools/delegate';
+import { isDangerousObjectKey } from '@graphql-tools/utils';
 import { copyPlanResolvedFields } from '../planResolvedFields.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
 
@@ -12,7 +13,9 @@ export type ParentWithGatewayPath = {
 };
 
 export function collectEntitiesAtPath(data: any, path: PathSegment[]): Array<Record<string, any>> {
-  return collectEntitiesWithAncestorsAtPath(data, path).map(e => e.entity);
+  const out: Array<Record<string, any>> = [];
+  collectEntityOnly(data, path, 0, out);
+  return out;
 }
 
 /**
@@ -22,82 +25,277 @@ export function collectEntitiesAtPath(data: any, path: PathSegment[]): Array<Rec
 export function collectEntitiesAtPathWithPaths(
   data: any,
   path: PathSegment[],
+  out: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> = [],
 ): Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> {
-  return collectEntitiesWithAncestorsAtPath(data, path).map(e => ({
-    entity: e.entity,
-    gatewayPath: e.gatewayPath,
-  }));
+  const gatewayPath: PathSegment[] = [];
+  collectWithMutablePath(data, path, 0, gatewayPath, out);
+  return out;
 }
+
+const NO_ANCESTORS: object[] = [];
 
 export function collectEntitiesWithAncestorsAtPath(
   data: any,
   path: PathSegment[],
+  needAncestors = true,
 ): Array<{ entity: Record<string, any>; ancestors: object[]; gatewayPath: PathSegment[] }> {
-  type Frame = { value: any; ancestors: object[]; gatewayPath: PathSegment[] };
-  let current: Frame[] = [{ value: data, ancestors: [], gatewayPath: [] }];
-  for (const segment of path) {
-    const next: Frame[] = [];
-    for (const frame of current) {
-      const item = frame.value;
-      if (item == null) {
-        continue;
-      }
-      if (typeof segment === 'number') {
-        if (Array.isArray(item)) {
-          const el = item[segment];
-          if (el != null) {
-            next.push({
-              value: el,
-              ancestors: typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors,
-              gatewayPath: [...frame.gatewayPath, segment],
-            });
-          }
-        }
-        continue;
-      }
-      const value = item[segment];
-      if (Array.isArray(value)) {
-        const ancestors = typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors;
-        const pushList = (arr: readonly unknown[], basePath: PathSegment[]) => {
-          for (let index = 0; index < arr.length; index++) {
-            const el = arr[index];
-            if (Array.isArray(el)) {
-              pushList(el, [...basePath, index]);
-            } else if (el != null && typeof el === 'object') {
-              next.push({
-                value: el,
-                ancestors,
-                gatewayPath: [...basePath, index],
-              });
-            }
-          }
-        };
-        pushList(value, [...frame.gatewayPath, segment]);
-      } else if (value != null && typeof value === 'object') {
-        next.push({
-          value,
-          ancestors: typeof item === 'object' ? [...frame.ancestors, item] : frame.ancestors,
-          gatewayPath: [...frame.gatewayPath, segment],
-        });
-      } else if (value != null && typeof item === 'object') {
-        const promoted: Record<string, any> = {};
-        item[segment] = promoted;
-        next.push({
-          value: promoted,
-          ancestors: [...frame.ancestors, item],
-          gatewayPath: [...frame.gatewayPath, segment],
-        });
+  const out: Array<{
+    entity: Record<string, any>;
+    ancestors: object[];
+    gatewayPath: PathSegment[];
+  }> = [];
+  const gatewayPath: PathSegment[] = [];
+  const ancestors: object[] = [];
+  collectWithAncestors(data, path, 0, gatewayPath, ancestors, needAncestors, out);
+  return out;
+}
+
+/**
+ * Entity-only walk: no gatewayPath / ancestor frames. Used by BatchFetch parent
+ * collection where list indices are not needed for error remap.
+ */
+function collectEntityOnly(
+  value: any,
+  path: PathSegment[],
+  depth: number,
+  out: Array<Record<string, any>>,
+): void {
+  if (value == null) {
+    return;
+  }
+  if (depth === path.length) {
+    if (typeof value === 'object') {
+      out.push(value as Record<string, any>);
+    }
+    return;
+  }
+  const segment = path[depth]!;
+  if (typeof segment === 'number') {
+    if (Array.isArray(value)) {
+      collectEntityOnly(value[segment], path, depth + 1, out);
+    }
+    return;
+  }
+  const next = value[segment];
+  if (Array.isArray(next)) {
+    pushListEntities(next, path, depth + 1, out);
+  } else if (next != null && typeof next === 'object') {
+    collectEntityOnly(next, path, depth + 1, out);
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
+    const promoted: Record<string, any> = {};
+    value[segment] = promoted;
+    collectEntityOnly(promoted, path, depth + 1, out);
+  }
+}
+
+function pushListEntities(
+  arr: readonly unknown[],
+  path: PathSegment[],
+  depth: number,
+  out: Array<Record<string, any>>,
+): void {
+  for (let index = 0; index < arr.length; index++) {
+    const el = arr[index];
+    if (Array.isArray(el)) {
+      pushListEntities(el, path, depth, out);
+    } else if (el != null && typeof el === 'object') {
+      collectEntityOnly(el, path, depth, out);
+    }
+  }
+}
+
+/**
+ * Path-retaining walk with one mutable path stack. Segments are pushed/popped
+ * so intermediate hops do not allocate `[...path, seg]` arrays.
+ */
+function collectWithMutablePath(
+  value: any,
+  path: PathSegment[],
+  depth: number,
+  gatewayPath: PathSegment[],
+  out: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }>,
+): void {
+  if (value == null) {
+    return;
+  }
+  if (depth === path.length) {
+    if (typeof value === 'object') {
+      out.push({
+        entity: value as Record<string, any>,
+        gatewayPath: gatewayPath.slice(),
+      });
+    }
+    return;
+  }
+  const segment = path[depth]!;
+  if (typeof segment === 'number') {
+    if (Array.isArray(value)) {
+      const el = value[segment];
+      if (el != null) {
+        gatewayPath.push(segment);
+        collectWithMutablePath(el, path, depth + 1, gatewayPath, out);
+        gatewayPath.pop();
       }
     }
-    current = next;
+    return;
   }
-  return current
-    .filter(f => f.value != null && typeof f.value === 'object')
-    .map(f => ({
-      entity: f.value as Record<string, any>,
-      ancestors: f.ancestors,
-      gatewayPath: f.gatewayPath,
-    }));
+  const next = value[segment];
+  if (Array.isArray(next)) {
+    gatewayPath.push(segment);
+    pushListWithMutablePath(next, path, depth + 1, gatewayPath, out);
+    gatewayPath.pop();
+  } else if (next != null && typeof next === 'object') {
+    gatewayPath.push(segment);
+    collectWithMutablePath(next, path, depth + 1, gatewayPath, out);
+    gatewayPath.pop();
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
+    const promoted: Record<string, any> = {};
+    value[segment] = promoted;
+    gatewayPath.push(segment);
+    collectWithMutablePath(promoted, path, depth + 1, gatewayPath, out);
+    gatewayPath.pop();
+  }
+}
+
+function pushListWithMutablePath(
+  arr: readonly unknown[],
+  path: PathSegment[],
+  depth: number,
+  gatewayPath: PathSegment[],
+  out: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }>,
+): void {
+  for (let index = 0; index < arr.length; index++) {
+    const el = arr[index];
+    gatewayPath.push(index);
+    if (Array.isArray(el)) {
+      pushListWithMutablePath(el, path, depth, gatewayPath, out);
+    } else if (el != null && typeof el === 'object') {
+      collectWithMutablePath(el, path, depth, gatewayPath, out);
+    }
+    gatewayPath.pop();
+  }
+}
+
+function collectWithAncestors(
+  value: any,
+  path: PathSegment[],
+  depth: number,
+  gatewayPath: PathSegment[],
+  ancestors: object[],
+  needAncestors: boolean,
+  out: Array<{ entity: Record<string, any>; ancestors: object[]; gatewayPath: PathSegment[] }>,
+): void {
+  if (value == null) {
+    return;
+  }
+  if (depth === path.length) {
+    if (typeof value === 'object') {
+      out.push({
+        entity: value as Record<string, any>,
+        ancestors: needAncestors ? ancestors.slice() : NO_ANCESTORS,
+        gatewayPath: gatewayPath.slice(),
+      });
+    }
+    return;
+  }
+  const segment = path[depth]!;
+  if (typeof segment === 'number') {
+    if (Array.isArray(value)) {
+      const el = value[segment];
+      if (el != null) {
+        let pushedAncestor = false;
+        if (needAncestors && typeof value === 'object') {
+          ancestors.push(value);
+          pushedAncestor = true;
+        }
+        gatewayPath.push(segment);
+        collectWithAncestors(el, path, depth + 1, gatewayPath, ancestors, needAncestors, out);
+        gatewayPath.pop();
+        if (pushedAncestor) {
+          ancestors.pop();
+        }
+      }
+    }
+    return;
+  }
+  const next = value[segment];
+  if (Array.isArray(next)) {
+    let pushedAncestor = false;
+    if (needAncestors && typeof value === 'object') {
+      ancestors.push(value);
+      pushedAncestor = true;
+    }
+    gatewayPath.push(segment);
+    pushListWithAncestors(next, path, depth + 1, gatewayPath, ancestors, needAncestors, out);
+    gatewayPath.pop();
+    if (pushedAncestor) {
+      ancestors.pop();
+    }
+  } else if (next != null && typeof next === 'object') {
+    let pushedAncestor = false;
+    if (needAncestors && typeof value === 'object') {
+      ancestors.push(value);
+      pushedAncestor = true;
+    }
+    gatewayPath.push(segment);
+    collectWithAncestors(next, path, depth + 1, gatewayPath, ancestors, needAncestors, out);
+    gatewayPath.pop();
+    if (pushedAncestor) {
+      ancestors.pop();
+    }
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
+    // Promote a primitive leaf to an empty object so deeper path segments can
+    // attach. Preserve `needAncestors` — do not force ancestor collection.
+    const promoted: Record<string, any> = {};
+    value[segment] = promoted;
+    let pushedAncestor = false;
+    if (needAncestors) {
+      ancestors.push(value);
+      pushedAncestor = true;
+    }
+    gatewayPath.push(segment);
+    collectWithAncestors(promoted, path, depth + 1, gatewayPath, ancestors, needAncestors, out);
+    gatewayPath.pop();
+    if (pushedAncestor) {
+      ancestors.pop();
+    }
+  }
+}
+
+function pushListWithAncestors(
+  arr: readonly unknown[],
+  path: PathSegment[],
+  depth: number,
+  gatewayPath: PathSegment[],
+  ancestors: object[],
+  needAncestors: boolean,
+  out: Array<{ entity: Record<string, any>; ancestors: object[]; gatewayPath: PathSegment[] }>,
+): void {
+  for (let index = 0; index < arr.length; index++) {
+    const el = arr[index];
+    gatewayPath.push(index);
+    if (Array.isArray(el)) {
+      pushListWithAncestors(el, path, depth, gatewayPath, ancestors, needAncestors, out);
+    } else if (el != null && typeof el === 'object') {
+      collectWithAncestors(el, path, depth, gatewayPath, ancestors, needAncestors, out);
+    }
+    gatewayPath.pop();
+  }
 }
 
 /**

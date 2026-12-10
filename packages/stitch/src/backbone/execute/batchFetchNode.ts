@@ -6,7 +6,7 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry } from '../mergeEntry.js';
+import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
@@ -14,9 +14,12 @@ import type { BackboneExecutionContext, PathSegment, StitchPlanNode } from '../t
 import { collectEntitiesAtPath } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
+  batchedKeyIdentity,
+  beginEntityReuseHop,
   entityReuseAllowed,
   rememberEntityForReuse,
   tryReuseEntityIntoParent,
+  undoEntityReuseHop,
 } from './entityReuse.js';
 import { errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
@@ -34,6 +37,7 @@ export type BatchAliasPrep = {
   /** Offset of this alias's keys inside the concatenated representations array. */
   keyOffset: number;
   keyCount: number;
+  rememberEntities?: boolean;
 };
 
 export function matchEntityParent(
@@ -167,7 +171,8 @@ export function collectAliasParents(
   const parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
   for (const path of flattenPaths) {
-    for (const p of collectEntitiesAtPath(ctx.data, path)) {
+    const located = collectEntitiesAtPath(ctx.data, path);
+    for (const p of located) {
       if (matchEntityParent(p, entityTypeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
         parents.push(p);
@@ -181,6 +186,7 @@ export function projectRepresentations(
   parents: Array<Record<string, any>>,
   hopSubschema: Subschema,
   entityTypeName: string,
+  preboundEntry?: ReturnType<typeof getBatchedMergeEntry>,
 ): {
   keys: any[];
   parentKeyIndex: number[];
@@ -190,11 +196,10 @@ export function projectRepresentations(
     argsFromKeys: (keys: ReadonlyArray<any>) => Record<string, any>;
   };
 } | null {
-  const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
+  const entry = preboundEntry ?? getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (!entry) {
     return null;
   }
-  const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
@@ -204,7 +209,7 @@ export function projectRepresentations(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+    const identity = batchedKeyIdentity(entry, key);
     let idx = identityToIndex.get(identity);
     if (idx == null) {
       idx = keys.length;
@@ -404,16 +409,24 @@ export function executeBatchFetchNode(
   ) {
     const prepared: BatchAliasPrep[] = [];
     const allKeys: any[] = [];
+    const begunTypes: string[] = [];
     let canRawBatch = true;
     let mergeEntry: ReturnType<typeof getBatchedMergeEntry> = null;
 
     for (let i = 0; i < activeAliases.length; i++) {
       const a = activeAliases[i]!;
       let parents = collectAliasParents(ctx, a.entityTypeName, a.flattenPaths);
+      let rememberEntities = true;
       if (entityReuseAllowed(ctx) && parents.length) {
-        parents = parents.filter(
-          p => !tryReuseEntityIntoParent(ctx, node.subschema, a.entityTypeName, p, a.selectionSet),
-        );
+        const phase = beginEntityReuseHop(ctx, node.subschema, a.entityTypeName);
+        begunTypes.push(a.entityTypeName);
+        rememberEntities = phase.remember;
+        if (phase.tryReuse) {
+          parents = parents.filter(
+            p =>
+              !tryReuseEntityIntoParent(ctx, node.subschema, a.entityTypeName, p, a.selectionSet),
+          );
+        }
       }
       if (!parents.length) {
         prepared.push({
@@ -423,6 +436,7 @@ export function executeBatchFetchNode(
           parentKeyIndex: [],
           keyOffset: allKeys.length,
           keyCount: 0,
+          rememberEntities,
         });
         continue;
       }
@@ -454,6 +468,7 @@ export function executeBatchFetchNode(
         parentKeyIndex: projected.parentKeyIndex,
         keyOffset,
         keyCount: projected.keys.length,
+        rememberEntities,
       });
     }
 
@@ -463,12 +478,12 @@ export function executeBatchFetchNode(
       }
       const fieldName = mergeEntry.fieldName;
       const variables = bindMergeHopVariables(
-        mergeEntry.argsFromKeys(allKeys),
+        mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
         node.variableNames,
         ctx,
         node.mergeVariableName,
       );
-      const executor = getSubschemaExecutor(node.subschema);
+      const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
       return handleMaybePromise(
         () =>
           executor({
@@ -526,7 +541,9 @@ export function executeBatchFetchNode(
                 ctx,
                 aliasSelection,
               );
-              rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
+              if (prep.rememberEntities !== false) {
+                rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
+              }
             }
           }
         },
@@ -536,6 +553,9 @@ export function executeBatchFetchNode(
           );
         },
       );
+    }
+    for (const typeName of begunTypes) {
+      undoEntityReuseHop(ctx, node.subschema, typeName);
     }
   }
 

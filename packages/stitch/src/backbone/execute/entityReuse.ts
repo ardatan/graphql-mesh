@@ -9,8 +9,189 @@ import {
 import type { GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getBatchedMergeEntry } from '../mergeEntry.js';
+import { getRepresentationIdentity, representationIdentity } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext } from '../types.js';
+import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
+
+/** Sentinel in lean `topKeys`: fragment spread / unknown → keep full snapshot. */
+export const ENTITY_REUSE_ALL_TOP_KEYS = '*';
+
+export type EntityReusePlanHint = {
+  entityHopCount: number;
+  topKeys: Set<string>;
+};
+
+export type EntityReusePlanIndex = Map<string, EntityReusePlanHint>;
+
+export function entityReuseIndexKey(subschema: Subschema, entityTypeName: string): string {
+  return `${subschema.name ?? ''}\0${entityTypeName}`;
+}
+
+function collectTopLevelResponseKeys(selectionSet: SelectionSetNode, into: Set<string>): void {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        continue;
+      }
+      into.add(sel.alias?.value ?? sel.name.value);
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      collectTopLevelResponseKeys(sel.selectionSet, into);
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      into.add(ENTITY_REUSE_ALL_TOP_KEYS);
+    }
+  }
+}
+
+/**
+ * Walk the stitch plan and record entity Fetch/BatchFetch consumers so
+ * remember/seed can skip work when no later hop can reuse a representation,
+ * and lean-snapshot only the top-level keys those hops select.
+ * Condition both branches are visited (conservative: never under-remember).
+ */
+export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlanIndex {
+  const index: EntityReusePlanIndex = new Map();
+  const add = (
+    subschema: Subschema,
+    entityTypeName: string,
+    selectionSet: SelectionSetNode,
+  ): void => {
+    const key = entityReuseIndexKey(subschema, entityTypeName);
+    let hint = index.get(key);
+    if (!hint) {
+      hint = { entityHopCount: 0, topKeys: new Set() };
+      index.set(key, hint);
+    }
+    hint.entityHopCount++;
+    collectTopLevelResponseKeys(selectionSet, hint.topKeys);
+  };
+  const visit = (node: StitchPlanNode): void => {
+    if (node.kind === 'Fetch') {
+      if (node.entityTypeName) {
+        add(node.subschema, node.entityTypeName, node.selectionSet);
+      }
+      if (node.continue) {
+        visit(node.continue);
+      }
+      return;
+    }
+    if (node.kind === 'BatchFetch') {
+      for (const alias of node.aliases) {
+        add(node.subschema, alias.entityTypeName, alias.selectionSet);
+      }
+      if (node.continue) {
+        visit(node.continue);
+      }
+      return;
+    }
+    if (node.kind === 'Island' || node.kind === 'Subscription') {
+      if (node.continue) {
+        visit(node.continue);
+      }
+      return;
+    }
+    if (node.kind === 'Condition') {
+      if (node.ifClause) {
+        visit(node.ifClause);
+      }
+      if (node.elseClause) {
+        visit(node.elseClause);
+      }
+      return;
+    }
+    if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+      for (const child of node.nodes) {
+        visit(child);
+      }
+    }
+  };
+  visit(root);
+  return index;
+}
+
+function shouldRememberForPlan(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+  source: 'seed' | 'entity',
+): boolean {
+  const index = ctx.entityReusePlanIndex;
+  // Tests / ad-hoc ctx without an index: keep prior always-on remember.
+  if (index == null) {
+    return true;
+  }
+  const hint = index.get(entityReuseIndexKey(hopSubschema, entityTypeName));
+  if (hint == null) {
+    return false;
+  }
+  // Seed from root/island when at least one entity hop can consume it.
+  if (source === 'seed') {
+    return hint.entityHopCount >= 1;
+  }
+  // After an entity hop, only remember when another entity hop for the same
+  // subschema+type exists (cross-hop dedupe). Same-batch parents share HTTP.
+  return hint.entityHopCount >= 2;
+}
+
+export type EntityReuseHopPhase = {
+  /** False on the first executed hop for this subschema+type (nothing remembered yet). */
+  tryReuse: boolean;
+  /** False on the last executed hop (no later consumer). */
+  remember: boolean;
+};
+
+/**
+ * Once per executed entity hop. Pair with {@link undoEntityReuseHop} when a
+ * BatchFetch probes reuse then falls through to per-alias Fetch.
+ */
+export function beginEntityReuseHop(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): EntityReuseHopPhase {
+  const index = ctx.entityReusePlanIndex;
+  if (index == null) {
+    return { tryReuse: true, remember: true };
+  }
+  const key = entityReuseIndexKey(hopSubschema, entityTypeName);
+  const hint = index.get(key);
+  if (hint == null || hint.entityHopCount < 1) {
+    return { tryReuse: false, remember: false };
+  }
+  let seen = ctx.entityReuseHopSeen;
+  if (seen == null) {
+    seen = new Map();
+    ctx.entityReuseHopSeen = seen;
+  }
+  const n = (seen.get(key) ?? 0) + 1;
+  seen.set(key, n);
+  // tryReuse stays on for the first hop: root/island seed may already have
+  // remembered this representation. Remember only when a later hop can read it.
+  return {
+    tryReuse: true,
+    remember: n < hint.entityHopCount,
+  };
+}
+
+export function undoEntityReuseHop(
+  ctx: BackboneExecutionContext,
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): void {
+  const seen = ctx.entityReuseHopSeen;
+  if (seen == null) {
+    return;
+  }
+  const key = entityReuseIndexKey(hopSubschema, entityTypeName);
+  const n = seen.get(key);
+  if (n == null) {
+    return;
+  }
+  if (n <= 1) {
+    seen.delete(key);
+  } else {
+    seen.set(key, n - 1);
+  }
+}
 
 const reuseSelectionInfoCache = new WeakMap<SelectionSetNode, ReuseSelectionInfo>();
 
@@ -291,7 +472,12 @@ export function copySelectionFromCached(
   }
 }
 
-/** Entity reuse is always on for queries; mutations and streams hard-skip. */
+/**
+ * Hash remember/copy for entity reuse. Off for mutations and after errors.
+ * Kept on for the direct wire path too: skipping it increases subgraph
+ * `_entities` request counts when a later hop needs leaves already fetched
+ * for the same representation.
+ */
 export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
   if (ctx.operation.operation === 'mutation') {
     return false;
@@ -303,6 +489,27 @@ export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
   return true;
 }
 
+/**
+ * Length-prefixed segments: unambiguous with embedded NULs / `::ctx:` inside
+ * identity or context, without `JSON.stringify` on the hot remember/reuse path.
+ */
+export function encodeEntityReuseHash(
+  sub: string,
+  entityTypeName: string,
+  kind: string,
+  identity: string,
+  contextIdentity?: string | null,
+): string {
+  const ctx = contextIdentity != null && contextIdentity !== '' ? contextIdentity : '';
+  return (
+    `${sub.length}:${sub}` +
+    `${entityTypeName.length}:${entityTypeName}` +
+    `${kind.length}:${kind}` +
+    `${identity.length}:${identity}` +
+    `${ctx.length}:${ctx}`
+  );
+}
+
 export function representationHash(
   parent: Record<string, any>,
   hopSubschema: Subschema,
@@ -311,19 +518,24 @@ export function representationHash(
   contextIdentity?: string | null,
 ): string | null {
   const sub = hopSubschema.name ?? `anon:${entityTypeName}`;
-  const withContext = (base: string) =>
-    contextIdentity != null && contextIdentity !== '' ? `${base}::ctx:${contextIdentity}` : base;
+  const hashTuple = (kind: string, identity: string) =>
+    encodeEntityReuseHash(sub, entityTypeName, kind, identity, contextIdentity);
   const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
   if (entry) {
+    // Always go through entry.key — a key callback may map parent.sku → {id},
+    // so reading parent[learnedField] would collide unrelated entities.
     const key = entry.key(keyedParent);
     if (key == null) {
       return null;
     }
     const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
-    const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+    const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
+    if (scalarField != null) {
+      return hashTuple('rep', String((key as Record<string, unknown>)[scalarField]));
+    }
     // Scope by subgraph + type + key (+ context when contextual).
-    return withContext(`${sub}::${entityTypeName}::${identity}`);
+    return hashTuple('rep', representationIdentity(key, cacheKeyFn));
   }
   // Classic stitching merge (`args` / selectionSet) — hash key fields from
   // selectionSet so we do not invoke user `args()` (call-count sensitive;
@@ -344,7 +556,7 @@ export function representationHash(
         }
       }
     }
-    return withContext(`${sub}::${entityTypeName}::keys:${JSON.stringify(keyFields)}`);
+    return hashTuple('keys', getRepresentationIdentity(keyFields));
   }
   if (typeof mergeConfig.args === 'function') {
     try {
@@ -352,7 +564,7 @@ export function representationHash(
       if (args == null) {
         return null;
       }
-      return withContext(`${sub}::${entityTypeName}::args:${JSON.stringify(args)}`);
+      return hashTuple('args', getRepresentationIdentity(args));
     } catch {
       return null;
     }
@@ -362,9 +574,101 @@ export function representationHash(
     if (key == null) {
       return null;
     }
-    return withContext(`${sub}::${entityTypeName}::key:${JSON.stringify(key)}`);
+    return hashTuple('key', getRepresentationIdentity(key));
   }
   return null;
+}
+
+const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
+
+/**
+ * Optional single-scalar key shortcut. Only used when *this* key is still a
+ * single string/number field (+ optional __typename). Never assume the first
+ * sample's shape forever — keys may omit optional fields on later calls.
+ */
+const scalarKeyFieldByEntry = new WeakMap<object, string | null>();
+
+function keyHasOnlyScalarField(key: unknown, field: string): boolean {
+  if (key == null || typeof key !== 'object' || Array.isArray(key)) {
+    return false;
+  }
+  const record = key as Record<string, unknown>;
+  for (const prop of Object.keys(record)) {
+    if (prop === '__typename') {
+      continue;
+    }
+    if (prop !== field) {
+      return false;
+    }
+  }
+  const value = record[field];
+  return typeof value === 'string' || typeof value === 'number';
+}
+
+function detectSingleScalarField(key: unknown): string | null {
+  if (key == null || typeof key !== 'object' || Array.isArray(key)) {
+    return null;
+  }
+  let field: string | null = null;
+  const record = key as Record<string, unknown>;
+  for (const prop of Object.keys(record)) {
+    if (prop === '__typename') {
+      continue;
+    }
+    if (field != null) {
+      return null;
+    }
+    const value = record[prop];
+    if (typeof value === 'string' || typeof value === 'number') {
+      field = prop;
+    } else {
+      return null;
+    }
+  }
+  return field;
+}
+
+function singleScalarKeyField(
+  entry: object,
+  key: unknown,
+  cacheKeyFn: ((key: any) => any) | null | undefined,
+): string | null {
+  if (cacheKeyFn == null) {
+    return null;
+  }
+  const learned = scalarKeyFieldByEntry.get(entry);
+  if (learned === null) {
+    return null;
+  }
+  if (typeof learned === 'string') {
+    return keyHasOnlyScalarField(key, learned) ? learned : null;
+  }
+  const field = detectSingleScalarField(key);
+  scalarKeyFieldByEntry.set(entry, field);
+  return field;
+}
+
+/**
+ * Dedupe identity for a batched merge key. Single-scalar shortcuts apply only
+ * when this key still matches that shape; otherwise fall back to full identity.
+ *
+ * Perf: keep the String(scalar) shortcut when `cacheKeyFn` is present. Always
+ * calling `cacheKeyFn` (e.g. federation memoized extractors / JSON.stringify)
+ * regresses the federation cell. Trade-off: `{id:1}` vs `{id:"1"}` can share
+ * an identity under `JSON.stringify` cacheKeyFn — rare vs hot-path cost.
+ */
+export function batchedKeyIdentity(
+  entry: {
+    dataLoaderOptions?: { cacheKeyFn?: ((key: any) => any) | null };
+  },
+  key: unknown,
+): string {
+  const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
+  const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
+  if (scalarField != null) {
+    return String((key as Record<string, unknown>)[scalarField]);
+  }
+  return representationIdentity(key, cacheKeyFn);
 }
 
 /**
@@ -375,19 +679,28 @@ export function entityMergeKeyFieldNames(
   hopSubschema: Subschema,
   entityTypeName: string,
 ): Set<string> {
+  let byType = mergeKeyFieldNamesBySubschema.get(hopSubschema);
+  if (!byType) {
+    byType = new Map();
+    mergeKeyFieldNamesBySubschema.set(hopSubschema, byType);
+  }
+  const cached = byType.get(entityTypeName);
+  if (cached) {
+    return cached;
+  }
   const names = new Set<string>();
   const mergeConfig = hopSubschema.merge?.[entityTypeName];
-  if (mergeConfig?.selectionSet == null) {
-    return names;
-  }
-  const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
-  if (typeof ss === 'string') {
-    for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
-      if (part && part !== '__typename') {
-        names.add(part);
+  if (mergeConfig?.selectionSet != null) {
+    const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
+    if (typeof ss === 'string') {
+      for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
+        if (part && part !== '__typename') {
+          names.add(part);
+        }
       }
     }
   }
+  byType.set(entityTypeName, names);
   return names;
 }
 
@@ -395,12 +708,15 @@ export function entityMergeKeyFieldNames(
  * Shallow snapshot for entity reuse. Omits fields whose GraphQL field def on
  * the entity type has arguments — those values are invocation-specific
  * (`quote(currency: USD)` must not seed a later `quote` with a different
- * currency). Keeps `__typename` and merge key fields.
+ * currency). Keeps `__typename` and merge key fields. When `leanTopKeys` is
+ * set (and does not contain {@link ENTITY_REUSE_ALL_TOP_KEYS}), only those
+ * top-level response keys are kept plus keys/__typename.
  */
 export function snapshotEntityForReuse(
   parent: Record<string, any>,
   hopSubschema: Subschema,
   entityTypeName: string,
+  leanTopKeys?: ReadonlySet<string> | null,
 ): Record<string, any> {
   const schema = hopSubschema.transformedSchema ?? hopSubschema.schema;
   const type = schema?.getType(entityTypeName);
@@ -410,15 +726,25 @@ export function snapshotEntityForReuse(
     return { ...parent };
   }
   const keyFields = entityMergeKeyFieldNames(hopSubschema, entityTypeName);
-  const snap: Record<string, any> = { ...parent };
-  for (const key of Object.keys(snap)) {
+  const lean =
+    leanTopKeys != null && leanTopKeys.size > 0 && !leanTopKeys.has(ENTITY_REUSE_ALL_TOP_KEYS)
+      ? leanTopKeys
+      : null;
+  // Single pass: copy keepers only (no spread-then-delete).
+  const snap: Record<string, any> = Object.create(null);
+  for (const key of Object.keys(parent)) {
     if (key === '__typename' || keyFields.has(key)) {
+      snap[key] = parent[key];
+      continue;
+    }
+    if (lean != null && !lean.has(key)) {
       continue;
     }
     const fieldDef = fields[key];
     if (fieldDef != null && fieldDef.args.length > 0) {
-      delete snap[key];
+      continue;
     }
+    snap[key] = parent[key];
   }
   return snap;
 }
@@ -429,8 +755,13 @@ export function rememberEntityForReuse(
   entityTypeName: string,
   parent: Record<string, any>,
   contextIdentity?: string | null,
+  /** `seed` = root/island result; `entity` = after an entity hop (default). */
+  source: 'seed' | 'entity' = 'entity',
 ): void {
   if (!entityReuseAllowed(ctx)) {
+    return;
+  }
+  if (!shouldRememberForPlan(ctx, hopSubschema, entityTypeName, source)) {
     return;
   }
   const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
@@ -440,14 +771,16 @@ export function rememberEntityForReuse(
   if (!ctx.entityByRepHash) {
     ctx.entityByRepHash = new Map();
   }
-  // Store a shallow snapshot of current parent fields for later copy.
-  // Prefer the richer snapshot when the same rep was already seeded (root +
-  // later entity hop) so a partial overwrite cannot drop covered leaves.
-  // Argument-bearing values are omitted so a later hop with different/default
-  // args cannot reuse an invocation-specific leaf.
+  const leanTopKeys = ctx.entityReusePlanIndex?.get(
+    entityReuseIndexKey(hopSubschema, entityTypeName),
+  )?.topKeys;
+  // Snapshot parent once (arg fields already stripped). Prefer the richer
+  // snapshot when the same rep was already seeded (root + later entity hop).
+  const snap = snapshotEntityForReuse(parent, hopSubschema, entityTypeName, leanTopKeys);
   const prior = ctx.entityByRepHash.get(hash);
-  const merged = prior ? { ...prior, ...parent } : { ...parent };
-  ctx.entityByRepHash.set(hash, snapshotEntityForReuse(merged, hopSubschema, entityTypeName));
+  // `prior` is always a previous snapshot (no arg fields), so merging snap on
+  // top matches snapshot({ ...prior, ...parent }) without a second filter pass.
+  ctx.entityByRepHash.set(hash, prior ? { ...prior, ...snap } : snap);
 }
 
 /**
@@ -485,7 +818,7 @@ export function seedEntityReuseFromRootValue(
       continue;
     }
     // representationHash no-ops when this subschema does not merge `typeName`.
-    rememberEntityForReuse(ctx, hopSubschema, typeName, record);
+    rememberEntityForReuse(ctx, hopSubschema, typeName, record, undefined, 'seed');
   }
 }
 

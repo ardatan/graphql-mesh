@@ -1,6 +1,6 @@
 import { parse } from 'graphql';
 import type { ExecutionRequest, ExecutionResult, Executor } from '@graphql-tools/utils';
-import { createBatchingExecutor } from '../src/index.js';
+import { createBatchingExecutor, getBatchingExecutor } from '../src/index.js';
 
 describe('createBatchingExecutor', () => {
   it('should not cache requests by default', async () => {
@@ -46,5 +46,32 @@ describe('createBatchingExecutor', () => {
     await batchingExecutor(request);
 
     expect(executions).toBe(1);
+  });
+});
+
+describe('getBatchingExecutor', () => {
+  it('keeps distinct DataLoader options on distinct loaders', async () => {
+    const context: Record<string, any> = {};
+    const executor: Executor = () => ({ data: {} }) as ExecutionResult<any>;
+    const unlimited = getBatchingExecutor(context, executor);
+    const capped = getBatchingExecutor(context, executor, { maxBatchSize: 1 });
+    expect(capped).not.toBe(unlimited);
+
+    let batches = 0;
+    let lastBatchSize = 0;
+    // getBatchingExecutor / createBatchingExecutor invoke the underlying
+    // executor with one (possibly merged) request and expect one result.
+    const counting: Executor = request => {
+      batches++;
+      lastBatchSize = 1;
+      void request;
+      return { data: { ok: true } } as ExecutionResult<any>;
+    };
+    const ctx2: Record<string, any> = {};
+    const cappedLoader = getBatchingExecutor(ctx2, counting, { maxBatchSize: 1 });
+    const doc = parse('{ field }');
+    await Promise.all([cappedLoader({ document: doc }), cappedLoader({ document: doc })]);
+    expect(batches).toBe(2);
+    expect(lastBatchSize).toBe(1);
   });
 });

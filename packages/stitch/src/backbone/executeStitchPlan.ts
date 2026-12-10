@@ -3,12 +3,26 @@ import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/util
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
+import { buildEntityReusePlanIndex, type EntityReusePlanIndex } from './execute/entityReuse.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
+import { executeStitchPlanProgram } from './execute/runProgram.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
+import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
-import type { BackboneExecutionContext, StitchPlan } from './types.js';
+import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
+
+const entityReuseIndexByRoot = new WeakMap<StitchPlanNode, EntityReusePlanIndex>();
+
+function entityReuseIndexFor(root: StitchPlanNode): EntityReusePlanIndex {
+  let index = entityReuseIndexByRoot.get(root);
+  if (index == null) {
+    index = buildEntityReusePlanIndex(root);
+    entityReuseIndexByRoot.set(root, index);
+  }
+  return index;
+}
 
 export { WIRE_VARIABLE_VALUES } from './execute/symbols.js';
 export { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
@@ -69,6 +83,8 @@ export function executeStitchPlan(
     request.context != null && typeof request.context === 'object'
       ? request.context
       : Object.create(null);
+  // Direct executor (no root-proxy `info`): wire projection is the final result.
+  const wireFinalResult = request.info == null;
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
@@ -84,7 +100,21 @@ export function executeStitchPlan(
     signal: request.signal,
     data: {},
     errors: [],
+    // Always allocate: hash reuse keeps entity hop request counts stable on
+    // both wire and root-proxy paths (presence short-circuit alone is not
+    // enough when a later hop needs leaves from an earlier rep fetch).
     entityByRepHash: new Map(),
+    entityReusePlanIndex: entityReuseIndexFor(plan.root),
+    wireFinalResult,
+    // Fuse client projection into finalize on the wire query/mutation path
+    // (one tree walk). Subscriptions project per-event in the executor map.
+    wireProjection:
+      wireFinalResult && plan.projection != null && plan.operation.operation !== 'subscription'
+        ? {
+            projection: plan.projection,
+            inPlace: planAllowsInPlaceWireProjection(plan.root),
+          }
+        : undefined,
     planRoot: plan.root,
   };
 
@@ -104,8 +134,15 @@ export function executeStitchPlan(
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
+  const runPlan = () => {
+    // Flat sync-topo program skips the per-request dataflow pump when safe.
+    if (plan.program?.mode === 'syncTopo') {
+      return executeStitchPlanProgram(plan.program, ctx);
+    }
+    return executeDataflowPlan(plan.root, ctx, plan.schedule);
+  };
   return handleMaybePromise(
-    () => executeDataflowPlan(plan.root, ctx, plan.schedule),
+    runPlan,
     () =>
       handleMaybePromise(
         () => runStitchPlanPublish(plan, ctx, request),

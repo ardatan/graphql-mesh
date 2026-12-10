@@ -1,0 +1,124 @@
+import { isAbstractType, isObjectType } from 'graphql';
+import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
+import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
+import { collectProjectionFields } from '../plan/projection/collect.js';
+import type { ProjectionCollectedField } from '../plan/projection/types.js';
+import { isPlanResolvedField } from '../planResolvedFields.js';
+import { copyExternalObjectAnnotations } from './annotations.js';
+import { pushNonNullMissError, pushProjectionError } from './errors.js';
+import { childResponsePath, noteMissedNonNullField } from './paths.js';
+import type { ProjectionWalkCtx } from './walkContext.js';
+import { projectPlannedValue } from './walkValue.js';
+
+export function projectAbstractObject(
+  ctx: ProjectionWalkCtx,
+  field: ProjectionCollectedField,
+  value: Record<string, any>,
+  responsePath: ReadonlyArray<string | number> | null,
+): Record<string, any> | null {
+  const plan = field.abstractChildren!;
+  const abstractType = field.meta.abstractType;
+  const projected = Object.create(null);
+
+  const abstractArmOk = (cond: string): boolean => {
+    if (value.__typename === cond) {
+      return true;
+    }
+    if (!value.__typename && cond) {
+      const concrete = ctx.schema.getType(cond);
+      if (
+        isObjectType(concrete) &&
+        abstractType != null &&
+        isAbstractType(abstractType) &&
+        ctx.schema.isSubType(abstractType, concrete)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const fields = collectProjectionFields(
+    plan,
+    ctx.variableValues,
+    ctx.variableDefaults,
+    abstractArmOk,
+  );
+
+  const parentTypeName =
+    (typeof value.__typename === 'string' ? value.__typename : undefined) ??
+    plan.typeName ??
+    abstractType?.name ??
+    'Unknown';
+
+  for (const nested of fields) {
+    const hasResponseKey = Object.prototype.hasOwnProperty.call(value, nested.responseKey);
+    const hasFieldName = Object.prototype.hasOwnProperty.call(value, nested.fieldName);
+    if (nested.fieldName === '__typename') {
+      projected[nested.responseKey] =
+        readRuntimeTypename(value) ??
+        (typeof value.__typename === 'string' ? value.__typename : undefined) ??
+        plan.typeName;
+      continue;
+    }
+    if (!hasResponseKey && !hasFieldName) {
+      if (nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+        const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+        pushNonNullMissError(ctx, parentTypeName, nested.fieldName, nested.fieldNodes, nestedPath);
+        return null;
+      }
+      continue;
+    }
+    let raw = hasResponseKey ? value[nested.responseKey] : value[nested.fieldName];
+    if (
+      nested.responseKey === '__typename' &&
+      nested.fieldName !== '__typename' &&
+      getHydratedSlotSource(value, nested.responseKey) == null &&
+      typeof raw === 'string' &&
+      (value as Record<PropertyKey, unknown>)[RUNTIME_TYPENAME] === raw &&
+      hasFieldName
+    ) {
+      raw = value[nested.fieldName];
+    }
+    if (raw === undefined && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+      const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+      pushNonNullMissError(ctx, parentTypeName, nested.fieldName, nested.fieldNodes, nestedPath);
+      return null;
+    }
+    const fromSubgraph =
+      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
+    const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
+    let projectedValue: any;
+    try {
+      projectedValue = projectPlannedValue(
+        ctx,
+        nested,
+        raw,
+        fromSubgraph,
+        value,
+        nestedPath,
+        abstractType,
+      );
+    } catch (err) {
+      if (nested.meta.isNonNull) {
+        if (!ctx.trackPaths) {
+          noteMissedNonNullField(ctx);
+        }
+        throw err;
+      }
+      projected[nested.responseKey] = null;
+      pushProjectionError(ctx, err, nested.fieldNodes, nestedPath);
+      continue;
+    }
+    if (projectedValue == null && nested.meta.isNonNull && ctx.enforceNonNullMisses) {
+      pushNonNullMissError(ctx, parentTypeName, nested.fieldName, nested.fieldNodes, nestedPath);
+      return null;
+    }
+    projected[nested.responseKey] = projectedValue;
+  }
+  if (!ctx.wireMode) {
+    copyExternalObjectAnnotations(value, projected);
+  }
+  return projected;
+}

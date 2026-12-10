@@ -18,9 +18,9 @@ import type {
   TypeNode,
   VariableDefinitionNode,
 } from 'graphql';
-import type { Subschema } from '@graphql-tools/delegate';
+import { createDefaultExecutor, type Subschema } from '@graphql-tools/delegate';
 import { relocatedError } from '@graphql-tools/utils';
-import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import type { ExecutionRequest, ExecutionResult, Executor } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import {
@@ -35,6 +35,7 @@ import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
+  mergeArgsFromKeys,
 } from '../mergeEntry.js';
 import type {
   BackboneExecutionContext,
@@ -45,7 +46,11 @@ import type {
 import { matchEntityParent } from './batchFetchNode.js';
 import { collectEntitiesWithAncestorsAtPath, forkEntityAtGatewayPath } from './entitiesAtPath.js';
 import { normalizeExecutorRejection } from './entityBatch.js';
-import { rememberEntityForReuse, tryReuseEntityIntoParent } from './entityReuse.js';
+import {
+  batchedKeyIdentity,
+  rememberEntityForReuse,
+  tryReuseEntityIntoParent,
+} from './entityReuse.js';
 import { isGraphQLErrorLike, leafResponseKeysFromSelection } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
@@ -262,21 +267,25 @@ export function tryExecuteEntitiesBatchWithContext(
   const resolvedMergeVar = built.mergeVariableName || mergeVar;
   let document = addContextVariableDefinitions(built.document, contextArguments);
   document = addClientVariableDefinitions(document, selectionWithArgs, ctx);
-  const executor = getSubschemaExecutor(hopSubschema);
+  // Aliased multi-group requests can share the batching executor. Singleton
+  // merge fields take the separate-request path and must not be DataLoader-
+  // merged: one non-null failure would null sibling groups via splitResult.
+  const batchedExecutor = getSubschemaExecutor(hopSubschema, ctx.contextValue);
+  const isolatedExecutor: Executor =
+    hopSubschema.executor ?? createDefaultExecutor(hopSubschema.schema);
 
   const prepared: ContextGroupPrep[] = [];
   for (const group of groups.values()) {
     const keys: any[] = [];
     const parentKeyIndex: number[] = new Array(group.length);
     const identityToIndex = new Map<string, number>();
-    const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
     for (let i = 0; i < group.length; i++) {
       const key = entry.key(group[i]!.entity);
       if (key == null) {
         parentKeyIndex[i] = -1;
         continue;
       }
-      const identity = cacheKeyFn != null ? String(cacheKeyFn(key)) : JSON.stringify(key);
+      const identity = batchedKeyIdentity(entry, key);
       let idx = identityToIndex.get(identity);
       if (idx == null) {
         idx = keys.length;
@@ -435,7 +444,10 @@ export function tryExecuteEntitiesBatchWithContext(
       };
       prepared.forEach((prep, groupIndex) => {
         const groupVars: Record<string, unknown> = {
-          ...remapMergeArgsToVariables(entry.argsFromKeys(prep.keys), reservedVariableNames),
+          ...remapMergeArgsToVariables(
+            mergeArgsFromKeys(entry, prep.keys, hopSubschema.schema),
+            reservedVariableNames,
+          ),
           ...prep.contextVars,
         };
         Object.assign(
@@ -450,7 +462,7 @@ export function tryExecuteEntitiesBatchWithContext(
       });
       return handleMaybePromise(
         () =>
-          executor({
+          batchedExecutor({
             document: aliased.document,
             variables,
             context: ctx.contextValue,
@@ -512,17 +524,23 @@ export function tryExecuteEntitiesBatchWithContext(
     }
   }
 
+  // Singleton separate requests bypass transport batching so one non-null
+  // failure cannot null sibling groups through a merged operation.
+  const separateExecutor = mergeReturnsList ? batchedExecutor : isolatedExecutor;
   const jobs: MaybePromise<unknown>[] = [];
   for (const prep of prepared) {
     const variables: Record<string, unknown> = {
       ...pickClientVariables(document, ctx),
-      ...remapMergeArgsToVariables(entry.argsFromKeys(prep.keys), reservedVariableNames),
+      ...remapMergeArgsToVariables(
+        mergeArgsFromKeys(entry, prep.keys, hopSubschema.schema),
+        reservedVariableNames,
+      ),
       ...prep.contextVars,
     };
     jobs.push(
       handleMaybePromise(
         () =>
-          executor({
+          separateExecutor({
             document,
             variables,
             context: ctx.contextValue,

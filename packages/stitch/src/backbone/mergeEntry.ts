@@ -1,11 +1,14 @@
 import {
   getNamedType,
   isAbstractType,
+  isInputObjectType,
   isListType,
   isNonNullType,
+  isScalarType,
   Kind,
   visit,
   type DocumentNode,
+  type GraphQLInputType,
   type GraphQLSchema,
   type GraphQLType,
   type ListTypeNode,
@@ -19,6 +22,7 @@ import {
 } from 'graphql';
 import type { MergedTypeEntryPoint, Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
+import { getRepresentationIdentity } from './representationIdentity.js';
 import { readStitchedMergeKeyField } from './stitchKeyAlias.js';
 
 export type BatchedMergeEntry = {
@@ -65,7 +69,25 @@ export function entryPointAppliesToParent(
  * is present and key is non-null on the parent. Different fieldNames fall back
  * to the first usable entry (per-parent classic resolve still walks all entries).
  */
+const batchedMergeEntryCache = new WeakMap<Subschema, Map<string, BatchedMergeEntry | null>>();
+
 export function getBatchedMergeEntry(
+  subschema: Subschema,
+  typeName: string,
+): BatchedMergeEntry | null {
+  let byType = batchedMergeEntryCache.get(subschema);
+  if (byType == null) {
+    byType = new Map();
+    batchedMergeEntryCache.set(subschema, byType);
+  } else if (byType.has(typeName)) {
+    return byType.get(typeName) ?? null;
+  }
+  const entry = resolveBatchedMergeEntry(subschema, typeName);
+  byType.set(typeName, entry);
+  return entry;
+}
+
+function resolveBatchedMergeEntry(
   subschema: Subschema,
   typeName: string,
 ): BatchedMergeEntry | null {
@@ -107,11 +129,11 @@ export function getBatchedMergeEntry(
   const first = eps[0]!;
   const sameField = eps.every(e => e.fieldName === first.fieldName);
   // Per-entry cacheKeyFns (federation keys on id vs upc) must not share one
-  // identity - fall back to JSON of the representation when they differ.
+  // identity - fall back to representation identity when they differ.
   const cacheKeyFns = eps.map(e => e.dataLoaderOptions?.cacheKeyFn);
   const sharedCacheKeyFn = cacheKeyFns.every(fn => fn === cacheKeyFns[0])
     ? cacheKeyFns[0]
-    : (key: any) => JSON.stringify(key);
+    : (key: any) => getRepresentationIdentity(key);
   const compositeKey = (parent: any) => {
     for (const ep of eps) {
       if (!entryPointAppliesToParent(ep, parent)) {
@@ -158,6 +180,146 @@ export function getBatchedMergeEntry(
       cacheKeyFn: sharedCacheKeyFn,
     },
   };
+}
+
+/**
+ * Planner-injected / stamped `__typename` often ends up on merge parents and is
+ * copied into `key()` results via `usedProperties`. Federation `_entities`
+ * representations need `__typename`; typed key inputs (`ProductKey`, etc.)
+ * reject it as an unknown field.
+ *
+ * Keys are passed to `argsFromKeys` unchanged — custom callbacks may map
+ * `__typename` into another argument (e.g. `kind`). Scrub `__typename` from the
+ * *argument payload* after the callback instead ({@link scrubTypenameFromMergeArgs}).
+ */
+export function scrubMergeKeysForArgs(fieldName: string, keys: ReadonlyArray<any>): any[] {
+  // Historical name kept for call-site stability. Do not strip __typename here —
+  // that broke custom byKeys that read it. Prefer {@link mergeArgsFromKeys}.
+  void fieldName;
+  return keys as any[];
+}
+
+/** Run `argsFromKeys` then scrub `__typename` from the GraphQL arg payload. */
+export function mergeArgsFromKeys(
+  entry: {
+    fieldName: string;
+    argsFromKeys: (keys: ReadonlyArray<any>) => Record<string, any>;
+  },
+  keys: ReadonlyArray<any>,
+  schema?: GraphQLSchema | null,
+): Record<string, any> {
+  return scrubTypenameFromMergeArgs(entry.fieldName, entry.argsFromKeys(keys), schema);
+}
+
+/**
+ * Remove `__typename` from typed input-object values inside merge-field args.
+ * Leave `_entities` representations and opaque custom-scalar payloads intact.
+ */
+export function scrubTypenameFromMergeArgs(
+  fieldName: string,
+  args: Record<string, any>,
+  schema?: GraphQLSchema | null,
+): Record<string, any> {
+  if (fieldName === '_entities' || args == null || typeof args !== 'object') {
+    return args;
+  }
+  const argTypes = mergeFieldArgTypes(schema, fieldName);
+  let changed = false;
+  const out: Record<string, any> = Object.create(null);
+  for (const [name, value] of Object.entries(args)) {
+    out[name] = scrubTypenameDeep(value, argTypes?.get(name), () => {
+      changed = true;
+    });
+  }
+  return changed ? out : args;
+}
+
+function mergeFieldArgTypes(
+  schema: GraphQLSchema | null | undefined,
+  fieldName: string,
+): Map<string, GraphQLInputType> | undefined {
+  if (schema == null) {
+    return undefined;
+  }
+  const field = schema.getQueryType()?.getFields()[fieldName];
+  if (field == null) {
+    return undefined;
+  }
+  const map = new Map<string, GraphQLInputType>();
+  for (const arg of field.args) {
+    map.set(arg.name, arg.type);
+  }
+  return map;
+}
+
+function scrubTypenameDeep(
+  value: unknown,
+  inputType: GraphQLInputType | undefined,
+  note: () => void,
+): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  let type = inputType;
+  while (type != null && isNonNullType(type)) {
+    type = type.ofType;
+  }
+  // Opaque custom scalars (e.g. JSON) may embed `__typename` as data — do not
+  // walk them. Specified scalars are identity here as well.
+  if (type != null && isScalarType(type)) {
+    return value;
+  }
+  if (type != null && isListType(type)) {
+    const itemType = type.ofType as GraphQLInputType;
+    // GraphQL singleton-list coercion: scrub a bare object as one list item.
+    // Custom scalar items stay opaque via itemType (no deep walk).
+    if (!Array.isArray(value)) {
+      return scrubTypenameDeep(value, itemType, note);
+    }
+    let arrChanged = false;
+    const next = value.map(item => {
+      const scrubbed = scrubTypenameDeep(item, itemType, note);
+      if (scrubbed !== item) {
+        arrChanged = true;
+      }
+      return scrubbed;
+    });
+    return arrChanged ? next : value;
+  }
+  if (Array.isArray(value)) {
+    // No schema list type: preserve historical deep scrub for bare lists.
+    let arrChanged = false;
+    const next = value.map(item => {
+      const scrubbed = scrubTypenameDeep(item, undefined, note);
+      if (scrubbed !== item) {
+        arrChanged = true;
+      }
+      return scrubbed;
+    });
+    return arrChanged ? next : value;
+  }
+  if (type != null && !isInputObjectType(type)) {
+    // Enum / other non-object inputs — nothing to scrub inside.
+    return value;
+  }
+  const fieldMap = type != null && isInputObjectType(type) ? type.getFields() : undefined;
+  const record = value as Record<string, unknown>;
+  let objChanged = false;
+  const next: Record<string, unknown> = Object.create(null);
+  for (const key of Object.keys(record)) {
+    if (key === '__typename') {
+      objChanged = true;
+      note();
+      continue;
+    }
+    const childType = fieldMap?.[key]?.type;
+    const child = scrubTypenameDeep(record[key], childType, note);
+    if (child !== record[key]) {
+      objChanged = true;
+    }
+    next[key] = child;
+  }
+  return objChanged ? next : value;
 }
 
 /** Single arg name from `argsFromKeys([])` - multi-arg merges stay on Transformer. */

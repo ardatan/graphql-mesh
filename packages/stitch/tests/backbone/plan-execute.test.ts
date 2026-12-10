@@ -180,6 +180,9 @@ describe('stitching backbone', () => {
     // runIf keeps the hop set fixed (no Condition) so schedule caches.
     expect(planSkip.root.kind).not.toBe('Condition');
     expect(planSkip.schedule).toBeDefined();
+    // Response projection is built once with the client operation (gated sels).
+    expect(planSkip.projection).toBeDefined();
+    expect(planSkip.projection!.root.selections.length).toBeGreaterThan(0);
     const hop =
       planSkip.root.kind === 'Fetch'
         ? planSkip.root
@@ -208,6 +211,40 @@ describe('stitching backbone', () => {
     });
     expect(included.errors).toBeUndefined();
     expect(included.data).toEqual({
+      userById: { id: '1', email: '1@example.com' },
+    });
+  });
+
+  it('projection plan gates nested @include without re-collecting at execute', async () => {
+    const schema = createStitched();
+    const document = parse(/* GraphQL */ `
+      query ($id: ID!, $withEmail: Boolean!) {
+        userById(id: $id) {
+          id
+          email @include(if: $withEmail)
+        }
+      }
+    `);
+    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    expect(plan.projection).toBeDefined();
+    expect(plan.projection!.root.stable).toBe(false);
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const withoutEmail = await exec(executor, {
+      document,
+      variables: { id: '1', withEmail: false },
+      context: {},
+    });
+    expect(withoutEmail.errors).toBeUndefined();
+    expect(withoutEmail.data).toEqual({ userById: { id: '1' } });
+
+    const withEmail = await exec(executor, {
+      document,
+      variables: { id: '1', withEmail: true },
+      context: {},
+    });
+    expect(withEmail.errors).toBeUndefined();
+    expect(withEmail.data).toEqual({
       userById: { id: '1', email: '1@example.com' },
     });
   });

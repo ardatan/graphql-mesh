@@ -9,6 +9,7 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
 
 export type PathSegment = string | number;
@@ -392,6 +393,23 @@ export interface StitchPlanSchedule {
 }
 
 /**
+ * Flat execute program compiled once with the stitch plan. Sync topo mode
+ * runs hops in {@link topoOrder} without the per-request dataflow pump.
+ * `dataflow` mode keeps the generic pump (e.g. concurrent same-key roots).
+ */
+export interface StitchPlanProgram {
+  hops: Array<
+    | Extract<StitchPlanNode, { kind: 'Fetch' }>
+    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
+    | Extract<StitchPlanNode, { kind: 'Island' }>
+  >;
+  schedule: StitchPlanSchedule;
+  /** Kahn order over {@link hops} indices. */
+  topoOrder: number[];
+  mode: 'syncTopo' | 'dataflow';
+}
+
+/**
  * One `@pubsubPublish` site collected at plan time for a mutation.
  * Execute walks `responsePath` in `ctx.data` (or fusion uses type+field metadata).
  */
@@ -426,6 +444,11 @@ export interface StitchPlan {
    */
   schedule?: StitchPlanSchedule;
   /**
+   * Flat hop program compiled with {@link schedule} when the plan qualifies.
+   * Execute prefers sync topo over the generic dataflow pump.
+   */
+  program?: StitchPlanProgram;
+  /**
    * Operation variable defaults from the document AST. Execute fills a missing
    * variable into `variableValues` on first read (Condition / runIf / hop args).
    */
@@ -435,6 +458,12 @@ export interface StitchPlan {
    * fires an injected publisher callback then strips injected aliases.
    */
   publish?: StitchPlanPublish;
+  /**
+   * Response projection program built once with the client operation. Execute
+   * walks it with coerced `variableValues` (no per-request collectFields /
+   * isXType / getVariableValues).
+   */
+  projection?: ProjectionPlan;
   /** When true, executor must fall back to schema execute. */
   incomplete: boolean;
   /** Reasons the plan is incomplete (hooks, unsupported nodes, etc.). */
@@ -472,10 +501,43 @@ export interface BackboneExecutionContext {
   data: Record<string, any>;
   errors: Error[];
   /**
-   * Representation-hash → entity object for reuse across hops (always on for
-   * queries; skipped for mutations / after errors).
+   * Representation-hash → entity object for reuse across hops.
+   * Hash remember/copy runs on both wire and root-proxy paths so overlapping
+   * entity fetches stay deduped. Skipped for mutations / after errors.
    */
   entityByRepHash?: Map<string, Record<string, any>>;
+  /**
+   * Plan-time entity-reuse consumers (subschema+type hop counts and lean
+   * snapshot keys). When set, remember/seed only runs when a later entity hop
+   * can benefit; snapshots keep only those top-level keys.
+   */
+  entityReusePlanIndex?: Map<
+    string,
+    {
+      entityHopCount: number;
+      /** Top-level response keys; `*` means fragment-spread / unknown → full snap. */
+      topKeys: Set<string>;
+    }
+  >;
+  /**
+   * How many entity hops for each subschema+type have started this request.
+   * First hop skips try-reuse (cache empty); last hop skips remember.
+   */
+  entityReuseHopSeen?: Map<string, number>;
+  /**
+   * Direct backbone executor (`request.info` absent): final result is the wire
+   * projection. Skip deep ExternalObject annotate/stamp on that path; entity
+   * hash reuse stays on so request counts do not regress.
+   */
+  wireFinalResult?: boolean;
+  /**
+   * When set with {@link wireFinalResult}, finalize runs client projection once
+   * (hop/projection fusion) so the executor does not walk the tree again.
+   */
+  wireProjection?: {
+    projection: ProjectionPlan;
+    inPlace: boolean;
+  };
   /**
    * Contextual hops may shallow-fork a shared parent so distinct context groups
    * do not leak writes. Ordinary merges into the source must also reach every
