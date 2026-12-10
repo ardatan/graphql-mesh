@@ -66,10 +66,10 @@ it('should execute MovieWithActedIn', async () => {
       {
         "peopleActedIn": [
           {
-            "name": "Emil Eifrem",
+            "name": "Keanu Reeves",
           },
           {
-            "name": "Hugo Weaving",
+            "name": "Carrie-Anne Moss",
           },
         ],
         "tagline": "Welcome to the Real World",
@@ -78,10 +78,10 @@ it('should execute MovieWithActedIn', async () => {
       {
         "peopleActedIn": [
           {
-            "name": "Hugo Weaving",
+            "name": "Keanu Reeves",
           },
           {
-            "name": "Laurence Fishburne",
+            "name": "Carrie-Anne Moss",
           },
         ],
         "tagline": "Free your mind",
