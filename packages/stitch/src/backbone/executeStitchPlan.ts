@@ -12,6 +12,8 @@ import { buildDualVariableBags } from './execute/variables.js';
 import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
 import { tryExecuteNarrowTape } from './tape/execute.js';
+import { WRITTEN_RESULT_ENABLED } from './tape/flags.js';
+import { maybeAttachWrittenStringify } from './tape/writtenFromObject.js';
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
 
 const entityReuseIndexByRoot = new WeakMap<StitchPlanNode, EntityReusePlanIndex>();
@@ -179,7 +181,14 @@ function runObjectPlan(
     () =>
       handleMaybePromise(
         () => runStitchPlanPublish(plan, ctx, request),
-        () => finalizeRootResult(ctx),
+        () => {
+          const result = finalizeRootResult(ctx);
+          // Idea C: attach written stringify over projected object JSON.
+          if (WRITTEN_RESULT_ENABLED && result != null && typeof result === 'object') {
+            return maybeAttachWrittenStringify(result as ExecutionResult);
+          }
+          return result;
+        },
       ),
     undefined,
     () => {

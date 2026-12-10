@@ -3,6 +3,7 @@ import { getFragmentsFromDocument } from '@graphql-tools/executor';
 import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../src/backbone/index';
 import { planNarrowTapeMode } from '../../../src/backbone/tape/eligibility';
 import { setNarrowTapeEnabled } from '../../../src/backbone/tape/execute';
+import { resetTapeExperimentFlags } from '../../../src/backbone/tape/flags';
 import { K_OBJ, quotedKey, ResponseTape } from '../../../src/backbone/tape/responseTape';
 import { makeProductsOnlySchema } from './fixtures';
 
@@ -11,7 +12,7 @@ describe('narrow response tape', () => {
     setNarrowTapeEnabled(true);
   });
   afterEach(() => {
-    setNarrowTapeEnabled(false);
+    resetTapeExperimentFlags();
   });
 
   it('tokenizes a small object and reads members', () => {

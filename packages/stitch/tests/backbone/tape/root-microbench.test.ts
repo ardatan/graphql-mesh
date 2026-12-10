@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { getBackboneExecutorBySchema } from '../../../src/backbone/index';
 import { setNarrowTapeEnabled } from '../../../src/backbone/tape/execute';
+import { resetTapeExperimentFlags } from '../../../src/backbone/tape/flags';
 import { makeProductsOnlySchema } from './fixtures';
 
 /**
@@ -9,7 +10,7 @@ import { makeProductsOnlySchema } from './fixtures';
  */
 describe('narrow tape root microbench', () => {
   afterEach(() => {
-    setNarrowTapeEnabled(false);
+    resetTapeExperimentFlags();
   });
 
   it('measures tape vs object on root-single-hop', async () => {

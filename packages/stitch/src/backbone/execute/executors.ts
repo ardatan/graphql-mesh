@@ -1,9 +1,11 @@
+import { requestRawResponse } from '@graphql-tools/executor-common';
 import { getBatchingExecutor } from '@graphql-tools/batch-execute';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
 import type { ExecutionRequest, Executor } from '@graphql-tools/utils';
 import { isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { RAW_HOP_OPT_IN } from '../tape/flags.js';
 
 /** Same fallback as classic `delegateToSchema` when request context is absent. */
 const GLOBAL_CONTEXT: Record<string, any> = {};
@@ -65,21 +67,31 @@ export function getSubschemaExecutor(
   context?: Record<string, any> | null,
 ): Executor {
   const base: Executor = subschema.executor ?? createDefaultExecutor(subschema.schema);
+  let executor: Executor;
   if (!subschema.batch) {
-    return base;
+    executor = base;
+  } else {
+    const batchingOptions = subschema.batchingOptions;
+    const sharedContext = context ?? GLOBAL_CONTEXT;
+    executor = function batchedSubschemaExecutor(request: ExecutionRequest) {
+      const root = request.rootValue !== undefined ? request.rootValue : subschema.rootValue;
+      const batchContext = batchContextForRoot(sharedContext, root);
+      return getBatchingExecutor(
+        batchContext,
+        base,
+        batchingOptions?.dataLoaderOptions,
+        batchingOptions?.extensionsReducer,
+        batchingOptions?.defer ?? subschema.defer,
+      )(request);
+    };
   }
-  const batchingOptions = subschema.batchingOptions;
-  const sharedContext = context ?? GLOBAL_CONTEXT;
-  return function batchedSubschemaExecutor(request: ExecutionRequest) {
-    const root = request.rootValue !== undefined ? request.rootValue : subschema.rootValue;
-    const batchContext = batchContextForRoot(sharedContext, root);
-    return getBatchingExecutor(
-      batchContext,
-      base,
-      batchingOptions?.dataLoaderOptions,
-      batchingOptions?.extensionsReducer,
-      batchingOptions?.defer ?? subschema.defer,
-    )(request);
+  // Idea B: opt in to raw HTTP bytes on every hop; object merge still parses on
+  // first `data` access. No-op for executors that ignore the flag.
+  if (!RAW_HOP_OPT_IN) {
+    return executor;
+  }
+  return function rawOptInExecutor(request: ExecutionRequest) {
+    return executor(requestRawResponse(request));
   };
 }
 
