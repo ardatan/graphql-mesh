@@ -12623,6 +12623,7 @@ __metadata:
     "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "workspace:*"
     "@graphql-tools/batch-delegate": "workspace:*"
+    "@graphql-tools/batch-execute": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:^4.1.10"
     "@graphql-tools/merge": "npm:^10.0.10"
