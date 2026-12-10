@@ -1,5 +1,18 @@
 # @graphql-mesh/transport-http
 
+## 2.0.4
+
+### Patch Changes
+
+- Updated dependencies
+  [[`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff),
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e),
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e)]:
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-tools/executor-http@4.1.0
+  - @graphql-mesh/transport-common@2.0.3
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 2.0.3
 
 ### Patch Changes

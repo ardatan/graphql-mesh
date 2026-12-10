@@ -1,5 +1,12 @@
 # @graphql-tools/batch-delegate
 
+## 11.0.3
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-tools/delegate@14.0.2
+
 ## 11.0.2
 
 ### Patch Changes

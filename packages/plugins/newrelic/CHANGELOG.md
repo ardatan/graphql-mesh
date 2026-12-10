@@ -1,5 +1,20 @@
 # @graphql-mesh/plugin-newrelic
 
+## 0.108.1
+
+### Patch Changes
+
+- [#10110](https://github.com/ardatan/graphql-mesh/pull/10110)
+  [`25a3190`](https://github.com/ardatan/graphql-mesh/commit/25a319093778b4804edd56a70d22f52b59a3d529)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency
+    [`newrelic@^7 || ^8.0.0 || ^10.0.0 || ^13.0.0 || ^14.0.0` ↗︎](https://www.npmjs.com/package/newrelic/v/7.0.0)
+    (from `^7 || ^8.0.0 || ^10.0.0 || ^13.0.0`, in `peerDependencies`)
+- Updated dependencies
+  [[`7ad5f24`](https://github.com/ardatan/graphql-mesh/commit/7ad5f24875f4affde1b8303e39706b53a074feff)]:
+  - @graphql-mesh/utils@0.108.2
+  - @graphql-mesh/string-interpolation@0.6.2
+
 ## 0.108.0
 
 ### Minor Changes

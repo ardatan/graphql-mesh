@@ -1,5 +1,15 @@
 # @graphql-tools/batch-execute
 
+## 11.0.2
+
+### Patch Changes
+
+- [#10119](https://github.com/ardatan/graphql-mesh/pull/10119)
+  [`3b59912`](https://github.com/ardatan/graphql-mesh/commit/3b599128f684ba80e734421e6cc99b50b840f9e2)
+  Thanks [@ardatan](https://github.com/ardatan)! - `getBatchingExecutor` now keys cached loaders by
+  DataLoader options and `extensionsReducer` identity (in addition to context, executor, and defer),
+  so distinct subschema batch configs no longer share a loader.
+
 ## 11.0.1
 
 ### Patch Changes

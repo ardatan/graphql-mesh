@@ -1,5 +1,12 @@
 # @graphql-tools/stitching-directives
 
+## 5.0.3
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-tools/delegate@14.0.2
+
 ## 5.0.2
 
 ### Patch Changes

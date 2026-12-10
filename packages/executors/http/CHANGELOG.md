@@ -1,5 +1,29 @@
 # @graphql-tools/executor-http
 
+## 4.1.0
+
+### Minor Changes
+
+- [#10115](https://github.com/ardatan/graphql-mesh/pull/10115)
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e)
+  Thanks [@enisdenjo](https://github.com/enisdenjo)! - Use `requestRawResponse` to opt in to raw
+  bytes for successful JSON responses from the HTTP executor. Read them with `getRawResponseBytes`,
+  or access the execution result fields to parse the response on demand. Deduplicated requests share
+  the bytes and parse independent results when needed.
+
+### Patch Changes
+
+- [#10115](https://github.com/ardatan/graphql-mesh/pull/10115)
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e)
+  Thanks [@enisdenjo](https://github.com/enisdenjo)! - dependencies updates:
+  - Added dependency
+    [`@graphql-mesh/hash-sha256@^0.0.0` ↗︎](https://www.npmjs.com/package/@graphql-mesh/hash-sha256/v/0.0.0)
+    (to `dependencies`)
+- Updated dependencies
+  [[`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e),
+  [`3411adf`](https://github.com/ardatan/graphql-mesh/commit/3411adfa0f661a80ebec601f2863c8804ed6c31e)]:
+  - @graphql-tools/executor-common@2.1.0
+
 ## 4.0.3
 
 ### Patch Changes

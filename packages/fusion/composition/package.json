@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/fusion-composition",
-  "version": "0.12.3",
+  "version": "0.12.4",
   "type": "module",
   "description": "Basic composition utility for Fusion spec",
   "repository": {
@@ -51,8 +51,8 @@
   },
   "dependencies": {
     "@graphql-mesh/json-selection": "workspace:*",
-    "@graphql-mesh/string-interpolation": "^0.6.1",
-    "@graphql-mesh/utils": "^0.108.1",
+    "@graphql-mesh/string-interpolation": "^0.6.2",
+    "@graphql-mesh/utils": "^0.108.2",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/stitching-directives": "workspace:*",
     "@graphql-tools/utils": "^13.2.3",
