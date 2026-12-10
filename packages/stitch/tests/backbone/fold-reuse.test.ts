@@ -164,6 +164,77 @@ describe('representationIdentity', () => {
     }
   });
 
+  it('passes array indexes into nested toJSON like JSON.stringify does', () => {
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'at')
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      const seen: string[] = [];
+      const value = {
+        toJSON(key: string) {
+          seen.push(key);
+          return key === '0' ? { id: 'a' } : { id: 'b' };
+        },
+      };
+      const encoded = getRepresentationIdentity({ tenant: 1n, at: [value] });
+      expect(seen).toEqual(['0']);
+      expect(encoded).toContain('"id":"a"');
+      expect(encoded).not.toContain('"id":"b"');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('skips the compact path when the key has a callable toJSON', () => {
+    const proto = {
+      toJSON() {
+        return { __typename: 'Product', id: '1', region: this.region };
+      },
+    };
+    const a = Object.create(proto);
+    a.__typename = 'Product';
+    a.id = '1';
+    a.region = 'us';
+    const b = Object.create(proto);
+    b.__typename = 'Product';
+    b.id = '1';
+    b.region = 'eu';
+    expect(getRepresentationIdentity(a)).not.toBe(getRepresentationIdentity(b));
+    expect(getRepresentationIdentity(a)).toContain('region');
+  });
+
+  it('tags bigint so it cannot collide with a JSON number', () => {
+    // Jest setup may patch JSON.stringify for bigint; force the catch path.
+    const orig = JSON.stringify.bind(JSON);
+    const spy = jest.spyOn(JSON, 'stringify').mockImplementation((value: any, ...args: any[]) => {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, 'id') &&
+        typeof (value as { id: unknown }).id === 'bigint'
+      ) {
+        throw new TypeError('forced stringify failure');
+      }
+      return orig(value, ...args);
+    });
+    try {
+      expect(getRepresentationIdentity({ id: 1n })).not.toBe(getRepresentationIdentity({ id: 1 }));
+      expect(getRepresentationIdentity({ id: 1n })).toContain('b1');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('preserves an existing cacheKeyFn when present', () => {
     const cacheKeyFn = (key: { upc: string }) => `fed:${key.upc}`;
     expect(representationIdentity({ __typename: 'Product', upc: 'abc' }, cacheKeyFn)).toBe(
