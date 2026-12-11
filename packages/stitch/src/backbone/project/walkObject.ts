@@ -253,7 +253,7 @@ function projectObjectInPlace(
       if (isDangerousObjectKey(responseKey)) {
         continue;
       }
-      if (!Object.prototype.hasOwnProperty.call(value, responseKey)) {
+      if (!Object.hasOwn(value, responseKey)) {
         if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
           pending.push({ kind: 'set', key: responseKey, value: null });
         }
@@ -380,8 +380,8 @@ export function projectObjectWithPlan(
         runtimeTypenameOf(value, objectType);
       continue;
     }
-    const hasResponseKey = Object.prototype.hasOwnProperty.call(value, nested.responseKey);
-    const hasFieldName = Object.prototype.hasOwnProperty.call(value, nested.fieldName);
+    const hasResponseKey = Object.hasOwn(value, nested.responseKey);
+    const hasFieldName = Object.hasOwn(value, nested.fieldName);
     if (!hasResponseKey && !hasFieldName) {
       if (nested.meta.isNonNull && ctx.enforceNonNullMisses) {
         const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
@@ -437,7 +437,7 @@ export function projectObjectWithPlan(
   if (
     abstractMeta &&
     (abstractMeta.typeKind === 'interface' || abstractMeta.typeKind === 'union') &&
-    !Object.prototype.hasOwnProperty.call(projected, '__typename')
+    !Object.hasOwn(projected, '__typename')
   ) {
     Object.defineProperty(projected, '__typename', {
       value: runtimeTypenameOf(value, objectType),
@@ -453,7 +453,7 @@ export function projectObjectWithPlan(
       if (fieldMap[key] != null) {
         continue;
       }
-      if (!Object.prototype.hasOwnProperty.call(projected, key) && !isDangerousObjectKey(key)) {
+      if (!Object.hasOwn(projected, key) && !isDangerousObjectKey(key)) {
         Object.defineProperty(projected, key, {
           value: (value as Record<string, any>)[key],
           enumerable: false,

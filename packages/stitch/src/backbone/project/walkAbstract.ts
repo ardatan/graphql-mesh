@@ -63,8 +63,8 @@ export function projectAbstractObject(
     'Unknown';
 
   for (const nested of fields) {
-    const hasResponseKey = Object.prototype.hasOwnProperty.call(value, nested.responseKey);
-    const hasFieldName = Object.prototype.hasOwnProperty.call(value, nested.fieldName);
+    const hasResponseKey = Object.hasOwn(value, nested.responseKey);
+    const hasFieldName = Object.hasOwn(value, nested.fieldName);
     if (nested.fieldName === '__typename') {
       projected[nested.responseKey] =
         readRuntimeTypename(value) ??

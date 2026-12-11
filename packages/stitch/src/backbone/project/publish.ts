@@ -43,7 +43,7 @@ export function completedDataForStitchPlanPublish(
   for (const field of fields) {
     if (
       !localKeys.has(field.responseKey) ||
-      !Object.prototype.hasOwnProperty.call(data, field.responseKey)
+      !Object.hasOwn(data, field.responseKey)
     ) {
       continue;
     }

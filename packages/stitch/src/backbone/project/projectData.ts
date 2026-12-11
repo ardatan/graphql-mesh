@@ -59,7 +59,7 @@ function projectOnce(
   const rootPath = trackPaths ? ROOT_RESPONSE_PATH : null;
 
   for (const field of fields) {
-    if (!Object.prototype.hasOwnProperty.call(data, field.responseKey)) {
+    if (!Object.hasOwn(data, field.responseKey)) {
       if (field.meta.isNonNull && walkCtx.enforceNonNullMisses) {
         const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
         pushNonNullMissError(
