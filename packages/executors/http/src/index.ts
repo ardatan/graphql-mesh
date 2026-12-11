@@ -496,16 +496,15 @@ export function buildHTTPExecutor(
                 upstreamErrorExtensions.response ||= {};
                 upstreamErrorExtensions.response.status = fetchResult.status;
                 upstreamErrorExtensions.response.statusText = fetchResult.statusText;
+                // Eager header materialization only when the success path exposes
+                // HTTP details. The previous lazy defineProperty still allocated a
+                // getter on every subgraph response (4+ times per federation query)
+                // even though happy-path results never attach these extensions.
+                // Error paths keep status/statusText/body without forcing headers.
                 if (options?.exposeHTTPDetailsInExtensions) {
                   upstreamErrorExtensions.response.headers = Object.fromEntries(
                     fetchResult.headers.entries(),
                   );
-                } else {
-                  Object.defineProperty(upstreamErrorExtensions.response, 'headers', {
-                    get() {
-                      return Object.fromEntries(fetchResult.headers.entries());
-                    },
-                  });
                 }
 
                 // Retry should respect HTTP Errors
