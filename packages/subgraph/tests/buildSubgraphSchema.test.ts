@@ -511,4 +511,98 @@ describe('buildSubgraphSchema', () => {
     });
     expect(fetches).toEqual(['{"query":"{books{id title}}"}']);
   });
+
+  it('resolves _entities through encapsulate @lookup + HTTP transport', async () => {
+    // Hive Gateway 3.1+ serveSubgraph uses buildSubgraphSchema. Encapsulate leaves
+    // `@lookup` on `_encapsulated_*` Query fields whose wrapSchema resolvers need a
+    // Query-field-shaped ResolveInfo, not the `_entities` info from Apollo's
+    // entitiesResolver (otherwise finalizeGatewayRequest empties the operation).
+    const fetches: string[] = [];
+    const typeDefs = /* GraphQL */ `
+      directive @transport(
+        subgraph: String!
+        kind: String!
+        location: String
+        headers: [[String]]
+        options: TransportOptions
+      ) repeatable on SCHEMA
+      directive @meshSource(
+        name: String!
+        type: String
+        subgraph: String!
+      ) repeatable on SCALAR | OBJECT | FIELD_DEFINITION | ARGUMENT_DEFINITION | INTERFACE | UNION | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
+      directive @composeDirective(name: String) repeatable on SCHEMA
+      directive @inaccessible on FIELD_DEFINITION | OBJECT | INTERFACE | UNION | ARGUMENT_DEFINITION | SCALAR | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
+      directive @key(fields: String!, resolvable: Boolean = true) repeatable on OBJECT | INTERFACE
+      directive @lookup on FIELD_DEFINITION
+      directive @is(field: String!) on ARGUMENT_DEFINITION
+
+      schema
+        @transport(kind: "http", subgraph: "subgraph-a", location: "http://upstream/graphql")
+        @link(
+          url: "https://specs.graphql-mesh.dev/core/v0.1"
+          import: ["@transport", { name: "@source", as: "@meshSource" }]
+        )
+        @link(
+          url: "https://graphql.github.io/graphql-federation-spec/draft"
+          import: ["@lookup", "@is"]
+        )
+        @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key", "@inaccessible"])
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @composeDirective(name: "@transport")
+        @composeDirective(name: "@meshSource") {
+        query: Query
+      }
+
+      type Query {
+        _encapsulated_SubgraphA_foo(id: ID! @is(field: "id")): SubgraphAFoo
+          @meshSource(name: "foo", type: "Foo", subgraph: "subgraph-a")
+          @lookup
+          @inaccessible
+      }
+
+      type SubgraphAFoo @meshSource(name: "Foo", subgraph: "subgraph-a") @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+
+      scalar TransportOptions
+    `;
+
+    const schema = await buildSubgraphSchema(typeDefs, {
+      fetch: (async (_url: string, init?: { body?: string }) => {
+        fetches.push(String(init?.body ?? ''));
+        return Response.json({
+          data: {
+            foo: { id: '123', name: 'Foo 123' },
+          },
+        });
+      }) as any,
+    });
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on SubgraphAFoo {
+              id
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        reps: [{ __typename: 'SubgraphAFoo', id: '123' }],
+      },
+    });
+
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      _entities: [{ id: '123', name: 'Foo 123' }],
+    });
+    expect(fetches.length).toBe(1);
+    expect(fetches[0]).toContain('foo');
+  });
 });

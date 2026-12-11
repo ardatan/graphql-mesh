@@ -3,9 +3,13 @@ import {
   isListType,
   isNonNullType,
   isObjectType,
+  Kind,
+  type FieldNode,
   type GraphQLField,
   type GraphQLObjectType,
+  type GraphQLResolveInfo,
   type GraphQLSchema,
+  type SelectionSetNode,
 } from 'graphql';
 import { getDefDirectives } from '@graphql-mesh/utils';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
@@ -81,6 +85,87 @@ function collectLookupFields(schema: GraphQLSchema): Map<string, LookupFieldInfo
 }
 
 /**
+ * Pull the entity-type selection set from `_entities` field nodes (inline or
+ * named fragments on the entity). Used so transport / wrapSchema resolvers see
+ * a Query-field-shaped `info`, not the `_entities` field itself.
+ */
+function entitySelectionSetFromEntitiesInfo(
+  info: GraphQLResolveInfo,
+  typeName: string,
+): SelectionSetNode | undefined {
+  const fromSelections = (selections: readonly any[] | undefined): SelectionSetNode | undefined => {
+    if (!selections) {
+      return undefined;
+    }
+    for (const selection of selections) {
+      if (selection.kind === Kind.INLINE_FRAGMENT) {
+        const typeCondition = selection.typeCondition?.name.value;
+        if (!typeCondition || typeCondition === typeName) {
+          return selection.selectionSet;
+        }
+      }
+      if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = info.fragments[selection.name.value];
+        if (!fragment) {
+          continue;
+        }
+        const typeCondition = fragment.typeCondition?.name.value;
+        if (!typeCondition || typeCondition === typeName) {
+          return fragment.selectionSet;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  for (const fieldNode of info.fieldNodes) {
+    const found = fromSelections(fieldNode.selectionSet?.selections);
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Build a ResolveInfo that looks like a call to the `@lookup` Query field so
+ * wrapSchema / transport proxying resolvers delegate that field (and its entity
+ * selection), not `Query._entities`.
+ */
+function lookupFieldResolveInfo(
+  entitiesInfo: GraphQLResolveInfo,
+  field: GraphQLField<any, any>,
+  typeName: string,
+): GraphQLResolveInfo {
+  const queryType = entitiesInfo.schema.getQueryType();
+  if (!queryType) {
+    return entitiesInfo;
+  }
+
+  const selectionSet = entitySelectionSetFromEntitiesInfo(entitiesInfo, typeName);
+  // Arguments come from the `args` object passed to the field resolver /
+  // delegateToSchema; only the field name + entity selection matter on the AST.
+  const fieldNode: FieldNode = {
+    kind: Kind.FIELD,
+    name: { kind: Kind.NAME, value: field.name },
+    selectionSet,
+  };
+
+  return {
+    ...entitiesInfo,
+    fieldName: field.name,
+    fieldNodes: [fieldNode],
+    parentType: queryType,
+    returnType: field.type,
+    path: {
+      prev: undefined,
+      key: field.name,
+      typename: queryType.name,
+    },
+  };
+}
+
+/**
  * Wire Federation Spec draft `@lookup` / `@is` into type-level
  * `resolveReference` callbacks used by `Query._entities`.
  *
@@ -110,7 +195,8 @@ export function wireLookupEntityResolvers(schema: GraphQLSchema): GraphQLSchema 
       for (const [entityField, argName] of representationToArg) {
         args[argName] = reference?.[entityField];
       }
-      return field.resolve?.(null, args, context, infoArg);
+      const resolveInfo = lookupFieldResolveInfo(infoArg, field, typeName);
+      return field.resolve?.(null, args, context, resolveInfo);
     });
   }
 

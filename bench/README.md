@@ -28,6 +28,6 @@ CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIO
 
 Hop counts for the 80-subgraph ecommerce fixture are written by
 `bench/write-planning-large-hops.mts` → `bench/planning-large-hops.json` for the sticky PR comment.
-Sticky **fails** if Mesh hops > master hops or Mesh hops > Hive Router QP hops (no
-`ceil(Hive×1.15)+2` cushion). Unit fold-gates still assert the band locally. No cold plan-time Hz
-suite.
+Sticky **fails** if Mesh hops > master hops or Mesh hops > Hive Router QP hops. Unit fold-gates
+assert the same strict rule (`mesh <= qp` on every planning-large query). No slack band and no cold
+plan-time Hz suite.

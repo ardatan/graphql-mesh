@@ -12,6 +12,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { fieldAvailableOnSubschema, isEntityBoundaryType } from './ownership.js';
+import { fieldNamesFromProvidesSelectionSet } from './provides.js';
 import { planFieldNodesByField } from './resolveTo/deps.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
@@ -75,6 +76,11 @@ export function shallowEntityBoundarySelections(
   subschema: Subschema,
   typeName: string,
   planCtx: PlanCtx,
+  /**
+   * Leaf names the parent field `@provides` on `subschema` (Review.author →
+   * displayName): external on the child type but still returned by this hop.
+   */
+  providedLeafNames?: ReadonlySet<string>,
 ): SelectionSetNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
@@ -138,7 +144,12 @@ export function shallowEntityBoundarySelections(
       }
     }
     if (
-      !fieldAvailableOnSubschema(subschema, ownerTypeName, nestedName) &&
+      !fieldAvailableOnSubschema(
+        subschema,
+        ownerTypeName,
+        nestedName,
+        !fieldSel.selectionSet && ownerTypeName === typeName ? providedLeafNames : undefined,
+      ) &&
       !(
         ownerGw &&
         isAbstractType(ownerGw) &&
@@ -471,6 +482,10 @@ export function shallowMergedNestedSelections(
       });
       continue;
     }
+    const providedSelection =
+      stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
+        sel.name.value
+      ];
     next.push({
       ...sel,
       selectionSet: shallowEntityBoundarySelections(
@@ -478,6 +493,9 @@ export function shallowMergedNestedSelections(
         subschema,
         namedReturn.name,
         planCtx,
+        providedSelection
+          ? fieldNamesFromProvidesSelectionSet(providedSelection, namedReturn.name, schema)
+          : undefined,
       ),
     });
   }

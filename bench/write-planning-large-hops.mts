@@ -2,7 +2,7 @@
  * Hop-count sidecar for Bench sticky (visibility + gate).
  *
  * Same fixture as unit fold-gates — no plan-time Hz. Sticky fails if Mesh hops
- * > master hops or Mesh hops > Hive Router QP hops (no ceil cushion).
+ * > master hops or Mesh hops > Hive Router QP hops (strict mesh <= qp).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,18 +36,11 @@ function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): numbe
   return fetches;
 }
 
-function hiveRouterRustQueryPlannerBandCeiling(hiveFetches: number): number {
-  return Math.ceil(hiveFetches * 1.15) + 2;
-}
-
 const { QueryPlanner } = await import('@graphql-hive/router-query-planner');
 const schema = getStitchedSchemaFromSupergraphSdl({ supergraphSdl: SDL });
 const hiveRouterRustQp = new QueryPlanner(SDL);
 
-const queries: Record<
-  string,
-  { backbone: number; hiveRouterRustQp: number; ceiling: number; ratio: number }
-> = {};
+const queries: Record<string, { backbone: number; hiveRouterRustQp: number; ratio: number }> = {};
 
 for (const name of Object.keys(QUERIES) as Array<keyof typeof QUERIES>) {
   const source = QUERIES[name].replaceAll('__ID__', '1');
@@ -60,11 +53,9 @@ for (const name of Object.keys(QUERIES) as Array<keyof typeof QUERIES>) {
   const backbone = countBackboneHttp(plan.root);
   const hivePlan = hiveRouterRustQp.plan(source, operation.name?.value ?? null, new Set(), 0);
   const hiveRouterRustQpFetches = countHiveRouterRustQueryPlannerFetches(hivePlan);
-  const ceiling = hiveRouterRustQueryPlannerBandCeiling(hiveRouterRustQpFetches);
   queries[name] = {
     backbone,
     hiveRouterRustQp: hiveRouterRustQpFetches,
-    ceiling,
     ratio: hiveRouterRustQpFetches > 0 ? backbone / hiveRouterRustQpFetches : Number.NaN,
   };
 }
@@ -78,7 +69,5 @@ const payload = {
 writeFileSync(OUT, JSON.stringify(payload, null, 2));
 console.log(`wrote ${OUT}`);
 for (const [name, row] of Object.entries(queries)) {
-  console.log(
-    `  ${name}: Mesh ${row.backbone} / Hive ${row.hiveRouterRustQp} (ceil ${row.ceiling})`,
-  );
+  console.log(`  ${name}: Mesh ${row.backbone} / Hive Router QP ${row.hiveRouterRustQp}`);
 }

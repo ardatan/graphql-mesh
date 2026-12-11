@@ -13,6 +13,7 @@ import type { StitchPlanNode } from '../../types.js';
 import { shallowMergedNestedSelections } from '../entityBoundary.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
 import { nestedPlanners } from '../nestedPlanners.js';
+import { fieldFetchableOnSubschema, getProvidedFieldNames } from '../providesAndAvailability.js';
 import { planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
@@ -169,6 +170,38 @@ export function planMergedTypeFollowUps(
         set.add(f.name.value);
       }
     }
+  };
+
+  // Leaf fields a producer hop already returns under a nested merged path
+  // (same-subgraph `parent { name slug }`, or `@provides` externals such as
+  // Review.author.displayName). Later nested planning must not re-fetch them.
+  const servedByProducer = new Map<string, Set<string>>();
+  const leafFieldsServedByProducer = (
+    producedBy: Subschema,
+    parentFieldName: string,
+    childTypeName: string,
+    nested: readonly FieldNode[],
+  ): Set<string> => {
+    const provided = getProvidedFieldNames(
+      stitchingInfo,
+      typeName,
+      parentFieldName,
+      producedBy,
+      childTypeName,
+      schema,
+    );
+    const served = new Set<string>();
+    for (const f of nested) {
+      if (
+        f.selectionSet ||
+        f.name.value === '__typename' ||
+        !fieldFetchableOnSubschema(stitchingInfo, producedBy, childTypeName, f.name.value, provided)
+      ) {
+        continue;
+      }
+      served.add(f.name.value);
+    }
+    return served;
   };
 
   const appendNestedForFields = (
@@ -382,12 +415,45 @@ export function planMergedTypeFollowUps(
       if (plannedNestedKeys.has(key)) {
         continue;
       }
+      // The subgraph that uniquely owns `fieldNode` already returned its nested
+      // leaves in its own hop (delegation-map target, or the source hop in the
+      // client-field pass). Shareable parents (many-plans Node.n0) stay planned
+      // because their resolving subgraph is a planner choice.
+      const producer =
+        uniqueOwner[fieldNode.name.value] === (producedBy ?? sourceSubschema)
+          ? (producedBy ?? sourceSubschema)
+          : undefined;
+      if (producer) {
+        const served = leafFieldsServedByProducer(
+          producer,
+          fieldNode.name.value,
+          childTypeName,
+          nestedFieldNodes,
+        );
+        if (served.size) {
+          const prev = servedByProducer.get(key);
+          if (prev) {
+            for (const name of served) {
+              prev.add(name);
+            }
+          } else {
+            servedByProducer.set(key, served);
+          }
+        }
+      }
+      const alreadyServed = servedByProducer.get(key);
+      const remainingNested = alreadyServed
+        ? nestedFieldNodes.filter(f => f.selectionSet || !alreadyServed.has(f.name.value))
+        : nestedFieldNodes;
+      if (!remainingNested.some(f => f.name.value !== '__typename')) {
+        continue;
+      }
       let childPlan: StitchPlanNode | null = null;
       for (const candidate of sourcesToTry) {
         childPlan = planMergedTypeFollowUps(
           childTypeName,
           candidate,
-          nestedFieldNodes,
+          remainingNested,
           childPath,
           planCtx,
           undefined,

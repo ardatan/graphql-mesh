@@ -2,7 +2,8 @@
  * Federation backbone fold coverage:
  * - wave-per-subgraph fold on a minimal dual-root inventory supergraph
  * - planning-large fetch-count gates vs the Hive Router Rust query planner
- *   (sole hop-quality authority — no bench/sticky Hz for this fixture)
+ *   (sole hop-quality authority: Mesh hops must be <= QP fetches on every
+ *   query; no slack band)
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -155,15 +156,14 @@ const EXACT_DEPS_HTTP = {
 } as const;
 
 /**
- * Sticky bench baselines (Mesh HTTP hops on master). Nested-path upgrades that
- * re-plan full selections must not inflate these (order_history regressed to 76
- * when omitted fields re-planned the entire concrete selection).
+ * Sticky hop ceilings (Mesh must not regress vs these). Updated when Mesh
+ * catches Hive Router Rust query planner hop quality on planning-large.
  */
 const MASTER_STICKY_HTTP = {
-  product_page: 66,
-  search: 47,
-  checkout: 63,
-  order_history: 73,
+  product_page: 53,
+  search: 35,
+  checkout: 54,
+  order_history: 57,
 } as const;
 
 function countBackboneHttp(root: Parameters<typeof collectExecutableHops>[0]) {
@@ -186,13 +186,8 @@ function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): numbe
   return fetches;
 }
 
-/** Allow small slack vs Hive Router Rust query planner fetches (cardinality / fold shape noise). */
-function hiveRouterRustQueryPlannerBandCeiling(hiveRouterRustQpFetches: number): number {
-  return Math.ceil(hiveRouterRustQpFetches * 1.15) + 2;
-}
-
 describe('planning-large fold gates vs Hive Router Rust query planner', () => {
-  it('keeps all four queries in the Hive Router Rust query planner fetch band and beats exact-deps on search', async () => {
+  it('keeps Mesh hop counts at or below Hive Router Rust query planner fetches on every query', async () => {
     const { QueryPlanner } = await import('@graphql-hive/router-query-planner');
     const schema = getStitchedSchemaFromSupergraphSdl({
       supergraphSdl: PLANNING_LARGE_SDL,
@@ -207,7 +202,6 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       {
         backbone: number;
         hiveRouterRustQp: number;
-        ceiling: number;
       }
     > = {};
 
@@ -228,33 +222,29 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
         0,
       );
       const hiveRouterRustQpFetches = countHiveRouterRustQueryPlannerFetches(hiveRouterRustQpPlan);
-      const ceiling = hiveRouterRustQueryPlannerBandCeiling(hiveRouterRustQpFetches);
       results[name] = {
         backbone,
         hiveRouterRustQp: hiveRouterRustQpFetches,
-        ceiling,
       };
 
       // vs pre-fold: fold must be active on every scenario (all drop ≥2×)
       expect(backbone).toBeLessThanOrEqual(Math.floor(PRE_FOLD_HTTP[name] / 2));
 
-      // vs Hive Router Rust query planner fetches
-      expect(backbone).toBeLessThanOrEqual(ceiling);
+      // Strict hop-quality gate: Mesh must match or beat the Hive Router Rust
+      // query planner on every planning-large query (no slack band).
+      expect(backbone).toBeLessThanOrEqual(hiveRouterRustQpFetches);
     }
 
-    // search discriminates exact-deps (80) vs gated (~48–58) vs Hive Router Rust query planner (54)
+    // search discriminates exact-deps (80) vs gated Mesh / Hive Router QP.
     expect(results.search!.backbone).toBeLessThanOrEqual(EXACT_DEPS_HTTP.search - 10);
-    // Inline-fragment path dependsOn (Produces) puts nested entity hops after
-    // path producers — search should be ≤ Hive Router Rust query planner fetches.
-    expect(results.search!.backbone).toBeLessThanOrEqual(results.search!.hiveRouterRustQp);
 
     // product_page / checkout / order_history: aggressive should not regress
-    // past exact-deps when already near the Hive Router Rust query planner band
+    // past exact-deps when already at or below the Hive Router Rust QP.
     for (const name of ['product_page', 'checkout', 'order_history'] as const) {
       expect(results[name]!.backbone).toBeLessThanOrEqual(EXACT_DEPS_HTTP[name]);
     }
 
-    // Sticky hop gate: must not exceed master Mesh hop counts.
+    // Sticky hop gate: must not exceed the caught-up Mesh hop ceilings.
     for (const name of names) {
       expect(results[name]!.backbone).toBeLessThanOrEqual(MASTER_STICKY_HTTP[name]);
     }
