@@ -1,21 +1,28 @@
 import {
-  getArgumentValues,
-  getNamedType,
+  getArgumentValues as getArgumentValuesImport,
+  getNamedType as getNamedTypeImport,
   GraphQLError,
-  isInterfaceType,
-  isObjectType,
-  isUnionType,
+  isInterfaceType as isInterfaceTypeImport,
+  isObjectType as isObjectTypeImport,
+  isUnionType as isUnionTypeImport,
   Kind,
   OperationTypeNode,
 } from 'graphql';
 import type { FieldNode, GraphQLOutputType } from 'graphql';
-import { delegateToSchema, mergeFields, OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import {
+  delegateToSchema as delegateToSchemaImport,
+  mergeFields as mergeFieldsImport,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+} from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
-import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
+import {
+  asGetArgumentValuesVariables as asGetArgumentValuesVariablesImport,
+  getDefinedRootType as getDefinedRootTypeImport,
+} from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
-import { getStitchingInfo } from '../../getStitchingInfo.js';
+import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../plan/resolveTo/arg/index.js';
 import {
   applyResolveToJsonSelection,
@@ -90,6 +97,19 @@ import {
   shouldForwardRawHopVariable,
   unwrapNullabilityAliases,
 } from './variables.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const getArgumentValues = getArgumentValuesImport;
+const getNamedType = getNamedTypeImport;
+const isInterfaceType = isInterfaceTypeImport;
+const isObjectType = isObjectTypeImport;
+const isUnionType = isUnionTypeImport;
+const delegateToSchema = delegateToSchemaImport;
+const mergeFields = mergeFieldsImport;
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const asGetArgumentValuesVariables = asGetArgumentValuesVariablesImport;
+const getDefinedRootType = getDefinedRootTypeImport;
+const getStitchingInfo = getStitchingInfoImport;
 
 export type ExecuteFetchNodeOptions = {
   /**

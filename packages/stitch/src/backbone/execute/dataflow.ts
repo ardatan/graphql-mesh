@@ -1,5 +1,5 @@
 import { Kind } from 'graphql';
-import { UNPATHED_ERRORS_SYMBOL } from '@graphql-tools/delegate';
+import { UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import {
@@ -15,6 +15,9 @@ import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { executeIslandNode } from './islandNode.js';
 import { mergeRootValues } from './mergeResults.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 export { allMaybePromises, awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 
