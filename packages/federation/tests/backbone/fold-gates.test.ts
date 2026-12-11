@@ -4,6 +4,9 @@
  * - planning-large fetch-count gates vs the Hive Router Rust query planner
  *   (sole hop-quality authority: Mesh hops must be <= QP fetches on every
  *   query; no slack band)
+ *
+ * Hive Router QP is constructed with {@link ROUTER_QP_OPTIONS} (`entityReuse:
+ * true`) so hop ceilings match the entity-reuse-on bench / runtime path.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,6 +14,7 @@ import { Kind, parse } from 'graphql';
 import { buildStitchPlan, collectExecutableHops, type StitchPlanNode } from '@graphql-tools/stitch';
 import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
 import { DESCRIPTIONS, QUERIES } from '../fixtures/planning-large/queries.js';
+import { ROUTER_QP_OPTIONS } from '../fixtures/routerQpOptions.js';
 
 /**
  * Minimal federation supergraph where inventory resolves fields on two entity
@@ -192,7 +196,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
     const schema = getStitchedSchemaFromSupergraphSdl({
       supergraphSdl: PLANNING_LARGE_SDL,
     });
-    const hiveRouterRustQp = new QueryPlanner(PLANNING_LARGE_SDL);
+    const hiveRouterRustQp = new QueryPlanner(PLANNING_LARGE_SDL, ROUTER_QP_OPTIONS);
 
     const names = Object.keys(QUERIES) as Array<keyof typeof QUERIES>;
     expect(names.sort()).toEqual(['checkout', 'order_history', 'product_page', 'search'].sort());

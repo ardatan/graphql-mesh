@@ -3,6 +3,9 @@
  *
  * Same fixture as unit fold-gates — no plan-time Hz. Sticky fails if Mesh hops
  * > master hops or Mesh hops > Hive Router QP hops (strict mesh <= qp).
+ *
+ * Hive Router QP uses {@link ROUTER_QP_OPTIONS} (`entityReuse: true`), same as
+ * fold-gates and the federation benches (`ENTITY_REUSE_ENABLED` in benchConfig).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +13,7 @@ import { Kind, parse } from 'graphql';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { buildStitchPlan, collectExecutableHops, type StitchPlanNode } from '@graphql-tools/stitch';
 import { QUERIES } from '../packages/federation/tests/fixtures/planning-large/queries.js';
+import { ROUTER_QP_OPTIONS } from '../packages/federation/tests/fixtures/routerQpOptions.js';
 
 const FIXTURE_DIR = join(process.cwd(), 'packages/federation/tests/fixtures/planning-large');
 const SDL = readFileSync(join(FIXTURE_DIR, 'supergraph.graphql'), 'utf8');
@@ -38,7 +42,7 @@ function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): numbe
 
 const { QueryPlanner } = await import('@graphql-hive/router-query-planner');
 const schema = getStitchedSchemaFromSupergraphSdl({ supergraphSdl: SDL });
-const hiveRouterRustQp = new QueryPlanner(SDL);
+const hiveRouterRustQp = new QueryPlanner(SDL, ROUTER_QP_OPTIONS);
 
 const queries: Record<string, { backbone: number; hiveRouterRustQp: number; ratio: number }> = {};
 

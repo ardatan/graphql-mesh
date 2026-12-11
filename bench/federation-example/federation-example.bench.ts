@@ -7,7 +7,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { fetch } from '@whatwg-node/fetch';
 import { createTenv } from '../../e2e/utils/tenv';
-import { benchConfig } from '../benchConfig';
+import { benchConfig, ENTITY_REUSE_ENABLED } from '../benchConfig';
 import { exampleOperation } from '../federation/fixtures/exampleOperation';
 
 const suiteDir = path.join(process.cwd(), 'bench/federation-example');
@@ -28,6 +28,7 @@ describe('Gateway', () => {
       services: [accounts, inventory, products, reviews],
     });
 
+    // Hive GW w/ Stitching uses Mesh stitch entity reuse (on by default for queries).
     toolsGw = await serve({
       supergraph: output,
       env: {
@@ -36,12 +37,15 @@ describe('Gateway', () => {
       },
     });
 
+    // Hive GW w/ Router QP: opt-in entity reuse via Gateway #2816 CLI flag so the
+    // sticky Hive GW Stitching / Router QP ratio compares fair runtimes.
     routerGw = await serve({
       supergraph: output,
       env: {
         FORK: 1,
         NODE_ENV: 'production',
         HIVE_ROUTER_RUNTIME: 1,
+        ...(ENTITY_REUSE_ENABLED ? { HIVE_ROUTER_RUNTIME_ENTITY_REUSE: 1 } : {}),
       },
     });
 

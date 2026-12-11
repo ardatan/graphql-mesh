@@ -22,11 +22,16 @@ reported; there is no silent tolerance).
 ## Suites
 
 - `bench/federation/federation.bench.ts` — in-process Stitching
-  (`getStitchedSchemaFromSupergraphSdl`) vs Apollo Gateway (LocalGraphQLDataSource). No HTTP, no
-  Hive Gateway binary.
+  (`getStitchedSchemaFromSupergraphSdl`) vs Apollo Gateway (LocalGraphQLDataSource) vs Router QP.
+  No HTTP, no Hive Gateway binary. Router QP uses
+  `createUnifiedGraphHandler({ entityReuse: true })` so Mesh stitch/backbone (entity reuse on by
+  default for queries) and Router QP compare with the same reuse policy (`ENTITY_REUSE_ENABLED` in
+  `benchConfig.ts`).
 - `bench/federation-example/federation-example.bench.ts` — HTTP load against `@graphql-hive/gateway`
   binary, Tools QP vs `HIVE_ROUTER_RUNTIME` (needs `@graphql-hive/router-runtime`). Ported from
-  Gateway `e2e/federation-example/federation-example.bench.ts`.
+  Gateway `e2e/federation-example/federation-example.bench.ts`. When `ENTITY_REUSE_ENABLED`, the
+  Router QP process sets `HIVE_ROUTER_RUNTIME_ENTITY_REUSE=1` (Gateway #2816); Stitching already
+  runs Mesh entity reuse.
 
 ## Sticky gate
 
