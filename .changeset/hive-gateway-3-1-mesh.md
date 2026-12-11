@@ -9,9 +9,9 @@ Hive Gateway 3.1 alignment for Mesh stitching, federation compose, HTTP subgraph
 
 `@graphql-tools/stitch`:
 
-- Planning hop quality: Pass 3 cross-wave same-subgraph densify for BatchFetch and Fetch, keep Federation `@provides` external leaves on the providing hop, and skip nested entity Fetches when the uniquely owning subgraph already returns those leaves.
-- Omit `@requires` edges when the subgraph has no resolvable `@key` (Hive Router #2019).
-- Wrap narrowed `@join__field(type:)` `@provides` selections in typed inline fragments (Hive Router #2017).
+- Planning: Pass 3 cross-wave same-subgraph densify for BatchFetch and Fetch, keep Federation `@provides` external leaves on the providing hop, and skip nested entity Fetches when the uniquely owning subgraph already returns those leaves.
+- Omit `@requires` edges when the subgraph has no resolvable `@key`.
+- Wrap narrowed `@join__field(type:)` `@provides` selections in typed inline fragments.
 - Prefetch leaf-only entity HTTP for mixed root and nested flatten paths once root producers complete, seeding entity reuse so nested wiring can avoid a second upstream round-trip without raising hop count.
 - Wire projection: skip response-path array allocation on the first pass, project into plain objects, use `Object.hasOwn`, cache merge-key field names, and classify parent merge keys in one pass on the entity-batch path.
 
