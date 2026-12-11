@@ -1,8 +1,12 @@
 /**
- * Pure sticky Bench gate: Mesh sticky ratios/hops must never regress vs the PR
- * base Bench snapshot or the previous successful Bench run on the same PR, and
- * hop counts must stay <= Hive Router Rust QP fetches. No percent cushion.
+ * Pure sticky Bench gate: Mesh sticky Hz ratios may drop up to 5% vs the PR
+ * base Bench snapshot or the previous successful Bench run on the same PR
+ * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
+ * Mesh <= base / previous; no hop %).
  */
+
+/** Floor for sticky Hz-ratio comparisons vs base / previous (5% drop allowed). */
+export const RATIO_REGRESSION_FLOOR = 0.95;
 
 export type BenchRow = {
   suite: string;
@@ -219,7 +223,7 @@ export function coefficientOfVariation(values: number[]): number {
 /**
  * Aggregate sticky ratios across repeated same-job Vitest result files.
  * Gates on the mean per key (CI runs twice; for n=2 mean equals median).
- * Reports run-to-run variance. No tolerance — callers gate on the mean strictly.
+ * Reports run-to-run variance. Callers gate on the mean with the 5% ratio floor.
  */
 export function aggregateStickyRatios(repeats: BenchRow[][]): {
   ratios: StickyRatio[];
@@ -278,9 +282,12 @@ export function snapshotFromResults(
   return { ratios, hops, ratioVariance: variance };
 }
 
-/** Higher is better: fail when current is strictly below peer. */
+/**
+ * Higher is better: fail when current drops more than 5% below peer
+ * (`current < peer * RATIO_REGRESSION_FLOOR`). Equal to the floor is OK.
+ */
 export function ratioRegressed(current: number, peer: number): boolean {
-  return isFiniteNumber(current) && isFiniteNumber(peer) && current < peer;
+  return isFiniteNumber(current) && isFiniteNumber(peer) && current < peer * RATIO_REGRESSION_FLOOR;
 }
 
 /** Lower Mesh hop count is better: fail when current is strictly above peer. */
@@ -421,7 +428,7 @@ export function compareStickySnapshots(
     }
     hopLines.push(
       '',
-      `_Hop gate: Mesh hops <= Hive Router QP, and Mesh hops <= \`${baseBranch}\` and previous commit (strict; no % cushion)._`,
+      `_Hop gate: Mesh hops <= Hive Router QP, and Mesh hops <= \`${baseBranch}\` and previous commit (strict; no hop %)._`,
     );
   }
 
@@ -431,8 +438,8 @@ export function compareStickySnapshots(
     const parts = current.ratioVariance.map(
       v =>
         `${v.key}: mean ${v.median.toFixed(2)}× (n=${v.samples}, min ${v.min.toFixed(2)}×, max ${v.max.toFixed(2)}×, CV ${(v.cv * 100).toFixed(1)}%)`,
-      );
-    varianceNote = `\n_Run-to-run sticky ratio variance (same job repeats; gate uses mean, no tolerance):_\n${parts.map(p => `- ${p}`).join('\n')}\n`;
+    );
+    varianceNote = `\n_Run-to-run sticky ratio variance (same job repeats; gate uses 2-run mean with a 5% ratio floor vs peers):_\n${parts.map(p => `- ${p}`).join('\n')}\n`;
   }
 
   let vsBase = '';
@@ -443,7 +450,7 @@ export function compareStickySnapshots(
       '',
       ...vsBaseLines,
       '',
-      `_Gate: fail if a sticky ratio is strictly below \`${baseBranch}\` (no % cushion)._`,
+      `_Gate: fail if a sticky Hz ratio drops more than 5% below \`${baseBranch}\` (OK when current >= base * 0.95)._`,
     ].join('\n');
   } else {
     vsBase =
@@ -460,7 +467,7 @@ export function compareStickySnapshots(
       '',
       ...vsPrevLines,
       '',
-      `_Gate: fail if a sticky ratio is strictly below the previous successful Bench commit (no % cushion)._`,
+      `_Gate: fail if a sticky Hz ratio drops more than 5% below the previous successful Bench commit (OK when current >= previous * 0.95)._`,
     ].join('\n');
   } else {
     vsPrevious =

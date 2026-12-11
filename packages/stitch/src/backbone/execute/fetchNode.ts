@@ -99,9 +99,7 @@ export type ExecuteFetchNodeOptions = {
    */
   forceRememberReuse?: boolean;
   /** Override {@link StitchPlanNode} flattenPaths (root-depth prefetch subset). */
-  flattenPathsOverride?: NonNullable<
-    Extract<StitchPlanNode, { kind: 'Fetch' }>['flattenPaths']
-  >;
+  flattenPathsOverride?: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['flattenPaths']>;
 };
 
 /**

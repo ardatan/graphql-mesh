@@ -15,8 +15,7 @@ export const gatewayConfig = defineConfig({
       onContextBuilding({ context, extendContext }) {
         extendContext({
           productsToken:
-            context.connectionParams?.['authorization'] ??
-            context.headers['authorization'],
+            context.connectionParams?.['authorization'] ?? context.headers['authorization'],
         });
       },
     },

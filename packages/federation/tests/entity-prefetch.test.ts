@@ -1,4 +1,4 @@
-import { parse, print, getOperationAST } from 'graphql';
+import { getOperationAST, parse, print } from 'graphql';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { buildStitchPlan } from '@graphql-tools/stitch';
 import { exampleOperation } from '../../../bench/federation/fixtures/exampleOperation';

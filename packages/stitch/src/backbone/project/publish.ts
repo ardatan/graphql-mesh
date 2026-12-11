@@ -41,10 +41,7 @@ export function completedDataForStitchPlanPublish(
     out[key] = data[key];
   }
   for (const field of fields) {
-    if (
-      !localKeys.has(field.responseKey) ||
-      !Object.hasOwn(data, field.responseKey)
-    ) {
+    if (!localKeys.has(field.responseKey) || !Object.hasOwn(data, field.responseKey)) {
       continue;
     }
     if (

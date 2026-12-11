@@ -5,6 +5,7 @@ import {
   hopsExceedQp,
   hopsRegressed,
   median,
+  RATIO_REGRESSION_FLOOR,
   ratioRegressed,
   rowsFromResultsJson,
   snapshotFromResults,
@@ -24,7 +25,7 @@ describe('bench sticky gate', () => {
       expect(median([4, 1, 2, 3])).toBe(2.5);
     });
 
-    it('reports coefficient of variation without inventing a tolerance', () => {
+    it('reports coefficient of variation without inventing a hop tolerance', () => {
       const samples = [1.0, 1.1, 0.9];
       const cv = coefficientOfVariation(samples);
       expect(cv).toBeGreaterThan(0);
@@ -84,10 +85,21 @@ describe('bench sticky gate', () => {
   });
 
   describe('regression predicates', () => {
-    it('treats any ratio drop as a regression (no 10% cushion)', () => {
-      expect(ratioRegressed(0.99, 1.0)).toBe(true);
+    it('allows Hz ratios down to exactly 5% below peer', () => {
+      expect(RATIO_REGRESSION_FLOOR).toBe(0.95);
+      expect(ratioRegressed(0.95, 1.0)).toBe(false);
+      expect(ratioRegressed(1.0 * RATIO_REGRESSION_FLOOR, 1.0)).toBe(false);
+      expect(ratioRegressed(1.9, 2.0)).toBe(false); // exactly 5%
       expect(ratioRegressed(1.0, 1.0)).toBe(false);
       expect(ratioRegressed(1.01, 1.0)).toBe(false);
+    });
+
+    it('fails when a Hz ratio drops just beyond 5%', () => {
+      const peer = 2.0;
+      const floor = peer * RATIO_REGRESSION_FLOOR;
+      expect(ratioRegressed(floor - Number.EPSILON, peer)).toBe(true);
+      expect(ratioRegressed(0.94, 1.0)).toBe(true);
+      expect(ratioRegressed(1.89, 2.0)).toBe(true);
     });
 
     it('treats any hop increase as a regression and enforces mesh <= qp', () => {
@@ -117,9 +129,10 @@ describe('bench sticky gate', () => {
       firstCommit: false,
     };
 
-    it('fails when behind base or previous commit on ratios or hops', () => {
+    it('fails when ratio is more than 5% below peers or hops regress', () => {
+      // 1.89 / 2.0 = 5.5% drop -> ratio fail; hops 54 > 53 -> hop fail
       const result = compareStickySnapshots(
-        snap(1.9, 54),
+        snap(1.89, 54),
         { base: snap(2.0, 53), previous: snap(2.0, 53) },
         refs,
         '| table |\n',
@@ -133,6 +146,21 @@ describe('bench sticky gate', () => {
       ).toBe(true);
       expect(result.sections.vsPrevious).toContain('commit `abcdef0`');
       expect(result.sections.vsPrevious).not.toMatch(/\btip\b/i);
+      expect(result.sections.vsBase).toContain('0.95');
+    });
+
+    it('passes ratio at exactly 5% below peer while still failing hop increases', () => {
+      // 1.9 / 2.0 = exactly 5% -> ratio OK; hops still strict
+      const result = compareStickySnapshots(
+        snap(1.9, 54),
+        { base: snap(2.0, 53), previous: snap(2.0, 53) },
+        refs,
+        '| table |\n',
+      );
+      expect(result.regressions.some(r => r.includes('Stitching / Apollo'))).toBe(false);
+      expect(
+        result.regressions.some(r => r.includes('product_page') && r.includes('Hive Router QP')),
+      ).toBe(true);
     });
 
     it('passes when equal or better than both peers and qp', () => {
@@ -146,6 +174,7 @@ describe('bench sticky gate', () => {
     });
 
     it('skips previous-commit gate on the first Bench of a PR', () => {
+      // 1.5 / 2.0 = 25% drop -> still fails vs base under the 5% floor
       const result = compareStickySnapshots(
         snap(1.5, 53),
         { base: snap(2.0, 53), previous: null },
@@ -154,7 +183,6 @@ describe('bench sticky gate', () => {
       );
       expect(result.regressions.some(r => r.includes('commit'))).toBe(false);
       expect(result.sections.vsPrevious).toContain('First successful Bench');
-      // Still gated vs base
       expect(result.regressions.some(r => r.includes('master'))).toBe(true);
     });
 

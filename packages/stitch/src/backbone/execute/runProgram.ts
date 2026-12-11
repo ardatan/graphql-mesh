@@ -22,9 +22,7 @@ type PrefetchPlan = {
 
 const prefetchByProgram = new WeakMap<StitchPlanProgram, PrefetchPlan | null>();
 
-function hopCompletesIds(
-  hop: StitchPlanProgram['hops'][number],
-): string[] {
+function hopCompletesIds(hop: StitchPlanProgram['hops'][number]): string[] {
   if (hop.completesIds?.length) {
     return hop.completesIds;
   }
@@ -48,7 +46,11 @@ function prefetchPlanFor(program: StitchPlanProgram): PrefetchPlan | null {
   const indices: number[] = [];
   for (let i = 0; i < n; i++) {
     const hop = program.hops[i]!;
-    if (hop.kind !== 'Fetch' || !hop.prefetchDependsOn?.length || !hop.prefetchFlattenPaths?.length) {
+    if (
+      hop.kind !== 'Fetch' ||
+      !hop.prefetchDependsOn?.length ||
+      !hop.prefetchFlattenPaths?.length
+    ) {
       continue;
     }
     const preds = new Set<number>();

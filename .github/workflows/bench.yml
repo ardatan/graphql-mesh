@@ -127,10 +127,12 @@ jobs:
           pattern: bench-results-*
           path: bench-artifacts
           merge-multiple: false
-      # Absolute Hz drifts across runners/days; sticky ratios/hops are gated vs
+      # Absolute Hz drifts across runners/days; sticky Hz ratios are gated vs
       # (a) the PR base Bench and (b) the previous successful Bench commit on
-      # this PR. Stack-aware: prefer exact base SHA, else latest on base branch,
-      # else master. Never use pull_request runs for the base peer.
+      # this PR with a 5% floor (current >= peer * 0.95). Hops stay strict
+      # (mesh <= qp / base / previous). Stack-aware: prefer exact base SHA,
+      # else latest on base branch, else master. Never use pull_request runs
+      # for the base peer.
       - name: Download baseline node bench
         id: baseline
         continue-on-error: true

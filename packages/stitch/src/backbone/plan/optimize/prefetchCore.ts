@@ -1,6 +1,6 @@
+import { collectExecutableHops } from '../../planSchedule.js';
 import type { StitchPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
-import { collectExecutableHops } from '../../planSchedule.js';
 import { selectionIsLeafOnly } from './batchShape.js';
 
 /**
