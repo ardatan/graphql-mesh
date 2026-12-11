@@ -6,12 +6,21 @@ import type {
 import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
 import { pushProjectionError } from './errors.js';
 import { resolveFunctionFieldValue } from './functionField.js';
-import { projectLeafValue } from './leaf.js';
-import { childResponsePath, noteMissedNonNullField, responsePathCacheKey } from './paths.js';
+import { projectLeafValue as projectLeafValueImport } from './leaf.js';
+import {
+  childResponsePath as childResponsePathImport,
+  noteMissedNonNullField as noteMissedNonNullFieldImport,
+  responsePathCacheKey,
+} from './paths.js';
 import { resolveConcreteObjectType } from './resolveRuntimeType.js';
 import { projectAbstractObject } from './walkAbstract.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
-import { projectObjectWithPlan } from './walkObject.js';
+import { projectObjectWithPlan as projectObjectWithPlanImport } from './walkObject.js';
+
+const projectLeafValue = projectLeafValueImport;
+const childResponsePath = childResponsePathImport;
+const noteMissedNonNullField = noteMissedNonNullFieldImport;
+const projectObjectWithPlan = projectObjectWithPlanImport;
 
 function listItemTypeIsNullable(meta: ProjectionFieldTypeMeta, depth: number): boolean {
   if (depth >= meta.listItemNullable.length) {

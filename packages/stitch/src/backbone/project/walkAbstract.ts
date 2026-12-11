@@ -4,12 +4,20 @@ import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
 import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
 import { collectProjectionFields } from '../plan/projection/collect.js';
 import type { ProjectionCollectedField } from '../plan/projection/types.js';
-import { isPlanResolvedField } from '../planResolvedFields.js';
+import { isPlanResolvedField as isPlanResolvedFieldImport } from '../planResolvedFields.js';
 import { copyExternalObjectAnnotations } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
-import { childResponsePath, noteMissedNonNullField } from './paths.js';
+import {
+  childResponsePath as childResponsePathImport,
+  noteMissedNonNullField as noteMissedNonNullFieldImport,
+} from './paths.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
-import { projectPlannedValue } from './walkValue.js';
+import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
+
+const isPlanResolvedField = isPlanResolvedFieldImport;
+const childResponsePath = childResponsePathImport;
+const noteMissedNonNullField = noteMissedNonNullFieldImport;
+const projectPlannedValue = projectPlannedValueImport;
 
 export function projectAbstractObject(
   ctx: ProjectionWalkCtx,

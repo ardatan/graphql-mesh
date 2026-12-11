@@ -4,20 +4,33 @@ import {
   OBJECT_SUBSCHEMA_SYMBOL,
   UNPATHED_ERRORS_SYMBOL,
 } from '@graphql-tools/delegate';
-import { isDangerousObjectKey } from '@graphql-tools/utils';
+import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
 import { collectProjectionFields } from '../plan/projection/collect.js';
 import type {
   ProjectionCollectedField,
   ProjectionFieldTypeMeta,
   ProjectionObjectPlan,
 } from '../plan/projection/types.js';
-import { isPlanResolvedField, PLAN_RESOLVED_KEYS } from '../planResolvedFields.js';
+import {
+  isPlanResolvedField as isPlanResolvedFieldImport,
+  PLAN_RESOLVED_KEYS,
+} from '../planResolvedFields.js';
 import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
-import { childResponsePath, noteMissedNonNullField } from './paths.js';
+import {
+  childResponsePath as childResponsePathImport,
+  noteMissedNonNullField as noteMissedNonNullFieldImport,
+} from './paths.js';
 import { runtimeTypenameOf } from './resolveRuntimeType.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
-import { projectPlannedValue } from './walkValue.js';
+import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
+
+// Capture live ESM bindings once (Router #1860 / vitest export-getter tax).
+const isDangerousObjectKey = isDangerousObjectKeyImport;
+const isPlanResolvedField = isPlanResolvedFieldImport;
+const childResponsePath = childResponsePathImport;
+const noteMissedNonNullField = noteMissedNonNullFieldImport;
+const projectPlannedValue = projectPlannedValueImport;
 
 /** GraphQL Int bounds (graphql-js GRAPHQL_MAX_INT / GRAPHQL_MIN_INT). */
 const GRAPHQL_MAX_INT = 2147483647;

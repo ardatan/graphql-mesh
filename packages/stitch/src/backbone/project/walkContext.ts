@@ -15,10 +15,10 @@ export type ProjectionWalkCtx = {
   executionRoot?: unknown;
   projection: ProjectionPlan;
   /**
-   * When false, defer pushing path-qualified projection errors. A non-null miss
+   * When false, defer pushing path-qualified projection errors and skip building
+   * response-path arrays (Router #1860 / #2816 allocation cut). A non-null miss
    * or path-needing projection error sets {@link missedNonNullField} so the
-   * caller can re-project once and emit errors with locations. Response paths
-   * are still built on the first pass for `resolveType` / function-field memo.
+   * caller can re-project once with paths for error locations.
    */
   trackPaths: boolean;
   /** Set during a no-path walk when a second pass with paths is required. */
