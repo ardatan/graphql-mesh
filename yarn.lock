@@ -10065,7 +10065,7 @@ __metadata:
   dependencies:
     "@graphql-mesh/runtime": "npm:^0.110.0"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@urql/core": "npm:6.0.3"
+    "@urql/core": "npm:6.0.4"
     graphql: "npm:17.1.0"
     tslib: "npm:^2.9.1"
     value-or-promise: "npm:^1.0.12"
@@ -21051,13 +21051,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@urql/core@npm:6.0.3":
-  version: 6.0.3
-  resolution: "@urql/core@npm:6.0.3"
+"@urql/core@npm:6.0.4":
+  version: 6.0.4
+  resolution: "@urql/core@npm:6.0.4"
   dependencies:
     "@0no-co/graphql.web": "npm:^1.0.13"
     wonka: "npm:^6.3.2"
-  checksum: 10c0/1fc423d967644f60cfd41090b85708ca7c3d19da30a8e44188b1e0955787ce9fac88ab3c0caea03231041de8ad905251a90bfa49a729e34fa895d3c9117f94bb
+  checksum: 10c0/b4c61bfb5dc7b74d3ab7d0261dc863be8de54cd3cd2b5175333c7aa90aef9a93bd1994bf1b077f19bb8fd1dd82f1b97aa2b4b307d119a5d7133f8ef8539ef113
   languageName: node
   linkType: hard
 
