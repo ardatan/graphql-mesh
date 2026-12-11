@@ -16,8 +16,8 @@ yarn bench
 ```
 
 CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIONS`. Node sticky
-runs set `BENCH_STICKY_REPEATS=3` and gate on the **median** same-job sticky ratio (run-to-run CV is
-reported; there is no silent tolerance).
+runs set `BENCH_STICKY_REPEATS=2` and gate on the **mean** of the two same-job sticky ratios
+(run-to-run CV is reported; there is no silent tolerance).
 
 ## Suites
 

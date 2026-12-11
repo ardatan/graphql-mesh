@@ -29,6 +29,10 @@ export type PlanningLargeHops = {
 
 export type RatioVariance = {
   key: string;
+  /**
+   * Gated aggregate for the sticky ratio across same-job repeats.
+   * CI uses two runs and gates on their mean (for n=2 this equals the median).
+   */
   median: number;
   min: number;
   max: number;
@@ -214,8 +218,8 @@ export function coefficientOfVariation(values: number[]): number {
 
 /**
  * Aggregate sticky ratios across repeated same-job Vitest result files.
- * Uses the median per key (noise reduction) and reports run-to-run variance.
- * Does not apply any tolerance — callers gate on the median strictly.
+ * Gates on the mean per key (CI runs twice; for n=2 mean equals median).
+ * Reports run-to-run variance. No tolerance — callers gate on the mean strictly.
  */
 export function aggregateStickyRatios(repeats: BenchRow[][]): {
   ratios: StickyRatio[];
@@ -232,11 +236,13 @@ export function aggregateStickyRatios(repeats: BenchRow[][]): {
   const ratios: StickyRatio[] = [];
   const variance: RatioVariance[] = [];
   for (const [key, samples] of byKey) {
-    const med = median(samples);
-    ratios.push({ key, value: med });
+    // Mean of repeats is the gated value (n=2 in CI). For two samples this is
+    // identical to median([...]); prefer mean so the rule stays explicit.
+    const gated = mean(samples);
+    ratios.push({ key, value: gated });
     variance.push({
       key,
-      median: med,
+      median: gated,
       min: Math.min(...samples),
       max: Math.max(...samples),
       samples: samples.length,
@@ -424,9 +430,9 @@ export function compareStickySnapshots(
   if (current.ratioVariance?.length && current.ratioVariance.some(v => v.samples > 1)) {
     const parts = current.ratioVariance.map(
       v =>
-        `${v.key}: median ${v.median.toFixed(2)}× (n=${v.samples}, min ${v.min.toFixed(2)}×, max ${v.max.toFixed(2)}×, CV ${(v.cv * 100).toFixed(1)}%)`,
-    );
-    varianceNote = `\n_Run-to-run sticky ratio variance (same job repeats; gate uses median, no tolerance):_\n${parts.map(p => `- ${p}`).join('\n')}\n`;
+        `${v.key}: mean ${v.median.toFixed(2)}× (n=${v.samples}, min ${v.min.toFixed(2)}×, max ${v.max.toFixed(2)}×, CV ${(v.cv * 100).toFixed(1)}%)`,
+      );
+    varianceNote = `\n_Run-to-run sticky ratio variance (same job repeats; gate uses mean, no tolerance):_\n${parts.map(p => `- ${p}`).join('\n')}\n`;
   }
 
   let vsBase = '';

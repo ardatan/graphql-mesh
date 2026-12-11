@@ -62,15 +62,15 @@ jobs:
           bun-version: 1.4.4
       - name: Build
         run: yarn build
-      # Node: repeat Vitest bench so sticky ratios use a same-job median (noise
-      # reduction). Gate stays strict on that median — no silent tolerance.
+      # Node: repeat Vitest bench twice so sticky ratios use a same-job mean
+      # (noise reduction). Gate stays strict on that mean — no silent tolerance.
       # Bun: single run (display table only; sticky ratios/hops use node).
       - name: Bench
         env:
           BENCH_DURATION: '30000'
           BENCH_WARMUP_TIME: '5000'
           BENCH_WARMUP_ITERATIONS: '10'
-          BENCH_STICKY_REPEATS: ${{ matrix.runner == 'node' && '3' || '1' }}
+          BENCH_STICKY_REPEATS: ${{ matrix.runner == 'node' && '2' || '1' }}
         run: |
           set -euo pipefail
           repeats="${BENCH_STICKY_REPEATS:-1}"

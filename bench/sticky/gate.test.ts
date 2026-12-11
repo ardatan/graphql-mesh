@@ -63,21 +63,21 @@ describe('bench sticky gate', () => {
   });
 
   describe('aggregateStickyRatios', () => {
-    it('uses median across repeats and reports variance', () => {
+    it('uses mean across two repeats and reports variance', () => {
       const a = stickyRatiosFromRows([row('Stitching', 200), row('Apollo Gateway', 100)]);
       expect(a[0]!.value).toBe(2);
       const { ratios, variance } = aggregateStickyRatios([
         [row('Stitching', 180), row('Apollo Gateway', 100)],
-        [row('Stitching', 200), row('Apollo Gateway', 100)],
         [row('Stitching', 220), row('Apollo Gateway', 100)],
       ]);
+      // Mean of 1.8 and 2.2 is 2.0 (same as median of two samples).
       expect(ratios).toEqual([{ key: 'Stitching / Apollo (node)', value: 2 }]);
       expect(variance[0]).toMatchObject({
         key: 'Stitching / Apollo (node)',
         median: 2,
         min: 1.8,
         max: 2.2,
-        samples: 3,
+        samples: 2,
       });
       expect(variance[0]!.cv).toBeGreaterThan(0);
     });
@@ -212,7 +212,7 @@ describe('bench sticky gate', () => {
   });
 
   describe('snapshotFromResults', () => {
-    it('aggregates multi-run results into a median snapshot', () => {
+    it('aggregates two-run results into a mean snapshot', () => {
       const mk = (hz: number) => ({
         testResults: [
           {
@@ -232,9 +232,9 @@ describe('bench sticky gate', () => {
           },
         ],
       });
-      const snap = snapshotFromResults([mk(180), mk(200), mk(220)], null);
+      const snap = snapshotFromResults([mk(180), mk(220)], null);
       expect(snap.ratios).toEqual([{ key: 'Stitching / Apollo (node)', value: 2 }]);
-      expect(snap.ratioVariance?.[0]?.samples).toBe(3);
+      expect(snap.ratioVariance?.[0]?.samples).toBe(2);
       expect(snap.ratioVariance?.[0]?.cv).toBeGreaterThan(0);
     });
   });
