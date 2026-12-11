@@ -91,9 +91,41 @@ import {
   unwrapNullabilityAliases,
 } from './variables.js';
 
+export type ExecuteFetchNodeOptions = {
+  /**
+   * Always remember entity snapshots into the reuse index (prefetch path).
+   * Prefetch is not a plan hop, so {@link beginEntityReuseHop} would otherwise
+   * skip remember when `entityHopCount` is 1.
+   */
+  forceRememberReuse?: boolean;
+  /** Override {@link StitchPlanNode} flattenPaths (root-depth prefetch subset). */
+  flattenPathsOverride?: NonNullable<
+    Extract<StitchPlanNode, { kind: 'Fetch' }>['flattenPaths']
+  >;
+};
+
+/**
+ * Early entity HTTP for hops annotated with prefetchDependsOn. Seeds
+ * representation reuse; the real hop still runs after full dependsOn to wire
+ * nested parents (usually without a second upstream call).
+ */
+export function prefetchEntityFetch(
+  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  if (!node.prefetchFlattenPaths?.length || !node.entityTypeName) {
+    return;
+  }
+  return executeFetchNode(node, ctx, {
+    forceRememberReuse: true,
+    flattenPathsOverride: node.prefetchFlattenPaths,
+  });
+}
+
 export function executeFetchNode(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
+  opts?: ExecuteFetchNodeOptions,
 ): MaybePromise<void> {
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
 
@@ -716,7 +748,7 @@ export function executeFetchNode(
     );
   }
 
-  const flattenPaths = node.flattenPaths;
+  const flattenPaths = opts?.flattenPathsOverride ?? node.flattenPaths;
   if (!node.entityTypeName || !flattenPaths?.length) {
     return;
   }
@@ -754,10 +786,15 @@ export function executeFetchNode(
 
   // Copy by rep-hash when an earlier hop already remembered this subschema+type.
   // The first hop skips the hash (cache is empty); the last hop skips remember.
+  // Prefetch bumps entityHopCount in the plan index so remember sticks for the
+  // real hop's nested wiring (see buildEntityReusePlanIndex).
   const reusePhase = entityReuseAllowed(ctx)
     ? beginEntityReuseHop(ctx, node.subschema, node.entityTypeName)
     : { tryReuse: false, remember: false };
-  if (reusePhase.tryReuse) {
+  if (opts?.forceRememberReuse) {
+    reusePhase.remember = true;
+  }
+  if (reusePhase.tryReuse && !opts?.forceRememberReuse) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),

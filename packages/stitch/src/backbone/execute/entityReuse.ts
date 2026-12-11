@@ -68,6 +68,11 @@ export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlan
     if (node.kind === 'Fetch') {
       if (node.entityTypeName) {
         add(node.subschema, node.entityTypeName, node.selectionSet);
+        // Prefetch seeds the same subschema+type before nested wiring; count it
+        // as a second consumer so rememberEntityForReuse keeps the snapshot.
+        if (node.prefetchDependsOn?.length && node.prefetchFlattenPaths?.length) {
+          add(node.subschema, node.entityTypeName, node.selectionSet);
+        }
       }
       if (node.continue) {
         visit(node.continue);
