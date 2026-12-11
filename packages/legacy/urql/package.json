@@ -43,7 +43,7 @@
     "wonka": "^6.3.6"
   },
   "devDependencies": {
-    "@urql/core": "6.0.3",
+    "@urql/core": "6.0.4",
     "graphql": "17.1.0"
   },
   "publishConfig": {
