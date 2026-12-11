@@ -28836,7 +28836,7 @@ __metadata:
     graphql-v17: "npm:graphql@17.1.0"
     husky: "npm:9.1.7"
     jest: "npm:30.4.2"
-    lint-staged: "npm:17.6.3"
+    lint-staged: "npm:17.7.0"
     lru-cache: "npm:11.2.6"
     minimatch: "npm:11.0.10"
     node-gyp: "npm:^13.1.0"
@@ -33217,9 +33217,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lint-staged@npm:17.6.3":
-  version: 17.6.3
-  resolution: "lint-staged@npm:17.6.3"
+"lint-staged@npm:17.7.0":
+  version: 17.7.0
+  resolution: "lint-staged@npm:17.7.0"
   dependencies:
     picomatch: "npm:^4.0.7"
     string-argv: "npm:^0.4.0"
@@ -33230,7 +33230,7 @@ __metadata:
       optional: true
   bin:
     lint-staged: bin/lint-staged.js
-  checksum: 10c0/0e80bedea1aa080fbf57eaf82541201a1f181467fccf047f12b7245c082ac47bcc565adac9839f4fb3b0f19e0313b3b635b9cebbf83bd0ad74d7d58910ac020b
+  checksum: 10c0/dec222c7de410e3c5c365e95f2697406368a08184251cee59ba28ac9f0b7d52e35391a3083425f141da8402e85f3d12084cc4e0986a989545b84bc6c2f2c9434
   languageName: node
   linkType: hard
 
