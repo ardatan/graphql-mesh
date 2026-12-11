@@ -2,7 +2,7 @@
   "name": "@e2e/mesh-subgraph-apollo-router",
   "private": true,
   "dependencies": {
-    "@graphql-hive/gateway": "^3.0.1",
+    "@graphql-hive/gateway": "^3.1.0",
     "@graphql-mesh/compose-cli": "workspace:*",
     "@graphql-mesh/subgraph": "workspace:*",
     "@graphql-mesh/transport-http": "workspace:*",
