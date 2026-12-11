@@ -132,7 +132,8 @@
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "8.4.2",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wrangler": "4.158.0"
   },
   "resolutions": {
     "@babel/core": "7.29.7",
@@ -215,6 +216,8 @@
     "mermaid": "11.16.1",
     "minimatch": "11.0.10",
     "moment": "2.31.0",
+    "nextra-theme-docs@npm:4.0.5": "patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch",
+    "nextra@npm:4.0.5": "patch:nextra@npm%3A4.0.5#~/.yarn/patches/nextra-npm-4.0.5-aee325cc66.patch",
     "node-fetch": "^2.6.7",
     "node-gyp": "^12.0.0",
     "nth-check": "^2.0.1",

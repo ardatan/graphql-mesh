@@ -1,0 +1,40 @@
+diff --git a/dist/client/components/head.js b/dist/client/components/head.js
+index 43ab46db5a2d545a1b5f004624a156dfbd9044da..0cb3327897d15392cef7b02317a55f34a6e5bd7b 100644
+--- a/dist/client/components/head.js
++++ b/dist/client/components/head.js
+@@ -48,12 +48,12 @@ const headSchema = z.strictObject({
+       dark: 55,
+       light: 45
+     })
+-  }).default({}),
++  }).prefault({}),
+   faviconGlyph: z.string().optional(),
+   backgroundColor: z.strictObject({
+     dark: colorSchema.default("rgb(17,17,17)"),
+     light: colorSchema.default("rgb(250,250,250)")
+-  }).default({})
++  }).prefault({})
+ });
+ const Head = (t0) => {
+   const $ = _c(21);
+diff --git a/dist/server/schemas.js b/dist/server/schemas.js
+index 87bda6ef47de4e40a7e19c8c8368d4d7ae12694a..3ed894b36e2fa3741804a0d363528b8311380f3c 100644
+--- a/dist/server/schemas.js
++++ b/dist/server/schemas.js
+@@ -37,12 +37,12 @@ const nextraConfigSchema = z.strictObject({
+   ]).optional(),
+   codeHighlight: z.boolean().default(true),
+   mdxOptions: z.strictObject({
+-    rehypePlugins: z.custom(),
+-    remarkPlugins: z.custom(),
+-    recmaPlugins: z.custom(),
++    rehypePlugins: z.custom().optional(),
++    remarkPlugins: z.custom().optional(),
++    recmaPlugins: z.custom().optional(),
+     format: z.enum(["detect", "mdx", "md"]).optional(),
+     rehypePrettyCodeOptions: z.custom().default({})
+-  }).default({}),
++  }).prefault({}),
+   whiteListTagsStyling: z.array(z.string()).optional(),
+   contentDirBasePath: z.string().startsWith("/").refine(
+     (value) => value.length === 1 || !value.endsWith("/"),
