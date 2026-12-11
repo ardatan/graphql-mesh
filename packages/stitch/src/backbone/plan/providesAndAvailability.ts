@@ -59,6 +59,15 @@ export function fieldFetchableOnSubschema(
   if (!mergeField?.selectionSet && !mergeField?.computed) {
     return true;
   }
+  // Hive Router #2019: @requires / computed fields are not fetchable here when
+  // this subgraph has no resolvable @key (cannot enter for entity resolution).
+  const merged = stitchingInfo.mergedTypes[typeName];
+  const entrySels = merged?.entryPointSelectionSets?.get(subschema);
+  const singleKey = merged?.selectionSets.get(subschema);
+  const hasResolvableKey = (entrySels != null && entrySels.length > 0) || singleKey != null;
+  if (!hasResolvableKey) {
+    return false;
+  }
   const deps = stitchingInfo.fieldNodesByField?.[typeName]?.[fieldName];
   if (!deps?.length) {
     return true;
