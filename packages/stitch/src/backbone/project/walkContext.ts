@@ -16,7 +16,7 @@ export type ProjectionWalkCtx = {
   projection: ProjectionPlan;
   /**
    * When false, defer pushing path-qualified projection errors and skip building
-   * response-path arrays (Router #1860 / #2816 allocation cut). A non-null miss
+   * response-path arrays (allocation cut). A non-null miss
    * or path-needing projection error sets {@link missedNonNullField} so the
    * caller can re-project once with paths for error locations.
    */

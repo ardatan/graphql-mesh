@@ -53,7 +53,7 @@ function projectOnce(
   const projectedLocalLeafKeys = localRootLeafKeys?.size ? new Set<string>() : undefined;
   let nonNullRootNulled = false;
   const rootType = walkCtx.projection.root.objectType;
-  // Wire first pass (!trackPaths): skip path-array allocation (Router #1860 /
+  // Wire first pass (!trackPaths): skip path-array allocation (gateway
   // #2816-style). Errors re-project with trackPaths and full paths. resolveType
   // / function-field memo still work with a null path (key = responseKey).
   const rootPath = trackPaths ? ROOT_RESPONSE_PATH : null;

@@ -26,7 +26,7 @@ export function requiresDepsForField(
   if (fieldName === '__typename') {
     return [];
   }
-  // Hive Router #2019: no resolvable @key → do not emit @requires edges from
+  // No resolvable @key: do not emit @requires edges from
   // this subgraph (planner must enter a subgraph that can resolve the entity).
   if (keySelectionSetsForSubschema(stitchingInfo.mergedTypes[typeName], subschema).length === 0) {
     return [];

@@ -531,7 +531,7 @@ export function getStitchingOptionsFromSupergraphSdl(
                       fieldMap.set(fieldName, selectionSet);
                     }
                   }
-                  // Hive Router #2017: when `@join__field(type:)` narrows the
+                  // When `@join__field(type:)` narrows the
                   // subgraph return (e.g. Media → Book), walk/register provides
                   // against the narrowed type and wrap leaves in `... on Book`.
                   const providesTypeArg = joinFieldDirectiveNode.arguments?.find(

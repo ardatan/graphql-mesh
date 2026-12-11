@@ -13,7 +13,7 @@ function keySelection(fields: string): SelectionSetNode {
     .selectionSet;
 }
 
-describe('Hive Router #2019 resolvable @key gates for @requires', () => {
+describe('resolvable @key gates for @requires', () => {
   const weightField = fieldNodeNamed('weight');
 
   it('requiresDepsForField returns [] when the subschema has no resolvable @key', () => {

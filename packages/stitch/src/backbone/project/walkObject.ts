@@ -25,7 +25,7 @@ import { runtimeTypenameOf } from './resolveRuntimeType.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
 
-// Capture live ESM bindings once (Router #1860 / gateway #2816 / vitest export-getter tax).
+// Capture live ESM bindings once (gateway #2816 / vitest export-getter tax).
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;

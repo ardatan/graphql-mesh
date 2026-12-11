@@ -33,7 +33,7 @@ import {
 import { mergeEntityIntoParent as mergeEntityIntoParentImport } from './mergeResults.js';
 import { mergeVariableName as mergeVariableNameImport } from './variables.js';
 
-// Capture live ESM bindings once (vitest export-getter tax / Router #1860).
+// Capture live ESM bindings once (vitest export-getter tax).
 const getStitchingInfo = getStitchingInfoImport;
 const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const mergeArgsFromKeys = mergeArgsFromKeysImport;

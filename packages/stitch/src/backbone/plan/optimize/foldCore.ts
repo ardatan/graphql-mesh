@@ -606,8 +606,8 @@ function hopEligibleForCrossWaveSubgraphSink(hop: FoldableEntityHop, planCtx: Pl
  *    ready **wave** + subgraph. Gated so small plans like federation-example
  *    keep exact-deps-only scheduling. Wave groups must be able to share one
  *    merge-field HTTP.
- * 3. Cross-wave same-subgraph densify for Fetch **and** BatchFetch (Hive
- *    Router QP parity). Delays early ready-sets to unioned dependsOn when
+ * 3. Cross-wave same-subgraph densify for Fetch **and** BatchFetch. Delays
+ *    early ready-sets to unioned dependsOn when
  *    every expanded selection is nested-path-safe and non-self-recursive.
  *    Still keeps leaf-only type-union / identical-selection Fetch sinks for
  *    hops that are not subgraph-eligible. Skips self-recursive types

@@ -1660,12 +1660,12 @@ describe('@provides only fetches client-requested fields', () => {
   });
 });
 
-describe('Hive Router #2017 narrowed @provides typing', () => {
+describe('narrowed @provides typing', () => {
   it('registers provides under join__field type narrowing as ... on Book', () => {
     // Query.media is Media on the gateway but
     // `@join__field(graph: PROVIDER, type: "[Book]", provides: "title")`
     // narrows the provider return — composition must wrap provides as
-    // `... on Book { title }` (Hive Router #2017).
+    // `... on Book { title }` (narrowed provides typing).
     const supergraphSdl = /* GraphQL */ `
       schema
         @link(url: "https://specs.apollo.dev/link/v1.0")
