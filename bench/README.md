@@ -15,7 +15,9 @@ yarn build
 yarn bench
 ```
 
-CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIONS`.
+CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIONS`. Node sticky
+runs set `BENCH_STICKY_REPEATS=3` and gate on the **median** same-job sticky ratio (run-to-run CV is
+reported; there is no silent tolerance).
 
 ## Suites
 
@@ -26,8 +28,24 @@ CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIO
   binary, Tools QP vs `HIVE_ROUTER_RUNTIME` (needs `@graphql-hive/router-runtime`). Ported from
   Gateway `e2e/federation-example/federation-example.bench.ts`.
 
-Hop counts for the 80-subgraph ecommerce fixture are written by
-`bench/write-planning-large-hops.mts` → `bench/planning-large-hops.json` for the sticky PR comment.
-Sticky **fails** if Mesh hops > master hops or Mesh hops > Hive Router QP hops. Unit fold-gates
-assert the same strict rule (`mesh <= qp` on every planning-large query). No slack band and no cold
-plan-time Hz suite.
+## Sticky gate
+
+Logic lives in `bench/sticky/` (unit-tested). Every sticky value must be **equal to or better than
+both**:
+
+1. The PR **base** Bench snapshot (stack-aware: exact base SHA, else latest successful
+   `push`/`workflow_dispatch` on the base branch, else `master`)
+2. The **previous successful Bench commit** on the same PR (artifact from an earlier PR run; first
+   Bench on the PR skips this peer)
+
+Sticky values:
+
+- `Stitching / Apollo (node)` (higher is better)
+- `Hive GW w/ Stitching / Hive GW w/ Router QP (node)` (higher is better)
+- `Stitching (backbone) / Router QP (node)` when present (higher is better)
+- planning-large Mesh hop counts per query (lower is better; also Mesh hops `<=` Hive Router Rust QP
+  fetches, no % cushion)
+
+This replaces the old “fail if a sticky ratio drops more than 10% vs base” rule. Hop sidecar:
+`bench/write-planning-large-hops.mts` → `bench/planning-large-hops.json`. Unit fold-gates assert the
+same strict `mesh <= qp` rule.

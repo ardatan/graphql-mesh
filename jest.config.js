@@ -21,7 +21,9 @@ const BASE_TEST_MATCH = [
   '**/?(*.)+(spec|test).[jt]s?(x)',
   // Bun-native suites (`*.bun.test.ts`) run with `bun test`, not Jest/Node.
   '!**/*.bun.test.ts',
+  // Exclude Hive Gateway package benches / fixtures; keep sticky gate unit tests.
   '!**/bench/**',
+  '**/bench/sticky/**/?(*.)+(spec|test).[jt]s?(x)',
   '!**/*.bench.ts',
 ];
 
