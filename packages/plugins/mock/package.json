@@ -46,7 +46,7 @@
     "@whatwg-node/promise-helpers": "^2.0.2",
     "faker": "5.5.3",
     "graphql-scalars": "^2.0.1",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@envelop/core": "^6.0.1",

@@ -41,7 +41,7 @@
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/disposablestack": "^0.1.0",
     "mongodb": "^7.10.0",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@omnigraph/mongo": "workspace:*",

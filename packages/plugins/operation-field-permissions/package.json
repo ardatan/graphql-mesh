@@ -39,7 +39,7 @@
     "@envelop/operation-field-permissions": "^10.0.2",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/types": "^0.108.0",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "graphql": "17.1.0"

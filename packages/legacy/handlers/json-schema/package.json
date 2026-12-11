@@ -47,7 +47,7 @@
     "graphql-compose": "^9.3.1",
     "graphql-scalars": "^2.0.1",
     "json-machete": "^0.98.0",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "graphql": "17.1.0"

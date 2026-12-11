@@ -44,7 +44,7 @@
     "@graphql-tools/schema": "^11.0.10",
     "@neo4j/introspector": "^5.0.0",
     "neo4j-driver": "^6.3.2",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "graphql": "17.1.0"

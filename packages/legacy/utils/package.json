@@ -54,7 +54,7 @@
     "lodash.get": "^4.4.2",
     "lodash.topath": "^4.5.2",
     "tiny-lru": "^13.1.1",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@apollo/server": "5.5.4",

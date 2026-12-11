@@ -39,7 +39,7 @@
     "@graphql-mesh/runtime": "^0.110.0",
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/promise-helpers": "^2.0.2",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@apollo/client": "4.3.9",

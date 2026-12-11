@@ -43,7 +43,7 @@
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/disposablestack": "^0.1.0",
     "minimatch": "^11.0.10",
-    "tslib": "^2.4.0"
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@graphql-mesh/cache-localforage": "0.109.0",
