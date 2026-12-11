@@ -22,7 +22,7 @@
     "web-vitals": "6.2.3"
   },
   "devDependencies": {
-    "@types/apollo-upload-client": "19.0.0",
+    "@types/apollo-upload-client": "20.0.0",
     "@types/jest": "30.0.0",
     "@types/node": "^26.6.11",
     "@types/react": "19.3.3",
