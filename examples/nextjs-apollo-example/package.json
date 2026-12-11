@@ -17,7 +17,7 @@
     "@graphql-mesh/openapi": "0.113.0",
     "@graphql-mesh/runtime": "0.110.0",
     "graphql": "17.1.0",
-    "next": "16.5.0",
+    "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
