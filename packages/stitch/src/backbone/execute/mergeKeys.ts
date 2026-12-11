@@ -2,10 +2,16 @@ import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import { parentHasStitchedMergeKeyField, readStitchedMergeKeyField } from '../stitchKeyAlias.js';
 
+const mergeKeyNamesBySelection = new WeakMap<SelectionSetNode, string[]>();
+
 /** Key field names from a merge selectionSet (`{ email }` → `['email']`). */
 export function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[] {
   if (!selectionSet) {
     return [];
+  }
+  const cached = mergeKeyNamesBySelection.get(selectionSet);
+  if (cached != null) {
+    return cached;
   }
   const names: string[] = [];
   for (const sel of selectionSet.selections) {
@@ -13,6 +19,7 @@ export function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): 
       names.push(sel.name.value);
     }
   }
+  mergeKeyNamesBySelection.set(selectionSet, names);
   return names;
 }
 
@@ -49,4 +56,29 @@ export function parentHasNullMergeKey(
     }
   }
   return false;
+}
+
+/**
+ * Single pass over merge keys for the entity-batch parent loop.
+ * - `ok`: every key present and at least one non-null (batchable)
+ * - `nullKey`: every key present and at least one explicit null (skip silently)
+ * - `missing`: some key absent (SATISFIABILITY)
+ */
+export function classifyParentMergeKeys(
+  parent: Record<string, any>,
+  keyFields: readonly string[],
+): 'ok' | 'nullKey' | 'missing' {
+  if (!keyFields.length) {
+    return 'ok';
+  }
+  let sawNull = false;
+  for (const key of keyFields) {
+    if (!parentHasStitchedMergeKeyField(parent, key)) {
+      return 'missing';
+    }
+    if (readStitchedMergeKeyField(parent, key) == null) {
+      sawNull = true;
+    }
+  }
+  return sawNull ? 'nullKey' : 'ok';
 }
