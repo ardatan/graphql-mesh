@@ -1,5 +1,5 @@
 import type { FragmentDefinitionNode, GraphQLSchema, OperationDefinitionNode } from 'graphql';
-import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
 import { buildProjectionPlan } from '../plan/projection/build.js';
@@ -17,6 +17,7 @@ import {
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
 
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const pushNonNullMissError = pushNonNullMissErrorImport;
 const pushProjectionError = pushProjectionErrorImport;
 const childResponsePath = childResponsePathImport;
@@ -43,7 +44,8 @@ function projectOnce(
     walkCtx.variableValues,
     walkCtx.variableDefaults,
   );
-  const projected = Object.create(null);
+  // Plain `{}` (gateway #2816): V8 fast properties on the projected response.
+  const projected: Record<string, any> = {};
   const localRootLeafKeys =
     data != null && typeof data === 'object'
       ? ((data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined)

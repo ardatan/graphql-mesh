@@ -1,5 +1,5 @@
 import { isAbstractType, isObjectType } from 'graphql';
-import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
 import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
 import { collectProjectionFields } from '../plan/projection/collect.js';
@@ -14,6 +14,7 @@ import {
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
 
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const isPlanResolvedField = isPlanResolvedFieldImport;
 const childResponsePath = childResponsePathImport;
 const noteMissedNonNullField = noteMissedNonNullFieldImport;
@@ -27,7 +28,8 @@ export function projectAbstractObject(
 ): Record<string, any> | null {
   const plan = field.abstractChildren!;
   const abstractType = field.meta.abstractType;
-  const projected = Object.create(null);
+  // Plain `{}` (gateway #2816): V8 fast properties on the projected response.
+  const projected: Record<string, any> = {};
 
   const abstractArmOk = (cond: string): boolean => {
     if (value.__typename === cond) {

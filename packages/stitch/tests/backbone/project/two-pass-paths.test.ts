@@ -251,7 +251,7 @@ describe('projection two-pass path tracking', () => {
     expect(result.errors?.some(e => e.message === 'upstream')).toBe(true);
   });
 
-  it('happy path still returns Object.create(null) projected objects', async () => {
+  it('happy path returns plain projected objects (gateway #2816 fast properties)', async () => {
     const schema = stitchSchemas({
       typeDefs: /* GraphQL */ `
         type User {
@@ -281,8 +281,9 @@ describe('projection two-pass path tracking', () => {
     });
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ user: { id: '1', email: 'a@b.c' } });
-    expect(Object.getPrototypeOf(result.data)).toBe(null);
-    expect(Object.getPrototypeOf((result.data as any).user)).toBe(null);
+    // Plain `{}` (not Object.create(null)) so V8 can use fast properties.
+    expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf((result.data as any).user)).toBe(Object.prototype);
   });
 
   it('wire path drops unselected __typename and ExternalObject symbols', async () => {

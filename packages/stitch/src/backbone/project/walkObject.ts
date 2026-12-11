@@ -1,8 +1,8 @@
 import type { GraphQLObjectType } from 'graphql';
 import {
-  FIELD_SUBSCHEMA_MAP_SYMBOL,
-  OBJECT_SUBSCHEMA_SYMBOL,
-  UNPATHED_ERRORS_SYMBOL,
+  FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
 import { collectProjectionFields } from '../plan/projection/collect.js';
@@ -25,7 +25,10 @@ import { runtimeTypenameOf } from './resolveRuntimeType.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
 
-// Capture live ESM bindings once (Router #1860 / vitest export-getter tax).
+// Capture live ESM bindings once (Router #1860 / gateway #2816 / vitest export-getter tax).
+const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
 const isPlanResolvedField = isPlanResolvedFieldImport;
 const childResponsePath = childResponsePathImport;
@@ -367,7 +370,9 @@ export function projectObjectWithPlan(
       return inPlace;
     }
   }
-  const projected = Object.create(null);
+  // Plain `{}` (gateway #2816): V8 fast properties when building/stringifying.
+  // Response keys are GraphQL names; dangerous keys are still guarded below.
+  const projected: Record<string, any> = {};
   for (const nested of fields) {
     if (nested.fieldName === '__typename') {
       projected[nested.responseKey] =
