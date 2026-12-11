@@ -64,7 +64,7 @@
     "change-case": "^4.1.2",
     "cosmiconfig": "^10.0.1",
     "dotenv": "^18.0.10",
-    "get-tsconfig": "^4.14.6",
+    "get-tsconfig": "^4.14.7",
     "graphql-import-node": "^0.0.5",
     "graphql-tag": "^2.12.7",
     "graphql-ws": "^6.4.1",
