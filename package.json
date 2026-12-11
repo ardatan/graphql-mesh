@@ -124,7 +124,7 @@
     "jest": "30.4.2",
     "lint-staged": "17.7.0",
     "lru-cache": "11.2.6",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.11",
     "node-gyp": "^13.1.0",
     "prettier": "3.10.2",
     "threads": "^1.7.0",
@@ -133,7 +133,7 @@
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "8.4.2",
     "vitest": "5.1.2",
-    "wrangler": "4.171.1"
+    "wrangler": "4.158.0"
   },
   "resolutions": {
     "@babel/core": "7.29.7",
@@ -214,7 +214,7 @@
     "lodash-es": "4.18.0",
     "lru-cache": "patch:lru-cache@npm%3A11.2.6#~/.yarn/patches/lru-cache-npm-11.2.6-acb7d4323e.patch",
     "mermaid": "11.16.1",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.11",
     "moment": "2.31.0",
     "nextra-theme-docs@npm:4.0.5": "patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch",
     "nextra@npm:4.0.5": "patch:nextra@npm%3A4.0.5#~/.yarn/patches/nextra-npm-4.0.5-aee325cc66.patch",
