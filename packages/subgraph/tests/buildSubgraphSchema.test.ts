@@ -512,6 +512,204 @@ describe('buildSubgraphSchema', () => {
     expect(fetches).toEqual(['{"query":"{books{id title}}"}']);
   });
 
+  it('wires singleton @merge entry points into _entities (multi-key + @requires args)', async () => {
+    // Compose stamps resolveReference fieldName mappings as Mesh `@merge` when the
+    // entry has multiple args / argsExpr. Gateway 3.1 serveSubgraph must honor those
+    // the same way as `@lookup`, and pick the right entry from the representation.
+    const typeDefs = /* GraphQL */ `
+      ${FEDERATION_AND_LOOKUP_DIRECTIVES}
+      directive @merge(
+        subgraph: String!
+        argsExpr: String
+        keyArg: String
+        keyField: String
+        key: [String]
+        additionalArgs: String
+      ) on FIELD_DEFINITION
+
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.6"
+          import: ["@key", "@requires", "@external"]
+        )
+        @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
+        @link(url: "https://graphql.github.io/graphql-federation-spec/draft", import: ["@lookup"])
+
+      directive @requires(fields: String!) on FIELD_DEFINITION
+      directive @external on FIELD_DEFINITION
+
+      type Query {
+        product(id: ID!): Product @lookup
+        productBySkuAndPackage(sku: String!, package: String!): Product
+          @merge(
+            subgraph: "products"
+            keyField: "sku package"
+            argsExpr: "sku: $key.sku, package: $key.package"
+          )
+        user(email: ID!, totalProductsCreated: Int, yearsOfEmployment: Int): User
+          @merge(
+            subgraph: "products"
+            keyField: "email"
+            argsExpr: "email: $key.email, totalProductsCreated: $key.totalProductsCreated, yearsOfEmployment: $key.yearsOfEmployment"
+          )
+      }
+
+      type Product @key(fields: "id") @key(fields: "sku package") {
+        id: ID!
+        sku: String
+        package: String
+        name: String
+      }
+
+      type User @key(fields: "email") {
+        email: ID! @external
+        totalProductsCreated: Int @external
+        yearsOfEmployment: Int! @external
+        averageProductsCreatedPerYear: Int
+          @requires(fields: "totalProductsCreated yearsOfEmployment")
+        name: String
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: {
+            product: (_r, { id }) => ({ id, name: `by-id-${id}`, sku: null, package: null }),
+            productBySkuAndPackage: (_r, { sku, package: pkg }) => ({
+              id: 'from-sku',
+              sku,
+              package: pkg,
+              name: `by-sku-${sku}`,
+            }),
+            user: (_r, { email, totalProductsCreated, yearsOfEmployment }) => ({
+              email,
+              name: 'Jane Smith',
+              totalProductsCreated: totalProductsCreated ?? 1337,
+              yearsOfEmployment: yearsOfEmployment ?? 10,
+              averageProductsCreatedPerYear: Math.round(
+                (totalProductsCreated ?? 1337) / (yearsOfEmployment ?? 10),
+              ),
+            }),
+          },
+        },
+      },
+      { skipTransports: true },
+    );
+
+    const byId = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on Product {
+              id
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        reps: [{ __typename: 'Product', id: 'apollo-federation' }],
+      },
+    });
+    expect(byId.errors).toBeUndefined();
+    expect(byId.data).toEqual({
+      _entities: [{ id: 'apollo-federation', name: 'by-id-apollo-federation' }],
+    });
+
+    const bySku = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on Product {
+              id
+              name
+              sku
+              package
+            }
+          }
+        }
+      `),
+      variableValues: {
+        reps: [
+          {
+            __typename: 'Product',
+            sku: 'federation',
+            package: '@apollo/federation',
+          },
+        ],
+      },
+    });
+    expect(bySku.errors).toBeUndefined();
+    expect(bySku.data).toEqual({
+      _entities: [
+        {
+          id: 'from-sku',
+          name: 'by-sku-federation',
+          sku: 'federation',
+          package: '@apollo/federation',
+        },
+      ],
+    });
+
+    const userKey = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on User {
+              email
+              name
+            }
+          }
+        }
+      `),
+      variableValues: {
+        reps: [{ __typename: 'User', email: 'support@apollographql.com' }],
+      },
+    });
+    expect(userKey.errors).toBeUndefined();
+    expect(userKey.data).toEqual({
+      _entities: [{ email: 'support@apollographql.com', name: 'Jane Smith' }],
+    });
+
+    const userRequires = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on User {
+              email
+              averageProductsCreatedPerYear
+            }
+          }
+        }
+      `),
+      variableValues: {
+        reps: [
+          {
+            __typename: 'User',
+            email: 'support@apollographql.com',
+            totalProductsCreated: 1337,
+            yearsOfEmployment: 10,
+          },
+        ],
+      },
+    });
+    expect(userRequires.errors).toBeUndefined();
+    expect(userRequires.data).toEqual({
+      _entities: [
+        {
+          email: 'support@apollographql.com',
+          averageProductsCreatedPerYear: 134,
+        },
+      ],
+    });
+  });
+
   it('resolves _entities through encapsulate @lookup + HTTP transport', async () => {
     // Hive Gateway 3.1+ serveSubgraph uses buildSubgraphSchema. Encapsulate leaves
     // `@lookup` on `_encapsulated_*` Query fields whose wrapSchema resolvers need a
