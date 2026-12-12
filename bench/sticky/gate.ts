@@ -2,11 +2,16 @@
  * Pure sticky Bench gate: Mesh sticky Hz ratios may drop up to 5% vs the PR
  * base Bench snapshot or the previous successful Bench run on the same PR
  * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
- * Mesh <= base / previous; no hop %).
+ * Mesh <= base / previous; no hop %). Cold plan time may rise up to 5% vs
+ * those same base and previous peers (`current > reference * 1.05` fails).
+ * A missing peer is skipped. Plan time is not gated against the other planner.
  */
 
 /** Floor for sticky Hz-ratio comparisons vs base / previous (5% drop allowed). */
 export const RATIO_REGRESSION_FLOOR = 0.95;
+
+/** Ceiling for sticky plan-time comparisons vs base / previous (5% rise allowed). */
+export const PLAN_TIME_REGRESSION_CEILING = 1.05;
 
 export type BenchRow = {
   suite: string;
@@ -31,6 +36,22 @@ export type PlanningLargeHops = {
   maxRatio?: number;
 };
 
+export type StickyPlanTimeQuery = {
+  /** Mean cold Mesh plan time in milliseconds across the sidecar runs. */
+  meshMs: number;
+  /** Mean cold plan time in milliseconds for the reference planner on the same query. */
+  routerQpMs: number;
+  /** meshMs / routerQpMs. Shown in the sticky table. Not used by the regression gate. */
+  ratio: number;
+  meshRuns?: number[];
+  routerQpRuns?: number[];
+};
+
+export type PlanningLargePlanTimes = {
+  queries: Record<string, StickyPlanTimeQuery>;
+  runs?: number;
+};
+
 export type RatioVariance = {
   key: string;
   /**
@@ -48,6 +69,7 @@ export type RatioVariance = {
 export type StickySnapshot = {
   ratios: StickyRatio[];
   hops: PlanningLargeHops | null;
+  planTimes?: PlanningLargePlanTimes | null;
   /** Present when ratios were aggregated from repeated same-job runs. */
   ratioVariance?: RatioVariance[];
 };
@@ -74,6 +96,7 @@ export type GateResult = {
     vsBase: string;
     vsPrevious: string;
     hopsBlock: string;
+    planTimesBlock: string;
     notes: string;
   };
 };
@@ -259,15 +282,17 @@ export function aggregateStickyRatios(repeats: BenchRow[][]): {
 export function snapshotFromResults(
   resultsJsonList: unknown[],
   hops: PlanningLargeHops | null,
+  planTimes: PlanningLargePlanTimes | null = null,
 ): StickySnapshot {
   const repeats = resultsJsonList.map(rowsFromResultsJson).filter(r => r.length > 0);
   if (!repeats.length) {
-    return { ratios: [], hops, ratioVariance: [] };
+    return { ratios: [], hops, planTimes, ratioVariance: [] };
   }
   if (repeats.length === 1) {
     return {
       ratios: stickyRatiosFromRows(repeats[0]!),
       hops,
+      planTimes,
       ratioVariance: stickyRatiosFromRows(repeats[0]!).map(r => ({
         key: r.key,
         median: r.value,
@@ -279,7 +304,7 @@ export function snapshotFromResults(
     };
   }
   const { ratios, variance } = aggregateStickyRatios(repeats);
-  return { ratios, hops, ratioVariance: variance };
+  return { ratios, hops, planTimes, ratioVariance: variance };
 }
 
 /**
@@ -297,6 +322,26 @@ export function hopsRegressed(currentMesh: number, peerMesh: number): boolean {
 
 export function hopsExceedQp(mesh: number, qp: number): boolean {
   return isFiniteNumber(mesh) && isFiniteNumber(qp) && mesh > qp;
+}
+
+/**
+ * Lower plan time is better: fail when current rises more than 5% above peer
+ * (`current > peer * PLAN_TIME_REGRESSION_CEILING`). Equal to the ceiling is OK.
+ */
+export function planTimeRegressed(currentMs: number, peerMs: number): boolean {
+  return (
+    isFiniteNumber(currentMs) &&
+    isFiniteNumber(peerMs) &&
+    peerMs > 0 &&
+    currentMs > peerMs * PLAN_TIME_REGRESSION_CEILING
+  );
+}
+
+export function planTimeRatio(meshMs: number, routerQpMs: number): number {
+  if (!isFiniteNumber(meshMs) || !isFiniteNumber(routerQpMs) || routerQpMs <= 0) {
+    return Number.NaN;
+  }
+  return meshMs / routerQpMs;
 }
 
 function shortSha(sha: string | null | undefined): string {
@@ -432,6 +477,64 @@ export function compareStickySnapshots(
     );
   }
 
+  const planTimeLines: string[] = [];
+  if (current.planTimes?.queries) {
+    planTimeLines.push(
+      '',
+      '### planning-large cold plan time',
+      '',
+      `| Query | Mesh plan ms | Router QP plan ms | Mesh/QP | vs \`${baseBranch}\` | vs previous |`,
+      '|---|---:|---:|---:|---:|---:|',
+    );
+    for (const [name, row] of Object.entries(current.planTimes.queries)) {
+      const meshMs = row.meshMs;
+      const routerQpMs = row.routerQpMs;
+      const ratio = isFiniteNumber(row.ratio) ? row.ratio : planTimeRatio(meshMs, routerQpMs);
+      const baseMs = peers.base?.planTimes?.queries?.[name]?.meshMs;
+      const prevMs = peers.previous?.planTimes?.queries?.[name]?.meshMs;
+      let vsBase = 'n/a';
+      let vsPrev = 'n/a';
+      let planBad = false;
+
+      if (isFiniteNumber(baseMs)) {
+        const delta = (meshMs - baseMs) / baseMs;
+        const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
+        vsBase = `${meshMs.toFixed(1)} vs ${baseMs.toFixed(1)} (${pct})`;
+        if (planTimeRegressed(meshMs, baseMs)) {
+          planBad = true;
+          regressions.push(
+            `${name} Mesh plan ms: ${meshMs.toFixed(1)} > ${baseBranch} ${baseMs.toFixed(1)} (${pct})`,
+          );
+        }
+      } else if (isFiniteNumber(meshMs)) {
+        vsBase = `${meshMs.toFixed(1)} (no \`${baseBranch}\` plan time)`;
+      }
+      if (isFiniteNumber(prevMs) && !refs.firstCommit) {
+        const delta = (meshMs - prevMs) / prevMs;
+        const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
+        vsPrev = `${meshMs.toFixed(1)} vs ${prevMs.toFixed(1)} (${pct})`;
+        if (planTimeRegressed(meshMs, prevMs)) {
+          planBad = true;
+          regressions.push(
+            `${name} Mesh plan ms: ${meshMs.toFixed(1)} > ${prevLabel} ${prevMs.toFixed(1)} (${pct})`,
+          );
+        }
+      } else if (refs.firstCommit) {
+        vsPrev = 'first Bench on PR';
+      } else if (isFiniteNumber(meshMs)) {
+        vsPrev = `${meshMs.toFixed(1)} (no previous plan time)`;
+      }
+      const ratioText = isFiniteNumber(ratio) ? `${ratio.toFixed(2)}x` : 'n/a';
+      planTimeLines.push(
+        `| \`${name}\` | ${meshMs.toFixed(1)} | ${routerQpMs.toFixed(1)} | ${ratioText} | ${vsBase} | ${vsPrev}${planBad ? ' FAIL' : ''} |`,
+      );
+    }
+    planTimeLines.push(
+      '',
+      `_Plan-time gate: Mesh plan ms <= \`${baseBranch}\` and previous commit * 1.05 (lower is better). Router QP ms and Mesh/QP are shown for comparison and are not a Mesh <= QP gate._`,
+    );
+  }
+
   const ratioLines = current.ratios.map(r => `**${r.key}:** **${r.value.toFixed(2)}×**`);
   let varianceNote = '';
   if (current.ratioVariance?.length && current.ratioVariance.some(v => v.samples > 1)) {
@@ -496,6 +599,7 @@ export function compareStickySnapshots(
       vsBase,
       vsPrevious,
       hopsBlock: hopLines.join('\n'),
+      planTimesBlock: planTimeLines.join('\n'),
       notes: notes.join(''),
     },
   };

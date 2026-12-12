@@ -3,9 +3,8 @@ import { orRunIf } from '../../runIf.js';
 import type { PathSegment, StitchPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectBatchLocs, selectionIsLeafOnly, splitSeqAroundLoc } from './batchShape.js';
-import { collectRequiresDeps, fetchDependsOn, tryAbsorbFetches } from './dependsOnCore.js';
+import { collectRequiresDeps, fetchDependsOn } from './dependsOnCore.js';
 import { selectionTouchesPathSuffix } from './dependsOnHelpers.js';
-import { applyFetchOrderUpdates, collectEntityFetchOrders } from './dependsOnMore.js';
 import {
   entityBatchKey,
   entityTypeKey,
@@ -25,56 +24,7 @@ import {
 } from './paths.js';
 import { mergeMultiPathFetches } from './peelMore.js';
 
-/**
- * Hive-style same-path inventory coalesce: walk the whole plan and merge
- * overlapping entity field sets without reordering requires past providers.
- */
-export function coalesceSamePathEntityFields(
-  root: StitchPlanNode,
-  planCtx: PlanCtx,
-): StitchPlanNode {
-  const stitchingInfo = planCtx.stitchingInfo;
-  let current = root;
-  for (let iter = 0; iter < 64; iter++) {
-    const locs: Array<{
-      fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>;
-      order: number;
-    }> = [];
-    collectEntityFetchOrders(current, locs, { n: 0 });
-    let absorbed: {
-      earlierOrder: number;
-      laterOrder: number;
-      earlier: Extract<StitchPlanNode, { kind: 'Fetch' }> | null;
-      later: Extract<StitchPlanNode, { kind: 'Fetch' }> | null;
-    } | null = null;
-    outer: for (let i = 0; i < locs.length; i++) {
-      for (let j = i + 1; j < locs.length; j++) {
-        const a = locs[i]!;
-        const b = locs[j]!;
-        const intervening = locs.slice(i + 1, j).map(l => l.fetch);
-        const result = tryAbsorbFetches(stitchingInfo, a.fetch, b.fetch, intervening, planCtx);
-        if (!result) {
-          continue;
-        }
-        absorbed = {
-          earlierOrder: a.order,
-          laterOrder: b.order,
-          earlier: result.earlier,
-          later: result.later,
-        };
-        break outer;
-      }
-    }
-    if (!absorbed) {
-      return current;
-    }
-    const updates = new Map<number, Extract<StitchPlanNode, { kind: 'Fetch' }> | null>();
-    updates.set(absorbed.earlierOrder, absorbed.earlier);
-    updates.set(absorbed.laterOrder, absorbed.later);
-    current = applyFetchOrderUpdates(current, updates, { n: 0 }) ?? current;
-  }
-  return current;
-}
+export { coalesceSamePathEntityFields } from './packCoalesce.js';
 
 /**
  * Pack consecutive independent entity Fetches into a Parallel wave (Hive
@@ -109,8 +59,8 @@ export function packIndependentSequenceFetches(
           return true;
         }
         const eitherHasRequires =
-          collectRequiresDeps(stitchingInfo, g).length > 0 ||
-          collectRequiresDeps(stitchingInfo, m).length > 0;
+          collectRequiresDeps(stitchingInfo, g, planCtx).length > 0 ||
+          collectRequiresDeps(stitchingInfo, m, planCtx).length > 0;
         for (const gp of fetchFlattenPaths(g)) {
           for (const mp of fetchFlattenPaths(m)) {
             if (pathsEqual(gp, mp)) {

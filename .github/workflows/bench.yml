@@ -85,7 +85,7 @@ jobs:
             echo "::endgroup::"
           done
           cp "bench/results-run-${repeats}.json" bench/results.json
-      # Deterministic hop counts for sticky gate (mesh <= qp / base / previous).
+      # Deterministic hop counts and cold plan-time means for the sticky gate.
       - name: Write planning-large hop sidecar
         if: matrix.runner == 'node'
         run: yarn node --import tsx bench/write-planning-large-hops.mts
@@ -98,6 +98,7 @@ jobs:
             bench/results.json
             bench/results-run-*.json
             bench/planning-large-hops.json
+            bench/planning-large-plan-times.json
           if-no-files-found: ignore
 
   # Sticky PR comment (same marocchino pattern as Gateway snapshot / Guild website preview).
@@ -130,9 +131,10 @@ jobs:
       # Absolute Hz drifts across runners/days; sticky Hz ratios are gated vs
       # (a) the PR base Bench and (b) the previous successful Bench commit on
       # this PR with a 5% floor (current >= peer * 0.95). Hops stay strict
-      # (mesh <= qp / base / previous). Stack-aware: prefer exact base SHA,
-      # else latest on base branch, else master. Never use pull_request runs
-      # for the base peer.
+      # (mesh <= qp / base / previous). Plan time uses the same two peers and
+      # fails when mean plan ms rises more than 5% (current > peer * 1.05).
+      # Stack-aware: prefer exact base SHA, else latest on base branch, else
+      # master. Never use pull_request runs for the base peer.
       - name: Download baseline node bench
         id: baseline
         continue-on-error: true
@@ -328,9 +330,9 @@ jobs:
           header: federation-bench
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           message: ${{ steps.md.outputs.body }}
-      - name: Fail on sticky ratio or hop regression
+      - name: Fail on sticky ratio, hop, or plan-time regression
         if: steps.md.outputs.has_regress == 'true'
         run: |
-          echo "Sticky bench regression (must be >= base and >= previous commit; hops <= QP):"
+          echo "Sticky bench regression (Hz ratio must stay within 5% of base and previous; hops must not rise; plan time must stay within 5% of base and previous):"
           cat bench-ratio-regressions.txt
           exit 1

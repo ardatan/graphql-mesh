@@ -253,4 +253,25 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       expect(results[name]!.backbone).toBeLessThanOrEqual(MASTER_STICKY_HTTP[name]);
     }
   }, 120_000);
+
+  it('keeps planning-large product_page and search cold plan time bounded', () => {
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl: PLANNING_LARGE_SDL,
+    });
+    const bounds = {
+      product_page: 45_000,
+      search: 20_000,
+    } as const;
+    for (const name of ['product_page', 'search'] as const) {
+      const document = parse(QUERIES[name].replaceAll('__ID__', '1'));
+      const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      for (let run = 0; run < 2; run++) {
+        const started = Date.now();
+        const plan = buildStitchPlan(schema, op, {});
+        const elapsed = Date.now() - started;
+        expect(plan.incomplete).toBe(false);
+        expect(elapsed).toBeLessThan(bounds[name]);
+      }
+    }
+  }, 90_000);
 });

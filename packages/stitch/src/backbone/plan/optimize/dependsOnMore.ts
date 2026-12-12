@@ -6,11 +6,19 @@ import {
   pathSegmentMatchesContextKey,
 } from '../../contextArguments.js';
 import type { PathSegment, StitchPlanNode } from '../../types.js';
+import { memoFetchFlattenPaths } from '../planCaches.js';
 import { resolveToWriteNeededParentPaths } from '../resolveTo/config.js';
+import type { PlanCtx } from '../resolveTo/deps.js';
 import { addKeyPathsFromContextPath, keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import { entityTypeKey } from './fetchKeys.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames, findMergeFieldConfig } from './requires.js';
+
+function flattenPathsFor(fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>, planCtx?: PlanCtx) {
+  return planCtx
+    ? memoFetchFlattenPaths(planCtx, fetch, () => fetchFlattenPaths(fetch))
+    : fetchFlattenPaths(fetch);
+}
 
 /**
  * True when `earlier` sits on the declared provider occurrence and selects the
@@ -64,6 +72,7 @@ export function collectContextNeeds(
   typeName: string,
   selectionSet: SelectionSetNode,
   out: Array<{ path: string[]; providers: string[] }> = [],
+  planCtx?: PlanCtx,
 ): Array<{ path: string[]; providers: string[] }> {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -74,13 +83,14 @@ export function collectContextNeeds(
         sel.typeCondition?.name.value ?? typeName,
         sel.selectionSet,
         out,
+        planCtx,
       );
       continue;
     }
     if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
       continue;
     }
-    const cfg = findMergeFieldConfig(stitchingInfo, subschema, typeName, sel.name.value);
+    const cfg = findMergeFieldConfig(stitchingInfo, subschema, typeName, sel.name.value, planCtx);
     if (!cfg?.contextArguments?.length) {
       continue;
     }
@@ -108,6 +118,7 @@ export function nestedEntityKeyDependsOn(
   stitchingInfo: StitchingInfo,
   later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
     return false;
@@ -117,8 +128,8 @@ export function nestedEntityKeyDependsOn(
   if (!keySels.length) {
     return false;
   }
-  const laterPaths = fetchFlattenPaths(later);
-  const earlierPaths = fetchFlattenPaths(earlier);
+  const laterPaths = flattenPathsFor(later, planCtx);
+  const earlierPaths = flattenPathsFor(earlier, planCtx);
   const provided = collectSelectedFieldNames(earlier.selectionSet);
   provided.delete('__typename');
   if (!provided.size) {
@@ -187,6 +198,7 @@ export function nestedEntityKeyDependsOn(
 export function resolveToArgsDependsOn(
   later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  planCtx?: PlanCtx,
 ): boolean {
   const write = later.resolveToWrite;
   if (!write) {
@@ -196,8 +208,8 @@ export function resolveToArgsDependsOn(
   if (!neededPaths.length) {
     return false;
   }
-  const laterPaths = fetchFlattenPaths(later);
-  const earlierPaths = fetchFlattenPaths(earlier);
+  const laterPaths = flattenPathsFor(later, planCtx);
+  const earlierPaths = flattenPathsFor(earlier, planCtx);
   // Root resolveToWrite reads `{root.*}` from GraphQL rootValue, not from
   // sibling root mutation results. Enrichment waits here can invert mutation
   // document order after equal-depth cycle stripping.
@@ -258,6 +270,7 @@ export function entityKeyDependsOn(
   stitchingInfo: StitchingInfo,
   later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
     return false;
@@ -265,8 +278,8 @@ export function entityKeyDependsOn(
   if (later.entityTypeName !== earlier.entityTypeName) {
     return false;
   }
-  const laterPaths = fetchFlattenPaths(later);
-  const earlierPaths = fetchFlattenPaths(earlier);
+  const laterPaths = flattenPathsFor(later, planCtx);
+  const earlierPaths = flattenPathsFor(earlier, planCtx);
   let samePath = false;
   for (const lp of laterPaths) {
     for (const ep of earlierPaths) {

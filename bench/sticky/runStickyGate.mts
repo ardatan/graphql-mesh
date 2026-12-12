@@ -19,6 +19,7 @@ import {
   rowsFromResultsJson,
   snapshotFromResults,
   type PlanningLargeHops,
+  type PlanningLargePlanTimes,
   type StickySnapshot,
 } from './gate.ts';
 
@@ -47,6 +48,18 @@ function loadHops(dir: string, runner: string): PlanningLargeHops | null {
     return null;
   }
   return raw as PlanningLargeHops;
+}
+
+function loadPlanTimes(dir: string, runner: string): PlanningLargePlanTimes | null {
+  const raw = readJson(join(dir, `bench-results-${runner}`, 'planning-large-plan-times.json'));
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const q = (raw as { queries?: PlanningLargePlanTimes['queries'] }).queries;
+  if (!q) {
+    return null;
+  }
+  return raw as PlanningLargePlanTimes;
 }
 
 function loadResultsRepeats(dir: string, runner: string): unknown[] {
@@ -80,9 +93,9 @@ function loadPeerSnapshot(dir: string, available: boolean): StickySnapshot | nul
     if (!single) {
       return null;
     }
-    return snapshotFromResults([single], loadHops(dir, 'node'));
+    return snapshotFromResults([single], loadHops(dir, 'node'), loadPlanTimes(dir, 'node'));
   }
-  return snapshotFromResults(repeats, loadHops(dir, 'node'));
+  return snapshotFromResults(repeats, loadHops(dir, 'node'), loadPlanTimes(dir, 'node'));
 }
 
 const artifactsDir = process.env.BENCH_ARTIFACTS_DIR || 'bench-artifacts';
@@ -104,7 +117,11 @@ const nodeRows = nodeRepeats.length
   : [];
 const bunRows = bunRepeats.length ? rowsFromResultsJson(bunRepeats[bunRepeats.length - 1]!) : [];
 
-const current = snapshotFromResults(nodeRepeats, loadHops(artifactsDir, 'node'));
+const current = snapshotFromResults(
+  nodeRepeats,
+  loadHops(artifactsDir, 'node'),
+  loadPlanTimes(artifactsDir, 'node'),
+);
 const base = loadPeerSnapshot(baselineDir, envFlag('BASELINE_AVAILABLE'));
 const previous = loadPeerSnapshot(previousDir, envFlag('PREVIOUS_AVAILABLE'));
 
@@ -136,6 +153,7 @@ const body = [
   gate.sections.vsBase,
   gate.sections.vsPrevious,
   gate.sections.hopsBlock,
+  gate.sections.planTimesBlock,
   gate.sections.notes,
   '',
   '_Updated by the Bench workflow (sticky)._',
@@ -157,6 +175,7 @@ writeFileSync(
       ratios: current.ratios,
       ratioVariance: current.ratioVariance,
       hops: current.hops,
+      planTimes: current.planTimes ?? null,
       regressions: gate.regressions,
       refs,
     },

@@ -39,4 +39,5 @@ eslint_report.json
 .cache
 bench/results.json
 bench/planning-large-hops.json
+bench/planning-large-plan-times.json
 .wrangler/

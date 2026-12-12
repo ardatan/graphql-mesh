@@ -158,7 +158,7 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
     }
     const afterUnion: StitchPlanNode[] = [...nonEntity];
     for (const group of byType.values()) {
-      const united = tryUnionEntityFetches(stitchingInfo, group);
+      const united = tryUnionEntityFetches(stitchingInfo, group, planCtx);
       if (united) {
         afterUnion.push(united);
       } else if (group.length === 1) {
@@ -276,7 +276,7 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
         ) {
           continue;
         }
-        const united = tryUnionEntityFetches(stitchingInfo, [prev, child]);
+        const united = tryUnionEntityFetches(stitchingInfo, [prev, child], planCtx);
         if (united) {
           coalesced[coalesced.length - 1] = united;
           continue;
