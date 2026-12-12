@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/plugin-deduplicate-request",
-  "version": "0.108.0",
+  "version": "0.108.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -35,8 +35,8 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/types": "^0.108.0",
-    "@graphql-mesh/utils": "^0.108.0",
+    "@graphql-mesh/types": "^0.108.1",
+    "@graphql-mesh/utils": "^0.108.3",
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "tslib": "^2.9.1"

@@ -1,5 +1,17 @@
 # @omnigraph/mongo
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/transport-mongo@0.2.1
+  - @graphql-mesh/types@0.108.1
+  - @graphql-mesh/utils@0.108.3
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,41 @@
 # @graphql-mesh/config
 
+## 0.112.2
+
+### Patch Changes
+
+- [#10126](https://github.com/ardatan/graphql-mesh/pull/10126)
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`tslib@^2.9.1` ↗︎](https://www.npmjs.com/package/tslib/v/2.9.1) (from
+    `^2.4.0`, in `dependencies`)
+
+- [#10150](https://github.com/ardatan/graphql-mesh/pull/10150)
+  [`b7ad29c`](https://github.com/ardatan/graphql-mesh/commit/b7ad29c6f9856af38fd130fc4226104ad48c2968)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency
+    [`@graphql-yoga/plugin-persisted-operations@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-yoga/plugin-persisted-operations/v/4.2.0)
+    (from `^4.1.1`, in `dependencies`)
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`b7ad29c`](https://github.com/ardatan/graphql-mesh/commit/b7ad29c6f9856af38fd130fc4226104ad48c2968),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`965d874`](https://github.com/ardatan/graphql-mesh/commit/965d874000a6491ceb3b4a6dd3d69d12646d922e),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/cache-localforage@0.109.1
+  - @graphql-mesh/hash-sha256@0.0.1
+  - @graphql-mesh/merger-bare@0.109.1
+  - @graphql-mesh/merger-stitching@0.109.1
+  - @graphql-mesh/runtime@0.110.1
+  - @graphql-mesh/store@0.108.1
+  - @graphql-mesh/types@0.108.1
+  - @graphql-mesh/utils@0.108.3
+
 ## 0.112.1
 
 ### Patch Changes

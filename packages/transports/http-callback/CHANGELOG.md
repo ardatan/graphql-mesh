@@ -1,5 +1,23 @@
 # @graphql-mesh/transport-http-callback
 
+## 2.0.4
+
+### Patch Changes
+
+- [#10136](https://github.com/ardatan/graphql-mesh/pull/10136)
+  [`69e1973`](https://github.com/ardatan/graphql-mesh/commit/69e1973a713a97742d40bad1c5ec884f59fe8b8f)
+  Thanks [@ardatan](https://github.com/ardatan)! - dependencies updates:
+  - Updated dependency
+    [`@graphql-hive/signal@^3.1.0` ↗︎](https://www.npmjs.com/package/@graphql-hive/signal/v/3.1.0)
+    (from `^3.0.0`, in `dependencies`)
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`69e1973`](https://github.com/ardatan/graphql-mesh/commit/69e1973a713a97742d40bad1c5ec884f59fe8b8f),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/string-interpolation@0.6.3
+  - @graphql-mesh/transport-common@2.0.4
+  - @graphql-mesh/types@0.108.1
+
 ## 2.0.3
 
 ### Patch Changes

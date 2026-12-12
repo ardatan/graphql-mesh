@@ -12,9 +12,9 @@
     "@envelop/auth0": "^10.0.2",
     "@envelop/core": "^6.0.1",
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-mesh/cli": "0.104.1",
-    "@graphql-mesh/json-schema": "0.113.0",
-    "@graphql-mesh/plugin-operation-field-permissions": "0.108.0",
+    "@graphql-mesh/cli": "0.104.2",
+    "@graphql-mesh/json-schema": "0.113.1",
+    "@graphql-mesh/plugin-operation-field-permissions": "0.108.1",
     "graphql": "17.1.0"
   },
   "devDependencies": {

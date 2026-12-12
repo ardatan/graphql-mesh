@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/json-schema",
-  "version": "0.113.0",
+  "version": "0.113.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -38,15 +38,15 @@
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-hive/pubsub": "^3.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/store": "^0.108.0",
-    "@graphql-mesh/string-interpolation": "^0.6.0",
-    "@graphql-mesh/types": "^0.108.0",
-    "@graphql-mesh/utils": "^0.108.0",
+    "@graphql-mesh/store": "^0.108.1",
+    "@graphql-mesh/string-interpolation": "^0.6.3",
+    "@graphql-mesh/types": "^0.108.1",
+    "@graphql-mesh/utils": "^0.108.3",
     "@json-schema-tools/meta-schema": "^1.8.3",
-    "@omnigraph/json-schema": "^0.113.0",
+    "@omnigraph/json-schema": "^0.113.1",
     "graphql-compose": "^9.3.1",
     "graphql-scalars": "^2.0.1",
-    "json-machete": "^0.98.0",
+    "json-machete": "^0.98.1",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

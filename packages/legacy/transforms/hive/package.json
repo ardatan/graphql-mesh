@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transform-hive",
-  "version": "0.108.0",
+  "version": "0.108.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,9 +37,9 @@
   "dependencies": {
     "@graphql-hive/core": "^0.25.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/string-interpolation": "^0.6.0",
-    "@graphql-mesh/types": "^0.108.0",
-    "@graphql-tools/delegate": "^14.0.0",
+    "@graphql-mesh/string-interpolation": "^0.6.3",
+    "@graphql-mesh/types": "^0.108.1",
+    "@graphql-tools/delegate": "^14.0.3",
     "@graphql-tools/utils": "^13.2.3",
     "tslib": "^2.9.1"
   },
