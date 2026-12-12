@@ -28,6 +28,10 @@ updates:
       - dependency-name: 'babel-jest'
       - dependency-name: '@babel/*'
       - dependency-name: 'postgraphile*'
+      # Website CI still runs Node 22.6.0. Wrangler after 4.158.0 requires
+      # Node >=22.12.0, so wrangler-action falls back to wrangler 3.90.0,
+      # which crashes on the repo Zod 4 resolution (z.ostring).
+      - dependency-name: 'wrangler'
     groups:
       hive:
         patterns:
