@@ -208,7 +208,13 @@ export function shallowEntityBoundarySelections(
     }
     if (nested.kind === Kind.INLINE_FRAGMENT) {
       const cond = nested.typeCondition?.name.value ?? typeName;
-      const inner = shallowEntityBoundarySelections(nested.selectionSet, subschema, cond, planCtx);
+      const inner = shallowEntityBoundarySelections(
+        nested.selectionSet,
+        subschema,
+        cond,
+        planCtx,
+        providedLeafNames,
+      );
       if (inner.selections.length) {
         kept.push({ ...nested, selectionSet: inner });
       }

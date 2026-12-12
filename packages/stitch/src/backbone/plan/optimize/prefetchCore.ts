@@ -1,7 +1,60 @@
+import { Kind } from 'graphql';
 import { collectExecutableHops } from '../../planSchedule.js';
 import type { StitchPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { selectionIsLeafOnly } from './batchShape.js';
+import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
+import { collectSelectedFieldNames } from './requires.js';
+
+function entityKeyFieldNames(
+  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  planCtx: PlanCtx,
+): Set<string> {
+  const names = new Set<string>();
+  if (!node.entityTypeName) {
+    return names;
+  }
+  const merged = planCtx.stitchingInfo.mergedTypes[node.entityTypeName];
+  for (const keySel of keySelectionSetsForSubschema(merged, node.subschema)) {
+    for (const sel of keySel.selections) {
+      if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
+        names.add(sel.name.value);
+      }
+    }
+  }
+  return names;
+}
+
+type PrefetchDepHop =
+  | Extract<StitchPlanNode, { kind: 'Fetch' }>
+  | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
+  | Extract<StitchPlanNode, { kind: 'Island' }>;
+
+function hopSelectsAny(hop: PrefetchDepHop, names: ReadonlySet<string>): boolean {
+  if (!names.size) {
+    return false;
+  }
+  if (hop.kind === 'Fetch') {
+    const selected = collectSelectedFieldNames(hop.selectionSet);
+    for (const name of names) {
+      if (selected.has(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (hop.kind === 'BatchFetch') {
+    for (const alias of hop.aliases) {
+      const selected = collectSelectedFieldNames(alias.selectionSet);
+      for (const name of names) {
+        if (selected.has(name)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 
 /**
  * Mark leaf-only entity Fetches that mix root-depth and nested flatten paths
@@ -11,7 +64,7 @@ import { selectionIsLeafOnly } from './batchShape.js';
  *
  * Hop count is unchanged (prefetch is not a scheduled hop).
  */
-export function annotateEntityPrefetch(root: StitchPlanNode, _planCtx: PlanCtx): StitchPlanNode {
+export function annotateEntityPrefetch(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
   const hops: Array<
     | Extract<StitchPlanNode, { kind: 'Fetch' }>
     | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
@@ -57,13 +110,27 @@ export function annotateEntityPrefetch(root: StitchPlanNode, _planCtx: PlanCtx):
       return node;
     }
     const prefetchDeps: string[] = [];
+    const keyFields = entityKeyFieldNames(node, planCtx);
+    const laterSelects = collectSelectedFieldNames(node.selectionSet);
+    const missingKeys = new Set<string>();
+    for (const key of keyFields) {
+      if (!laterSelects.has(key)) {
+        missingKeys.add(key);
+      }
+    }
     for (const depId of node.dependsOn ?? []) {
       const src = byId.get(depId);
       if (src?.kind === 'Fetch' && src.rootField) {
         const name = src.rootField.name.value;
         if (rootPaths.some(p => p[0] === name)) {
           prefetchDeps.push(depId);
+          continue;
         }
+      }
+      // Wait for hops that supply an entity key this Fetch does not select
+      // itself. Prefetch HTTP before that key exists fails satisfiability.
+      if (src && hopSelectsAny(src, missingKeys)) {
+        prefetchDeps.push(depId);
       }
     }
     if (!prefetchDeps.length) {

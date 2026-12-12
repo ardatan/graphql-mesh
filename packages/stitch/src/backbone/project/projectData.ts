@@ -30,6 +30,7 @@ type ProjectOnceResult = {
   nonNullRootNulled: boolean;
   projectedLocalLeafKeys: Set<string> | undefined;
   missedNonNullField: boolean;
+  needsPathPass: boolean;
 };
 
 function projectOnce(
@@ -40,6 +41,7 @@ function projectOnce(
 ): ProjectOnceResult {
   walkCtx.trackPaths = trackPaths;
   walkCtx.missedNonNullField = false;
+  walkCtx.needsPathPass = false;
   const fields = collectProjectionFields(
     walkCtx.projection.root,
     walkCtx.variableValues,
@@ -55,8 +57,9 @@ function projectOnce(
   let nonNullRootNulled = false;
   const rootType = walkCtx.projection.root.objectType;
   // Wire first pass (!trackPaths): skip path-array allocation (gateway
-  // #2816-style). Errors re-project with trackPaths and full paths. resolveType
-  // / function-field memo still work with a null path (key = responseKey).
+  // #2816-style). Errors re-project with trackPaths and full paths. A function
+  // field or resolveType/isTypeOf callback also re-projects with paths, and
+  // only that pass invokes the callback.
   const rootPath = trackPaths ? ROOT_RESPONSE_PATH : null;
 
   for (const field of fields) {
@@ -148,6 +151,7 @@ function projectOnce(
     nonNullRootNulled,
     projectedLocalLeafKeys,
     missedNonNullField: walkCtx.missedNonNullField,
+    needsPathPass: walkCtx.needsPathPass,
   };
 }
 
@@ -208,6 +212,7 @@ export function projectDataToOperation(
     projection,
     trackPaths: false,
     missedNonNullField: false,
+    needsPathPass: false,
     functionFieldCache: new Map(),
     // Root-proxy (`preserveLocalRootLeaves`) still lets graphql-js complete
     // nested nullability; only the direct executor owns final wire errors.
@@ -217,7 +222,7 @@ export function projectDataToOperation(
   };
 
   let outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, false);
-  if (outcome.missedNonNullField) {
+  if (outcome.missedNonNullField || outcome.needsPathPass) {
     // Drop any errors the no-path walk may have pushed; keep upstream only.
     if (result.errors != null) {
       (result.errors as { length: number }).length = errorsBaseline;

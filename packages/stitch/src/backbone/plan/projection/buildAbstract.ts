@@ -10,7 +10,7 @@ import type { StitchRunIf } from '../../types.js';
 import { buildChildPlans } from './buildChildren.js';
 import type { ProjectionBuildCtx } from './buildCtx.js';
 import { andGates, asSelGate, gateFromDirectives } from './gates.js';
-import { buildFieldTypeMeta, isCompositeTypeKind } from './typeMeta.js';
+import { buildFieldTypeMeta, isCompositeTypeKind, markCallbackPath } from './typeMeta.js';
 import type { ProjectionObjectPlan, ProjectionSel } from './types.js';
 
 /**
@@ -95,6 +95,7 @@ function buildAbstractField(
       : buildFieldTypeMeta(ctx.schema, field);
   if (abstractType != null) {
     meta.abstractType = abstractType;
+    markCallbackPath(ctx.schema, meta);
   }
   const sel: Extract<ProjectionSel, { kind: 'field' }> = {
     kind: 'field',

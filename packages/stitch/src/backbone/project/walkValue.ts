@@ -13,6 +13,7 @@ import { projectLeafValue as projectLeafValueImport } from './leaf.js';
 import {
   childResponsePath as childResponsePathImport,
   noteMissedNonNullField as noteMissedNonNullFieldImport,
+  noteNeedsPathPass as noteNeedsPathPassImport,
   responsePathCacheKey,
 } from './paths.js';
 import { resolveConcreteObjectType as resolveConcreteObjectTypeImport } from './resolveRuntimeType.js';
@@ -23,6 +24,7 @@ import { projectObjectWithPlan as projectObjectWithPlanImport } from './walkObje
 const projectLeafValue = projectLeafValueImport;
 const childResponsePath = childResponsePathImport;
 const noteMissedNonNullField = noteMissedNonNullFieldImport;
+const noteNeedsPathPass = noteNeedsPathPassImport;
 const projectObjectWithPlan = projectObjectWithPlanImport;
 const isPlainObject = isPlainObjectImport;
 const resolveConcreteObjectType = resolveConcreteObjectTypeImport;
@@ -105,6 +107,12 @@ export function projectPlannedValue(
   let current = value;
   let subgraph = fromSubgraph;
   if (typeof current === 'function') {
+    if (responsePath == null && !ctx.trackPaths) {
+      // First pass skipped path arrays. Invoke the method only on the path pass
+      // so info.path and the per-location cache key are both present.
+      noteNeedsPathPass(ctx);
+      return current;
+    }
     const cacheKey = responsePathCacheKey(responsePath, field.responseKey);
     const cached = ctx.functionFieldCache.get(cacheKey);
     if (cached != null) {

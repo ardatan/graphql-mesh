@@ -82,7 +82,24 @@ export function buildFieldTypeMeta(
       meta.possibleTypeNames = schema.getPossibleTypes(named).map(t => t.name);
     }
   }
+  markCallbackPath(schema, meta);
   return meta;
+}
+
+/** Stamp {@link ProjectionFieldTypeMeta.callbackPath} from the abstract type. */
+export function markCallbackPath(schema: GraphQLSchema, meta: ProjectionFieldTypeMeta): void {
+  const abstractType = meta.abstractType;
+  if (abstractType == null || !isAbstractType(abstractType)) {
+    meta.callbackPath = false;
+    return;
+  }
+  if (typeof abstractType.resolveType === 'function') {
+    meta.callbackPath = true;
+    return;
+  }
+  meta.callbackPath = schema
+    .getPossibleTypes(abstractType)
+    .some(candidate => typeof candidate.isTypeOf === 'function');
 }
 
 export function isCompositeTypeKind(kind: ProjectionTypeKind): boolean {

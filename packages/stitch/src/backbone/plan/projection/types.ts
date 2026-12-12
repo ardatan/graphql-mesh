@@ -33,6 +33,12 @@ export type ProjectionFieldTypeMeta = {
   possibleTypeNames?: readonly string[];
   /** Abstract named type when projecting interface-object fallbacks. */
   abstractType?: GraphQLNamedType;
+  /**
+   * True when projection may call `resolveType` or `isTypeOf` for this field.
+   * Those callbacks receive the response path, so a no-path first pass must
+   * re-project with paths before invoking them.
+   */
+  callbackPath?: boolean;
 };
 
 /**

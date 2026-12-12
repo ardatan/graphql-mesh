@@ -199,6 +199,17 @@ export function planMergedTypeFollowUps(
       ) {
         continue;
       }
+      // Computed / @requires / @fromContext leaves are stripped from the
+      // producer selection by entityBoundary. They are fetchable in principle
+      // once a resolvable key exists, but this hop did not return them.
+      const mergeField = producedBy.merge?.[childTypeName]?.fields?.[f.name.value];
+      if (
+        mergeField?.computed === true ||
+        mergeField?.selectionSet != null ||
+        (mergeField?.contextArguments?.length ?? 0) > 0
+      ) {
+        continue;
+      }
       served.add(f.name.value);
     }
     return served;

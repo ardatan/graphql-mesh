@@ -9,6 +9,7 @@ import { getGraphQLResolveInfo } from '@graphql-tools/delegate';
 import { resolveAbstractObjectTypeSync } from '../execute/resolveAbstractType.js';
 import { readRuntimeTypename, readStoredRuntimeTypename } from '../execute/runtimeTypename.js';
 import type { ProjectionFieldTypeMeta } from '../plan/projection/types.js';
+import { noteNeedsPathPass } from './paths.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 
 /**
@@ -67,6 +68,13 @@ export function resolveConcreteObjectType(
 
   const abstractType = meta.abstractType;
   if (abstractType == null) {
+    return undefined;
+  }
+
+  if (responsePath == null && !ctx.trackPaths && meta.callbackPath) {
+    // Plan marked this field as able to call resolveType or isTypeOf. Those
+    // callbacks need the response path, so defer them to the path pass.
+    noteNeedsPathPass(ctx);
     return undefined;
   }
 

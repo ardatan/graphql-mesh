@@ -286,6 +286,118 @@ describe('projection two-pass path tracking', () => {
     expect(Object.getPrototypeOf((result.data as any).user)).toBe(Object.prototype);
   });
 
+  it('passes the response path to a function field on each list item', async () => {
+    const calls: Array<string | number | undefined> = [];
+    const schema = stitchSchemas({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          label: String
+        }
+        type Query {
+          items: [Item]
+        }
+      `,
+      resolvers: {
+        Query: {
+          items: () => [
+            {
+              id: '0',
+              label(
+                _args: unknown,
+                _ctx: unknown,
+                info: { path?: { key?: string | number; prev?: { key?: string | number } } },
+              ) {
+                calls.push(info.path?.key);
+                return `item-${info.path?.prev?.key ?? 'missing'}`;
+              },
+            },
+            {
+              id: '1',
+              label(
+                _args: unknown,
+                _ctx: unknown,
+                info: { path?: { key?: string | number; prev?: { key?: string | number } } },
+              ) {
+                calls.push(info.path?.key);
+                return `item-${info.path?.prev?.key ?? 'missing'}`;
+              },
+            },
+          ],
+        },
+      },
+    });
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document: parse(/* GraphQL */ `
+        {
+          items {
+            id
+            label
+          }
+        }
+      `),
+      context: {},
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      items: [
+        { id: '0', label: 'item-0' },
+        { id: '1', label: 'item-1' },
+      ],
+    });
+    expect(calls).toEqual(['label', 'label']);
+  });
+
+  it('passes the response path to resolveType', async () => {
+    const seen: Array<string | number | undefined> = [];
+    const schema = stitchSchemas({
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+        }
+        type User implements Node {
+          id: ID!
+          name: String
+        }
+        type Query {
+          node: Node
+        }
+      `,
+      resolvers: {
+        Node: {
+          __resolveType(
+            _value: unknown,
+            _ctx: unknown,
+            info: { path?: { key?: string | number } },
+          ) {
+            seen.push(info.path?.key);
+            return 'User';
+          },
+        },
+        Query: {
+          node: () => ({ id: 'u1', name: 'Ada' }),
+        },
+      },
+    });
+    const result = await exec(getBackboneExecutorBySchema(schema), {
+      document: parse(/* GraphQL */ `
+        {
+          node {
+            id
+            ... on User {
+              name
+            }
+          }
+        }
+      `),
+      context: {},
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ node: { id: 'u1', name: 'Ada' } });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(key => key === 'node')).toBe(true);
+  });
+
   it('wire path drops unselected __typename and ExternalObject symbols', async () => {
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

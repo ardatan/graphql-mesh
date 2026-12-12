@@ -237,6 +237,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.head_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CURRENT_RUN_ID: ${{ github.run_id }}
         run: |
@@ -249,7 +250,7 @@ jobs:
             "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
             -f event=pull_request \
             -f status=success \
-            -f branch="${{ github.head_ref }}" \
+            -f branch="$HEAD_BRANCH" \
             -f per_page=30 \
             --jq '.workflow_runs[] | "\(.id) \(.head_sha) \([.pull_requests[].number] | join(","))"' \
             || true)

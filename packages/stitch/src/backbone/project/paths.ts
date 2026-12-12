@@ -33,6 +33,16 @@ export function noteMissedNonNullField(ctx: ProjectionWalkCtx): void {
   }
 }
 
+/**
+ * Ask for a path-tracking re-project. Used when a user callback would otherwise
+ * see an undefined `info.path`. No-op once paths are already tracked.
+ */
+export function noteNeedsPathPass(ctx: ProjectionWalkCtx): void {
+  if (!ctx.trackPaths) {
+    ctx.needsPathPass = true;
+  }
+}
+
 /** Stable map key for a response path (function-field memo / retries). */
 export function responsePathCacheKey(
   path: ReadonlyArray<string | number> | null,
