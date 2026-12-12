@@ -1,9 +1,9 @@
 ---
-'@graphql-tools/stitch': minor
+'@graphql-tools/stitch': patch
 '@graphql-tools/delegate': patch
-'@graphql-tools/federation': minor
-'@graphql-tools/executor-http': minor
-'@graphql-mesh/subgraph': minor
+'@graphql-tools/federation': patch
+'@graphql-tools/executor-http': patch
+'@graphql-mesh/subgraph': patch
 ---
 
 Hive Gateway 3.1 alignment for Mesh stitching, federation compose, HTTP subgraph execution, and subgraph entity entry points.
