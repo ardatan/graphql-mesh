@@ -59,7 +59,7 @@
     "@theguild/federation-composition": "^0.28.0",
     "change-case": "^4.1.2",
     "graphql-scalars": "^2.0.1",
-    "minimatch": "^11.0.11",
+    "minimatch": "^11.0.12",
     "pluralize": "^8.0.0",
     "snake-case": "^3.0.0",
     "tslib": "^2.9.1"
