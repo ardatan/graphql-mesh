@@ -77,6 +77,26 @@ Connect JSONSelection when the transport supplies `options.config`.
   dialect maps). They do not run the full Connectors `->` expression language. See
   [Selection mapping](/v2/guides/selection-mapping).
 
+<a id="rate-limit" />
+
+### `@rateLimit` identifier and message
+
+`@rateLimit(identifier:)` and `message` call `@graphql-mesh/string-interpolation`. Both strings use
+`$args`, `$context`, `$env`, `$request.headers`, and `$this` when a parent object is available. `??`
+/ `?!` and header peels `->first` / `->last` / `->size` work here. `$batch`, `$config`, `$status`,
+and `$response` are not in this data. Set `identifier` as the full bucket key, including viewer
+identity and any field arguments. Guide: [Rate limiting](/v2/guides/rate-limit).
+
+```graphql
+search(q: String!): [Item!]!
+  @rateLimit(
+    max: 10
+    window: "1s"
+    identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.q}"
+    message: "Too many searches for {$args.q}"
+  )
+```
+
 <a id="request-headers" />
 
 ### Request headers (`$request.headers`)
