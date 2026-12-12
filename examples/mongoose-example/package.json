@@ -9,7 +9,7 @@
     "@graphql-mesh/cli": "0.104.1",
     "@graphql-mesh/mongoose": "0.108.0",
     "graphql": "17.1.0",
-    "mongoose": "9.13.2"
+    "mongoose": "9.13.3"
   },
   "devDependencies": {
     "jest": "30.4.2"
