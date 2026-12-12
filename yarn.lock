@@ -10919,14 +10919,14 @@ __metadata:
   linkType: hard
 
 "@graphql-yoga/plugin-persisted-operations@npm:^4.0.1":
-  version: 4.1.1
-  resolution: "@graphql-yoga/plugin-persisted-operations@npm:4.1.1"
+  version: 4.2.0
+  resolution: "@graphql-yoga/plugin-persisted-operations@npm:4.2.0"
   dependencies:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-    graphql-yoga: ^6.1.1
-  checksum: 10c0/ed474b215d638f4234a53b82cc319c11716038177b68c2b61cf027e4310f7ad0151c2ac011c3677c31637bf6aba3b4157104f7d0ad0a9850c42d1ab9f10e8d36
+    graphql-yoga: ^6.2.0
+  checksum: 10c0/1997fdb917e2dd74728b290a1b0089f5aabfc0897173961a88aa020e93c7869d5e270809e330ad9f6cc64a3bbf94a6e2fd627ee49e79cc9bc339ef2dfb972ab2
   languageName: node
   linkType: hard
 
