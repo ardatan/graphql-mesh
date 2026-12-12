@@ -133,7 +133,7 @@
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "8.4.2",
     "vitest": "5.1.2",
-    "wrangler": "4.158.0"
+    "wrangler": "4.172.1"
   },
   "resolutions": {
     "@babel/core": "7.29.7",
