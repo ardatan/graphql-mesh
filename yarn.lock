@@ -10718,6 +10718,7 @@ __metadata:
     "@graphql-tools/batch-execute": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:^4.1.10"
+    "@graphql-tools/executor-common": "workspace:*"
     "@graphql-tools/merge": "npm:^10.0.10"
     "@graphql-tools/mock": "npm:^10.1.5"
     "@graphql-tools/schema": "npm:^11.0.10"

@@ -11,6 +11,9 @@ import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
+import { tryExecuteNarrowTape } from './tape/execute.js';
+import { WRITTEN_RESULT_ENABLED } from './tape/flags.js';
+import { maybeAttachWrittenStringify } from './tape/writtenFromObject.js';
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
 
 const entityReuseIndexByRoot = new WeakMap<StitchPlanNode, EntityReusePlanIndex>();
@@ -134,6 +137,38 @@ export function executeStitchPlan(
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
+
+  // Narrow eligibility-gated byte tape (federation-cell experiment). Undefined
+  // means ineligible; null means started then failed -> object path below.
+  if (wireFinalResult) {
+    const tapeAttempt = tryExecuteNarrowTape(plan, ctx);
+    if (tapeAttempt !== undefined) {
+      return handleMaybePromise(
+        () => tapeAttempt,
+        tapeResult => {
+          if (tapeResult != null) {
+            setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+            return tapeResult;
+          }
+          return runObjectPlan(plan, ctx, request, contextValue);
+        },
+        undefined,
+        () => {
+          setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+        },
+      );
+    }
+  }
+
+  return runObjectPlan(plan, ctx, request, contextValue);
+}
+
+function runObjectPlan(
+  plan: StitchPlan,
+  ctx: BackboneExecutionContext,
+  request: ExecutionRequest,
+  contextValue: Record<string, any>,
+): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
   const runPlan = () => {
     // Flat sync-topo program skips the per-request dataflow pump when safe.
     if (plan.program?.mode === 'syncTopo') {
@@ -146,7 +181,14 @@ export function executeStitchPlan(
     () =>
       handleMaybePromise(
         () => runStitchPlanPublish(plan, ctx, request),
-        () => finalizeRootResult(ctx),
+        () => {
+          const result = finalizeRootResult(ctx);
+          // Idea C: attach written stringify over projected object JSON.
+          if (WRITTEN_RESULT_ENABLED && result != null && typeof result === 'object') {
+            return maybeAttachWrittenStringify(result as ExecutionResult);
+          }
+          return result;
+        },
       ),
     undefined,
     () => {
