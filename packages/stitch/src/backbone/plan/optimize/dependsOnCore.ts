@@ -4,6 +4,12 @@ import type { StitchingInfo } from '@graphql-tools/delegate';
 import { selectionHasContextArguments } from '../../contextArguments.js';
 import { orRunIf } from '../../runIf.js';
 import type { PathSegment, StitchPlanNode } from '../../types.js';
+import {
+  memoFetchDependsOn,
+  memoFetchFlattenPaths,
+  memoRequiresDeps,
+  memoSelectionSetKey,
+} from '../planCaches.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { selectionSafeForNestedPathMerge } from './batchShape.js';
 import { contextProviderPathPrefix, selectionProducesPathSuffix } from './dependsOnHelpers.js';
@@ -36,20 +42,30 @@ import {
 export function collectRequiresDeps(
   stitchingInfo: StitchingInfo,
   fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  planCtx?: PlanCtx,
 ): FieldNode[] {
-  if (!fetch.entityTypeName) {
-    return [];
-  }
-  const deps: FieldNode[] = [];
-  for (const sel of fetch.selectionSet.selections) {
-    if (sel.kind !== Kind.FIELD) {
-      continue;
+  const compute = (): FieldNode[] => {
+    if (!fetch.entityTypeName) {
+      return [];
     }
-    deps.push(
-      ...requiresDepsForField(stitchingInfo, fetch.subschema, fetch.entityTypeName, sel.name.value),
-    );
-  }
-  return deps;
+    const deps: FieldNode[] = [];
+    for (const sel of fetch.selectionSet.selections) {
+      if (sel.kind !== Kind.FIELD) {
+        continue;
+      }
+      deps.push(
+        ...requiresDepsForField(
+          stitchingInfo,
+          fetch.subschema,
+          fetch.entityTypeName,
+          sel.name.value,
+          planCtx,
+        ),
+      );
+    }
+    return deps;
+  };
+  return planCtx ? memoRequiresDeps(planCtx, fetch, compute) : compute();
 }
 
 /**
@@ -60,11 +76,12 @@ export function requiresArgsCompatible(
   stitchingInfo: StitchingInfo,
   a: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   b: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  planCtx?: PlanCtx,
 ): boolean {
   const byName = new Map<string, string>();
   for (const dep of [
-    ...collectRequiresDeps(stitchingInfo, a),
-    ...collectRequiresDeps(stitchingInfo, b),
+    ...collectRequiresDeps(stitchingInfo, a, planCtx),
+    ...collectRequiresDeps(stitchingInfo, b, planCtx),
   ]) {
     const args = fieldArgsKey(dep);
     const prev = byName.get(dep.name.value);
@@ -83,6 +100,7 @@ export function requiresArgsCompatible(
 export function tryUnionEntityFetches(
   stitchingInfo: StitchingInfo,
   fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+  planCtx?: PlanCtx,
 ): Extract<StitchPlanNode, { kind: 'Fetch' }> | null {
   if (fetches.length < 2) {
     return null;
@@ -110,7 +128,7 @@ export function tryUnionEntityFetches(
         .join('/'),
     ),
   );
-  const requiresCounts = fetches.map(f => collectRequiresDeps(stitchingInfo, f).length);
+  const requiresCounts = fetches.map(f => collectRequiresDeps(stitchingInfo, f, planCtx).length);
   const fetchesWithRequires = requiresCounts.filter(n => n > 0).length;
   // At most one hop in the union may carry @requires fields. This allows
   // inStock (no requires) ∪ shippingEstimate, but keeps requires-circular /
@@ -123,7 +141,7 @@ export function tryUnionEntityFetches(
   }
   for (let i = 0; i < fetches.length; i++) {
     for (let j = i + 1; j < fetches.length; j++) {
-      if (!requiresArgsCompatible(stitchingInfo, fetches[i]!, fetches[j]!)) {
+      if (!requiresArgsCompatible(stitchingInfo, fetches[i]!, fetches[j]!, planCtx)) {
         return null;
       }
       if (!selectionsCompatibleForUnion(fetches[i]!.selectionSet, fetches[j]!.selectionSet)) {
@@ -154,6 +172,7 @@ export function tryUnionEntityFetches(
       template.subschema,
       template.entityTypeName!,
       name,
+      planCtx,
     );
     for (const dep of deps) {
       if (dep.name.value === name || !selected.has(dep.name.value)) {
@@ -164,6 +183,7 @@ export function tryUnionEntityFetches(
         template.subschema,
         template.entityTypeName!,
         dep.name.value,
+        planCtx,
       );
       if (depMerge?.selectionSet || depMerge?.computed) {
         return null;
@@ -209,9 +229,29 @@ export function fetchDependsOn(
   fragments?: Record<string, FragmentDefinitionNode>,
   planCtx?: PlanCtx,
 ): boolean {
+  const compute = (): boolean =>
+    fetchDependsOnUncached(stitchingInfo, later, earlier, fragments, planCtx);
+  // Cache only the planning path. Explicit fragment tables can differ from planCtx.
+  if (planCtx && fragments == null) {
+    return memoFetchDependsOn(planCtx, later, earlier, compute);
+  }
+  return compute();
+}
+
+function fetchDependsOnUncached(
+  stitchingInfo: StitchingInfo,
+  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  fragments: Record<string, FragmentDefinitionNode> | undefined,
+  planCtx: PlanCtx | undefined,
+): boolean {
   const frags = fragments ?? planCtx?.fragments;
-  const laterPaths = fetchFlattenPaths(later);
-  const earlierPaths = fetchFlattenPaths(earlier);
+  const laterPaths = planCtx
+    ? memoFetchFlattenPaths(planCtx, later, () => fetchFlattenPaths(later))
+    : fetchFlattenPaths(later);
+  const earlierPaths = planCtx
+    ? memoFetchFlattenPaths(planCtx, earlier, () => fetchFlattenPaths(earlier))
+    : fetchFlattenPaths(earlier);
   if (earlier.rootField) {
     const rk = earlier.rootField.alias?.value ?? earlier.rootField.name.value;
     // Root Fetch produces the top segment; also check nested selection under it.
@@ -249,17 +289,17 @@ export function fetchDependsOn(
 
   // Same-path key bridge: earlier selects a field later needs as an
   // entity key (Book.id on B before C.author; Product.pid on LINK before PRICE).
-  if (entityKeyDependsOn(stitchingInfo, later, earlier)) {
+  if (entityKeyDependsOn(stitchingInfo, later, earlier, planCtx)) {
     return true;
   }
   // `@resolveTo` argsFromParent: earlier same-path Fetch must enrich parent
   // fields (authorId) before the resolveToWrite hop reads them.
-  if (resolveToArgsDependsOn(later, earlier)) {
+  if (resolveToArgsDependsOn(later, earlier, planCtx)) {
     return true;
   }
   // Nested key enrichment: ProductList@{topProducts} keys on
   // `products { id pid }` so LINK@products must complete first.
-  if (nestedEntityKeyDependsOn(stitchingInfo, later, earlier)) {
+  if (nestedEntityKeyDependsOn(stitchingInfo, later, earlier, planCtx)) {
     return true;
   }
   // `@fromContext`: earlier hop must produce the provider selection.
@@ -267,7 +307,7 @@ export function fetchDependsOn(
     return true;
   }
 
-  const reqDeps = collectRequiresDeps(stitchingInfo, later).filter(
+  const reqDeps = collectRequiresDeps(stitchingInfo, later, planCtx).filter(
     d => d.name.value !== '__typename',
   );
   if (!reqDeps.length) {
@@ -336,6 +376,7 @@ export function contextProviderDependsOn(
       later.subschema,
       later.entityTypeName,
       later.selectionSet,
+      planCtx,
     )
   ) {
     return false;
@@ -346,12 +387,18 @@ export function contextProviderDependsOn(
     later.subschema,
     later.entityTypeName,
     later.selectionSet,
+    [],
+    planCtx,
   );
   if (!needs.length) {
     return false;
   }
-  const laterPaths = fetchFlattenPaths(later);
-  const earlierPaths = fetchFlattenPaths(earlier);
+  const laterPaths = planCtx
+    ? memoFetchFlattenPaths(planCtx, later, () => fetchFlattenPaths(later))
+    : fetchFlattenPaths(later);
+  const earlierPaths = planCtx
+    ? memoFetchFlattenPaths(planCtx, earlier, () => fetchFlattenPaths(earlier))
+    : fetchFlattenPaths(earlier);
   const provided = collectSelectedFieldNames(earlier.selectionSet);
 
   for (const need of needs) {
@@ -396,15 +443,18 @@ export function tryAbsorbFetches(
   if (entityTypeKey(earlier) !== entityTypeKey(later)) {
     return null;
   }
-  const aPaths = fetchFlattenPaths(earlier);
-  const bPaths = fetchFlattenPaths(later);
+  const aPaths = memoFetchFlattenPaths(planCtx, earlier, () => fetchFlattenPaths(earlier));
+  const bPaths = memoFetchFlattenPaths(planCtx, later, () => fetchFlattenPaths(later));
   // Identical selections on (possibly different) paths -> one multi-path Fetch
   // (topProducts inventory ∥ reviews->product inventory). Avoids duplicate
   // upstream `_entities` calls that inflate OTEL subgraph.execute counts.
   // Refuse when paths nest: the same AST under a deeper flatten path resolves
   // the wrong relative fields (many-plans: Node@n0 selection `n2 { n0 { n3 {
   // f4 } } }` applied at n0.n4.n3 misses leaf n2.f4).
-  if (selectionSetKey(earlier.selectionSet) === selectionSetKey(later.selectionSet)) {
+  if (
+    memoSelectionSetKey(planCtx, earlier, () => selectionSetKey(earlier.selectionSet)) ===
+    memoSelectionSetKey(planCtx, later, () => selectionSetKey(later.selectionSet))
+  ) {
     const pathKeys = new Set(aPaths.map(p => p.join('\0')));
     const mergedPaths = [...aPaths];
     for (const p of bPaths) {
@@ -471,13 +521,13 @@ export function tryAbsorbFetches(
     ...later,
     flattenPaths: common,
   };
-  const united = tryUnionEntityFetches(stitchingInfo, [aCommon, bCommon]);
+  const united = tryUnionEntityFetches(stitchingInfo, [aCommon, bCommon], planCtx);
   if (!united) {
     return null;
   }
 
-  const aReq = collectRequiresDeps(stitchingInfo, earlier).length > 0;
-  const bReq = collectRequiresDeps(stitchingInfo, later).length > 0;
+  const aReq = collectRequiresDeps(stitchingInfo, earlier, planCtx).length > 0;
+  const bReq = collectRequiresDeps(stitchingInfo, later, planCtx).length > 0;
 
   // Only later carries @requires: merge into later so requires stay after any
   // providers sitting between the two hops (deep PRODUCTS before inventory).

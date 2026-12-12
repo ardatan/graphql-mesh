@@ -7,6 +7,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import type { StitchPlanNode } from '../../types.js';
+import type { PlanCtx } from '../resolveTo/deps.js';
 import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import {
   directivesIdentity,
@@ -22,6 +23,7 @@ export function requiresDepsForField(
   subschema: Subschema,
   typeName: string,
   fieldName: string,
+  planCtx?: PlanCtx,
 ): FieldNode[] {
   if (fieldName === '__typename') {
     return [];
@@ -31,7 +33,7 @@ export function requiresDepsForField(
   if (keySelectionSetsForSubschema(stitchingInfo.mergedTypes[typeName], subschema).length === 0) {
     return [];
   }
-  const mergeField = findMergeFieldConfig(stitchingInfo, subschema, typeName, fieldName);
+  const mergeField = findMergeFieldConfig(stitchingInfo, subschema, typeName, fieldName, planCtx);
   if (!mergeField?.selectionSet && !mergeField?.computed) {
     return [];
   }

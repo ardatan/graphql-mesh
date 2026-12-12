@@ -10,6 +10,8 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { fieldAvailableOnSubschema } from '../ownership.js';
+import { findRequiresMergeFieldConfig } from '../planCaches.js';
+import type { PlanCtx } from '../resolveTo/deps.js';
 
 /** Locate merge field config on this subschema (or same-name entry splits). */
 export function findMergeFieldConfig(
@@ -17,7 +19,11 @@ export function findMergeFieldConfig(
   subschema: Subschema,
   typeName: string,
   fieldName: string,
+  planCtx?: PlanCtx,
 ) {
+  if (planCtx) {
+    return findRequiresMergeFieldConfig(planCtx, subschema, typeName, fieldName);
+  }
   const direct = subschema.merge?.[typeName]?.fields?.[fieldName];
   if (direct?.selectionSet || direct?.computed || direct?.contextArguments?.length) {
     return direct;

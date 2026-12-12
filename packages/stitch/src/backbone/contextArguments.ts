@@ -23,6 +23,8 @@ import type {
   StitchingInfo,
   Subschema,
 } from '@graphql-tools/delegate';
+import { findContextMergeFieldConfig } from './plan/planCaches.js';
+import type { PlanCtx } from './plan/resolveTo/deps.js';
 import type { PathSegment, StitchContextArgument, StitchContextPathSegment } from './types.js';
 
 /**
@@ -34,7 +36,11 @@ export function findMergeFieldConfig(
   subschema: Subschema,
   typeName: string,
   fieldName: string,
+  planCtx?: PlanCtx,
 ): MergedFieldConfig | undefined {
+  if (planCtx) {
+    return findContextMergeFieldConfig(planCtx, subschema, typeName, fieldName);
+  }
   const direct = subschema.merge?.[typeName]?.fields?.[fieldName];
   if (direct?.contextArguments?.length || direct?.selectionSet || direct?.computed) {
     return direct;
@@ -61,11 +67,12 @@ export function selectionHasContextArguments(
   subschema: Subschema,
   typeName: string,
   selectionSet: SelectionSetNode,
+  planCtx?: PlanCtx,
 ): boolean {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       const on = sel.typeCondition?.name.value ?? typeName;
-      if (selectionHasContextArguments(stitchingInfo, subschema, on, sel.selectionSet)) {
+      if (selectionHasContextArguments(stitchingInfo, subschema, on, sel.selectionSet, planCtx)) {
         return true;
       }
       continue;
@@ -73,7 +80,7 @@ export function selectionHasContextArguments(
     if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
       continue;
     }
-    const cfg = findMergeFieldConfig(stitchingInfo, subschema, typeName, sel.name.value);
+    const cfg = findMergeFieldConfig(stitchingInfo, subschema, typeName, sel.name.value, planCtx);
     if (cfg?.contextArguments?.length) {
       return true;
     }
