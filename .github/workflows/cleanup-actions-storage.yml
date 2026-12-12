@@ -1,6 +1,9 @@
 name: cleanup-actions-storage
 
-# 1) pull_request_target closed: drop caches for that PR's refs (works for forks)
+# 1) pull_request closed: drop caches for that PR's refs on same-repo PRs.
+#    Fork PRs get a read-only token, so their caches wait for the weekly
+#    schedule. pull_request_target is blocked by the default Actions event
+#    policy on this public repository.
 # 2) schedule / workflow_dispatch: drop every non-default-branch cache
 # 3) push (lockfile/package.json) or workflow_dispatch: on the default branch,
 #    drop lockfile-keyed caches that no longer match the current lockfile hash
@@ -9,7 +12,7 @@ on:
   schedule:
     - cron: '0 5 * * 1'
   workflow_dispatch:
-  pull_request_target:
+  pull_request:
     types: [closed]
   push:
     branches: [master]
@@ -25,6 +28,11 @@ jobs:
   prune-caches:
     name: prune Actions caches
     runs-on: ubuntu-latest
+    # Same-repo closed PRs can delete caches. Fork pull_request tokens are
+    # read-only, so skip those runs and let the weekly schedule prune them.
+    if:
+      github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name ==
+      github.repository
     steps:
       - name: Checkout default branch
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
