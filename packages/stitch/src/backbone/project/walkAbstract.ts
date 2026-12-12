@@ -2,10 +2,10 @@ import { isAbstractType, isObjectType } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
 import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
-import { collectProjectionFields } from '../plan/projection/collect.js';
+import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionCollectedField } from '../plan/projection/types.js';
 import { isPlanResolvedField as isPlanResolvedFieldImport } from '../planResolvedFields.js';
-import { copyExternalObjectAnnotations } from './annotations.js';
+import { copyExternalObjectAnnotations, hasOwnAnnotation } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
 import {
   childResponsePath as childResponsePathImport,
@@ -19,6 +19,7 @@ const isPlanResolvedField = isPlanResolvedFieldImport;
 const childResponsePath = childResponsePathImport;
 const noteMissedNonNullField = noteMissedNonNullFieldImport;
 const projectPlannedValue = projectPlannedValueImport;
+const collectProjectionFields = collectProjectionFieldsImport;
 
 export function projectAbstractObject(
   ctx: ProjectionWalkCtx,
@@ -97,7 +98,8 @@ export function projectAbstractObject(
       return null;
     }
     const fromSubgraph =
-      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
+      hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL) &&
+      !isPlanResolvedField(value, nested.responseKey);
     const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
     let projectedValue: any;
     try {

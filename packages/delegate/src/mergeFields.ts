@@ -9,12 +9,12 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import {
-  collectFields,
-  memoize1,
-  mergeDeep,
-  pathToArray,
-  promiseReduce,
-  relocatedError,
+  collectFields as collectFieldsImport,
+  memoize1 as memoize1Import,
+  mergeDeep as mergeDeepImport,
+  pathToArray as pathToArrayImport,
+  promiseReduce as promiseReduceImport,
+  relocatedError as relocatedErrorImport,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { getCoercedVariableValues, getVariableValues } from './getCoercedVariableValues.js';
@@ -22,11 +22,24 @@ import { setOwnProp } from './isPrototypePollutingKey.js';
 import { leftOverByDelegationPlan, PLAN_LEFT_OVER } from './leftOver.js';
 import { type Subschema } from './Subschema.js';
 import {
-  FIELD_SUBSCHEMA_MAP_SYMBOL,
-  OBJECT_SUBSCHEMA_SYMBOL,
-  UNPATHED_ERRORS_SYMBOL,
+  FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from './symbols.js';
 import { type ExternalObject, type MergedTypeInfo, type SubschemaConfig } from './types.js';
+
+const collectFields = collectFieldsImport;
+const memoize1 = memoize1Import;
+const mergeDeep = mergeDeepImport;
+const pathToArray = pathToArrayImport;
+const promiseReduce = promiseReduceImport;
+const relocatedError = relocatedErrorImport;
+const FIELD_SUBSCHEMA_MAP_SYMBOL: typeof FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT =
+  FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
+const OBJECT_SUBSCHEMA_SYMBOL: typeof OBJECT_SUBSCHEMA_SYMBOL_IMPORT =
+  OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const UNPATHED_ERRORS_SYMBOL: typeof UNPATHED_ERRORS_SYMBOL_IMPORT =
+  UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 export function isExternalObject(data: any): data is ExternalObject {
   return data[UNPATHED_ERRORS_SYMBOL] !== undefined;

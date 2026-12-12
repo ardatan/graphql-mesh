@@ -15,7 +15,11 @@ import {
 } from 'graphql';
 import type { Maybe } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
-import { annotateExternalObject, isExternalObject, mergeFields } from './mergeFields.js';
+import {
+  annotateExternalObject as annotateExternalObjectImport,
+  isExternalObject as isExternalObjectImport,
+  mergeFields as mergeFieldsImport,
+} from './mergeFields.js';
 import { type Subschema } from './Subschema.js';
 import {
   type ExternalObject,
@@ -23,6 +27,10 @@ import {
   type StitchingInfo,
   type SubschemaConfig,
 } from './types.js';
+
+const annotateExternalObject = annotateExternalObjectImport;
+const isExternalObject = isExternalObjectImport;
+const mergeFields = mergeFieldsImport;
 
 // V8 (Node 24): ~32 B per empty map vs ~192 B for Object.create(null).
 const CompactFieldSubschemaMap =

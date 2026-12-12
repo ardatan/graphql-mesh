@@ -3,7 +3,10 @@ import type {
   ProjectionCollectedField,
   ProjectionFieldTypeMeta,
 } from '../plan/projection/types.js';
-import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
+import {
+  copyExternalObjectAnnotations,
+  isPlainObject as isPlainObjectImport,
+} from './annotations.js';
 import { pushProjectionError } from './errors.js';
 import { resolveFunctionFieldValue } from './functionField.js';
 import { projectLeafValue as projectLeafValueImport } from './leaf.js';
@@ -12,7 +15,7 @@ import {
   noteMissedNonNullField as noteMissedNonNullFieldImport,
   responsePathCacheKey,
 } from './paths.js';
-import { resolveConcreteObjectType } from './resolveRuntimeType.js';
+import { resolveConcreteObjectType as resolveConcreteObjectTypeImport } from './resolveRuntimeType.js';
 import { projectAbstractObject } from './walkAbstract.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
 import { projectObjectWithPlan as projectObjectWithPlanImport } from './walkObject.js';
@@ -21,6 +24,8 @@ const projectLeafValue = projectLeafValueImport;
 const childResponsePath = childResponsePathImport;
 const noteMissedNonNullField = noteMissedNonNullFieldImport;
 const projectObjectWithPlan = projectObjectWithPlanImport;
+const isPlainObject = isPlainObjectImport;
+const resolveConcreteObjectType = resolveConcreteObjectTypeImport;
 
 function listItemTypeIsNullable(meta: ProjectionFieldTypeMeta, depth: number): boolean {
   if (depth >= meta.listItemNullable.length) {

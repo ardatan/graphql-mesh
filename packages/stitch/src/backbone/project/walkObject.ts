@@ -5,7 +5,7 @@ import {
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
-import { collectProjectionFields } from '../plan/projection/collect.js';
+import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type {
   ProjectionCollectedField,
   ProjectionFieldTypeMeta,
@@ -15,7 +15,11 @@ import {
   isPlanResolvedField as isPlanResolvedFieldImport,
   PLAN_RESOLVED_KEYS,
 } from '../planResolvedFields.js';
-import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
+import {
+  copyExternalObjectAnnotations,
+  hasOwnAnnotation,
+  isPlainObject as isPlainObjectImport,
+} from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
 import {
   childResponsePath as childResponsePathImport,
@@ -34,6 +38,8 @@ const isPlanResolvedField = isPlanResolvedFieldImport;
 const childResponsePath = childResponsePathImport;
 const noteMissedNonNullField = noteMissedNonNullFieldImport;
 const projectPlannedValue = projectPlannedValueImport;
+const collectProjectionFields = collectProjectionFieldsImport;
+const isPlainObject = isPlainObjectImport;
 
 /** GraphQL Int bounds (graphql-js GRAPHQL_MAX_INT / GRAPHQL_MIN_INT). */
 const GRAPHQL_MAX_INT = 2147483647;
@@ -70,16 +76,16 @@ function isWireLeafIdentity(meta: ProjectionFieldTypeMeta, raw: unknown): boolea
 }
 
 function stripWireAnnotations(value: Record<string, any>): void {
-  if (OBJECT_SUBSCHEMA_SYMBOL in value) {
+  if (hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL)) {
     Reflect.deleteProperty(value, OBJECT_SUBSCHEMA_SYMBOL);
   }
-  if (FIELD_SUBSCHEMA_MAP_SYMBOL in value) {
+  if (hasOwnAnnotation(value, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
     Reflect.deleteProperty(value, FIELD_SUBSCHEMA_MAP_SYMBOL);
   }
-  if (UNPATHED_ERRORS_SYMBOL in value) {
+  if (hasOwnAnnotation(value, UNPATHED_ERRORS_SYMBOL)) {
     Reflect.deleteProperty(value, UNPATHED_ERRORS_SYMBOL);
   }
-  if (PLAN_RESOLVED_KEYS in value) {
+  if (hasOwnAnnotation(value, PLAN_RESOLVED_KEYS)) {
     Reflect.deleteProperty(value, PLAN_RESOLVED_KEYS);
   }
 }
@@ -233,7 +239,7 @@ function projectObjectInPlace(
     return undefined;
   }
   const keep = prep.keep;
-  const objectIsSubgraph = objectFromSubgraph || OBJECT_SUBSCHEMA_SYMBOL in value;
+  const objectIsSubgraph = objectFromSubgraph || hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL);
   for (const nested of fields) {
     const responseKey = nested.responseKey;
     if (nested.meta.isNonNull && value[responseKey] == null) {
@@ -356,7 +362,7 @@ export function projectObjectWithPlan(
   objectFromSubgraph = false,
 ): Record<string, any> | null {
   const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableDefaults);
-  const objectIsSubgraph = objectFromSubgraph || OBJECT_SUBSCHEMA_SYMBOL in value;
+  const objectIsSubgraph = objectFromSubgraph || hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL);
   if (ctx.inPlaceWire && !ctx.trackPaths && isPlainObject(value)) {
     const inPlace = projectObjectInPlace(
       ctx,
@@ -447,7 +453,7 @@ export function projectObjectWithPlan(
     });
   }
 
-  if (!ctx.wireMode && !(OBJECT_SUBSCHEMA_SYMBOL in value)) {
+  if (!ctx.wireMode && !hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL)) {
     const fieldMap = objectType.getFields();
     for (const key of Object.keys(value as object)) {
       if (fieldMap[key] != null) {

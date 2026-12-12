@@ -8,6 +8,12 @@ import { copyPlanResolvedFields, PLAN_RESOLVED_KEYS } from '../planResolvedField
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
+const hasOwn = Object.prototype.hasOwnProperty;
+
+/** Own-property probe; avoids `in` prototype walks on hot projection objects. */
+export function hasOwnAnnotation(value: object, key: PropertyKey): boolean {
+  return hasOwn.call(value, key);
+}
 
 export function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
@@ -17,21 +23,21 @@ export function isPlainObject(value: object): boolean {
 /** Keep ExternalObject annotations across projection (aliases / entity hops). */
 export function copyExternalObjectAnnotations(from: object, to: Record<string, any>): void {
   const src = from as any;
-  if (OBJECT_SUBSCHEMA_SYMBOL in from) {
+  if (hasOwnAnnotation(from, OBJECT_SUBSCHEMA_SYMBOL)) {
     Object.defineProperty(to, OBJECT_SUBSCHEMA_SYMBOL, {
       value: src[OBJECT_SUBSCHEMA_SYMBOL],
       writable: true,
       configurable: true,
     });
   }
-  if (FIELD_SUBSCHEMA_MAP_SYMBOL in from) {
+  if (hasOwnAnnotation(from, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
     Object.defineProperty(to, FIELD_SUBSCHEMA_MAP_SYMBOL, {
       value: src[FIELD_SUBSCHEMA_MAP_SYMBOL],
       writable: true,
       configurable: true,
     });
   }
-  if (UNPATHED_ERRORS_SYMBOL in from) {
+  if (hasOwnAnnotation(from, UNPATHED_ERRORS_SYMBOL)) {
     Object.defineProperty(to, UNPATHED_ERRORS_SYMBOL, {
       value: src[UNPATHED_ERRORS_SYMBOL],
       writable: true,
@@ -54,10 +60,10 @@ export function stripExternalAnnotationsForClient(value: any): any {
     return value.map(stripExternalAnnotationsForClient);
   }
   if (
-    !(OBJECT_SUBSCHEMA_SYMBOL in value) &&
-    !(FIELD_SUBSCHEMA_MAP_SYMBOL in value) &&
-    !(UNPATHED_ERRORS_SYMBOL in value) &&
-    !(PLAN_RESOLVED_KEYS in value)
+    !hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL) &&
+    !hasOwnAnnotation(value, FIELD_SUBSCHEMA_MAP_SYMBOL) &&
+    !hasOwnAnnotation(value, UNPATHED_ERRORS_SYMBOL) &&
+    !hasOwnAnnotation(value, PLAN_RESOLVED_KEYS)
   ) {
     return value;
   }

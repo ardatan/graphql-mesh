@@ -139,13 +139,13 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       writable: true,
     });
   }
-  if (OBJECT_SUBSCHEMA_SYMBOL in (ctx.data as object)) {
+  if (Object.prototype.hasOwnProperty.call(ctx.data, OBJECT_SUBSCHEMA_SYMBOL)) {
     (data as any)[OBJECT_SUBSCHEMA_SYMBOL] = (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL];
   }
-  if (FIELD_SUBSCHEMA_MAP_SYMBOL in (ctx.data as object)) {
+  if (Object.prototype.hasOwnProperty.call(ctx.data, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
     (data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = (ctx.data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL];
   }
-  if (UNPATHED_ERRORS_SYMBOL in (ctx.data as object)) {
+  if (Object.prototype.hasOwnProperty.call(ctx.data, UNPATHED_ERRORS_SYMBOL)) {
     (data as any)[UNPATHED_ERRORS_SYMBOL] = (ctx.data as any)[UNPATHED_ERRORS_SYMBOL];
   }
 

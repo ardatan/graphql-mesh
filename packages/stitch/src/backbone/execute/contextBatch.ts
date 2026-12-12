@@ -43,13 +43,13 @@ import type {
   StitchContextArgument,
   StitchPlanNode,
 } from '../types.js';
-import { matchEntityParent } from './batchFetchNode.js';
+import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
 import { collectEntitiesWithAncestorsAtPath, forkEntityAtGatewayPath } from './entitiesAtPath.js';
 import { normalizeExecutorRejection } from './entityBatch.js';
 import {
   batchedKeyIdentity,
   rememberEntityForReuse,
-  tryReuseEntityIntoParent,
+  tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
 } from './entityReuse.js';
 import { isGraphQLErrorLike, leafResponseKeysFromSelection } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
@@ -60,6 +60,9 @@ import {
   pickClientVariables,
   remapMergeArgsToVariables,
 } from './variables.js';
+
+const matchEntityParent = matchEntityParentImport;
+const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
 /**
  * Federation `@fromContext` entity hop: group entities by distinct context

@@ -19,12 +19,14 @@ import {
   beginEntityReuseHop,
   entityReuseAllowed,
   rememberEntityForReuse,
-  tryReuseEntityIntoParent,
+  tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseHop,
 } from './entityReuse.js';
 import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
+
+const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
 type BatchHop = Extract<StitchPlanNode, { kind: 'BatchFetch' }>;
 

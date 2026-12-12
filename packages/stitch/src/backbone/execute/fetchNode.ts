@@ -36,7 +36,7 @@ import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
   deepSetPath,
-  matchEntityParent,
+  matchEntityParent as matchEntityParentImport,
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
 import {
@@ -56,7 +56,7 @@ import {
   rememberEntityForReuse,
   representationHash,
   seedEntityReuseFromRootValue,
-  tryReuseEntityIntoParent,
+  tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
 } from './entityReuse.js';
 import {
   emitSatisfiabilityIfUnresolvable,
@@ -110,6 +110,8 @@ const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const asGetArgumentValuesVariables = asGetArgumentValuesVariablesImport;
 const getDefinedRootType = getDefinedRootTypeImport;
 const getStitchingInfo = getStitchingInfoImport;
+const matchEntityParent = matchEntityParentImport;
+const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
 export type ExecuteFetchNodeOptions = {
   /**

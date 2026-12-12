@@ -3,7 +3,7 @@ import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@grap
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
 import { buildProjectionPlan } from '../plan/projection/build.js';
-import { collectProjectionFields } from '../plan/projection/collect.js';
+import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
 import {
   pushNonNullMissError as pushNonNullMissErrorImport,
@@ -23,6 +23,7 @@ const pushProjectionError = pushProjectionErrorImport;
 const childResponsePath = childResponsePathImport;
 const noteMissedNonNullField = noteMissedNonNullFieldImport;
 const projectPlannedValue = projectPlannedValueImport;
+const collectProjectionFields = collectProjectionFieldsImport;
 
 type ProjectOnceResult = {
   projected: Record<string, any>;
@@ -104,7 +105,7 @@ function projectOnce(
     const fromSubgraph =
       data != null &&
       typeof data === 'object' &&
-      OBJECT_SUBSCHEMA_SYMBOL in data &&
+      (data as any)[OBJECT_SUBSCHEMA_SYMBOL] !== undefined &&
       !localRootLeafKeys?.has(field.responseKey);
     const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
     try {
