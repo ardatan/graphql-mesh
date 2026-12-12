@@ -6,7 +6,7 @@ import {
   isUnionType as isUnionTypeImport,
   Kind,
 } from 'graphql';
-import type { GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
+import type { GraphQLFieldMap, GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getBatchedMergeEntry as getBatchedMergeEntryImport } from '../mergeEntry.js';
 import {
@@ -600,6 +600,43 @@ export function representationHash(
 
 const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
 
+/** Per-subschema transformed schema + field maps. Plan/execute lookups share one cache. */
+const hopSchemaCache = new WeakMap<
+  Subschema,
+  {
+    schema: GraphQLSchema | undefined;
+    fieldsByType: Map<string, GraphQLFieldMap<any, any> | null>;
+  }
+>();
+
+function hopSchemaEntry(hopSubschema: Subschema) {
+  let entry = hopSchemaCache.get(hopSubschema);
+  if (!entry) {
+    entry = {
+      schema: hopSubschema.transformedSchema ?? hopSubschema.schema,
+      fieldsByType: new Map(),
+    };
+    hopSchemaCache.set(hopSubschema, entry);
+  }
+  return entry;
+}
+
+function hopEntityFields(
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): GraphQLFieldMap<any, any> | undefined {
+  const entry = hopSchemaEntry(hopSubschema);
+  const cached = entry.fieldsByType.get(entityTypeName);
+  if (cached !== undefined) {
+    return cached ?? undefined;
+  }
+  const type = entry.schema?.getType(entityTypeName);
+  const fields =
+    type != null && (isObjectType(type) || isInterfaceType(type)) ? type.getFields() : null;
+  entry.fieldsByType.set(entityTypeName, fields);
+  return fields ?? undefined;
+}
+
 /**
  * Optional single-scalar key shortcut. Only used when *this* key is still a
  * single string/number field (+ optional __typename). Never assume the first
@@ -737,10 +774,7 @@ export function snapshotEntityForReuse(
   entityTypeName: string,
   leanTopKeys?: ReadonlySet<string> | null,
 ): Record<string, any> {
-  const schema = hopSubschema.transformedSchema ?? hopSubschema.schema;
-  const type = schema?.getType(entityTypeName);
-  const fields =
-    type != null && (isObjectType(type) || isInterfaceType(type)) ? type.getFields() : undefined;
+  const fields = hopEntityFields(hopSubschema, entityTypeName);
   if (fields == null) {
     return { ...parent };
   }
