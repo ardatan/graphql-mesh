@@ -5,6 +5,8 @@ import {
   hopsExceedQp,
   hopsRegressed,
   median,
+  PLAN_TIME_REGRESSION_CEILING,
+  planTimeRegressed,
   RATIO_REGRESSION_FLOOR,
   ratioRegressed,
   rowsFromResultsJson,
@@ -108,6 +110,23 @@ describe('bench sticky gate', () => {
       expect(hopsExceedQp(54, 53)).toBe(true);
       expect(hopsExceedQp(53, 53)).toBe(false);
     });
+
+    it('allows plan time up to exactly 5% above peer', () => {
+      expect(PLAN_TIME_REGRESSION_CEILING).toBe(1.05);
+      expect(planTimeRegressed(1.05, 1.0)).toBe(false);
+      expect(planTimeRegressed(1.0 * PLAN_TIME_REGRESSION_CEILING, 1.0)).toBe(false);
+      expect(planTimeRegressed(210, 200)).toBe(false);
+      expect(planTimeRegressed(200, 200)).toBe(false);
+      expect(planTimeRegressed(190, 200)).toBe(false);
+    });
+
+    it('fails when plan time rises just beyond 5%', () => {
+      const peer = 200;
+      const ceiling = peer * PLAN_TIME_REGRESSION_CEILING;
+      expect(planTimeRegressed(ceiling + 1e-6, peer)).toBe(true);
+      expect(planTimeRegressed(211, 200)).toBe(true);
+      expect(planTimeRegressed(1.06, 1.0)).toBe(true);
+    });
   });
 
   describe('compareStickySnapshots', () => {
@@ -116,9 +135,31 @@ describe('bench sticky gate', () => {
       maxRatio: mesh / qp,
     });
 
-    const snap = (ratio: number, mesh: number): StickySnapshot => ({
+    const planTimes = (
+      meshMs: number,
+      routerQpMs = 10,
+    ): NonNullable<StickySnapshot['planTimes']> => ({
+      runs: 2,
+      queries: {
+        product_page: {
+          meshMs,
+          routerQpMs,
+          ratio: meshMs / routerQpMs,
+          meshRuns: [meshMs, meshMs],
+          routerQpRuns: [routerQpMs, routerQpMs],
+        },
+      },
+    });
+
+    const snap = (
+      ratio: number,
+      mesh: number,
+      meshMs?: number,
+      routerQpMs = 10,
+    ): StickySnapshot => ({
       ratios: [{ key: 'Stitching / Apollo (node)', value: ratio }],
       hops: hops(mesh),
+      planTimes: meshMs == null ? null : planTimes(meshMs, routerQpMs),
     });
 
     const refs = {
@@ -184,6 +225,86 @@ describe('bench sticky gate', () => {
       expect(result.regressions.some(r => r.includes('commit'))).toBe(false);
       expect(result.sections.vsPrevious).toContain('First successful Bench');
       expect(result.regressions.some(r => r.includes('master'))).toBe(true);
+    });
+
+    it('fails when mean plan time rises more than 5% above base or previous', () => {
+      const vsBase = compareStickySnapshots(
+        snap(2.0, 53, 211),
+        { base: snap(2.0, 53, 200), previous: snap(2.0, 53, 210) },
+        refs,
+        '| table |\n',
+      );
+      expect(vsBase.regressions.some(r => r.includes('Mesh plan ms') && r.includes('master'))).toBe(
+        true,
+      );
+      expect(vsBase.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(false);
+
+      const vsPrevious = compareStickySnapshots(
+        snap(2.0, 53, 211),
+        { base: snap(2.0, 53, 210), previous: snap(2.0, 53, 200) },
+        refs,
+        '| table |\n',
+      );
+      expect(vsPrevious.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(true);
+      expect(vsPrevious.regressions.some(r => r.includes('master'))).toBe(false);
+      expect(vsPrevious.sections.planTimesBlock).toContain('Mesh plan ms');
+      expect(vsPrevious.sections.planTimesBlock).toContain('Router QP plan ms');
+      expect(vsPrevious.sections.planTimesBlock).toContain('Mesh/QP');
+      expect(vsPrevious.sections.planTimesBlock).toContain('vs `master`');
+      expect(vsPrevious.sections.planTimesBlock).toContain('vs previous');
+    });
+
+    it('passes plan time at exactly 5% above both peers', () => {
+      const result = compareStickySnapshots(
+        snap(2.0, 53, 210),
+        { base: snap(2.0, 53, 200), previous: snap(2.0, 53, 200) },
+        refs,
+        '| table |\n',
+      );
+      expect(result.regressions.filter(r => r.includes('Mesh plan ms'))).toEqual([]);
+    });
+
+    it('does not fail plan time only because Mesh ms exceeds Router QP ms', () => {
+      const result = compareStickySnapshots(
+        snap(2.0, 53, 200, 1),
+        { base: snap(2.0, 53, 200, 1), previous: snap(2.0, 53, 200, 1) },
+        refs,
+        '| table |\n',
+      );
+      expect(result.regressions).toEqual([]);
+      expect(result.sections.planTimesBlock).toContain('200.0');
+      expect(result.sections.planTimesBlock).toContain('1.0');
+    });
+
+    it('skips a plan-time peer that has no plan-time result', () => {
+      const missingBase = compareStickySnapshots(
+        snap(2.0, 53, 400),
+        { base: snap(2.0, 53), previous: snap(2.0, 53, 400) },
+        refs,
+        '| table |\n',
+      );
+      expect(missingBase.regressions.filter(r => r.includes('Mesh plan ms'))).toEqual([]);
+      expect(missingBase.sections.planTimesBlock).toContain('no `master` plan time');
+
+      const missingPrevious = compareStickySnapshots(
+        snap(2.0, 53, 400),
+        { base: snap(2.0, 53, 400), previous: snap(2.0, 53) },
+        refs,
+        '| table |\n',
+      );
+      expect(missingPrevious.regressions.filter(r => r.includes('Mesh plan ms'))).toEqual([]);
+      expect(missingPrevious.sections.planTimesBlock).toContain('no previous plan time');
+    });
+
+    it('skips the previous plan-time peer on the first Bench of a PR', () => {
+      const result = compareStickySnapshots(
+        snap(2.0, 53, 400),
+        { base: snap(2.0, 53, 400), previous: snap(2.0, 53, 200) },
+        { ...refs, previousCommitSha: null, firstCommit: true },
+        '| table |\n',
+      );
+      expect(result.regressions.filter(r => r.includes('Mesh plan ms'))).toEqual([]);
+      expect(result.sections.planTimesBlock).toContain('first Bench on PR');
     });
 
     it('notes master fallback in sticky prose', () => {
@@ -260,10 +381,16 @@ describe('bench sticky gate', () => {
           },
         ],
       });
-      const snap = snapshotFromResults([mk(180), mk(220)], null);
+      const snap = snapshotFromResults([mk(180), mk(220)], null, {
+        runs: 2,
+        queries: {
+          medium: { meshMs: 12, routerQpMs: 3, ratio: 4 },
+        },
+      });
       expect(snap.ratios).toEqual([{ key: 'Stitching / Apollo (node)', value: 2 }]);
       expect(snap.ratioVariance?.[0]?.samples).toBe(2);
       expect(snap.ratioVariance?.[0]?.cv).toBeGreaterThan(0);
+      expect(snap.planTimes?.queries.medium?.meshMs).toBe(12);
     });
   });
 });
