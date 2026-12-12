@@ -1,3 +1,9 @@
+function moduleRequire(t) {
+  // Use module.require so ESM packages that bind a local `require`
+  // via createRequire(import.meta.url) do not hit a TDZ after CJS transform.
+  return t.memberExpression(t.identifier('module'), t.identifier('require'));
+}
+
 function transformImportMetaUrl({ types: t }) {
   return {
     visitor: {
@@ -12,10 +18,38 @@ function transformImportMetaUrl({ types: t }) {
             t.memberExpression(
               t.callExpression(
                 t.memberExpression(
-                  t.callExpression(t.identifier('require'), [t.stringLiteral('node:url')]),
+                  t.callExpression(moduleRequire(t), [t.stringLiteral('node:url')]),
                   t.identifier('pathToFileURL'),
                 ),
                 [t.identifier('__filename')],
+              ),
+              t.identifier('href'),
+            ),
+          );
+        }
+      },
+      CallExpression(path) {
+        const callee = path.node.callee;
+        if (
+          t.isMemberExpression(callee) &&
+          t.isMetaProperty(callee.object) &&
+          callee.object.meta.name === 'import' &&
+          callee.object.property.name === 'meta' &&
+          t.isIdentifier(callee.property, { name: 'resolve' })
+        ) {
+          path.replaceWith(
+            t.memberExpression(
+              t.callExpression(
+                t.memberExpression(
+                  t.callExpression(moduleRequire(t), [t.stringLiteral('node:url')]),
+                  t.identifier('pathToFileURL'),
+                ),
+                [
+                  t.callExpression(
+                    t.memberExpression(moduleRequire(t), t.identifier('resolve')),
+                    path.node.arguments,
+                  ),
+                ],
               ),
               t.identifier('href'),
             ),
