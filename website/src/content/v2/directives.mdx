@@ -1485,7 +1485,10 @@ type Query {
 `@rateLimit`
 
 Field-level budgets on subgraph SDL. Enable `rateLimiting: true` (or programmatic rules) on Hive
-Gateway. Guide: [Rate limiting](/v2/guides/rate-limit).
+Gateway. Guide: [Rate limiting](/v2/guides/rate-limit). Set `identifier` as the full bucket key.
+`identifier` and `message` use the shared Mesh string interpolator (`{$request.headers...}`,
+`{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`). Spec:
+[`@rateLimit.identifier`](https://specs.graphql-mesh.dev/rate-limit/v0.1#@rateLimit.identifier).
 
 Not Mesh `core` -- import from the **rate-limit** Mesh spec:
 
@@ -1499,24 +1502,38 @@ directive @rateLimit(
   max: Int
   window: String
   message: String
-  identityArgs: [String]
+  identifier: String
   arrayLengthField: String
 ) on FIELD_DEFINITION
 
 type Query {
   searchProducts(query: String!): [Product!]!
-    @rateLimit(window: "1m", max: 30, message: "Too many searches")
-  getProduct(id: ID!): Product @rateLimit(window: "1m", max: 10, identityArgs: ["id"])
+    @rateLimit(
+      window: "1m"
+      max: 30
+      identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.query}"
+      message: "Too many searches for {$args.query}"
+    )
+  getProduct(id: ID!): Product
+    @rateLimit(
+      window: "1m"
+      max: 10
+      identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.id}"
+      message: "Too many lookups for {$args.id}"
+    )
 }
 ```
 
-| Arg                | Meaning                                  |
-| ------------------ | ---------------------------------------- |
-| `window`           | Duration (`"1s"`, `"1m"`, `"1h"`, ...)   |
-| `max`              | Max calls in that window                 |
-| `identityArgs`     | Bucket by argument values                |
-| `message`          | Error message when exceeded              |
-| `arrayLengthField` | Count array length as N calls (bulk ops) |
+Set `identifier` as the full bucket key, including viewer identity and any field arguments. When
+`identifier` is omitted, Mesh buckets by the default viewer identity.
+
+| Arg                | Meaning                                                               |
+| ------------------ | --------------------------------------------------------------------- |
+| `window`           | Duration (`"1s"`, `"1m"`, `"1h"`, ...)                                |
+| `max`              | Max calls in that window                                              |
+| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`) |
+| `message`          | Error message when exceeded. Same interpolator as `identifier`        |
+| `arrayLengthField` | Count array length as N calls (bulk ops)                              |
 
 ---
 

@@ -118,7 +118,7 @@
     "stamp": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])`.",
     "notes": [
       "A conforming gateway must enforce these annotations; without an enforcer they have no effect.",
-      "`identifier` and `message` use the shared Mesh string interpolator. Prefer an explicit `identifier` as the full bucket key; `identityArgs` remains a legacy fallback."
+      "`identifier` and `message` use the shared Mesh string interpolator. Set `identifier` as the full bucket key, including viewer identity and any field arguments."
     ]
   },
   {

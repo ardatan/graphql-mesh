@@ -12,8 +12,9 @@ import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
 Mesh uses one binder vocabulary across three surfaces:
 
 1. **Mesh string interpolation** (`@graphql-mesh/string-interpolation`): braced templates such as
-   `{$args.id}` in `operationHeaders`, `@source` headers, `@pubsubOperation(pubsubTopic:)`, and
-   Connect `http` path / header templates after Mesh normalizes them.
+   `{$args.id}` in `operationHeaders`, `@source` headers, `@pubsubOperation(pubsubTopic:)`,
+   `@rateLimit(identifier:)` / `message`, and Connect `http` path / header templates after Mesh
+   normalizes them.
 2. **JSONSelection** (`@graphql-mesh/json-selection`): Connectors-style selections used by
    <DirectiveRef name="connect" /> `selection` / `http.body`, and by
    <DirectiveRef name="resolveTo" /> string `args` / `resultSelection`.
@@ -69,8 +70,9 @@ Connect JSONSelection when the transport supplies `options.config`.
 - **`@resolveTo` string `args` / `resultSelection`**: `$this`, `$args`, `$context`, `$env`, and
   `$batch` (batch hops). Header forwarding uses braced Mesh templates on object-form `args` values
   (`{$request.headers...}`), not bare `$request` inside JSONSelection.
-- **`@resolveTo(pubsubTopic:)` / `@pubsubOperation(pubsubTopic:)` / `operationHeaders`**: Mesh
-  string interpolation only (`{$args.*}`, `{$context.*}`, `{$env.*}`, `{$request.headers.*}`).
+- **`@resolveTo(pubsubTopic:)` / `@pubsubOperation(pubsubTopic:)` / `operationHeaders` /
+  `@rateLimit(identifier:)` / `@rateLimit(message:)`**: Mesh string interpolation only (`{$args.*}`,
+  `{$context.*}`, `{$env.*}`, `{$request.headers.*}`).
 - **`@sql` / `@mongo__*` / `@protobuf__rpc` / `@thrift__rpc` binders**: reuse `$args` / `$this` (and
   dialect maps). They do not run the full Connectors `->` expression language. See
   [Selection mapping](/v2/guides/selection-mapping).
@@ -237,11 +239,12 @@ $status->match([200, "ok"], [@, "error"])
 ```
 
 Braced Mesh string templates (`{$args.x}`, `{$env.X}`, `{$request.headers.x->first}`, Connect `http`
-path / header strings, `operationHeaders`, `pubsubTopic`, object-form `args` values) evaluate `??` /
-`?!` fallbacks in `@graphql-mesh/string-interpolation` (for example
-`{$env.API_HOST ?? "localhost"}`, `{$args.missing ?? $("unknown")}`). Method chains such as
-`->match` go through the shared JSONSelection `evalPath` registry when the braced expression needs
-them (Connect `http` templates that contain `->` or `[`, and other interpolator selection keys).
+path / header strings, `operationHeaders`, `pubsubTopic`, `@rateLimit` `identifier` / `message`,
+object-form `args` values) evaluate `??` / `?!` fallbacks in `@graphql-mesh/string-interpolation`
+(for example `{$env.API_HOST ?? "localhost"}`, `{$args.missing ?? $("unknown")}`). Method chains
+such as `->match` go through the shared JSONSelection `evalPath` registry when the braced expression
+needs them (Connect `http` templates that contain `->` or `[`, and other interpolator selection
+keys).
 
 ## Legacy syntax map
 
@@ -268,6 +271,7 @@ schemas. Classic `sourceName` / `sourceTypeName` / `sourceFieldName` / `sourceAr
 <Cards>
   <Cards.Card arrow title="Selection mapping" href="/v2/guides/selection-mapping" />
   <Cards.Card arrow title="Directives: @resolveTo" href="/v2/directives#resolveTo" />
+  <Cards.Card arrow title="Rate limiting" href="/v2/guides/rate-limit" />
   <Cards.Card arrow title="HTTP / REST" href="/v2/protocols/http-rest" />
   <Cards.Card
     arrow
