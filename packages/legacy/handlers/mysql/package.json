@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/mysql",
-  "version": "0.109.3",
+  "version": "0.109.4",
   "type": "module",
   "repository": {
     "type": "git",
@@ -40,7 +40,7 @@
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.3",
     "@graphql-tools/utils": "^13.2.3",
-    "@omnigraph/sql": "0.2.3",
+    "@omnigraph/sql": "0.2.4",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "tslib": "^2.9.1"

@@ -5089,7 +5089,7 @@ __metadata:
   resolution: "@e2e/mysql-employees@workspace:e2e/mysql-employees"
   dependencies:
     "@graphql-hive/gateway": "npm:^3.1.0"
-    "@omnigraph/sql": "npm:0.2.3"
+    "@omnigraph/sql": "npm:0.2.4"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5258,7 +5258,7 @@ __metadata:
   resolution: "@e2e/postgres-geodb@workspace:e2e/postgres-geodb"
   dependencies:
     "@graphql-hive/gateway": "npm:^3.1.0"
-    "@omnigraph/sql": "npm:0.2.3"
+    "@omnigraph/sql": "npm:0.2.4"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5426,7 +5426,7 @@ __metadata:
   resolution: "@e2e/sqlite-chinook@workspace:e2e/sqlite-chinook"
   dependencies:
     "@graphql-hive/gateway": "npm:^3.1.0"
-    "@omnigraph/sql": "npm:0.2.3"
+    "@omnigraph/sql": "npm:0.2.4"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -8931,7 +8931,7 @@ __metadata:
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.3"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@omnigraph/sql": "npm:0.2.3"
+    "@omnigraph/sql": "npm:0.2.4"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
@@ -9953,7 +9953,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/transport-sql@npm:0.2.3, @graphql-mesh/transport-sql@workspace:packages/transports/sql":
+"@graphql-mesh/transport-sql@npm:0.2.4, @graphql-mesh/transport-sql@workspace:packages/transports/sql":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/transport-sql@workspace:packages/transports/sql"
   dependencies:
@@ -13938,13 +13938,13 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@omnigraph/sql@npm:0.2.3, @omnigraph/sql@workspace:*, @omnigraph/sql@workspace:packages/loaders/sql":
+"@omnigraph/sql@npm:0.2.4, @omnigraph/sql@workspace:*, @omnigraph/sql@workspace:packages/loaders/sql":
   version: 0.0.0-use.local
   resolution: "@omnigraph/sql@workspace:packages/loaders/sql"
   dependencies:
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.3"
-    "@graphql-mesh/transport-sql": "npm:0.2.3"
+    "@graphql-mesh/transport-sql": "npm:0.2.4"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.3"
     "@graphql-tools/utils": "npm:^13.2.3"

@@ -1,5 +1,15 @@
 # @graphql-mesh/transport-sql
 
+## 0.2.4
+
+### Patch Changes
+
+- [#10153](https://github.com/ardatan/graphql-mesh/pull/10153)
+  [`37be27d`](https://github.com/ardatan/graphql-mesh/commit/37be27df1c3feb9ae9d529b37e16102daf597feb)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`mysql2@^3.26.4` ↗︎](https://www.npmjs.com/package/mysql2/v/3.26.4) (from
+    `^3.26.1`, in `dependencies`)
+
 ## 0.2.3
 
 ### Patch Changes
