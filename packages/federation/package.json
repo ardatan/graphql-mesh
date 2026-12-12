@@ -75,7 +75,7 @@
     "@graphql-hive/federation-gateway-audit": "0.0.3",
     "@graphql-mesh/utils": "workspace:*",
     "@graphql-tools/mock": "^10.1.5",
-    "@graphql-yoga/plugin-defer-stream": "^4.1.1",
+    "@graphql-yoga/plugin-defer-stream": "^4.2.0",
     "@theguild/federation-composition": "^0.28.0",
     "@types/lodash": "4.17.28",
     "graphql": "17.1.0",

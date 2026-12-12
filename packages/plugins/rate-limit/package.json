@@ -35,7 +35,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@envelop/rate-limiter": "^11.0.1",
+    "@envelop/rate-limiter": "^11.0.2",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/hash-sha256": "^0.0.0",
     "@graphql-mesh/string-interpolation": "^0.6.2",
