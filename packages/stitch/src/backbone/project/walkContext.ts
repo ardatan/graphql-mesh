@@ -24,6 +24,11 @@ export type ProjectionWalkCtx = {
   /** Set during a no-path walk when a second pass with paths is required. */
   missedNonNullField: boolean;
   /**
+   * Set when a function field or abstract callback would run without a response
+   * path. The caller re-projects with paths before those callbacks run.
+   */
+  needsPathPass: boolean;
+  /**
    * Memo of function-valued field invocations for this project walk (shared
    * across the optional second pass so methods are not called twice).
    */

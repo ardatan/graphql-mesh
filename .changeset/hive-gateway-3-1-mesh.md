@@ -15,7 +15,7 @@ Hive Gateway 3.1 alignment for Mesh stitching, federation compose, HTTP subgraph
 - Wrap narrowed `@join__field(type:)` `@provides` selections in typed inline fragments.
 - Prefetch leaf-only entity HTTP for mixed root and nested flatten paths once root producers complete, seeding entity reuse so nested wiring can avoid a second upstream round-trip without raising hop count. Prefetch waits for hops that supply an entity key the Fetch does not select itself.
 - Keep computed and `@requires` leaves out of the producer-served set, and keep `@provides` leaves when the entity-boundary selection is wrapped in an inline fragment.
-- Wire projection: skip response-path array allocation on the first pass, project into plain objects, use `Object.hasOwn`, cache merge-key field names, and classify parent merge keys in one pass on the entity-batch path.
+- Wire projection: skip response-path array allocation on the first pass, project into plain objects, use `Object.hasOwn`, cache merge-key field names, and classify parent merge keys in one pass on the entity-batch path. Function fields and abstract `resolveType` or `isTypeOf` callbacks re-project with response paths before they run.
 - Cache each hop subschema's transformed schema and entity field maps so reuse snapshots skip repeated type lookups on the warm execute path.
 - Capture hot ESM bindings once on the backbone execute path (fetch, entity reuse, dataflow).
 - Capture remaining hot projection and reuse bindings once, and probe annotated objects with own-property checks so warm execute skips repeated prototype walks.
