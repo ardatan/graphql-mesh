@@ -3,7 +3,7 @@
   "private": true,
   "dependencies": {
     "@envelop/core": "^6.0.1",
-    "@envelop/depth-limit": "^8.0.1",
+    "@envelop/depth-limit": "^8.0.2",
     "@graphql-mesh/cache-cfw-kv": "0.109.0",
     "@graphql-mesh/cli": "0.104.1",
     "@graphql-mesh/graphql": "0.108.0",

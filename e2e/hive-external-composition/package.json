@@ -2,7 +2,7 @@
   "name": "@e2e/hive-external-composition",
   "private": true,
   "dependencies": {
-    "@graphql-hive/cli": "0.69.0",
+    "@graphql-hive/cli": "0.69.1",
     "@graphql-hive/gateway": "3.1.0",
     "@graphql-mesh/transport-connect": "workspace:*",
     "@graphql-mesh/transport-http": "workspace:*",
