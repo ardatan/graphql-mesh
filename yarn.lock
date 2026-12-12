@@ -1214,13 +1214,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@aws-sdk/util-format-url@npm:^3.972.62":
-  version: 3.972.62
-  resolution: "@aws-sdk/util-format-url@npm:3.972.62"
+"@aws-sdk/util-format-url@npm:^3.972.63":
+  version: 3.972.63
+  resolution: "@aws-sdk/util-format-url@npm:3.972.63"
   dependencies:
-    "@aws-sdk/core": "npm:^3.981.2"
+    "@aws-sdk/core": "npm:^3.981.3"
     tslib: "npm:^2.6.2"
-  checksum: 10c0/172ce40d61d20b766adcae73cb81fcadd869465fdd6f00be9e5e7d78febe8eda67f2468a023c8a02e4d7d37b15bf437636f43bf6ffab179968688b7b15be1854
+  checksum: 10c0/b203f838047fa720cd6a3082fc4ccedfee3504be946e220cefcea04678a7cbe68f296929a3a1ca8115f976c30faab25d563365974755e543c0b4366992f8219d
   languageName: node
   linkType: hard
 
@@ -8448,7 +8448,7 @@ __metadata:
   dependencies:
     "@aws-crypto/sha256-js": "npm:^5.2.0"
     "@aws-sdk/credential-providers": "npm:^3.1187.0"
-    "@aws-sdk/util-format-url": "npm:^3.972.62"
+    "@aws-sdk/util-format-url": "npm:^3.972.63"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.2"
@@ -42986,10 +42986,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tslib@npm:2.9.1":
-  version: 2.9.1
-  resolution: "tslib@npm:2.9.1"
-  checksum: 10c0/8ff46e7a4d19fa62c23483c89cf5ccc3906e742ef6e6d60bd3826b686143b300b4f6f04161cc1cf31a6b11fe70e1058ae4d4e4a108b5c68326d469684736a83c
+"tslib@npm:2.8.1":
+  version: 2.8.1
+  resolution: "tslib@npm:2.8.1"
+  checksum: 10c0/9c4759110a19c53f992d9aae23aac5ced636e99887b51b9e61def52611732872ff7668757d4e4c61f19691e36f4da981cd9485e869b4a7408d689f6bf1f14e62
   languageName: node
   linkType: hard
 
