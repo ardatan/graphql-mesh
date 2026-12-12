@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-thrift",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,9 +37,9 @@
   "dependencies": {
     "@creditkarma/thrift-client": "^1.0.4",
     "@creditkarma/thrift-server-core": "^1.0.4",
-    "@graphql-mesh/string-interpolation": "^0.6.0",
-    "@graphql-mesh/transport-common": "^2.0.1",
-    "@graphql-mesh/utils": "^0.108.0",
+    "@graphql-mesh/string-interpolation": "^0.6.3",
+    "@graphql-mesh/transport-common": "^2.0.4",
+    "@graphql-mesh/utils": "^0.108.3",
     "@graphql-tools/utils": "^13.2.3",
     "pascal-case": "^3.1.2",
     "tslib": "^2.9.1"

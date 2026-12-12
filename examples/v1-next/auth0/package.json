@@ -14,7 +14,7 @@
     "@graphql-hive/gateway": "^3.1.0",
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/compose-cli": "workspace:^",
-    "@graphql-mesh/plugin-operation-field-permissions": "^0.108.0",
+    "@graphql-mesh/plugin-operation-field-permissions": "^0.108.1",
     "@omnigraph/json-schema": "workspace:^",
     "graphql": "17.1.0"
   },

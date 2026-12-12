@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/cache-upstash-redis",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/types": "^0.108.0",
+    "@graphql-mesh/types": "^0.108.1",
     "@upstash/redis": "^1.41.1",
     "@whatwg-node/disposablestack": "^0.1.0",
     "tslib": "^2.9.1"

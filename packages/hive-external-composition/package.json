@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/hive-external-composition",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Hive Console external composition service powered by GraphQL Mesh",
   "repository": {
@@ -57,9 +57,9 @@
     "graphql": "^16.12.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/fusion-composition": "^0.12.4",
-    "@graphql-mesh/hash-sha256": "^0.0.0",
-    "@graphql-mesh/utils": "^0.108.2",
+    "@graphql-mesh/fusion-composition": "^0.12.5",
+    "@graphql-mesh/hash-sha256": "^0.0.1",
+    "@graphql-mesh/utils": "^0.108.3",
     "@graphql-tools/utils": "^13.2.3",
     "@theguild/federation-composition": "^0.28.0",
     "@whatwg-node/server": "^0.13.3",

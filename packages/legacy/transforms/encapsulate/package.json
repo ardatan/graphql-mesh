@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transform-encapsulate",
-  "version": "0.108.0",
+  "version": "0.108.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -36,11 +36,11 @@
   },
   "dependencies": {
     "@graphql-hive/pubsub": "^3.0.0",
-    "@graphql-mesh/types": "^0.108.0",
-    "@graphql-mesh/utils": "^0.108.0",
-    "@graphql-tools/delegate": "^14.0.0",
+    "@graphql-mesh/types": "^0.108.1",
+    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-tools/delegate": "^14.0.3",
     "@graphql-tools/utils": "^13.2.3",
-    "@graphql-tools/wrap": "^12.0.1",
+    "@graphql-tools/wrap": "^12.0.4",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

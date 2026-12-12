@@ -1,5 +1,27 @@
 # @graphql-mesh/plugin-hive
 
+## 0.109.1
+
+### Patch Changes
+
+- [#10126](https://github.com/ardatan/graphql-mesh/pull/10126)
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`tslib@^2.9.1` ↗︎](https://www.npmjs.com/package/tslib/v/2.9.1) (from
+    `^2.4.0`, in `dependencies`)
+
+- [#10150](https://github.com/ardatan/graphql-mesh/pull/10150)
+  [`b7ad29c`](https://github.com/ardatan/graphql-mesh/commit/b7ad29c6f9856af38fd130fc4226104ad48c2968)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency
+    [`@graphql-hive/yoga@^0.52.0` ↗︎](https://www.npmjs.com/package/@graphql-hive/yoga/v/0.52.0)
+    (from `^0.51.0`, in `dependencies`)
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/string-interpolation@0.6.3
+  - @graphql-mesh/types@0.108.1
+
 ## 0.109.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@omnigraph/neo4j",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,10 +37,10 @@
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-hive/pubsub": "^3.0.0",
-    "@graphql-mesh/transport-neo4j": "^0.14.0",
-    "@graphql-mesh/types": "^0.108.0",
-    "@graphql-mesh/utils": "^0.108.0",
-    "@graphql-tools/delegate": "^14.0.0",
+    "@graphql-mesh/transport-neo4j": "^0.14.1",
+    "@graphql-mesh/types": "^0.108.1",
+    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-tools/delegate": "^14.0.3",
     "@graphql-tools/schema": "^11.0.10",
     "@neo4j/introspector": "^5.0.0",
     "neo4j-driver": "^6.3.2",

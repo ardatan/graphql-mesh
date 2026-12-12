@@ -1,5 +1,28 @@
 # @graphql-mesh/migrate-config-cli
 
+## 2.0.1
+
+### Patch Changes
+
+- [#10126](https://github.com/ardatan/graphql-mesh/pull/10126)
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`tslib@^2.9.1` ↗︎](https://www.npmjs.com/package/tslib/v/2.9.1) (from
+    `^2.4.0`, in `dependencies`)
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`1c440ee`](https://github.com/ardatan/graphql-mesh/commit/1c440eebe92fa2379ac60e081034dd989f30a209),
+  [`a18d148`](https://github.com/ardatan/graphql-mesh/commit/a18d1483902bd01021b1351b84b9df1f1b8ea295),
+  [`b7ad29c`](https://github.com/ardatan/graphql-mesh/commit/b7ad29c6f9856af38fd130fc4226104ad48c2968),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`b7ad29c`](https://github.com/ardatan/graphql-mesh/commit/b7ad29c6f9856af38fd130fc4226104ad48c2968),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/cli@0.104.2
+  - @graphql-mesh/config@0.112.2
+  - @graphql-mesh/types@0.108.1
+  - @graphql-mesh/utils@0.108.3
+
 ## 2.0.0
 
 ### Major Changes

@@ -1,5 +1,18 @@
 # @graphql-mesh/hive-external-composition
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`d0aa51b`](https://github.com/ardatan/graphql-mesh/commit/d0aa51bfa9cd270535acd78678f690c49b427c5e),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/fusion-composition@0.12.5
+  - @graphql-mesh/hash-sha256@0.0.1
+  - @graphql-mesh/utils@0.108.3
+
 ## 0.1.2
 
 ### Patch Changes

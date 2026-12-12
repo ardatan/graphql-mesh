@@ -1,5 +1,28 @@
 # @graphql-mesh/plugin-snapshot
 
+## 0.108.1
+
+### Patch Changes
+
+- [#10126](https://github.com/ardatan/graphql-mesh/pull/10126)
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`tslib@^2.9.1` ↗︎](https://www.npmjs.com/package/tslib/v/2.9.1) (from
+    `^2.4.0`, in `dependencies`)
+
+- [#10133](https://github.com/ardatan/graphql-mesh/pull/10133)
+  [`d0aa51b`](https://github.com/ardatan/graphql-mesh/commit/d0aa51bfa9cd270535acd78678f690c49b427c5e)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`minimatch@^11.0.11` ↗︎](https://www.npmjs.com/package/minimatch/v/11.0.11)
+    (from `^11.0.10`, in `dependencies`)
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/string-interpolation@0.6.3
+  - @graphql-mesh/types@0.108.1
+  - @graphql-mesh/utils@0.108.3
+
 ## 0.108.0
 
 ### Minor Changes

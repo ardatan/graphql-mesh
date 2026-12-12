@@ -1,5 +1,32 @@
 # @graphql-mesh/plugin-response-cache
 
+## 0.108.1
+
+### Patch Changes
+
+- [#10126](https://github.com/ardatan/graphql-mesh/pull/10126)
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`tslib@^2.9.1` ↗︎](https://www.npmjs.com/package/tslib/v/2.9.1) (from
+    `^2.4.0`, in `dependencies`)
+
+- [#10150](https://github.com/ardatan/graphql-mesh/pull/10150)
+  [`b7ad29c`](https://github.com/ardatan/graphql-mesh/commit/b7ad29c6f9856af38fd130fc4226104ad48c2968)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency
+    [`@envelop/response-cache@^10.0.2` ↗︎](https://www.npmjs.com/package/@envelop/response-cache/v/10.0.2)
+    (from `^10.0.1`, in `dependencies`)
+  - Updated dependency
+    [`@graphql-yoga/plugin-response-cache@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-yoga/plugin-response-cache/v/4.2.0)
+    (from `^4.1.1`, in `dependencies`)
+- Updated dependencies
+  [[`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97),
+  [`97706e4`](https://github.com/ardatan/graphql-mesh/commit/97706e4952e98ddb0fb0489b9273ab3d21d35f97)]:
+  - @graphql-mesh/string-interpolation@0.6.3
+  - @graphql-mesh/types@0.108.1
+  - @graphql-mesh/utils@0.108.3
+
 ## 0.108.0
 
 ### Minor Changes

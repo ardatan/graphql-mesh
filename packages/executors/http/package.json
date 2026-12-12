@@ -1,6 +1,6 @@
 {
   "name": "@graphql-tools/executor-http",
-  "version": "4.1.0",
+  "version": "4.1.1",
   "type": "module",
   "description": "HTTP GraphQL executor",
   "repository": {
@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "@graphql-hive/signal": "^3.1.0",
-    "@graphql-mesh/hash-sha256": "^0.0.0",
+    "@graphql-mesh/hash-sha256": "^0.0.1",
     "@graphql-tools/executor-common": "workspace:*",
     "@graphql-tools/utils": "^13.2.3",
     "@repeaterjs/repeater": "^3.1.0",
