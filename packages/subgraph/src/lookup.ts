@@ -1,8 +1,10 @@
 import {
   getNamedType,
+  isInterfaceType,
   isListType,
   isNonNullType,
   isObjectType,
+  isUnionType,
   Kind,
   type FieldNode,
   type GraphQLArgument,
@@ -45,32 +47,122 @@ function getPath(obj: any, path: string[]): any {
   return cur;
 }
 
-/**
- * Build Query-field args from a Mesh `@merge` `argsExpr` such as
- * `sku: $key.sku, variationId: $key.variation.id`.
- * Static (non-`$key`) fragments are left unset here; callers may merge
- * `additionalArgs` separately when needed.
- */
-function argsFromMergeArgsExpr(argsExpr: string, reference: any): Record<string, any> {
-  const args: Record<string, any> = {};
-  // Top-level `name: value` pairs; values are `$key...` paths for entity hops.
-  for (const rawPart of argsExpr.split(',')) {
+type MergeValueExpr =
+  | { kind: 'key'; path: string[] | null }
+  | { kind: 'object'; fields: Array<{ name: string; value: MergeValueExpr }> };
+
+/** Split on `sep` only at brace depth 0 so nested `{ a: $key.a, b: $key.b }` stays intact. */
+function splitTopLevel(expr: string, sep: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i];
+    if (c === '{') {
+      depth++;
+    } else if (c === '}') {
+      depth--;
+    } else if (c === sep && depth === 0) {
+      parts.push(expr.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(expr.slice(start));
+  return parts;
+}
+
+function parseMergeValue(expr: string): MergeValueExpr | undefined {
+  const trimmed = expr.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    const inner = trimmed.slice(1, -1).trim();
+    const fields: Array<{ name: string; value: MergeValueExpr }> = [];
+    if (inner) {
+      for (const rawPart of splitTopLevel(inner, ',')) {
+        const part = rawPart.trim();
+        if (!part) {
+          continue;
+        }
+        const colon = part.indexOf(':');
+        if (colon < 0) {
+          return undefined;
+        }
+        const name = part.slice(0, colon).trim();
+        const value = parseMergeValue(part.slice(colon + 1));
+        if (!name || !value) {
+          return undefined;
+        }
+        fields.push({ name, value });
+      }
+    }
+    return { kind: 'object', fields };
+  }
+  const keyMatch = /^\$key(?:\.([\w.]+))?$/.exec(trimmed);
+  if (!keyMatch) {
+    return undefined;
+  }
+  return { kind: 'key', path: keyMatch[1] ? keyMatch[1].split('.') : null };
+}
+
+function parseMergeArgsExpr(
+  argsExpr: string,
+): Array<{ name: string; value: MergeValueExpr }> | undefined {
+  const fields: Array<{ name: string; value: MergeValueExpr }> = [];
+  for (const rawPart of splitTopLevel(argsExpr, ',')) {
     const part = rawPart.trim();
     if (!part) {
       continue;
     }
     const colon = part.indexOf(':');
     if (colon < 0) {
-      continue;
+      return undefined;
     }
-    const argName = part.slice(0, colon).trim();
-    const valueExpr = part.slice(colon + 1).trim();
-    const keyMatch = /^\$key(?:\.([\w.]+))?$/.exec(valueExpr);
-    if (!keyMatch) {
-      continue;
+    const name = part.slice(0, colon).trim();
+    const value = parseMergeValue(part.slice(colon + 1));
+    if (!name || !value) {
+      return undefined;
     }
-    const pathStr = keyMatch[1];
-    args[argName] = pathStr ? getPath(reference, pathStr.split('.')) : reference;
+    fields.push({ name, value });
+  }
+  return fields;
+}
+
+function valueFromMergeExpr(expr: MergeValueExpr, reference: any): any {
+  if (expr.kind === 'key') {
+    return expr.path ? getPath(reference, expr.path) : reference;
+  }
+  const out: Record<string, any> = {};
+  for (const field of expr.fields) {
+    out[field.name] = valueFromMergeExpr(field.value, reference);
+  }
+  return out;
+}
+
+function keyPathsFromMergeExpr(expr: MergeValueExpr, into: string[][]): void {
+  if (expr.kind === 'key') {
+    if (expr.path) {
+      into.push(expr.path);
+    }
+    return;
+  }
+  for (const field of expr.fields) {
+    keyPathsFromMergeExpr(field.value, into);
+  }
+}
+
+/**
+ * Build Query-field args from a Mesh `@merge` `argsExpr` such as
+ * `sku: $key.sku, variationId: $key.variation.id` or `input: { id: $key.id }`.
+ * Static (non-`$key`) fragments are left unset here; callers may merge
+ * `additionalArgs` separately when needed.
+ */
+function argsFromMergeArgsExpr(argsExpr: string, reference: any): Record<string, any> {
+  const parsed = parseMergeArgsExpr(argsExpr);
+  const args: Record<string, any> = {};
+  if (!parsed) {
+    return args;
+  }
+  for (const field of parsed) {
+    args[field.name] = valueFromMergeExpr(field.value, reference);
   }
   return args;
 }
@@ -116,6 +208,8 @@ interface EntityEntryPoint {
    * (used for multi-key entity types). Empty means "always try; NonNull args decide".
    */
   requiredPaths: string[][];
+  /** Representation paths this entry reads as keys, including nullable keys. */
+  keyPaths: string[][];
 }
 
 function argsSatisfyNonNull(field: GraphQLField<any, any>, args: Record<string, any>): boolean {
@@ -175,6 +269,7 @@ function collectEntityEntryPoints(schema: GraphQLSchema): Map<string, EntityEntr
     if (lookupDir) {
       const representationToArg = new Map<string, string>();
       const requiredPaths: string[][] = [];
+      const keyPaths: string[][] = [];
       for (const arg of field.args) {
         const argDirectives = getDefDirectives(schema, arg as any);
         const isDir = argDirectives.find(d => d.name === 'is');
@@ -183,6 +278,9 @@ function collectEntityEntryPoints(schema: GraphQLSchema): Map<string, EntityEntr
             ? isDir.args.field
             : arg.name;
         representationToArg.set(entityField, arg.name);
+        if (/^[\w.]+$/.test(entityField)) {
+          keyPaths.push(entityField.split('.'));
+        }
         // Only NonNull key args gate matching; optional lookup args may be absent.
         if (isNonNullType(arg.type) && /^[\w.]+$/.test(entityField)) {
           requiredPaths.push(entityField.split('.'));
@@ -191,6 +289,7 @@ function collectEntityEntryPoints(schema: GraphQLSchema): Map<string, EntityEntr
       push(returnType.name, {
         field,
         requiredPaths,
+        keyPaths,
         argsFromReference(reference) {
           const args: Record<string, any> = {};
           for (const [entityField, argName] of representationToArg) {
@@ -213,24 +312,35 @@ function collectEntityEntryPoints(schema: GraphQLSchema): Map<string, EntityEntr
         field.args.filter(a => isNonNullType(a.type)).map(a => a.name),
       );
       const requiredPaths: string[][] = [];
-      for (const rawPart of argsExpr.split(',')) {
-        const part = rawPart.trim();
-        const colon = part.indexOf(':');
-        if (colon < 0) {
-          continue;
+      const keyPaths: string[][] = [];
+      const parsed = parseMergeArgsExpr(argsExpr) ?? [];
+      const keyField =
+        typeof mergeDir.args?.keyField === 'string' ? mergeDir.args.keyField.trim() : '';
+      if (keyField && !/\s/.test(keyField)) {
+        keyPaths.push(keyField.split('.'));
+      } else if (keyField) {
+        for (const part of keyField.split(/\s+/)) {
+          if (part) {
+            keyPaths.push([part]);
+          }
         }
-        const argName = part.slice(0, colon).trim();
-        const valueExpr = part.slice(colon + 1).trim();
-        const keyMatch = /^\$key\.([\w.]+)$/.exec(valueExpr);
+      }
+      for (const part of parsed) {
+        const paths: string[][] = [];
+        keyPathsFromMergeExpr(part.value, paths);
+        if (!keyPaths.length) {
+          keyPaths.push(...paths);
+        }
         // Only NonNull merge args gate matching so optional @requires extras
         // (e.g. User.totalProductsCreated) do not block a plain @key lookup.
-        if (keyMatch?.[1] && nonNullArgNames.has(argName)) {
-          requiredPaths.push(keyMatch[1].split('.'));
+        if (nonNullArgNames.has(part.name)) {
+          requiredPaths.push(...paths);
         }
       }
       push(returnType.name, {
         field,
         requiredPaths,
+        keyPaths,
         argsFromReference(reference) {
           return argsFromMergeArgsExpr(argsExpr, reference);
         },
@@ -246,20 +356,37 @@ function collectEntityEntryPoints(schema: GraphQLSchema): Map<string, EntityEntr
  * named fragments on the entity). Used so transport / wrapSchema resolvers see
  * a Query-field-shaped `info`, not the `_entities` field itself.
  */
+function typeConditionApplies(
+  schema: GraphQLResolveInfo['schema'],
+  typeName: string,
+  condition: string | undefined,
+): boolean {
+  if (!condition || condition === typeName) {
+    return true;
+  }
+  const conditionType = schema.getType(condition);
+  if (conditionType == null || (!isInterfaceType(conditionType) && !isUnionType(conditionType))) {
+    return false;
+  }
+  return schema.getPossibleTypes(conditionType).some(possible => possible.name === typeName);
+}
+
 function entitySelectionSetFromEntitiesInfo(
   info: GraphQLResolveInfo,
   typeName: string,
 ): SelectionSetNode | undefined {
-  const fromSelections = (selections: readonly any[] | undefined): SelectionSetNode | undefined => {
-    if (!selections) {
-      return undefined;
+  const selections: SelectionSetNode['selections'][number][] = [];
+  const collect = (list: readonly any[] | undefined) => {
+    if (!list) {
+      return;
     }
-    for (const selection of selections) {
+    for (const selection of list) {
       if (selection.kind === Kind.INLINE_FRAGMENT) {
         const typeCondition = selection.typeCondition?.name.value;
-        if (!typeCondition || typeCondition === typeName) {
-          return selection.selectionSet;
+        if (typeConditionApplies(info.schema, typeName, typeCondition)) {
+          selections.push(selection);
         }
+        continue;
       }
       if (selection.kind === Kind.FRAGMENT_SPREAD) {
         const fragment = info.fragments[selection.name.value];
@@ -267,21 +394,20 @@ function entitySelectionSetFromEntitiesInfo(
           continue;
         }
         const typeCondition = fragment.typeCondition?.name.value;
-        if (!typeCondition || typeCondition === typeName) {
-          return fragment.selectionSet;
+        if (typeConditionApplies(info.schema, typeName, typeCondition)) {
+          selections.push(selection);
         }
       }
     }
-    return undefined;
   };
 
   for (const fieldNode of info.fieldNodes) {
-    const found = fromSelections(fieldNode.selectionSet?.selections);
-    if (found) {
-      return found;
-    }
+    collect(fieldNode.selectionSet?.selections);
   }
-  return undefined;
+  if (!selections.length) {
+    return undefined;
+  }
+  return { kind: Kind.SELECTION_SET, selections };
 }
 
 /**
@@ -342,8 +468,16 @@ function pickEntryPoint(
     if (!argsSatisfyNonNull(entry.field, args)) {
       continue;
     }
-    // Prefer the entry whose required key paths cover the most of the representation.
-    const score = entry.requiredPaths.length;
+    // Prefer an entry whose key is actually present, then the one whose
+    // NonNull required paths cover more of the representation. Optional
+    // @requires extras stay optional and do not count as keys.
+    let supplied = 0;
+    for (const path of entry.keyPaths) {
+      if (getPath(reference, path) != null) {
+        supplied++;
+      }
+    }
+    const score = supplied * 1000 + entry.requiredPaths.length;
     if (!best || score > best.score) {
       best = { entry, args, score };
     }

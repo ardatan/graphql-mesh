@@ -55,9 +55,11 @@ function loadResultsRepeats(dir: string, runner: string): unknown[] {
     return [];
   }
   const repeats: unknown[] = [];
-  const files = readdirSync(base)
-    .filter(f => /^results(-run-\d+)?\.json$/.test(f))
-    .sort();
+  const names = readdirSync(base);
+  // Numbered repeats are the measurement. results.json is a copy of the last
+  // repeat and is only a fallback for older artifacts that have no numbered files.
+  const numbered = names.filter(f => /^results-run-\d+\.json$/.test(f)).sort();
+  const files = numbered.length ? numbered : names.filter(f => f === 'results.json');
   for (const f of files) {
     const raw = readJson(join(base, f));
     if (raw) {

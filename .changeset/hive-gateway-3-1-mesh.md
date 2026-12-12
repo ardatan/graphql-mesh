@@ -13,7 +13,8 @@ Hive Gateway 3.1 alignment for Mesh stitching, federation compose, HTTP subgraph
 - Planning: Pass 3 cross-wave same-subgraph densify for BatchFetch and Fetch, keep Federation `@provides` external leaves on the providing hop, and skip nested entity Fetches when the uniquely owning subgraph already returns those leaves.
 - Omit `@requires` edges when the subgraph has no resolvable `@key`.
 - Wrap narrowed `@join__field(type:)` `@provides` selections in typed inline fragments.
-- Prefetch leaf-only entity HTTP for mixed root and nested flatten paths once root producers complete, seeding entity reuse so nested wiring can avoid a second upstream round-trip without raising hop count.
+- Prefetch leaf-only entity HTTP for mixed root and nested flatten paths once root producers complete, seeding entity reuse so nested wiring can avoid a second upstream round-trip without raising hop count. Prefetch waits for hops that supply an entity key the Fetch does not select itself.
+- Keep computed and `@requires` leaves out of the producer-served set, and keep `@provides` leaves when the entity-boundary selection is wrapped in an inline fragment.
 - Wire projection: skip response-path array allocation on the first pass, project into plain objects, use `Object.hasOwn`, cache merge-key field names, and classify parent merge keys in one pass on the entity-batch path.
 - Cache each hop subschema's transformed schema and entity field maps so reuse snapshots skip repeated type lookups on the warm execute path.
 - Capture hot ESM bindings once on the backbone execute path (fetch, entity reuse, dataflow).
@@ -34,5 +35,5 @@ Hive Gateway 3.1 alignment for Mesh stitching, federation compose, HTTP subgraph
 
 `@graphql-mesh/subgraph`:
 
-- `@lookup` resolveReference builds a Query-field-shaped ResolveInfo for the lookup field (including the entity fragment) so Gateway 3.1+ `serveSubgraph` / encapsulate + HTTP transport can delegate without emptying the operation.
-- Wire singleton Mesh `@merge` entity entry fields into `_entities` `resolveReference`, including multi-key selection from the representation.
+- `@lookup` resolveReference builds a Query-field-shaped ResolveInfo for the lookup field (including every applicable entity fragment) so Gateway 3.1+ `serveSubgraph` / encapsulate + HTTP transport can delegate without emptying the operation.
+- Wire singleton Mesh `@merge` entity entry fields into `_entities` `resolveReference`, including multi-key selection from the representation, nested `argsExpr` objects, and preference for an entry whose key is present on the representation.

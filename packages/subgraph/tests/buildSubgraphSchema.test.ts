@@ -710,6 +710,148 @@ describe('buildSubgraphSchema', () => {
     });
   });
 
+  it('builds nested merge args, keeps every entity fragment, and prefers a supplied key', async () => {
+    const typeDefs = /* GraphQL */ `
+      ${FEDERATION_AND_LOOKUP_DIRECTIVES}
+      directive @merge(
+        subgraph: String!
+        argsExpr: String
+        keyArg: String
+        keyField: String
+        key: [String]
+        additionalArgs: String
+      ) on FIELD_DEFINITION
+
+      extend schema
+        @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+        @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
+        @link(url: "https://graphql.github.io/graphql-federation-spec/draft", import: ["@lookup"])
+
+      type Query {
+        productBySku(sku: String): Product
+          @merge(subgraph: "products", keyField: "sku", argsExpr: "sku: $key.sku")
+        product(id: ID): Product @lookup
+        productByInput(input: ProductInput): Product
+          @merge(subgraph: "products", keyField: "id", keyArg: "input.id")
+      }
+
+      input ProductInput {
+        id: ID
+      }
+
+      type Product @key(fields: "id") @key(fields: "sku") {
+        id: ID
+        sku: String
+        name: String
+      }
+    `;
+    const schema = await buildSubgraphSchema({
+      typeDefs,
+      resolvers: {
+        Query: {
+          productBySku: (_: unknown, args: { sku?: string }) => ({
+            sku: args.sku,
+            name: `sku:${args.sku}`,
+          }),
+          product: (_: unknown, args: { id?: string }) => ({
+            id: args.id,
+            name: `id:${args.id}`,
+          }),
+          productByInput: (_: unknown, args: { input?: { id?: string } }) => ({
+            id: args.input?.id,
+            name: `input:${args.input?.id}`,
+          }),
+        },
+      },
+    });
+
+    const byId = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on Product {
+              id
+            }
+            ... on Product {
+              name
+            }
+          }
+        }
+      `),
+      variableValues: { reps: [{ __typename: 'Product', id: '1' }] },
+    });
+    expect(byId.errors).toBeUndefined();
+    expect(byId.data).toEqual({ _entities: [{ id: '1', name: 'id:1' }] });
+
+    const nested = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on Product {
+              name
+            }
+          }
+        }
+      `),
+      variableValues: { reps: [{ __typename: 'Product', id: '9' }] },
+    });
+    expect(nested.errors).toBeUndefined();
+    expect((nested.data as any)._entities[0].name).toBe('id:9');
+
+    const inputSchema = await buildSubgraphSchema({
+      typeDefs: /* GraphQL */ `
+        ${FEDERATION_AND_LOOKUP_DIRECTIVES}
+        directive @merge(
+          subgraph: String!
+          argsExpr: String
+          keyArg: String
+          keyField: String
+          key: [String]
+          additionalArgs: String
+        ) on FIELD_DEFINITION
+        extend schema
+          @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+          @link(url: "https://specs.graphql-mesh.dev/core/v0.1", import: ["@merge"])
+        type Query {
+          product(input: ProductInput!): Product
+            @merge(subgraph: "products", keyField: "id", keyArg: "input.id")
+        }
+        input ProductInput {
+          id: ID!
+        }
+        type Product @key(fields: "id") {
+          id: ID!
+          name: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: (_: unknown, args: { input: { id: string } }) => ({
+            id: args.input.id,
+            name: `nested:${args.input.id}`,
+          }),
+        },
+      },
+    });
+    const nestedArgs = await execute({
+      schema: inputSchema,
+      document: parse(/* GraphQL */ `
+        query ($reps: [_Any!]!) {
+          _entities(representations: $reps) {
+            ... on Product {
+              name
+            }
+          }
+        }
+      `),
+      variableValues: { reps: [{ __typename: 'Product', id: '7' }] },
+    });
+    expect(nestedArgs.errors).toBeUndefined();
+    expect(nestedArgs.data).toEqual({ _entities: [{ name: 'nested:7' }] });
+  });
+
   it('resolves _entities through encapsulate @lookup + HTTP transport', async () => {
     // Hive Gateway 3.1+ serveSubgraph uses buildSubgraphSchema. Encapsulate leaves
     // `@lookup` on `_encapsulated_*` Query fields whose wrapSchema resolvers need a
