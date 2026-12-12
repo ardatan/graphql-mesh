@@ -4316,12 +4316,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@connectrpc/connect@npm:2.3.0":
-  version: 2.3.0
-  resolution: "@connectrpc/connect@npm:2.3.0"
+"@connectrpc/connect@npm:2.3.2":
+  version: 2.3.2
+  resolution: "@connectrpc/connect@npm:2.3.2"
   peerDependencies:
     "@bufbuild/protobuf": ^2.7.0
-  checksum: 10c0/53884a6729e3b6132445484d22af7d7cb261cfdbc5f5173101eec62014adea0cb955384ab0a4ee234548d857c5dab5006bb644223e87adcd0604987416568533
+  checksum: 10c0/2ec0fc65617f6d85994a28cc6dcde92f708335ce0b5fa25e138d5318475936578853138f6650a2ef5b843bfde3f4a6c24687cc55095be2bdc0b16a8eafed164d
   languageName: node
   linkType: hard
 
@@ -5308,7 +5308,7 @@ __metadata:
   dependencies:
     "@bufbuild/protobuf": "npm:2.17.0"
     "@bufbuild/protoc-gen-es": "npm:2.17.0"
-    "@connectrpc/connect": "npm:2.3.0"
+    "@connectrpc/connect": "npm:2.3.2"
     "@connectrpc/connect-node": "npm:2.3.2"
     "@graphql-hive/gateway": "npm:^3.1.0"
     "@graphql-mesh/compose-cli": "workspace:*"
