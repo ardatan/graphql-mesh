@@ -68,7 +68,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-crypto/sha256-js": "^6.0.0",
     "@aws-sdk/credential-providers": "^3.1187.0",
     "@aws-sdk/util-format-url": "^3.972.63",
     "@smithy/protocol-http": "^5.6.2",
