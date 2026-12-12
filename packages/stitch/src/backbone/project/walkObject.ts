@@ -1,23 +1,45 @@
 import type { GraphQLObjectType } from 'graphql';
 import {
-  FIELD_SUBSCHEMA_MAP_SYMBOL,
-  OBJECT_SUBSCHEMA_SYMBOL,
-  UNPATHED_ERRORS_SYMBOL,
+  FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
-import { isDangerousObjectKey } from '@graphql-tools/utils';
-import { collectProjectionFields } from '../plan/projection/collect.js';
+import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
+import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type {
   ProjectionCollectedField,
   ProjectionFieldTypeMeta,
   ProjectionObjectPlan,
 } from '../plan/projection/types.js';
-import { isPlanResolvedField, PLAN_RESOLVED_KEYS } from '../planResolvedFields.js';
-import { copyExternalObjectAnnotations, isPlainObject } from './annotations.js';
+import {
+  isPlanResolvedField as isPlanResolvedFieldImport,
+  PLAN_RESOLVED_KEYS,
+} from '../planResolvedFields.js';
+import {
+  copyExternalObjectAnnotations,
+  hasOwnAnnotation,
+  isPlainObject as isPlainObjectImport,
+} from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
-import { childResponsePath, noteMissedNonNullField } from './paths.js';
+import {
+  childResponsePath as childResponsePathImport,
+  noteMissedNonNullField as noteMissedNonNullFieldImport,
+} from './paths.js';
 import { runtimeTypenameOf } from './resolveRuntimeType.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
-import { projectPlannedValue } from './walkValue.js';
+import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
+
+// Capture live ESM bindings once (gateway #2816 / vitest export-getter tax).
+const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
+const isDangerousObjectKey = isDangerousObjectKeyImport;
+const isPlanResolvedField = isPlanResolvedFieldImport;
+const childResponsePath = childResponsePathImport;
+const noteMissedNonNullField = noteMissedNonNullFieldImport;
+const projectPlannedValue = projectPlannedValueImport;
+const collectProjectionFields = collectProjectionFieldsImport;
+const isPlainObject = isPlainObjectImport;
 
 /** GraphQL Int bounds (graphql-js GRAPHQL_MAX_INT / GRAPHQL_MIN_INT). */
 const GRAPHQL_MAX_INT = 2147483647;
@@ -54,16 +76,16 @@ function isWireLeafIdentity(meta: ProjectionFieldTypeMeta, raw: unknown): boolea
 }
 
 function stripWireAnnotations(value: Record<string, any>): void {
-  if (OBJECT_SUBSCHEMA_SYMBOL in value) {
+  if (hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL)) {
     Reflect.deleteProperty(value, OBJECT_SUBSCHEMA_SYMBOL);
   }
-  if (FIELD_SUBSCHEMA_MAP_SYMBOL in value) {
+  if (hasOwnAnnotation(value, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
     Reflect.deleteProperty(value, FIELD_SUBSCHEMA_MAP_SYMBOL);
   }
-  if (UNPATHED_ERRORS_SYMBOL in value) {
+  if (hasOwnAnnotation(value, UNPATHED_ERRORS_SYMBOL)) {
     Reflect.deleteProperty(value, UNPATHED_ERRORS_SYMBOL);
   }
-  if (PLAN_RESOLVED_KEYS in value) {
+  if (hasOwnAnnotation(value, PLAN_RESOLVED_KEYS)) {
     Reflect.deleteProperty(value, PLAN_RESOLVED_KEYS);
   }
 }
@@ -217,7 +239,7 @@ function projectObjectInPlace(
     return undefined;
   }
   const keep = prep.keep;
-  const objectIsSubgraph = objectFromSubgraph || OBJECT_SUBSCHEMA_SYMBOL in value;
+  const objectIsSubgraph = objectFromSubgraph || hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL);
   for (const nested of fields) {
     const responseKey = nested.responseKey;
     if (nested.meta.isNonNull && value[responseKey] == null) {
@@ -237,7 +259,7 @@ function projectObjectInPlace(
       if (isDangerousObjectKey(responseKey)) {
         continue;
       }
-      if (!Object.prototype.hasOwnProperty.call(value, responseKey)) {
+      if (!Object.hasOwn(value, responseKey)) {
         if (nested.meta.fieldConfig && !nested.meta.isNonNull) {
           pending.push({ kind: 'set', key: responseKey, value: null });
         }
@@ -340,7 +362,7 @@ export function projectObjectWithPlan(
   objectFromSubgraph = false,
 ): Record<string, any> | null {
   const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableDefaults);
-  const objectIsSubgraph = objectFromSubgraph || OBJECT_SUBSCHEMA_SYMBOL in value;
+  const objectIsSubgraph = objectFromSubgraph || hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL);
   if (ctx.inPlaceWire && !ctx.trackPaths && isPlainObject(value)) {
     const inPlace = projectObjectInPlace(
       ctx,
@@ -354,7 +376,9 @@ export function projectObjectWithPlan(
       return inPlace;
     }
   }
-  const projected = Object.create(null);
+  // Plain `{}` (gateway #2816): V8 fast properties when building/stringifying.
+  // Response keys are GraphQL names; dangerous keys are still guarded below.
+  const projected: Record<string, any> = {};
   for (const nested of fields) {
     if (nested.fieldName === '__typename') {
       projected[nested.responseKey] =
@@ -362,8 +386,8 @@ export function projectObjectWithPlan(
         runtimeTypenameOf(value, objectType);
       continue;
     }
-    const hasResponseKey = Object.prototype.hasOwnProperty.call(value, nested.responseKey);
-    const hasFieldName = Object.prototype.hasOwnProperty.call(value, nested.fieldName);
+    const hasResponseKey = Object.hasOwn(value, nested.responseKey);
+    const hasFieldName = Object.hasOwn(value, nested.fieldName);
     if (!hasResponseKey && !hasFieldName) {
       if (nested.meta.isNonNull && ctx.enforceNonNullMisses) {
         const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
@@ -419,7 +443,7 @@ export function projectObjectWithPlan(
   if (
     abstractMeta &&
     (abstractMeta.typeKind === 'interface' || abstractMeta.typeKind === 'union') &&
-    !Object.prototype.hasOwnProperty.call(projected, '__typename')
+    !Object.hasOwn(projected, '__typename')
   ) {
     Object.defineProperty(projected, '__typename', {
       value: runtimeTypenameOf(value, objectType),
@@ -429,13 +453,13 @@ export function projectObjectWithPlan(
     });
   }
 
-  if (!ctx.wireMode && !(OBJECT_SUBSCHEMA_SYMBOL in value)) {
+  if (!ctx.wireMode && !hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL)) {
     const fieldMap = objectType.getFields();
     for (const key of Object.keys(value as object)) {
       if (fieldMap[key] != null) {
         continue;
       }
-      if (!Object.prototype.hasOwnProperty.call(projected, key) && !isDangerousObjectKey(key)) {
+      if (!Object.hasOwn(projected, key) && !isDangerousObjectKey(key)) {
         Object.defineProperty(projected, key, {
           value: (value as Record<string, any>)[key],
           enumerable: false,

@@ -7,6 +7,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import type { StitchPlanNode } from '../../types.js';
+import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import {
   directivesIdentity,
   fieldArgsKey,
@@ -23,6 +24,11 @@ export function requiresDepsForField(
   fieldName: string,
 ): FieldNode[] {
   if (fieldName === '__typename') {
+    return [];
+  }
+  // No resolvable @key: do not emit @requires edges from
+  // this subgraph (planner must enter a subgraph that can resolve the entity).
+  if (keySelectionSetsForSubschema(stitchingInfo.mergedTypes[typeName], subschema).length === 0) {
     return [];
   }
   const mergeField = findMergeFieldConfig(stitchingInfo, subschema, typeName, fieldName);

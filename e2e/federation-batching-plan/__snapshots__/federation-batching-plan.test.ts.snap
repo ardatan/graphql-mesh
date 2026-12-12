@@ -555,6 +555,7 @@ exports[`should consistently explain the query plan 1`] = `
               ... on User {
                 __typename
                 id
+                username
               }
               reviews {
                 __typename
@@ -590,6 +591,7 @@ exports[`should consistently explain the query plan 1`] = `
           ... on User {
             __typename
             id
+            username
           }
           reviews {
             __typename

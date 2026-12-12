@@ -10,13 +10,17 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import {
-  FIELD_SUBSCHEMA_MAP_SYMBOL,
-  OBJECT_SUBSCHEMA_SYMBOL,
-  UNPATHED_ERRORS_SYMBOL,
+  FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
-import { getDefinedRootType, isDangerousObjectKey, mergeDeep } from '@graphql-tools/utils';
+import {
+  getDefinedRootType as getDefinedRootTypeImport,
+  isDangerousObjectKey as isDangerousObjectKeyImport,
+  mergeDeep as mergeDeepImport,
+} from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import { stampStitchKeyAliases } from '../stitchKeyAlias.js';
@@ -26,6 +30,13 @@ import {
   LOCAL_ROOT_LEAF_KEYS,
   WIRE_ALREADY_PROJECTED,
 } from './symbols.js';
+
+const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
+const getDefinedRootType = getDefinedRootTypeImport;
+const isDangerousObjectKey = isDangerousObjectKeyImport;
+const mergeDeep = mergeDeepImport;
 
 /** Stamp subschema symbols without Object.defineProperties. */
 export function stampSubschema(
@@ -128,13 +139,13 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       writable: true,
     });
   }
-  if (OBJECT_SUBSCHEMA_SYMBOL in (ctx.data as object)) {
+  if (Object.prototype.hasOwnProperty.call(ctx.data, OBJECT_SUBSCHEMA_SYMBOL)) {
     (data as any)[OBJECT_SUBSCHEMA_SYMBOL] = (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL];
   }
-  if (FIELD_SUBSCHEMA_MAP_SYMBOL in (ctx.data as object)) {
+  if (Object.prototype.hasOwnProperty.call(ctx.data, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
     (data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] = (ctx.data as any)[FIELD_SUBSCHEMA_MAP_SYMBOL];
   }
-  if (UNPATHED_ERRORS_SYMBOL in (ctx.data as object)) {
+  if (Object.prototype.hasOwnProperty.call(ctx.data, UNPATHED_ERRORS_SYMBOL)) {
     (data as any)[UNPATHED_ERRORS_SYMBOL] = (ctx.data as any)[UNPATHED_ERRORS_SYMBOL];
   }
 

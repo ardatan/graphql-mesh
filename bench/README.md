@@ -15,19 +15,40 @@ yarn build
 yarn bench
 ```
 
-CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIONS`.
+CI duration knobs: `BENCH_DURATION`, `BENCH_WARMUP_TIME`, `BENCH_WARMUP_ITERATIONS`. Node sticky
+runs set `BENCH_STICKY_REPEATS=2` and gate on the **mean** of the two same-job sticky ratios
+(run-to-run CV is reported). Hz ratios may drop up to 5% vs each peer
+(`current >= reference * 0.95`).
 
 ## Suites
 
-- `bench/federation/federation.bench.ts` — in-process Stitching
-  (`getStitchedSchemaFromSupergraphSdl`) vs Apollo Gateway (LocalGraphQLDataSource). No HTTP, no
-  Hive Gateway binary.
-- `bench/federation-example/federation-example.bench.ts` — HTTP load against `@graphql-hive/gateway`
+- `bench/federation/federation.bench.ts` - in-process Stitching
+  (`getStitchedSchemaFromSupergraphSdl`) vs Apollo Gateway (LocalGraphQLDataSource) vs Router QP. No
+  HTTP, no Hive Gateway binary. Router QP uses `createUnifiedGraphHandler({ entityReuse: true })` so
+  Mesh stitch/backbone (entity reuse on by default for queries) and Router QP compare with the same
+  reuse policy (`ENTITY_REUSE_ENABLED` in `benchConfig.ts`).
+- `bench/federation-example/federation-example.bench.ts` - HTTP load against `@graphql-hive/gateway`
   binary, Tools QP vs `HIVE_ROUTER_RUNTIME` (needs `@graphql-hive/router-runtime`). Ported from
-  Gateway `e2e/federation-example/federation-example.bench.ts`.
+  Gateway `e2e/federation-example/federation-example.bench.ts`. When `ENTITY_REUSE_ENABLED`, the
+  Router QP process sets `HIVE_ROUTER_RUNTIME_ENTITY_REUSE=1` (Gateway #2816); Stitching already
+  runs Mesh entity reuse.
 
-Hop counts for the 80-subgraph ecommerce fixture are written by
-`bench/write-planning-large-hops.mts` → `bench/planning-large-hops.json` for the sticky PR comment.
-Sticky **fails** if Mesh hops > master hops or Mesh hops > Hive Router QP hops (no
-`ceil(Hive×1.15)+2` cushion). Unit fold-gates still assert the band locally. No cold plan-time Hz
-suite.
+## Sticky gate
+
+Logic lives in `bench/sticky/` (unit-tested). Compare against both:
+
+1. The PR **base** Bench snapshot (stack-aware: exact base SHA, else latest successful
+   `push`/`workflow_dispatch` on the base branch, else `master`)
+2. The **previous successful Bench commit** on the same PR (artifact from an earlier PR run; first
+   Bench on the PR skips this peer)
+
+Sticky values:
+
+- `Stitching / Apollo (node)` (higher is better; OK if `current >= peer * 0.95`)
+- `Hive GW w/ Stitching / Hive GW w/ Router QP (node)` (higher is better; same 5% floor)
+- `Stitching (backbone) / Router QP (node)` when present (higher is better; same 5% floor)
+- planning-large Mesh hop counts per query (lower is better; Mesh hops `<=` Hive Router Rust QP
+  fetches, and Mesh hops `<=` base / previous; hops stay strict with no %)
+
+Hop sidecar: `bench/write-planning-large-hops.mts` -> `bench/planning-large-hops.json`. Unit
+fold-gates assert the same strict `mesh <= qp` hop rule.

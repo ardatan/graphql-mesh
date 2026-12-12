@@ -25,6 +25,7 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
+import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import type { StitchBatchAlias, StitchPlanNode } from './types.js';
@@ -227,6 +228,43 @@ function filterInjectedDepField(
 }
 
 /**
+ * `@provides` leaf names a subgraph may return under `parent.field` even when
+ * the child type does not declare them (external on that subgraph).
+ */
+export interface ProvidedLeafFilter {
+  lookup: (
+    parentTypeName: string,
+    fieldName: string,
+    childTypeName: string,
+  ) => ReadonlySet<string> | undefined;
+  /** Names provided for the selection set currently being filtered. */
+  here?: ReadonlySet<string>;
+}
+
+function providedLeafFilterFor(
+  subschema: Subschema,
+  stitchingInfo: StitchingInfo | undefined,
+  gatewaySchema: GraphQLSchema | undefined,
+): ProvidedLeafFilter | undefined {
+  if (!stitchingInfo) {
+    return undefined;
+  }
+  return {
+    lookup: (parentTypeName, fieldName, childTypeName) => {
+      const names = getProvidedFieldNames(
+        stitchingInfo,
+        parentTypeName,
+        fieldName,
+        subschema,
+        childTypeName,
+        gatewaySchema,
+      );
+      return names.size ? names : undefined;
+    },
+  };
+}
+
+/**
  * Hive QP strips selections to what the target subgraph can resolve - at plan
  * time. Recurse into nested selections; inject `__typename` for later entity
  * matching. Fragment spreads become inline fragments when the type exists.
@@ -251,6 +289,7 @@ export function filterSelectionSetForSubschema(
     }
   >,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
+  provided?: ProvidedLeafFilter,
 ): SelectionSetNode {
   const type = schema.getType(typeName);
   if (!type) {
@@ -459,6 +498,11 @@ export function filterSelectionSetForSubschema(
         continue;
       }
       const field = fields[name];
+      if (!field && !sel.selectionSet && provided?.here?.has(name)) {
+        // Federation @provides: this subgraph returns the (external) leaf here.
+        pushField(sel);
+        continue;
+      }
       if (!field) {
         // Field absent on this subgraph - still pull key deps (authorId for
         // Book.author; Book.sku → id) so nested entity hops can resolve.
@@ -545,6 +589,9 @@ export function filterSelectionSetForSubschema(
           schema,
           fragments,
           fieldNodesByField,
+          provided
+            ? { lookup: provided.lookup, here: provided.lookup(typeName, name, childTypeName) }
+            : undefined,
         ),
       });
       continue;
@@ -568,6 +615,7 @@ export function filterSelectionSetForSubschema(
         schema,
         fragments,
         fieldNodesByField,
+        provided && on === typeName ? provided : undefined,
       );
       if (filtered.selections.length) {
         next.push({ ...sel, selectionSet: filtered });
@@ -589,6 +637,7 @@ export function filterSelectionSetForSubschema(
         schema,
         fragments,
         fieldNodesByField,
+        provided && on === typeName ? provided : undefined,
       );
       if (filtered.selections.length) {
         next.push({
@@ -756,6 +805,9 @@ export interface PreparePlanDocumentsOptions {
   fragments: Record<string, any>;
   /** Used to inject key deps for gateway-local fields stripped from subgraph docs. */
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>;
+  /** Keeps `@provides` external leaves under providing fields (Review.author). */
+  stitchingInfo?: StitchingInfo;
+  gatewaySchema?: GraphQLSchema;
 }
 
 /**
@@ -768,6 +820,8 @@ export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): St
     operation: planCtx.operation,
     fragments: planCtx.fragments,
     fieldNodesByField: planFieldNodesByField(planCtx),
+    stitchingInfo: planCtx.stitchingInfo,
+    gatewaySchema: planCtx.schema,
   });
 }
 
@@ -775,7 +829,7 @@ function preparePlanDocumentsWithOptions(
   root: StitchPlanNode,
   options: PreparePlanDocumentsOptions,
 ): StitchPlanNode {
-  const { operation, fragments, fieldNodesByField } = options;
+  const { operation, fragments, fieldNodesByField, stitchingInfo, gatewaySchema } = options;
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
@@ -831,6 +885,7 @@ function preparePlanDocumentsWithOptions(
       schema,
       fragments,
       fieldNodesByField,
+      providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
     );
     const entry = getBatchedMergeEntry(root.subschema, root.entityTypeName);
     const built =
@@ -876,6 +931,7 @@ function preparePlanDocumentsWithOptions(
         schema,
         fragments,
         fieldNodesByField,
+        providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
       ),
     }));
     // One prebuilt doc only when every alias shares the same merge field + arg.

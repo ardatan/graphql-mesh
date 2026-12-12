@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - 'bench/**'
+      - 'bench/sticky/**'
       - 'packages/stitch/**'
       - 'packages/stitching-directives/**'
       - 'packages/delegate/**'
@@ -61,13 +62,30 @@ jobs:
           bun-version: 1.4.4
       - name: Build
         run: yarn build
+      # Node: repeat Vitest bench twice so sticky ratios use a same-job mean
+      # (noise reduction). Gate stays strict on that mean — no silent tolerance.
+      # Bun: single run (display table only; sticky ratios/hops use node).
       - name: Bench
-        run: ${{ matrix.runner == 'bun' && 'bun' || 'yarn' }} bench
         env:
           BENCH_DURATION: '30000'
           BENCH_WARMUP_TIME: '5000'
           BENCH_WARMUP_ITERATIONS: '10'
-      # Hop counts for sticky visibility (fold-gates math; not a Hz suite / not a fail gate).
+          BENCH_STICKY_REPEATS: ${{ matrix.runner == 'node' && '2' || '1' }}
+        run: |
+          set -euo pipefail
+          repeats="${BENCH_STICKY_REPEATS:-1}"
+          for i in $(seq 1 "$repeats"); do
+            echo "::group::Bench run ${i}/${repeats}"
+            if [ "${{ matrix.runner }}" = "bun" ]; then
+              bun bench
+            else
+              yarn bench
+            fi
+            cp bench/results.json "bench/results-run-${i}.json"
+            echo "::endgroup::"
+          done
+          cp "bench/results-run-${repeats}.json" bench/results.json
+      # Deterministic hop counts for sticky gate (mesh <= qp / base / previous).
       - name: Write planning-large hop sidecar
         if: matrix.runner == 'node'
         run: yarn node --import tsx bench/write-planning-large-hops.mts
@@ -78,6 +96,7 @@ jobs:
           name: bench-results-${{ matrix.runner }}
           path: |
             bench/results.json
+            bench/results-run-*.json
             bench/planning-large-hops.json
           if-no-files-found: ignore
 
@@ -96,18 +115,24 @@ jobs:
       actions: read
       pull-requests: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - name: Set up env
+        uses: the-guild-org/shared-config/setup@v1
+        with:
+          node-version-file: .node-version
       - name: Download bench artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: bench-results-*
           path: bench-artifacts
           merge-multiple: false
-      # Absolute Hz drifts across runners/days; sticky ratios/hops are gated vs the
-      # PR base commit when a push/workflow_dispatch Bench exists for that SHA.
-      # If that SHA has no successful run yet (race with master Bench, concurrency
-      # cancel, or stack base never pushed), use the latest successful
-      # push/workflow_dispatch on the PR base branch, then master. Never use
-      # pull_request runs (merge-checkout tree ≠ base tip).
+      # Absolute Hz drifts across runners/days; sticky Hz ratios are gated vs
+      # (a) the PR base Bench and (b) the previous successful Bench commit on
+      # this PR with a 5% floor (current >= peer * 0.95). Hops stay strict
+      # (mesh <= qp / base / previous). Stack-aware: prefer exact base SHA,
+      # else latest on base branch, else master. Never use pull_request runs
+      # for the base peer.
       - name: Download baseline node bench
         id: baseline
         continue-on-error: true
@@ -204,302 +229,97 @@ jobs:
           else
             echo "Using exact base_sha=${BASE_SHA} comparison branch=${BRANCH} requested=${REQUESTED} run_id=${RUN_ID}"
           fi
-      - name: Format bench markdown + ratio gate
-        id: md
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      # Previous successful Bench on this PR (any head SHA). Force-pushes/rebases
+      # still compare against the last usable artifact for the PR number.
+      - name: Download previous PR node bench
+        id: previous
+        continue-on-error: true
         env:
-          # Fail when a sticky ratio drops more than this fraction vs PR base (0.10 = 10%).
-          BENCH_RATIO_REGRESSION_MAX: '0.10'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          DEST=previous-bench-artifacts/bench-results-node
+          mkdir -p "$DEST"
+          # Newest successful pull_request Bench runs on this head branch; filter
+          # to this PR number and skip the current run / current head SHA.
+          mapfile -t CANDS < <(gh api --method GET \
+            "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
+            -f event=pull_request \
+            -f status=success \
+            -f branch="${{ github.head_ref }}" \
+            -f per_page=30 \
+            --jq '.workflow_runs[] | "\(.id) \(.head_sha) \([.pull_requests[].number] | join(","))"' \
+            || true)
+          RUN_ID=""
+          PREV_SHA=""
+          for line in "${CANDS[@]:-}"; do
+            [ -n "$line" ] || continue
+            id="$(echo "$line" | awk '{print $1}')"
+            sha="$(echo "$line" | awk '{print $2}')"
+            prs="$(echo "$line" | awk '{print $3}')"
+            if [ "$id" = "$CURRENT_RUN_ID" ]; then
+              continue
+            fi
+            if [ "$sha" = "$HEAD_SHA" ]; then
+              continue
+            fi
+            case ",$prs," in
+              *",${PR_NUMBER},"*) ;;
+              *) continue ;;
+            esac
+            rm -rf "$DEST"
+            mkdir -p "$DEST"
+            if gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
+              && jq -e . "$DEST/results.json" > /dev/null 2>&1; then
+              RUN_ID="$id"
+              PREV_SHA="$sha"
+              break
+            fi
+          done
+          if [ -z "$RUN_ID" ]; then
+            echo "No previous successful Bench artifact on PR #${PR_NUMBER}; first-commit gate."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "first=true" >> "$GITHUB_OUTPUT"
+            echo "commit_sha=" >> "$GITHUB_OUTPUT"
+            echo "run_id=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+          echo "first=false" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$PREV_SHA" >> "$GITHUB_OUTPUT"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Using previous PR Bench commit=${PREV_SHA} run_id=${RUN_ID}"
+      - name: Format bench markdown + sticky gate
+        id: md
+        env:
+          BENCH_ARTIFACTS_DIR: bench-artifacts
+          BASELINE_DIR: baseline-bench-artifacts
+          PREVIOUS_DIR: previous-bench-artifacts
           BASELINE_AVAILABLE: ${{ steps.baseline.outputs.available }}
-          BASELINE_RUN_ID: ${{ steps.baseline.outputs.run_id }}
           BASELINE_BRANCH: ${{ steps.baseline.outputs.branch }}
           BASELINE_REQUESTED: ${{ steps.baseline.outputs.requested }}
           BASELINE_FALLBACK: ${{ steps.baseline.outputs.fallback }}
-        with:
-          script: |
-            const fs = require('fs');
-            const path = require('path');
-            const root = 'bench-artifacts';
-            if (!fs.existsSync(root)) {
-              core.setOutput('body', '### 📊 Federation / stitch benches\n\n_No bench artifacts uploaded._');
-              core.setOutput('has_regress', 'false');
-              return;
-            }
-            function loadFrom(dir, runner) {
-              const p = path.join(dir, `bench-results-${runner}`, 'results.json');
-              if (!fs.existsSync(p)) return null;
-              return JSON.parse(fs.readFileSync(p, 'utf8'));
-            }
-            function isFiniteNumber(n) {
-              return typeof n === 'number' && Number.isFinite(n);
-            }
-            function suiteFromPath(p) {
-              return String(p || '')
-                .split('/')
-                .slice(-2)
-                .join('/')
-                .replace(/\.bench\.ts$/, '');
-            }
-            function rows(data) {
-              const out = [];
-              // Vitest 4 bench JSON: files[].groups[].benchmarks[].{name,hz,rme}
-              if (data?.files) {
-                for (const file of data.files) {
-                  const suite = suiteFromPath(file.filepath || file.name);
-                  for (const group of file.groups || []) {
-                    for (const b of group.benchmarks || []) {
-                      out.push({
-                        suite,
-                        name: b.name,
-                        hz: b.hz,
-                        rme: b.rme,
-                        complete: isFiniteNumber(b.hz) && isFiniteNumber(b.rme),
-                      });
-                    }
-                  }
-                }
-                return out;
-              }
-              // Vitest 5 json reporter: testResults[].assertionResults[].benchmarks[].tasks[]
-              // with throughput.mean (ops/sec) and throughput.rme.
-              if (data?.testResults) {
-                for (const file of data.testResults) {
-                  const suite = suiteFromPath(file.name);
-                  for (const assertion of file.assertionResults || []) {
-                    for (const group of assertion.benchmarks || []) {
-                      for (const task of group.tasks || []) {
-                        const hz = task.throughput?.mean;
-                        const rme = task.throughput?.rme;
-                        out.push({
-                          suite,
-                          name: task.name,
-                          hz,
-                          rme,
-                          complete: isFiniteNumber(hz) && isFiniteNumber(rme),
-                        });
-                      }
-                    }
-                  }
-                }
-              }
-              return out;
-            }
-            // Prefer short sticky labels; still match pre-rename master baselines.
-            // Exact name match only (aliases.includes(r.name)); "Stitching" does
-            // not match "Stitching (backbone)".
-            const NAME_ALIASES = {
-              'Hive GW w/ Stitching': ['Hive GW w/ Stitching', 'Hive Gateway w/ Tools'],
-              'Hive GW w/ Router QP': [
-                'Hive GW w/ Router QP',
-                'Hive Gateway w/ Hive Router Query Planner',
-              ],
-              Stitching: ['Stitching'],
-              'Stitching (backbone)': ['Stitching (backbone)'],
-              'Router QP': ['Router QP'],
-              'Apollo Gateway': ['Apollo Gateway'],
-            };
-            function findNamed(list, canonical) {
-              const aliases = NAME_ALIASES[canonical] || [canonical];
-              return list.find((r) => aliases.includes(r.name) && r.complete) || null;
-            }
-            function stickyRatios(list) {
-              const stitch = findNamed(list, 'Stitching');
-              const stitchBackbone = findNamed(list, 'Stitching (backbone)');
-              const routerQp = findNamed(list, 'Router QP');
-              const apollo = findNamed(list, 'Apollo Gateway');
-              const hiveStitch = findNamed(list, 'Hive GW w/ Stitching');
-              const hiveRouter = findNamed(list, 'Hive GW w/ Router QP');
-              const out = [];
-              if (stitch && apollo && apollo.hz > 0) {
-                out.push({
-                  key: 'Stitching / Apollo (node)',
-                  value: stitch.hz / apollo.hz,
-                });
-              }
-              // Direct in-process compare: Stitching (backbone) vs Router QP.
-              // Backbone in the numerator so beating Router QP pushes the ratio
-              // above 1x. Own key; missing baseline skips the gate for this key only.
-              if (stitchBackbone && routerQp && routerQp.hz > 0) {
-                out.push({
-                  key: 'Stitching (backbone) / Router QP (node)',
-                  value: stitchBackbone.hz / routerQp.hz,
-                });
-              }
-              if (hiveStitch && hiveRouter && hiveRouter.hz > 0) {
-                out.push({
-                  key: 'Hive GW w/ Stitching / Hive GW w/ Router QP (node)',
-                  value: hiveStitch.hz / hiveRouter.hz,
-                });
-              }
-              return out;
-            }
-            const node = rows(loadFrom(root, 'node'));
-            const bun = rows(loadFrom(root, 'bun'));
-            const byKey = new Map();
-            for (const r of node) byKey.set(`${r.suite}::${r.name}`, { suite: r.suite, name: r.name, node: r });
-            for (const r of bun) {
-              const k = `${r.suite}::${r.name}`;
-              const cur = byKey.get(k) || { suite: r.suite, name: r.name };
-              cur.bun = r;
-              byKey.set(k, cur);
-            }
-            const fmt = (r) =>
-              r == null || !r.complete ? '—' : `${r.hz.toFixed(2)} Hz ±${r.rme.toFixed(2)}%`;
-            let table = `| Suite | Benchmark | Node | Bun |\n|---|---|---:|---:|\n`;
-            for (const row of byKey.values()) {
-              table += `| \`${row.suite}\` | ${row.name} | ${fmt(row.node)} | ${fmt(row.bun)} |\n`;
-            }
-            const prRatios = stickyRatios(node);
-            const ratioLines = prRatios.map(
-              (r) => `**${r.key}:** **${r.value.toFixed(2)}×**`,
-            );
-            const ratioBlock = ratioLines.length ? `\n${ratioLines.join('\n')}\n` : '';
-
-            const maxDrop = Number(process.env.BENCH_RATIO_REGRESSION_MAX || '0.10');
-            const baselineAvailable = process.env.BASELINE_AVAILABLE === 'true';
-            const baselineRunId = process.env.BASELINE_RUN_ID || '';
-            const baselineBranch = process.env.BASELINE_BRANCH || 'master';
-            const baselineRequested =
-              process.env.BASELINE_REQUESTED || baselineBranch;
-            const baselineFallback = process.env.BASELINE_FALLBACK === 'true';
-            const regressions = [];
-            let vsBaseline = '';
-            let fallbackNote = '';
-            if (baselineAvailable) {
-              const baselineNode = rows(loadFrom('baseline-bench-artifacts', 'node'));
-              const baselineRatios = stickyRatios(baselineNode);
-              const baselineByKey = new Map(baselineRatios.map((r) => [r.key, r.value]));
-              const lines = [];
-              // Baselines are prior push/workflow_dispatch Bench artifacts on the
-              // PR base (results.json), not a checked-in config. A new sticky key
-              // (e.g. first PR that adds a cell) has no base value yet: report it
-              // and skip the gate for that key only so CI does not fail spuriously.
-              for (const pr of prRatios) {
-                const base = baselineByKey.get(pr.key);
-                if (!isFiniteNumber(base) || base <= 0) {
-                  lines.push(
-                    `- ${pr.key}: PR **${pr.value.toFixed(2)}×** (no \`${baselineBranch}\` baseline)`,
-                  );
-                  continue;
-                }
-                const delta = (pr.value - base) / base;
-                const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
-                const bad = delta < -maxDrop;
-                if (bad) {
-                  regressions.push(
-                    `${pr.key}: ${pr.value.toFixed(2)}× vs ${baselineBranch} ${base.toFixed(2)}× (${pct}; limit -${(maxDrop * 100).toFixed(0)}%)`,
-                  );
-                }
-                lines.push(
-                  `- ${pr.key}: PR **${pr.value.toFixed(2)}×** vs \`${baselineBranch}\` **${base.toFixed(2)}×** (${pct})${bad ? ' ❌' : ''}`,
-                );
-              }
-              const runLink = baselineRunId
-                ? ` · [\`${baselineBranch}\`](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${baselineRunId})`
-                : '';
-              vsBaseline = [
-                '',
-                `### vs \`${baselineBranch}\` (sticky ratios)${runLink}`,
-                '',
-                ...lines,
-                '',
-                `_Gate: fail if a sticky ratio drops more than ${(maxDrop * 100).toFixed(0)}% vs \`${baselineBranch}\`._`,
-              ].join('\n');
-              if (baselineFallback) {
-                if (baselineRequested === baselineBranch) {
-                  fallbackNote = `\n_No exact-SHA \`push\`/\`workflow_dispatch\` Bench for the PR base commit yet; using latest successful \`${baselineBranch}\` Bench._\n`;
-                } else {
-                  fallbackNote = `\n_No successful Bench on PR base \`${baselineRequested}\`; fell back to \`master\`._\n`;
-                }
-              }
-            } else {
-              vsBaseline =
-                '\n_No successful `push`/`workflow_dispatch` Bench on PR base (or master); ratio gate skipped._\n';
-            }
-
-            // Hop counts sticky + gate: fail if Mesh > PR-base Mesh OR Mesh > Hive
-            // Router QP for that query. No ceil(Hive×1.15)+2 cushion. No cold plan Hz.
-            function loadPlanningLargeHops(dir, runner) {
-              const p = path.join(dir, `bench-results-${runner}`, 'planning-large-hops.json');
-              if (!fs.existsSync(p)) return null;
-              try {
-                return JSON.parse(fs.readFileSync(p, 'utf8'));
-              } catch {
-                return null;
-              }
-            }
-            const hopsPr = loadPlanningLargeHops(root, 'node');
-            const hopsBaseline = baselineAvailable
-              ? loadPlanningLargeHops('baseline-bench-artifacts', 'node')
-              : null;
-            let hopsBlock = '';
-            if (hopsPr?.queries) {
-              const lines = [
-                '',
-                '### planning-large hop counts',
-                '',
-                `| Query | Mesh hops | Hive Router QP | vs \`${baselineBranch}\` Mesh |`,
-                '|---|---:|---:|---:|',
-              ];
-              for (const [name, row] of Object.entries(hopsPr.queries)) {
-                const backbone = row.backbone;
-                const hive = row.hiveRouterRustQp;
-                const baselineHop = hopsBaseline?.queries?.[name]?.backbone;
-                let vs = '—';
-                let hopBad = false;
-                if (isFiniteNumber(backbone) && isFiniteNumber(hive) && backbone > hive) {
-                  hopBad = true;
-                  regressions.push(
-                    `${name}: Mesh ${backbone} hops > Hive Router QP ${hive}`,
-                  );
-                }
-                if (isFiniteNumber(backbone) && isFiniteNumber(baselineHop)) {
-                  const d = backbone - baselineHop;
-                  vs = `${backbone} vs ${baselineHop} (${d >= 0 ? '+' : ''}${d})`;
-                  if (backbone > baselineHop) {
-                    hopBad = true;
-                    regressions.push(
-                      `${name}: Mesh ${backbone} hops > ${baselineBranch} ${baselineHop} (+${d})`,
-                    );
-                  }
-                } else if (isFiniteNumber(backbone)) {
-                  vs = `${backbone} (no \`${baselineBranch}\` hops baseline)`;
-                }
-                lines.push(
-                  `| \`${name}\` | ${backbone} | ${hive} | ${vs}${hopBad ? ' ❌' : ''} |`,
-                );
-              }
-              if (isFiniteNumber(hopsPr.maxRatio)) {
-                lines.push(
-                  '',
-                  `**max Mesh/Hive Router QP hop ratio:** **${hopsPr.maxRatio.toFixed(2)}×**`,
-                );
-              }
-              lines.push(
-                '',
-                `_Hop gate: fail if Mesh hops > \`${baselineBranch}\` hops, or Mesh hops > Hive Router QP hops. No cold plan Hz._`,
-              );
-              hopsBlock = lines.join('\n');
-            }
-
-            const sha = context.payload.pull_request?.head?.sha || context.sha;
-            const short = String(sha).slice(0, 7);
-            const body = [
-              '### 📊 Federation / stitch benches',
-              '',
-              `Commit \`${short}\` · [workflow run](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
-              '',
-              table.trim(),
-              ratioBlock,
-              vsBaseline,
-              hopsBlock,
-              fallbackNote,
-              '',
-              '_Updated by the Bench workflow (sticky)._',
-            ].join('\n');
-            core.setOutput('body', body);
-            core.setOutput('has_regress', regressions.length ? 'true' : 'false');
-            fs.writeFileSync('bench-ratio-regressions.txt', regressions.join('\n') + (regressions.length ? '\n' : ''));
+          PREVIOUS_AVAILABLE: ${{ steps.previous.outputs.available }}
+          PREVIOUS_COMMIT_SHA: ${{ steps.previous.outputs.commit_sha }}
+          PREVIOUS_FIRST: ${{ steps.previous.outputs.first }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          OUT_BODY: bench-sticky-body.md
+          OUT_REGRESSIONS: bench-ratio-regressions.txt
+          OUT_SNAPSHOT: bench/sticky-snapshot.json
+        run: |
+          set -euo pipefail
+          yarn node --import tsx bench/sticky/runStickyGate.mts | tee sticky-gate-out.txt
+          {
+            echo "body<<EOF"
+            cat bench-sticky-body.md
+            echo "EOF"
+            echo "has_regress=$(grep -E '^has_regress=' sticky-gate-out.txt | tail -1 | cut -d= -f2)"
+          } >> "$GITHUB_OUTPUT"
       - name: Sticky PR comment
         if: always() && steps.md.outputs.body != ''
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
@@ -507,9 +327,9 @@ jobs:
           header: federation-bench
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           message: ${{ steps.md.outputs.body }}
-      - name: Fail on sticky Hz or hop regression
+      - name: Fail on sticky ratio or hop regression
         if: steps.md.outputs.has_regress == 'true'
         run: |
-          echo "Sticky bench regression (Hz vs PR base and/or hop counts):"
+          echo "Sticky bench regression (must be >= base and >= previous commit; hops <= QP):"
           cat bench-ratio-regressions.txt
           exit 1

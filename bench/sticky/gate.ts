@@ -1,0 +1,527 @@
+/**
+ * Pure sticky Bench gate: Mesh sticky Hz ratios may drop up to 5% vs the PR
+ * base Bench snapshot or the previous successful Bench run on the same PR
+ * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
+ * Mesh <= base / previous; no hop %).
+ */
+
+/** Floor for sticky Hz-ratio comparisons vs base / previous (5% drop allowed). */
+export const RATIO_REGRESSION_FLOOR = 0.95;
+
+export type BenchRow = {
+  suite: string;
+  name: string;
+  hz: number;
+  rme: number;
+  complete: boolean;
+};
+
+export type StickyRatio = {
+  key: string;
+  value: number;
+};
+
+export type StickyHopQuery = {
+  backbone: number;
+  hiveRouterRustQp: number;
+};
+
+export type PlanningLargeHops = {
+  queries: Record<string, StickyHopQuery>;
+  maxRatio?: number;
+};
+
+export type RatioVariance = {
+  key: string;
+  /**
+   * Gated aggregate for the sticky ratio across same-job repeats.
+   * CI uses two runs and gates on their mean (for n=2 this equals the median).
+   */
+  median: number;
+  min: number;
+  max: number;
+  samples: number;
+  /** Coefficient of variation (stdDev / mean); 0 when mean is 0. */
+  cv: number;
+};
+
+export type StickySnapshot = {
+  ratios: StickyRatio[];
+  hops: PlanningLargeHops | null;
+  /** Present when ratios were aggregated from repeated same-job runs. */
+  ratioVariance?: RatioVariance[];
+};
+
+export type CompareRefs = {
+  /** Branch name used for the base comparison (may be master after fallback). */
+  baseBranch: string;
+  /** Branch the PR actually targets (before master fallback). */
+  baseRequested: string;
+  baseFallback: boolean;
+  /** Short or full SHA of the previous successful Bench commit on this PR. */
+  previousCommitSha: string | null;
+  /** True when this is the first successful Bench on the PR (no previous). */
+  firstCommit: boolean;
+};
+
+export type GateResult = {
+  regressions: string[];
+  snapshot: StickySnapshot;
+  /** Markdown body sections (without the overall title). */
+  sections: {
+    table: string;
+    ratioBlock: string;
+    vsBase: string;
+    vsPrevious: string;
+    hopsBlock: string;
+    notes: string;
+  };
+};
+
+/** Prefer short sticky labels; still match pre-rename master baselines. */
+export const NAME_ALIASES: Record<string, string[]> = {
+  'Hive GW w/ Stitching': ['Hive GW w/ Stitching', 'Hive Gateway w/ Tools'],
+  'Hive GW w/ Router QP': ['Hive GW w/ Router QP', 'Hive Gateway w/ Hive Router Query Planner'],
+  Stitching: ['Stitching'],
+  'Stitching (backbone)': ['Stitching (backbone)'],
+  'Router QP': ['Router QP'],
+  'Apollo Gateway': ['Apollo Gateway'],
+};
+
+export function isFiniteNumber(n: unknown): n is number {
+  return typeof n === 'number' && Number.isFinite(n);
+}
+
+export function suiteFromPath(p: string): string {
+  return String(p || '')
+    .split('/')
+    .slice(-2)
+    .join('/')
+    .replace(/\.bench\.ts$/, '');
+}
+
+/** Parse Vitest 4 or 5 bench JSON into flat rows. */
+export function rowsFromResultsJson(data: unknown): BenchRow[] {
+  const out: BenchRow[] = [];
+  if (!data || typeof data !== 'object') {
+    return out;
+  }
+  const root = data as Record<string, unknown>;
+  // Vitest 4 bench JSON: files[].groups[].benchmarks[].{name,hz,rme}
+  if (Array.isArray(root.files)) {
+    for (const file of root.files as Array<Record<string, unknown>>) {
+      const suite = suiteFromPath(String(file.filepath || file.name || ''));
+      for (const group of (file.groups as Array<Record<string, unknown>>) || []) {
+        for (const b of (group.benchmarks as Array<Record<string, unknown>>) || []) {
+          const hz = b.hz as number;
+          const rme = b.rme as number;
+          out.push({
+            suite,
+            name: String(b.name || ''),
+            hz,
+            rme,
+            complete: isFiniteNumber(hz) && isFiniteNumber(rme),
+          });
+        }
+      }
+    }
+    return out;
+  }
+  // Vitest 5 json reporter: testResults[].assertionResults[].benchmarks[].tasks[]
+  if (Array.isArray(root.testResults)) {
+    for (const file of root.testResults as Array<Record<string, unknown>>) {
+      const suite = suiteFromPath(String(file.name || ''));
+      for (const assertion of (file.assertionResults as Array<Record<string, unknown>>) || []) {
+        for (const group of (assertion.benchmarks as Array<Record<string, unknown>>) || []) {
+          for (const task of (group.tasks as Array<Record<string, unknown>>) || []) {
+            const throughput = task.throughput as { mean?: number; rme?: number } | undefined;
+            const hz = throughput?.mean as number;
+            const rme = throughput?.rme as number;
+            out.push({
+              suite,
+              name: String(task.name || ''),
+              hz,
+              rme,
+              complete: isFiniteNumber(hz) && isFiniteNumber(rme),
+            });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function findNamed(list: BenchRow[], canonical: string): BenchRow | null {
+  const aliases = NAME_ALIASES[canonical] || [canonical];
+  return list.find(r => aliases.includes(r.name) && r.complete) || null;
+}
+
+/** Same-run sticky ratios (higher is better). */
+export function stickyRatiosFromRows(list: BenchRow[]): StickyRatio[] {
+  const stitch = findNamed(list, 'Stitching');
+  const stitchBackbone = findNamed(list, 'Stitching (backbone)');
+  const routerQp = findNamed(list, 'Router QP');
+  const apollo = findNamed(list, 'Apollo Gateway');
+  const hiveStitch = findNamed(list, 'Hive GW w/ Stitching');
+  const hiveRouter = findNamed(list, 'Hive GW w/ Router QP');
+  const out: StickyRatio[] = [];
+  if (stitch && apollo && apollo.hz > 0) {
+    out.push({ key: 'Stitching / Apollo (node)', value: stitch.hz / apollo.hz });
+  }
+  if (stitchBackbone && routerQp && routerQp.hz > 0) {
+    out.push({
+      key: 'Stitching (backbone) / Router QP (node)',
+      value: stitchBackbone.hz / routerQp.hz,
+    });
+  }
+  if (hiveStitch && hiveRouter && hiveRouter.hz > 0) {
+    out.push({
+      key: 'Hive GW w/ Stitching / Hive GW w/ Router QP (node)',
+      value: hiveStitch.hz / hiveRouter.hz,
+    });
+  }
+  return out;
+}
+
+export function median(values: number[]): number {
+  if (!values.length) {
+    return Number.NaN;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 0) {
+    return (sorted[mid - 1]! + sorted[mid]!) / 2;
+  }
+  return sorted[mid]!;
+}
+
+export function mean(values: number[]): number {
+  if (!values.length) {
+    return Number.NaN;
+  }
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+export function stdDev(values: number[]): number {
+  if (values.length < 2) {
+    return 0;
+  }
+  const m = mean(values);
+  const varSum = values.reduce((acc, v) => acc + (v - m) ** 2, 0);
+  return Math.sqrt(varSum / (values.length - 1));
+}
+
+export function coefficientOfVariation(values: number[]): number {
+  const m = mean(values);
+  if (!isFiniteNumber(m) || m === 0) {
+    return 0;
+  }
+  return stdDev(values) / Math.abs(m);
+}
+
+/**
+ * Aggregate sticky ratios across repeated same-job Vitest result files.
+ * Gates on the mean per key (CI runs twice; for n=2 mean equals median).
+ * Reports run-to-run variance. Callers gate on the mean with the 5% ratio floor.
+ */
+export function aggregateStickyRatios(repeats: BenchRow[][]): {
+  ratios: StickyRatio[];
+  variance: RatioVariance[];
+} {
+  const byKey = new Map<string, number[]>();
+  for (const rows of repeats) {
+    for (const r of stickyRatiosFromRows(rows)) {
+      const list = byKey.get(r.key) || [];
+      list.push(r.value);
+      byKey.set(r.key, list);
+    }
+  }
+  const ratios: StickyRatio[] = [];
+  const variance: RatioVariance[] = [];
+  for (const [key, samples] of byKey) {
+    // Mean of repeats is the gated value (n=2 in CI). For two samples this is
+    // identical to median([...]); prefer mean so the rule stays explicit.
+    const gated = mean(samples);
+    ratios.push({ key, value: gated });
+    variance.push({
+      key,
+      median: gated,
+      min: Math.min(...samples),
+      max: Math.max(...samples),
+      samples: samples.length,
+      cv: coefficientOfVariation(samples),
+    });
+  }
+  return { ratios, variance };
+}
+
+export function snapshotFromResults(
+  resultsJsonList: unknown[],
+  hops: PlanningLargeHops | null,
+): StickySnapshot {
+  const repeats = resultsJsonList.map(rowsFromResultsJson).filter(r => r.length > 0);
+  if (!repeats.length) {
+    return { ratios: [], hops, ratioVariance: [] };
+  }
+  if (repeats.length === 1) {
+    return {
+      ratios: stickyRatiosFromRows(repeats[0]!),
+      hops,
+      ratioVariance: stickyRatiosFromRows(repeats[0]!).map(r => ({
+        key: r.key,
+        median: r.value,
+        min: r.value,
+        max: r.value,
+        samples: 1,
+        cv: 0,
+      })),
+    };
+  }
+  const { ratios, variance } = aggregateStickyRatios(repeats);
+  return { ratios, hops, ratioVariance: variance };
+}
+
+/**
+ * Higher is better: fail when current drops more than 5% below peer
+ * (`current < peer * RATIO_REGRESSION_FLOOR`). Equal to the floor is OK.
+ */
+export function ratioRegressed(current: number, peer: number): boolean {
+  return isFiniteNumber(current) && isFiniteNumber(peer) && current < peer * RATIO_REGRESSION_FLOOR;
+}
+
+/** Lower Mesh hop count is better: fail when current is strictly above peer. */
+export function hopsRegressed(currentMesh: number, peerMesh: number): boolean {
+  return isFiniteNumber(currentMesh) && isFiniteNumber(peerMesh) && currentMesh > peerMesh;
+}
+
+export function hopsExceedQp(mesh: number, qp: number): boolean {
+  return isFiniteNumber(mesh) && isFiniteNumber(qp) && mesh > qp;
+}
+
+function shortSha(sha: string | null | undefined): string {
+  if (!sha) {
+    return '';
+  }
+  return sha.length > 7 ? sha.slice(0, 7) : sha;
+}
+
+export function compareStickySnapshots(
+  current: StickySnapshot,
+  peers: {
+    base: StickySnapshot | null;
+    previous: StickySnapshot | null;
+  },
+  refs: CompareRefs,
+  tableMarkdown: string,
+): GateResult {
+  const regressions: string[] = [];
+  const baseBranch = refs.baseBranch || 'master';
+  const prevLabel = refs.previousCommitSha
+    ? `commit \`${shortSha(refs.previousCommitSha)}\``
+    : 'previous commit';
+
+  // --- ratios vs base ---
+  const vsBaseLines: string[] = [];
+  if (peers.base) {
+    const baseByKey = new Map(peers.base.ratios.map(r => [r.key, r.value]));
+    for (const pr of current.ratios) {
+      const base = baseByKey.get(pr.key);
+      if (!isFiniteNumber(base) || base <= 0) {
+        vsBaseLines.push(
+          `- ${pr.key}: PR **${pr.value.toFixed(2)}×** (no \`${baseBranch}\` baseline)`,
+        );
+        continue;
+      }
+      const delta = (pr.value - base) / base;
+      const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
+      const bad = ratioRegressed(pr.value, base);
+      if (bad) {
+        regressions.push(
+          `${pr.key}: ${pr.value.toFixed(2)}× < ${baseBranch} ${base.toFixed(2)}× (${pct})`,
+        );
+      }
+      vsBaseLines.push(
+        `- ${pr.key}: PR **${pr.value.toFixed(2)}×** vs \`${baseBranch}\` **${base.toFixed(2)}×** (${pct})${bad ? ' ❌' : ''}`,
+      );
+    }
+  }
+
+  // --- ratios vs previous commit ---
+  const vsPrevLines: string[] = [];
+  if (peers.previous && !refs.firstCommit) {
+    const prevByKey = new Map(peers.previous.ratios.map(r => [r.key, r.value]));
+    for (const pr of current.ratios) {
+      const prev = prevByKey.get(pr.key);
+      if (!isFiniteNumber(prev) || prev <= 0) {
+        vsPrevLines.push(`- ${pr.key}: PR **${pr.value.toFixed(2)}×** (no ${prevLabel} baseline)`);
+        continue;
+      }
+      const delta = (pr.value - prev) / prev;
+      const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
+      const bad = ratioRegressed(pr.value, prev);
+      if (bad) {
+        regressions.push(
+          `${pr.key}: ${pr.value.toFixed(2)}× < ${prevLabel} ${prev.toFixed(2)}× (${pct})`,
+        );
+      }
+      vsPrevLines.push(
+        `- ${pr.key}: PR **${pr.value.toFixed(2)}×** vs ${prevLabel} **${prev.toFixed(2)}×** (${pct})${bad ? ' ❌' : ''}`,
+      );
+    }
+  }
+
+  // --- hops ---
+  const hopLines: string[] = [];
+  if (current.hops?.queries) {
+    hopLines.push(
+      '',
+      '### planning-large hop counts',
+      '',
+      `| Query | Mesh hops | Hive Router QP | vs \`${baseBranch}\` | vs previous |`,
+      '|---|---:|---:|---:|---:|',
+    );
+    for (const [name, row] of Object.entries(current.hops.queries)) {
+      const backbone = row.backbone;
+      const hive = row.hiveRouterRustQp;
+      const baseHop = peers.base?.hops?.queries?.[name]?.backbone;
+      const prevHop = peers.previous?.hops?.queries?.[name]?.backbone;
+      let vsBase = '—';
+      let vsPrev = '—';
+      let hopBad = false;
+
+      if (hopsExceedQp(backbone, hive)) {
+        hopBad = true;
+        regressions.push(`${name}: Mesh ${backbone} hops > Hive Router QP ${hive}`);
+      }
+      if (isFiniteNumber(baseHop)) {
+        const d = backbone - baseHop;
+        vsBase = `${backbone} vs ${baseHop} (${d >= 0 ? '+' : ''}${d})`;
+        if (hopsRegressed(backbone, baseHop)) {
+          hopBad = true;
+          regressions.push(`${name}: Mesh ${backbone} hops > ${baseBranch} ${baseHop} (+${d})`);
+        }
+      } else if (isFiniteNumber(backbone)) {
+        vsBase = `${backbone} (no \`${baseBranch}\` hops)`;
+      }
+      if (isFiniteNumber(prevHop) && !refs.firstCommit) {
+        const d = backbone - prevHop;
+        vsPrev = `${backbone} vs ${prevHop} (${d >= 0 ? '+' : ''}${d})`;
+        if (hopsRegressed(backbone, prevHop)) {
+          hopBad = true;
+          regressions.push(`${name}: Mesh ${backbone} hops > ${prevLabel} ${prevHop} (+${d})`);
+        }
+      } else if (refs.firstCommit) {
+        vsPrev = 'first Bench on PR';
+      } else if (isFiniteNumber(backbone)) {
+        vsPrev = `${backbone} (no previous hops)`;
+      }
+      hopLines.push(
+        `| \`${name}\` | ${backbone} | ${hive} | ${vsBase} | ${vsPrev}${hopBad ? ' ❌' : ''} |`,
+      );
+    }
+    if (isFiniteNumber(current.hops.maxRatio)) {
+      hopLines.push(
+        '',
+        `**max Mesh/Hive Router QP hop ratio:** **${current.hops.maxRatio.toFixed(2)}×**`,
+      );
+    }
+    hopLines.push(
+      '',
+      `_Hop gate: Mesh hops <= Hive Router QP, and Mesh hops <= \`${baseBranch}\` and previous commit (strict; no hop %)._`,
+    );
+  }
+
+  const ratioLines = current.ratios.map(r => `**${r.key}:** **${r.value.toFixed(2)}×**`);
+  let varianceNote = '';
+  if (current.ratioVariance?.length && current.ratioVariance.some(v => v.samples > 1)) {
+    const parts = current.ratioVariance.map(
+      v =>
+        `${v.key}: mean ${v.median.toFixed(2)}× (n=${v.samples}, min ${v.min.toFixed(2)}×, max ${v.max.toFixed(2)}×, CV ${(v.cv * 100).toFixed(1)}%)`,
+    );
+    varianceNote = `\n_Run-to-run sticky ratio variance (same job repeats; gate uses 2-run mean with a 5% ratio floor vs peers):_\n${parts.map(p => `- ${p}`).join('\n')}\n`;
+  }
+
+  let vsBase = '';
+  if (peers.base) {
+    vsBase = [
+      '',
+      `### vs \`${baseBranch}\` (sticky ratios)`,
+      '',
+      ...vsBaseLines,
+      '',
+      `_Gate: fail if a sticky Hz ratio drops more than 5% below \`${baseBranch}\` (OK when current >= base * 0.95)._`,
+    ].join('\n');
+  } else {
+    vsBase =
+      '\n_No successful `push`/`workflow_dispatch` Bench on PR base (or master); base ratio/hop peer skipped._\n';
+  }
+
+  let vsPrevious = '';
+  if (refs.firstCommit) {
+    vsPrevious = '\n_First successful Bench on this PR; previous-commit gate skipped._\n';
+  } else if (peers.previous) {
+    vsPrevious = [
+      '',
+      `### vs previous ${prevLabel} (sticky ratios)`,
+      '',
+      ...vsPrevLines,
+      '',
+      `_Gate: fail if a sticky Hz ratio drops more than 5% below the previous successful Bench commit (OK when current >= previous * 0.95)._`,
+    ].join('\n');
+  } else {
+    vsPrevious =
+      '\n_No previous successful Bench artifact on this PR; previous-commit gate skipped._\n';
+  }
+
+  const notes: string[] = [varianceNote];
+  if (refs.baseFallback) {
+    if (refs.baseRequested === baseBranch) {
+      notes.push(
+        `\n_No exact-SHA \`push\`/\`workflow_dispatch\` Bench for the PR base commit yet; using latest successful \`${baseBranch}\` Bench._\n`,
+      );
+    } else {
+      notes.push(
+        `\n_No successful Bench on PR base \`${refs.baseRequested}\`; fell back to \`master\`._\n`,
+      );
+    }
+  }
+
+  return {
+    regressions,
+    snapshot: current,
+    sections: {
+      table: tableMarkdown,
+      ratioBlock: ratioLines.length ? `\n${ratioLines.join('\n')}\n` : '',
+      vsBase,
+      vsPrevious,
+      hopsBlock: hopLines.join('\n'),
+      notes: notes.join(''),
+    },
+  };
+}
+
+export function formatHz(r: BenchRow | null | undefined): string {
+  if (r == null || !r.complete) {
+    return '—';
+  }
+  return `${r.hz.toFixed(2)} Hz ±${r.rme.toFixed(2)}%`;
+}
+
+export function buildResultsTable(node: BenchRow[], bun: BenchRow[]): string {
+  const byKey = new Map<string, { suite: string; name: string; node?: BenchRow; bun?: BenchRow }>();
+  for (const r of node) {
+    byKey.set(`${r.suite}::${r.name}`, { suite: r.suite, name: r.name, node: r });
+  }
+  for (const r of bun) {
+    const k = `${r.suite}::${r.name}`;
+    const cur = byKey.get(k) || { suite: r.suite, name: r.name };
+    cur.bun = r;
+    byKey.set(k, cur);
+  }
+  let table = `| Suite | Benchmark | Node | Bun |\n|---|---|---:|---:|\n`;
+  for (const row of byKey.values()) {
+    table += `| \`${row.suite}\` | ${row.name} | ${formatHz(row.node)} | ${formatHz(row.bun)} |\n`;
+  }
+  return table;
+}

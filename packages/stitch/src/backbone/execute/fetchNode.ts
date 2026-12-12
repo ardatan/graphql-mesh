@@ -1,21 +1,28 @@
 import {
-  getArgumentValues,
-  getNamedType,
+  getArgumentValues as getArgumentValuesImport,
+  getNamedType as getNamedTypeImport,
   GraphQLError,
-  isInterfaceType,
-  isObjectType,
-  isUnionType,
+  isInterfaceType as isInterfaceTypeImport,
+  isObjectType as isObjectTypeImport,
+  isUnionType as isUnionTypeImport,
   Kind,
   OperationTypeNode,
 } from 'graphql';
 import type { FieldNode, GraphQLOutputType } from 'graphql';
-import { delegateToSchema, mergeFields, OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import {
+  delegateToSchema as delegateToSchemaImport,
+  mergeFields as mergeFieldsImport,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+} from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
-import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
+import {
+  asGetArgumentValuesVariables as asGetArgumentValuesVariablesImport,
+  getDefinedRootType as getDefinedRootTypeImport,
+} from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
-import { getStitchingInfo } from '../../getStitchingInfo.js';
+import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../plan/resolveTo/arg/index.js';
 import {
   applyResolveToJsonSelection,
@@ -29,7 +36,7 @@ import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
   deepSetPath,
-  matchEntityParent,
+  matchEntityParent as matchEntityParentImport,
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
 import {
@@ -49,7 +56,7 @@ import {
   rememberEntityForReuse,
   representationHash,
   seedEntityReuseFromRootValue,
-  tryReuseEntityIntoParent,
+  tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
 } from './entityReuse.js';
 import {
   emitSatisfiabilityIfUnresolvable,
@@ -91,9 +98,54 @@ import {
   unwrapNullabilityAliases,
 } from './variables.js';
 
+// Capture live ESM bindings once (vitest export-getter tax).
+const getArgumentValues = getArgumentValuesImport;
+const getNamedType = getNamedTypeImport;
+const isInterfaceType = isInterfaceTypeImport;
+const isObjectType = isObjectTypeImport;
+const isUnionType = isUnionTypeImport;
+const delegateToSchema = delegateToSchemaImport;
+const mergeFields = mergeFieldsImport;
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const asGetArgumentValuesVariables = asGetArgumentValuesVariablesImport;
+const getDefinedRootType = getDefinedRootTypeImport;
+const getStitchingInfo = getStitchingInfoImport;
+const matchEntityParent = matchEntityParentImport;
+const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+
+export type ExecuteFetchNodeOptions = {
+  /**
+   * Always remember entity snapshots into the reuse index (prefetch path).
+   * Prefetch is not a plan hop, so {@link beginEntityReuseHop} would otherwise
+   * skip remember when `entityHopCount` is 1.
+   */
+  forceRememberReuse?: boolean;
+  /** Override {@link StitchPlanNode} flattenPaths (root-depth prefetch subset). */
+  flattenPathsOverride?: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['flattenPaths']>;
+};
+
+/**
+ * Early entity HTTP for hops annotated with prefetchDependsOn. Seeds
+ * representation reuse; the real hop still runs after full dependsOn to wire
+ * nested parents (usually without a second upstream call).
+ */
+export function prefetchEntityFetch(
+  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  if (!node.prefetchFlattenPaths?.length || !node.entityTypeName) {
+    return;
+  }
+  return executeFetchNode(node, ctx, {
+    forceRememberReuse: true,
+    flattenPathsOverride: node.prefetchFlattenPaths,
+  });
+}
+
 export function executeFetchNode(
   node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
+  opts?: ExecuteFetchNodeOptions,
 ): MaybePromise<void> {
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
 
@@ -716,7 +768,7 @@ export function executeFetchNode(
     );
   }
 
-  const flattenPaths = node.flattenPaths;
+  const flattenPaths = opts?.flattenPathsOverride ?? node.flattenPaths;
   if (!node.entityTypeName || !flattenPaths?.length) {
     return;
   }
@@ -754,10 +806,15 @@ export function executeFetchNode(
 
   // Copy by rep-hash when an earlier hop already remembered this subschema+type.
   // The first hop skips the hash (cache is empty); the last hop skips remember.
+  // Prefetch bumps entityHopCount in the plan index so remember sticks for the
+  // real hop's nested wiring (see buildEntityReusePlanIndex).
   const reusePhase = entityReuseAllowed(ctx)
     ? beginEntityReuseHop(ctx, node.subschema, node.entityTypeName)
     : { tryReuse: false, remember: false };
-  if (reusePhase.tryReuse) {
+  if (opts?.forceRememberReuse) {
+    reusePhase.remember = true;
+  }
+  if (reusePhase.tryReuse && !opts?.forceRememberReuse) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),

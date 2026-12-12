@@ -5,18 +5,50 @@ import { relocatedError } from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
-import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
-import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
+import {
+  getBatchedMergeEntry as getBatchedMergeEntryImport,
+  mergeArgsFromKeys as mergeArgsFromKeysImport,
+} from '../mergeEntry.js';
+import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
-import { bindMergeHopVariables, isLeafOnlySelection } from './batchFetchNode.js';
+import {
+  bindMergeHopVariables as bindMergeHopVariablesImport,
+  isLeafOnlySelection as isLeafOnlySelectionImport,
+} from './batchFetchNode.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
-import { batchedKeyIdentity, rememberEntityForReuse } from './entityReuse.js';
-import { emitSatisfiabilityIfUnresolvable, pushMergeFailureErrors } from './errors.js';
-import { getSubschemaExecutor } from './executors.js';
-import { mergeKeyFieldNames, parentHasNullMergeKey } from './mergeKeys.js';
-import { mergeEntityIntoParent } from './mergeResults.js';
-import { mergeVariableName } from './variables.js';
+import {
+  batchedKeyIdentity as batchedKeyIdentityImport,
+  rememberEntityForReuse as rememberEntityForReuseImport,
+} from './entityReuse.js';
+import {
+  emitSatisfiabilityIfUnresolvable as emitSatisfiabilityIfUnresolvableImport,
+  pushMergeFailureErrors as pushMergeFailureErrorsImport,
+} from './errors.js';
+import { getSubschemaExecutor as getSubschemaExecutorImport } from './executors.js';
+import {
+  classifyParentMergeKeys as classifyParentMergeKeysImport,
+  mergeKeyFieldNames as mergeKeyFieldNamesImport,
+} from './mergeKeys.js';
+import { mergeEntityIntoParent as mergeEntityIntoParentImport } from './mergeResults.js';
+import { mergeVariableName as mergeVariableNameImport } from './variables.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const getStitchingInfo = getStitchingInfoImport;
+const getBatchedMergeEntry = getBatchedMergeEntryImport;
+const mergeArgsFromKeys = mergeArgsFromKeysImport;
+const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
+const bindMergeHopVariables = bindMergeHopVariablesImport;
+const isLeafOnlySelection = isLeafOnlySelectionImport;
+const batchedKeyIdentity = batchedKeyIdentityImport;
+const rememberEntityForReuse = rememberEntityForReuseImport;
+const emitSatisfiabilityIfUnresolvable = emitSatisfiabilityIfUnresolvableImport;
+const pushMergeFailureErrors = pushMergeFailureErrorsImport;
+const getSubschemaExecutor = getSubschemaExecutorImport;
+const classifyParentMergeKeys = classifyParentMergeKeysImport;
+const mergeKeyFieldNames = mergeKeyFieldNamesImport;
+const mergeEntityIntoParent = mergeEntityIntoParentImport;
+const mergeVariableName = mergeVariableNameImport;
 
 export { mergeKeyFieldNames, parentHasMergeKeys, parentHasNullMergeKey } from './mergeKeys.js';
 
@@ -105,36 +137,42 @@ export function tryExecuteEntitiesBatch(
 
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
+  // Hoist once per hop — was recomputed for every parent.
+  const keyFields = mergedTypeInfo
+    ? mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema))
+    : [];
   const keyFn = entry.key;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
   let anyUnsatisfiable = false;
   for (let i = 0; i < parents.length; i++) {
-    // Explicit null-keys (prior hop returned null entity): skip silently.
-    if (mergedTypeInfo) {
-      const keyFields = mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema));
-      if (keyFields.length && parentHasNullMergeKey(parents[i]!, keyFields)) {
+    if (keyFields.length) {
+      const keyState = classifyParentMergeKeys(parents[i]!, keyFields);
+      // Explicit null-keys (prior hop returned null entity): skip silently.
+      if (keyState === 'nullKey') {
         parentKeyIndex[i] = -1;
         continue;
       }
-    }
-    // Missing merge keys → SATISFIABILITY (not a batch with undefined keys).
-    if (
-      mergedTypeInfo &&
-      emitSatisfiabilityIfUnresolvable(
-        ctx,
-        parents[i]!,
-        hopSubschema,
-        typeName,
-        node.selectionSet,
-        parentGatewayPaths[i] ?? node.flattenPaths?.[0] ?? [],
-        mergedTypeInfo,
-      )
-    ) {
-      parentKeyIndex[i] = -1;
-      anyUnsatisfiable = true;
-      continue;
+      // Missing merge keys → SATISFIABILITY (not a batch with undefined keys).
+      if (keyState === 'missing') {
+        if (
+          mergedTypeInfo &&
+          emitSatisfiabilityIfUnresolvable(
+            ctx,
+            parents[i]!,
+            hopSubschema,
+            typeName,
+            node.selectionSet,
+            parentGatewayPaths[i] ?? node.flattenPaths?.[0] ?? [],
+            mergedTypeInfo,
+          )
+        ) {
+          parentKeyIndex[i] = -1;
+          anyUnsatisfiable = true;
+          continue;
+        }
+      }
     }
     const key = keyFn(parentWithStitchKeysAsFields(parents[i]!));
     if (key == null) {

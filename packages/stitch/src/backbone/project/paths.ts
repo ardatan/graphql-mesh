@@ -4,10 +4,11 @@ import type { ProjectionWalkCtx } from './walkContext.js';
 export const ROOT_RESPONSE_PATH: ReadonlyArray<string | number> = [];
 
 /**
- * Extend a response path. Always allocates when `path` is non-null so
- * `resolveType` / `isTypeOf` and function-field caches see the real path on
- * the first pass. {@link ProjectionWalkCtx.trackPaths} only gates whether
- * projection errors are pushed (vs retry).
+ * Extend a response path. Returns null when `path` is null (wire first pass
+ * skips path arrays; see projectData). Allocates a new array when extending a
+ * real path so error locations and function-field caches stay site-local.
+ * {@link ProjectionWalkCtx.trackPaths} gates whether projection errors are
+ * pushed (vs retry with a second pass).
  */
 export function childResponsePath(
   ctx: ProjectionWalkCtx,

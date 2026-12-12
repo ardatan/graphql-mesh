@@ -1,6 +1,5 @@
 import { GraphQLError, type DocumentNode, type GraphQLResolveInfo } from 'graphql';
-import * as hiveSignal from '@graphql-hive/signal';
-import { abortSignalAny } from '@graphql-hive/signal';
+import { abortSignalAny, disposeAbortSignal } from '@graphql-hive/signal';
 import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import {
   cloneRawExecutionResult,
@@ -37,18 +36,6 @@ import { handleMultipartMixedResponse } from './handleMultipartMixedResponse.js'
 import { isLiveQueryOperationDefinitionNode } from './isLiveQueryOperationDefinitionNode.js';
 import { prepareGETUrl } from './prepareGETUrl.js';
 import { createGraphQLErrorForAbort, createResultForAbort } from './utils.js';
-
-/**
- * Soft-call: `@graphql-hive/signal` publishes `disposeAbortSignal` in a later release.
- * Until then this is a no-op so Mesh can ship the cleanup call site now.
- */
-function disposeAbortSignal(signal: AbortSignal | undefined): void {
-  (
-    hiveSignal as typeof hiveSignal & {
-      disposeAbortSignal?: (signal: AbortSignal | undefined) => void;
-    }
-  ).disposeAbortSignal?.(signal);
-}
 
 export type SyncFetchFn = (
   url: string,
@@ -509,16 +496,15 @@ export function buildHTTPExecutor(
                 upstreamErrorExtensions.response ||= {};
                 upstreamErrorExtensions.response.status = fetchResult.status;
                 upstreamErrorExtensions.response.statusText = fetchResult.statusText;
+                // Eager header materialization only when the success path exposes
+                // HTTP details. The previous lazy defineProperty still allocated a
+                // getter on every subgraph response (4+ times per federation query)
+                // even though happy-path results never attach these extensions.
+                // Error paths keep status/statusText/body without forcing headers.
                 if (options?.exposeHTTPDetailsInExtensions) {
                   upstreamErrorExtensions.response.headers = Object.fromEntries(
                     fetchResult.headers.entries(),
                   );
-                } else {
-                  Object.defineProperty(upstreamErrorExtensions.response, 'headers', {
-                    get() {
-                      return Object.fromEntries(fetchResult.headers.entries());
-                    },
-                  });
                 }
 
                 // Retry should respect HTTP Errors

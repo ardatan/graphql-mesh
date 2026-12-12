@@ -563,6 +563,42 @@ export function foldEntityHopsByKey(
 }
 
 /**
+ * True when every expanded entity Fetch in `hop` is safe for cross-wave
+ * same-subgraph densify (Pass 3). Self-recursive key-bearing types
+ * (many-plans Node) and skip/include-gated selections stay split.
+ *
+ * Nested-path-heavy Product selections are allowed here: Pass 1/2 already
+ * failed to merge them (different dependsOn/waves), and QP densifies the
+ * same subgraph into one HTTP. Cycle refusal stays in foldEntityHopsByKey.
+ */
+function hopEligibleForCrossWaveSubgraphSink(hop: FoldableEntityHop, planCtx: PlanCtx): boolean {
+  const schema = planCtx.schema;
+  if (!schema) {
+    return false;
+  }
+  const stitchingInfo = planCtx.stitchingInfo;
+  for (const fetch of expandFoldableToEntityFetches(hop)) {
+    if (!fetch.entityTypeName) {
+      return false;
+    }
+    // Self-recursive key-bearing types (many-plans Node) are unsafe only when
+    // the selection navigates that recursion. Leaf-only Brand/Category media
+    // fields must still densify with Product BatchFetches on the same subgraph
+    // (planning-large MEDIA ×2 → QP's single media hop).
+    if (
+      entityTypeIsSelfRecursive(fetch.entityTypeName, schema, stitchingInfo) &&
+      !selectionIsLeafOnly(fetch.selectionSet)
+    ) {
+      return false;
+    }
+    if (selectionHasSkipInclude(fetch.selectionSet)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * After dependsOn + entity-reuse annotation:
  * 1. Always fold hops that share the **exact same dependsOn** + subgraph
  *    (safe ready-set; no continuous-dispatch delay).
@@ -570,9 +606,12 @@ export function foldEntityHopsByKey(
  *    ready **wave** + subgraph. Gated so small plans like federation-example
  *    keep exact-deps-only scheduling. Wave groups must be able to share one
  *    merge-field HTTP.
- * 3. Cross-wave Fetch sink: leaf-only type unions for non-self-recursive
- *    entities (Brand/BundleProduct), plus identical nested-path-safe
- *    selections (entityBatchKey). Skips self-recursive types (many-plans Node).
+ * 3. Cross-wave same-subgraph densify for Fetch **and** BatchFetch. Delays
+ *    early ready-sets to unioned dependsOn when
+ *    every expanded selection is nested-path-safe and non-self-recursive.
+ *    Still keeps leaf-only type-union / identical-selection Fetch sinks for
+ *    hops that are not subgraph-eligible. Skips self-recursive types
+ *    (many-plans Node).
  */
 export function foldSameWaveSubgraphFetches(
   root: StitchPlanNode,
@@ -607,34 +646,42 @@ export function foldSameWaveSubgraphFetches(
     { requireTrueBatchHttp: true },
   );
 
-  // Pass 3: cross-wave sink for Fetch hops.
-  // - Identical selections (entityBatchKey) when nested-path-safe.
-  // - Leaf-only type unions (entityTypeKey) when the entity is not
-  //   self-recursive (Brand/BundleProduct yes; many-plans Node no).
+  // Pass 3: cross-wave sink for Fetch and BatchFetch.
+  // - Same-subgraph densify when every expanded selection is nested-path-safe
+  //   and non-self-recursive (closes Mesh−QP BatchFetch duplicate gap).
+  // - Else Fetch-only: leaf-only type unions / identical entityBatchKey sinks.
   // foldEntityHopsByKey refuses groups whose unioned dependsOn would cycle
   // through an outside hop (foldGroupWouldCreateDependsOnCycle).
-  return foldEntityHopsByKey(waved, stitchingInfo, hop => {
-    if (hop.kind === 'Fetch') {
-      const tk = entityTypeKey(hop);
-      const schema = planCtx.schema;
-      // Prefer type-union for leaf-only non-recursive entities so differing
-      // field sets (Brand±country) still share one hop. Do this before
-      // entityBatchKey, which would isolate each selection into its own group.
-      if (
-        tk &&
-        selectionIsLeafOnly(hop.selectionSet) &&
-        schema &&
-        hop.entityTypeName &&
-        !entityTypeIsSelfRecursive(hop.entityTypeName, schema, stitchingInfo) &&
-        !selectionHasSkipInclude(hop.selectionSet)
-      ) {
-        return `sinktypeleaf:${tk}`;
+  return foldEntityHopsByKey(
+    waved,
+    stitchingInfo,
+    hop => {
+      if (hopEligibleForCrossWaveSubgraphSink(hop, planCtx)) {
+        return `sinksub:${subKey(hop.subschema)}`;
       }
-      const bk = entityBatchKey(hop);
-      if (bk && selectionSafeForNestedPathMerge(hop, stitchingInfo, planCtx)) {
-        return `sink:${bk}`;
+      if (hop.kind === 'Fetch') {
+        const tk = entityTypeKey(hop);
+        const schema = planCtx.schema;
+        // Prefer type-union for leaf-only non-recursive entities so differing
+        // field sets (Brand±country) still share one hop. Do this before
+        // entityBatchKey, which would isolate each selection into its own group.
+        if (
+          tk &&
+          selectionIsLeafOnly(hop.selectionSet) &&
+          schema &&
+          hop.entityTypeName &&
+          !entityTypeIsSelfRecursive(hop.entityTypeName, schema, stitchingInfo) &&
+          !selectionHasSkipInclude(hop.selectionSet)
+        ) {
+          return `sinktypeleaf:${tk}`;
+        }
+        const bk = entityBatchKey(hop);
+        if (bk && selectionSafeForNestedPathMerge(hop, stitchingInfo, planCtx)) {
+          return `sink:${bk}`;
+        }
       }
-    }
-    return `keep:${depsKey(hop)}::${subKey(hop.subschema)}::${hop.id ?? ''}`;
-  });
+      return `keep:${depsKey(hop)}::${subKey(hop.subschema)}::${hop.id ?? ''}`;
+    },
+    { requireTrueBatchHttp: true },
+  );
 }

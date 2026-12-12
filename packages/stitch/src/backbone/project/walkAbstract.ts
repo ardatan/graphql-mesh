@@ -1,15 +1,25 @@
 import { isAbstractType, isObjectType } from 'graphql';
-import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
 import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
-import { collectProjectionFields } from '../plan/projection/collect.js';
+import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionCollectedField } from '../plan/projection/types.js';
-import { isPlanResolvedField } from '../planResolvedFields.js';
-import { copyExternalObjectAnnotations } from './annotations.js';
+import { isPlanResolvedField as isPlanResolvedFieldImport } from '../planResolvedFields.js';
+import { copyExternalObjectAnnotations, hasOwnAnnotation } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
-import { childResponsePath, noteMissedNonNullField } from './paths.js';
+import {
+  childResponsePath as childResponsePathImport,
+  noteMissedNonNullField as noteMissedNonNullFieldImport,
+} from './paths.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
-import { projectPlannedValue } from './walkValue.js';
+import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
+
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const isPlanResolvedField = isPlanResolvedFieldImport;
+const childResponsePath = childResponsePathImport;
+const noteMissedNonNullField = noteMissedNonNullFieldImport;
+const projectPlannedValue = projectPlannedValueImport;
+const collectProjectionFields = collectProjectionFieldsImport;
 
 export function projectAbstractObject(
   ctx: ProjectionWalkCtx,
@@ -19,7 +29,8 @@ export function projectAbstractObject(
 ): Record<string, any> | null {
   const plan = field.abstractChildren!;
   const abstractType = field.meta.abstractType;
-  const projected = Object.create(null);
+  // Plain `{}` (gateway #2816): V8 fast properties on the projected response.
+  const projected: Record<string, any> = {};
 
   const abstractArmOk = (cond: string): boolean => {
     if (value.__typename === cond) {
@@ -53,8 +64,8 @@ export function projectAbstractObject(
     'Unknown';
 
   for (const nested of fields) {
-    const hasResponseKey = Object.prototype.hasOwnProperty.call(value, nested.responseKey);
-    const hasFieldName = Object.prototype.hasOwnProperty.call(value, nested.fieldName);
+    const hasResponseKey = Object.hasOwn(value, nested.responseKey);
+    const hasFieldName = Object.hasOwn(value, nested.fieldName);
     if (nested.fieldName === '__typename') {
       projected[nested.responseKey] =
         readRuntimeTypename(value) ??
@@ -87,7 +98,8 @@ export function projectAbstractObject(
       return null;
     }
     const fromSubgraph =
-      OBJECT_SUBSCHEMA_SYMBOL in value && !isPlanResolvedField(value, nested.responseKey);
+      hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL) &&
+      !isPlanResolvedField(value, nested.responseKey);
     const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
     let projectedValue: any;
     try {

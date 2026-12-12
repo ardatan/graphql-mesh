@@ -184,6 +184,15 @@ export type StitchPlanNode =
        */
       reuseFrom?: string[];
       /**
+       * When set with {@link prefetchFlattenPaths}, syncTopo may start entity
+       * HTTP after these predecessors (a proper subset of {@link dependsOn})
+       * so nested-path wiring still waits on the full barrier while reuse is
+       * seeded from root-depth parents.
+       */
+      prefetchDependsOn?: string[];
+      /** Root-depth flatten paths used for {@link prefetchDependsOn} HTTP. */
+      prefetchFlattenPaths?: PathSegment[][];
+      /**
        * `@resolveTo` into parent objects at `flattenPaths`: fetch a subgraph
        * root field per parent, write `responseKey` (optional `resultPath`).
        * `argsFromParent` maps subgraph arg name -> parent path (`{root.id}` /

@@ -27,6 +27,7 @@ import { optimizeStitchPlanNode } from '../optimize/optimizeCore.js';
 import { coalesceSamePathEntityFields, packIndependentWaves } from '../optimize/packCore.js';
 import { compressProductsIntoDeepWave, peelLeadingEntityFetches } from '../optimize/peelCore.js';
 import { peelRootParallelHeads } from '../optimize/peelMore.js';
+import { annotateEntityPrefetch } from '../optimize/prefetchCore.js';
 import { stripDependsOnCycles } from '../optimize/stripCycles.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { planRootField } from '../root/planRootField.js';
@@ -301,6 +302,9 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn
     // after fold; drop back-edges so the schedule stays a DAG.
     stripDependsOnCycles,
+    // After fold: leaf entity hops with mixed root+nested paths may prefetch
+    // HTTP once root producers complete (reuse seeds nested wiring later).
+    annotateEntityPrefetch,
     // Stamp Federation `@fromContext` rewrites onto entity hops before docs.
     attachContextArgumentsToPlan,
     // Prebuild hop documents at plan time (queries + mutations).

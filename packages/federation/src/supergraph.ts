@@ -531,10 +531,42 @@ export function getStitchingOptionsFromSupergraphSdl(
                       fieldMap.set(fieldName, selectionSet);
                     }
                   }
+                  // When `@join__field(type:)` narrows the
+                  // subgraph return (e.g. Media → Book), walk/register provides
+                  // against the narrowed type and wrap leaves in `... on Book`.
+                  const providesTypeArg = joinFieldDirectiveNode.arguments?.find(
+                    argumentNode => argumentNode.name.value === 'type',
+                  );
+                  const providesFieldTypeNode =
+                    providesTypeArg?.value.kind === Kind.STRING
+                      ? parseType(providesTypeArg.value.value)
+                      : fieldNode.type;
+                  const providesWalkType = getNamedTypeNode(providesFieldTypeNode);
+                  const supergraphFieldType = getNamedTypeNode(fieldNode.type);
+                  const providesNarrowed =
+                    providesWalkType.name.value !== supergraphFieldType.name.value;
+                  const registeredProvidesSelectionSet: SelectionSetNode = providesNarrowed
+                    ? {
+                        kind: Kind.SELECTION_SET,
+                        selections: [
+                          {
+                            kind: Kind.INLINE_FRAGMENT,
+                            typeCondition: {
+                              kind: Kind.NAMED_TYPE,
+                              name: {
+                                kind: Kind.NAME,
+                                value: providesWalkType.name.value,
+                              },
+                            },
+                            selectionSet: providesSelectionSet,
+                          },
+                        ],
+                      }
+                    : providesSelectionSet;
                   registerProvidedSelectionForField(
                     typeNode.name.value,
                     fieldNode.name.value,
-                    providesSelectionSet,
+                    registeredProvidesSelectionSet,
                   );
                   function handleSelection(fieldNodeTypeName: string, selection: SelectionNode) {
                     switch (selection.kind) {
@@ -579,7 +611,7 @@ export function getStitchingOptionsFromSupergraphSdl(
                       case Kind.INLINE_FRAGMENT:
                         {
                           const fragmentType =
-                            selection.typeCondition?.name?.value || fieldNodeType.name.value;
+                            selection.typeCondition?.name?.value || providesWalkType.name.value;
                           if (selection.selectionSet) {
                             for (const subSelection of selection.selectionSet.selections) {
                               handleSelection(fragmentType, subSelection);
@@ -589,8 +621,7 @@ export function getStitchingOptionsFromSupergraphSdl(
                         break;
                     }
                   }
-                  const fieldNodeType = getNamedTypeNode(fieldNode.type);
-                  const fieldNodeTypeName = fieldNodeType.name.value;
+                  const fieldNodeTypeName = providesWalkType.name.value;
                   for (const selection of providesSelectionSet.selections) {
                     handleSelection(fieldNodeTypeName, selection);
                   }

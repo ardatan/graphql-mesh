@@ -18,7 +18,7 @@ import {
   beginEntityReuseHop,
   entityReuseAllowed,
   rememberEntityForReuse,
-  tryReuseEntityIntoParent,
+  tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseHop,
 } from './entityReuse.js';
 import { errorFromFetchThrow } from './errors.js';
@@ -28,6 +28,8 @@ import { hopVariableValue } from './hopVariableValue.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { mergeVariableName, shouldForwardRawHopVariable } from './variables.js';
+
+const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
 export type BatchAliasPrep = {
   alias: string;

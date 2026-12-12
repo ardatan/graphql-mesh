@@ -36,9 +36,9 @@ import {
 } from './resolveSourceFieldName.js';
 import { type Subschema } from './Subschema.js';
 import {
-  FIELD_SUBSCHEMA_MAP_SYMBOL,
-  OBJECT_SUBSCHEMA_SYMBOL,
-  UNPATHED_ERRORS_SYMBOL,
+  FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from './symbols.js';
 import {
   type ExternalObject,
@@ -47,6 +47,13 @@ import {
   type StitchingInfo,
   type SubschemaConfig,
 } from './types.js';
+
+const FIELD_SUBSCHEMA_MAP_SYMBOL: typeof FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT =
+  FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
+const OBJECT_SUBSCHEMA_SYMBOL: typeof OBJECT_SUBSCHEMA_SYMBOL_IMPORT =
+  OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const UNPATHED_ERRORS_SYMBOL: typeof UNPATHED_ERRORS_SYMBOL_IMPORT = UNPATHED_ERRORS_SYMBOL_IMPORT;
+const hasOwn = Object.prototype.hasOwnProperty;
 
 /**
  * Pick which inner subschema should satisfy a missing deferred field.
@@ -1106,13 +1113,13 @@ function flattenPromise<T>(data: T): Promise<T> | T {
         newData[key] = keyResult;
       }
     }
-    if (OBJECT_SUBSCHEMA_SYMBOL in data) {
+    if (hasOwn.call(data, OBJECT_SUBSCHEMA_SYMBOL)) {
       newData[OBJECT_SUBSCHEMA_SYMBOL] = data[OBJECT_SUBSCHEMA_SYMBOL];
     }
-    if (FIELD_SUBSCHEMA_MAP_SYMBOL in data) {
+    if (hasOwn.call(data, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
       newData[FIELD_SUBSCHEMA_MAP_SYMBOL] = data[FIELD_SUBSCHEMA_MAP_SYMBOL];
     }
-    if (UNPATHED_ERRORS_SYMBOL in data) {
+    if (hasOwn.call(data, UNPATHED_ERRORS_SYMBOL)) {
       newData[UNPATHED_ERRORS_SYMBOL] = data[UNPATHED_ERRORS_SYMBOL];
     }
     if (jobs.length) {

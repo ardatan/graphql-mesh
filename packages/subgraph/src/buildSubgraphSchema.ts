@@ -222,8 +222,9 @@ function normalizeModulesOrSDL(modulesOrSDL: BuildSubgraphSchemaInput): Normaliz
  * Accepts **generated** loader output and **hand-written** SDL the same way:
  * Mesh / Connectors / protocol directives become field resolvers via the
  * matching transport, and Federation Spec draft `@lookup` / `@is` / `@internal`
- * become entity resolution for `Query._entities`. Mesh `@merge` list/batch
- * entry fields stay as ordinary Query fields (not deprecated).
+ * become entity resolution for `Query._entities`. Singleton Mesh `@merge`
+ * entry fields (Compose `resolveReference` / argsExpr) also wire
+ * `resolveReference`; list/batch `@merge` stays an ordinary Query field.
  *
  * First-argument shape matches `@apollo/subgraph`: `{ typeDefs, resolvers }`
  * or `[{ typeDefs, resolvers }]`. Mesh also accepts bare SDL

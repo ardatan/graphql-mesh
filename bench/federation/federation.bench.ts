@@ -1,14 +1,14 @@
 import { buildSchema, getOperationAST, GraphQLSchema, parse } from 'graphql';
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { ApolloGateway, LocalGraphQLDataSource } from '@apollo/gateway';
-import { unifiedGraphHandler } from '@graphql-hive/router-runtime';
+import { createUnifiedGraphHandler } from '@graphql-hive/router-runtime';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
 import type { Executor } from '@graphql-tools/utils';
 import { fakePromise, handleMaybePromise } from '@whatwg-node/promise-helpers';
-import { benchConfig } from '../benchConfig';
+import { benchConfig, ENTITY_REUSE_ENABLED } from '../benchConfig';
 import { composeLocalSchemas } from './fixtures/composeLocalSchemas';
 import { exampleOperation } from './fixtures/exampleOperation';
 import { schema as accounts } from './fixtures/services/accounts/server';
@@ -111,10 +111,15 @@ describe('Federation', () => {
     // In-process Hive Router query planner + execute (same local subgraphs /
     // same fixture as Stitching (backbone); no HTTP). Uses the workspace-pinned
     // @graphql-hive/router-runtime (-> @graphql-hive/router-query-planner).
+    // Entity reuse matches Mesh stitch/backbone (always on for queries) so sticky
+    // Mesh vs Router QP ratios compare fair runtimes (Gateway #2816).
     const subgraphExecutors: Record<string, Executor> = Object.fromEntries(
       Object.entries(services).map(([name, schema]) => [name, createDefaultExecutor(schema)]),
     );
-    const { executor: routerExecutor } = await unifiedGraphHandler({
+    const handleUnifiedGraph = createUnifiedGraphHandler({
+      entityReuse: ENTITY_REUSE_ENABLED,
+    });
+    const { executor: routerExecutor } = await handleUnifiedGraph({
       unifiedGraph: buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true }),
       getUnifiedGraphSDL: () => supergraphSdl,
       onSubgraphExecute(subgraphName, executionRequest) {

@@ -1,17 +1,31 @@
 import {
-  getNamedType,
-  isInterfaceType,
-  isObjectType,
-  isTypeSubTypeOf,
-  isUnionType,
+  getNamedType as getNamedTypeImport,
+  isInterfaceType as isInterfaceTypeImport,
+  isObjectType as isObjectTypeImport,
+  isTypeSubTypeOf as isTypeSubTypeOfImport,
+  isUnionType as isUnionTypeImport,
   Kind,
 } from 'graphql';
-import type { GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
+import type { GraphQLFieldMap, GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
-import { getBatchedMergeEntry } from '../mergeEntry.js';
-import { getRepresentationIdentity, representationIdentity } from '../representationIdentity.js';
-import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import { getBatchedMergeEntry as getBatchedMergeEntryImport } from '../mergeEntry.js';
+import {
+  getRepresentationIdentity as getRepresentationIdentityImport,
+  representationIdentity as representationIdentityImport,
+} from '../representationIdentity.js';
+import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const getNamedType = getNamedTypeImport;
+const isInterfaceType = isInterfaceTypeImport;
+const isObjectType = isObjectTypeImport;
+const isTypeSubTypeOf = isTypeSubTypeOfImport;
+const isUnionType = isUnionTypeImport;
+const getBatchedMergeEntry = getBatchedMergeEntryImport;
+const getRepresentationIdentity = getRepresentationIdentityImport;
+const representationIdentity = representationIdentityImport;
+const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
 
 /** Sentinel in lean `topKeys`: fragment spread / unknown → keep full snapshot. */
 export const ENTITY_REUSE_ALL_TOP_KEYS = '*';
@@ -68,6 +82,11 @@ export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlan
     if (node.kind === 'Fetch') {
       if (node.entityTypeName) {
         add(node.subschema, node.entityTypeName, node.selectionSet);
+        // Prefetch seeds the same subschema+type before nested wiring; count it
+        // as a second consumer so rememberEntityForReuse keeps the snapshot.
+        if (node.prefetchDependsOn?.length && node.prefetchFlattenPaths?.length) {
+          add(node.subschema, node.entityTypeName, node.selectionSet);
+        }
       }
       if (node.continue) {
         visit(node.continue);
@@ -581,6 +600,43 @@ export function representationHash(
 
 const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
 
+/** Per-subschema transformed schema + field maps. Plan/execute lookups share one cache. */
+const hopSchemaCache = new WeakMap<
+  Subschema,
+  {
+    schema: GraphQLSchema | undefined;
+    fieldsByType: Map<string, GraphQLFieldMap<any, any> | null>;
+  }
+>();
+
+function hopSchemaEntry(hopSubschema: Subschema) {
+  let entry = hopSchemaCache.get(hopSubschema);
+  if (!entry) {
+    entry = {
+      schema: hopSubschema.transformedSchema ?? hopSubschema.schema,
+      fieldsByType: new Map(),
+    };
+    hopSchemaCache.set(hopSubschema, entry);
+  }
+  return entry;
+}
+
+function hopEntityFields(
+  hopSubschema: Subschema,
+  entityTypeName: string,
+): GraphQLFieldMap<any, any> | undefined {
+  const entry = hopSchemaEntry(hopSubschema);
+  const cached = entry.fieldsByType.get(entityTypeName);
+  if (cached !== undefined) {
+    return cached ?? undefined;
+  }
+  const type = entry.schema?.getType(entityTypeName);
+  const fields =
+    type != null && (isObjectType(type) || isInterfaceType(type)) ? type.getFields() : null;
+  entry.fieldsByType.set(entityTypeName, fields);
+  return fields ?? undefined;
+}
+
 /**
  * Optional single-scalar key shortcut. Only used when *this* key is still a
  * single string/number field (+ optional __typename). Never assume the first
@@ -718,10 +774,7 @@ export function snapshotEntityForReuse(
   entityTypeName: string,
   leanTopKeys?: ReadonlySet<string> | null,
 ): Record<string, any> {
-  const schema = hopSubschema.transformedSchema ?? hopSubschema.schema;
-  const type = schema?.getType(entityTypeName);
-  const fields =
-    type != null && (isObjectType(type) || isInterfaceType(type)) ? type.getFields() : undefined;
+  const fields = hopEntityFields(hopSubschema, entityTypeName);
   if (fields == null) {
     return { ...parent };
   }

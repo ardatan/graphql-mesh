@@ -8,9 +8,11 @@ import {
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
 import { buildProjectionPlan } from '../plan/projection/build.js';
-import { collectProjectionFields } from '../plan/projection/collect.js';
+import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
 import { serializeGatewayInternalLeaf } from './leaf.js';
+
+const collectProjectionFields = collectProjectionFieldsImport;
 
 /**
  * Serialize preserved local Island root leaves for pubsub flush without mutating
@@ -41,10 +43,7 @@ export function completedDataForStitchPlanPublish(
     out[key] = data[key];
   }
   for (const field of fields) {
-    if (
-      !localKeys.has(field.responseKey) ||
-      !Object.prototype.hasOwnProperty.call(data, field.responseKey)
-    ) {
+    if (!localKeys.has(field.responseKey) || !Object.hasOwn(data, field.responseKey)) {
       continue;
     }
     if (

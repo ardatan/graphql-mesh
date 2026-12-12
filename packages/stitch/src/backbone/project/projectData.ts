@@ -1,14 +1,29 @@
 import type { FragmentDefinitionNode, GraphQLSchema, OperationDefinitionNode } from 'graphql';
-import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
 import { buildProjectionPlan } from '../plan/projection/build.js';
-import { collectProjectionFields } from '../plan/projection/collect.js';
+import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
-import { pushNonNullMissError, pushProjectionError } from './errors.js';
-import { childResponsePath, noteMissedNonNullField, ROOT_RESPONSE_PATH } from './paths.js';
+import {
+  pushNonNullMissError as pushNonNullMissErrorImport,
+  pushProjectionError as pushProjectionErrorImport,
+} from './errors.js';
+import {
+  childResponsePath as childResponsePathImport,
+  noteMissedNonNullField as noteMissedNonNullFieldImport,
+  ROOT_RESPONSE_PATH,
+} from './paths.js';
 import type { ProjectionWalkCtx } from './walkContext.js';
-import { projectPlannedValue } from './walkValue.js';
+import { projectPlannedValue as projectPlannedValueImport } from './walkValue.js';
+
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const pushNonNullMissError = pushNonNullMissErrorImport;
+const pushProjectionError = pushProjectionErrorImport;
+const childResponsePath = childResponsePathImport;
+const noteMissedNonNullField = noteMissedNonNullFieldImport;
+const projectPlannedValue = projectPlannedValueImport;
+const collectProjectionFields = collectProjectionFieldsImport;
 
 type ProjectOnceResult = {
   projected: Record<string, any>;
@@ -30,7 +45,8 @@ function projectOnce(
     walkCtx.variableValues,
     walkCtx.variableDefaults,
   );
-  const projected = Object.create(null);
+  // Plain `{}` (gateway #2816): V8 fast properties on the projected response.
+  const projected: Record<string, any> = {};
   const localRootLeafKeys =
     data != null && typeof data === 'object'
       ? ((data as any)[LOCAL_ROOT_LEAF_KEYS] as Set<string> | undefined)
@@ -38,12 +54,13 @@ function projectOnce(
   const projectedLocalLeafKeys = localRootLeafKeys?.size ? new Set<string>() : undefined;
   let nonNullRootNulled = false;
   const rootType = walkCtx.projection.root.objectType;
-  // Always build response paths so resolveType/isTypeOf and function-field
-  // memo see the real path on the first pass. trackPaths only gates errors.
-  const rootPath = ROOT_RESPONSE_PATH;
+  // Wire first pass (!trackPaths): skip path-array allocation (gateway
+  // #2816-style). Errors re-project with trackPaths and full paths. resolveType
+  // / function-field memo still work with a null path (key = responseKey).
+  const rootPath = trackPaths ? ROOT_RESPONSE_PATH : null;
 
   for (const field of fields) {
-    if (!Object.prototype.hasOwnProperty.call(data, field.responseKey)) {
+    if (!Object.hasOwn(data, field.responseKey)) {
       if (field.meta.isNonNull && walkCtx.enforceNonNullMisses) {
         const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
         pushNonNullMissError(
@@ -88,7 +105,7 @@ function projectOnce(
     const fromSubgraph =
       data != null &&
       typeof data === 'object' &&
-      OBJECT_SUBSCHEMA_SYMBOL in data &&
+      (data as any)[OBJECT_SUBSCHEMA_SYMBOL] !== undefined &&
       !localRootLeafKeys?.has(field.responseKey);
     const fieldPath = childResponsePath(walkCtx, rootPath, field.responseKey);
     try {

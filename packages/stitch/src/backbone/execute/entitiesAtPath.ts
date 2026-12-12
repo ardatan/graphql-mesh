@@ -1,11 +1,16 @@
 import {
-  FIELD_SUBSCHEMA_MAP_SYMBOL,
-  OBJECT_SUBSCHEMA_SYMBOL,
-  UNPATHED_ERRORS_SYMBOL,
+  FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
-import { isDangerousObjectKey } from '@graphql-tools/utils';
+import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
 import { copyPlanResolvedFields } from '../planResolvedFields.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
+
+const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
+const isDangerousObjectKey = isDangerousObjectKeyImport;
 
 export type ParentWithGatewayPath = {
   parent: Record<string, any>;
@@ -318,15 +323,15 @@ export function forkEntityAtGatewayPath(
   // PLAN_RESOLVED_KEYS is non-enumerable — spread does not copy it. Without the
   // marker a later dual-write on the fork replaces instead of mergeRootValues.
   copyPlanResolvedFields(entity, fork);
-  if (OBJECT_SUBSCHEMA_SYMBOL in entity) {
+  if (Object.prototype.hasOwnProperty.call(entity, OBJECT_SUBSCHEMA_SYMBOL)) {
     fork[OBJECT_SUBSCHEMA_SYMBOL as any] = (entity as any)[OBJECT_SUBSCHEMA_SYMBOL];
   }
-  if (FIELD_SUBSCHEMA_MAP_SYMBOL in entity) {
+  if (Object.prototype.hasOwnProperty.call(entity, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
     fork[FIELD_SUBSCHEMA_MAP_SYMBOL as any] = {
       ...((entity as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] ?? Object.create(null)),
     };
   }
-  if (UNPATHED_ERRORS_SYMBOL in entity) {
+  if (Object.prototype.hasOwnProperty.call(entity, UNPATHED_ERRORS_SYMBOL)) {
     fork[UNPATHED_ERRORS_SYMBOL as any] = [...((entity as any)[UNPATHED_ERRORS_SYMBOL] ?? [])];
   }
   if (ctx) {
@@ -361,15 +366,15 @@ export function forkEntityAtGatewayPath(
       // Without it a later dual-write on this ancestor clone replaces instead
       // of merging (e.g. loses author.id written before the contextual fork).
       copyPlanResolvedFields(child, clone);
-      if (OBJECT_SUBSCHEMA_SYMBOL in child) {
+      if (Object.prototype.hasOwnProperty.call(child, OBJECT_SUBSCHEMA_SYMBOL)) {
         clone[OBJECT_SUBSCHEMA_SYMBOL as any] = (child as any)[OBJECT_SUBSCHEMA_SYMBOL];
       }
-      if (FIELD_SUBSCHEMA_MAP_SYMBOL in child) {
+      if (Object.prototype.hasOwnProperty.call(child, FIELD_SUBSCHEMA_MAP_SYMBOL)) {
         clone[FIELD_SUBSCHEMA_MAP_SYMBOL as any] = {
           ...((child as any)[FIELD_SUBSCHEMA_MAP_SYMBOL] ?? Object.create(null)),
         };
       }
-      if (UNPATHED_ERRORS_SYMBOL in child) {
+      if (Object.prototype.hasOwnProperty.call(child, UNPATHED_ERRORS_SYMBOL)) {
         clone[UNPATHED_ERRORS_SYMBOL as any] = [...((child as any)[UNPATHED_ERRORS_SYMBOL] ?? [])];
       }
       // Register ancestor clones as forks of the pre-COW object. An ordinary

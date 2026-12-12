@@ -2,6 +2,7 @@ import { parse, print } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 
 describe('@provides only fetches client-requested fields', () => {
@@ -1655,6 +1656,119 @@ describe('@provides only fetches client-requested fields', () => {
     // Owner hop (if any) must fetch keys only — never Publisher.name.
     for (const c of subgraphCalls.filter(x => x.subgraph === 'owner')) {
       expect(c.query).not.toMatch(/\bname\b/);
+    }
+  });
+});
+
+describe('narrowed @provides typing', () => {
+  it('registers provides under join__field type narrowing as ... on Book', () => {
+    // Query.media is Media on the gateway but
+    // `@join__field(graph: PROVIDER, type: "[Book]", provides: "title")`
+    // narrows the provider return — composition must wrap provides as
+    // `... on Book { title }` (narrowed provides typing).
+    const supergraphSdl = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/link/v1.0")
+        @link(url: "https://specs.apollo.dev/join/v0.5", for: EXECUTION) {
+        query: Query
+      }
+
+      directive @join__field(
+        graph: join__Graph
+        requires: join__FieldSet
+        provides: join__FieldSet
+        type: String
+        external: Boolean
+        override: String
+        usedOverridden: Boolean
+        overrideLabel: String
+        contextArguments: [join__ContextArgument!]
+      ) repeatable on FIELD_DEFINITION | INPUT_FIELD_DEFINITION
+
+      directive @join__graph(name: String!, url: String!) on ENUM_VALUE
+
+      directive @join__type(
+        graph: join__Graph!
+        key: join__FieldSet
+        extension: Boolean! = false
+        resolvable: Boolean! = true
+        isInterfaceObject: Boolean! = false
+      ) repeatable on OBJECT | INTERFACE | UNION | ENUM | INPUT_OBJECT | SCALAR
+
+      directive @join__unionMember(graph: join__Graph!, member: String!) repeatable on UNION
+
+      directive @link(
+        url: String
+        as: String
+        for: link__Purpose
+        import: [link__Import]
+      ) repeatable on SCHEMA
+
+      input join__ContextArgument {
+        name: String!
+        type: String!
+        context: String!
+        selection: join__FieldValue!
+      }
+
+      scalar join__FieldSet
+      scalar join__FieldValue
+      scalar link__Import
+
+      enum link__Purpose {
+        SECURITY
+        EXECUTION
+      }
+
+      enum join__Graph {
+        OWNER @join__graph(name: "owner", url: "http://owner")
+        PROVIDER @join__graph(name: "provider", url: "http://provider")
+      }
+
+      type Query @join__type(graph: OWNER) @join__type(graph: PROVIDER) {
+        media: [Media] @join__field(graph: PROVIDER, type: "[Book]", provides: "title")
+      }
+
+      union Media
+        @join__type(graph: OWNER)
+        @join__type(graph: PROVIDER)
+        @join__unionMember(graph: OWNER, member: "Book")
+        @join__unionMember(graph: OWNER, member: "Movie")
+        @join__unionMember(graph: PROVIDER, member: "Book")
+        @join__unionMember(graph: PROVIDER, member: "Movie") =
+        | Book
+        | Movie
+
+      type Book @join__type(graph: OWNER, key: "id") @join__type(graph: PROVIDER, key: "id") {
+        id: ID!
+        title: String! @join__field(graph: OWNER) @join__field(graph: PROVIDER, external: true)
+      }
+
+      type Movie @join__type(graph: OWNER, key: "id") @join__type(graph: PROVIDER, key: "id") {
+        id: ID!
+        title: String! @join__field(graph: OWNER)
+      }
+    `;
+
+    let providesSel: import('graphql').SelectionSetNode | undefined;
+    getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(cfg) {
+        // join__Graph enum value name (PROVIDER), not the @join__graph name.
+        if (String(cfg.name).toUpperCase() === 'PROVIDER') {
+          providesSel = cfg.merge?.Query?.fields?.media?.provides as
+            import('graphql').SelectionSetNode | undefined;
+        }
+      },
+    });
+
+    expect(providesSel).toBeDefined();
+    const first = providesSel!.selections.find(
+      s => s.kind === 'InlineFragment' && s.typeCondition?.name.value === 'Book',
+    );
+    expect(first).toBeDefined();
+    if (first && first.kind === 'InlineFragment') {
+      expect(print(first.selectionSet)).toContain('title');
     }
   });
 });

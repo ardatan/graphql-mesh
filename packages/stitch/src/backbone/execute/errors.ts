@@ -1,11 +1,13 @@
 import { GraphQLError, isNullableType, isObjectType, isTypeSubTypeOf, Kind, visit } from 'graphql';
 import type { FieldNode, GraphQLSchema, SelectionNode, SelectionSetNode } from 'graphql';
-import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType, relocatedError } from '@graphql-tools/utils';
 import { stitchKeyFieldNameFromAlias } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
 import { mergeKeyFieldNames, parentHasMergeKeys } from './mergeKeys.js';
+
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 
 /**
  * Locate subgraph / plugin errors onto the gateway root field path (classic
