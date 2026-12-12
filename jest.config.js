@@ -137,6 +137,16 @@ const ESM_PACKAGES = [
   'powershell-utils',
   'wsl-utils',
   'is-wsl',
+  // ESM-only yargs@18 and its ESM transitive dependencies
+  'yargs',
+  'cliui',
+  'string-width',
+  'strip-ansi',
+  'ansi-regex',
+  'get-east-asian-width',
+  'wrap-ansi',
+  'ansi-styles',
+  'yargs-parser',
 ];
 
 const sharedProjectConfig = {

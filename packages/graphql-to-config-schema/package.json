@@ -48,7 +48,7 @@
     "@graphql-tools/utils": "^13.2.3",
     "json-schema-to-typescript": "^16.0.0",
     "tslib": "^2.9.1",
-    "yargs": "^17.7.2"
+    "yargs": "^18.2.1"
   },
   "devDependencies": {
     "@types/json-schema": "^7.0.15",

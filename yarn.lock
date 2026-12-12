@@ -8485,7 +8485,7 @@ __metadata:
     tslib: "npm:^2.9.1"
     typescript: "npm:^7.0.2"
     ws: "npm:^8.23.1"
-    yargs: "npm:^17.7.1"
+    yargs: "npm:^18.2.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   bin:
@@ -8538,7 +8538,7 @@ __metadata:
     graphql: "npm:17.1.0"
     json-schema-to-typescript: "npm:^16.0.0"
     tslib: "npm:^2.9.1"
-    yargs: "npm:^17.7.2"
+    yargs: "npm:^18.2.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   bin:
@@ -45236,7 +45236,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"yargs@npm:^17.6.2, yargs@npm:^17.7.1, yargs@npm:^17.7.2":
+"yargs@npm:^17.6.2, yargs@npm:^17.7.2":
   version: 17.7.3
   resolution: "yargs@npm:17.7.3"
   dependencies:
@@ -45248,6 +45248,20 @@ __metadata:
     y18n: "npm:^5.0.5"
     yargs-parser: "npm:^21.1.1"
   checksum: 10c0/7a28572f7e785a57886e34fdbddb9b28756dec552e1453d5f6e7cdd00ad8721a4e8c4321d33683f5e61cacb36ad43258adbb48396b71ec4ed14abee0fc0d0c1f
+  languageName: node
+  linkType: hard
+
+"yargs@npm:^18.2.1":
+  version: 18.2.1
+  resolution: "yargs@npm:18.2.1"
+  dependencies:
+    cliui: "npm:^9.0.1"
+    escalade: "npm:^3.1.1"
+    get-caller-file: "npm:^2.0.5"
+    string-width: "npm:^8.2.1"
+    y18n: "npm:^5.0.5"
+    yargs-parser: "npm:^22.0.0"
+  checksum: 10c0/40342cfcc42e6668d54a67be59f07f355d52ed7715e19ae4a94346510d9b301018a8661ceb8765974f525099c6143794ad1ca7c10c50fab32b05ce6568909b98
   languageName: node
   linkType: hard
 
