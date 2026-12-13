@@ -1,5 +1,16 @@
 # @graphql-tools/stitch
 
+## 12.0.7
+
+### Patch Changes
+
+- [#10168](https://github.com/ardatan/graphql-mesh/pull/10168)
+  [`028c67e`](https://github.com/ardatan/graphql-mesh/commit/028c67e5724b43f30d9835a76219c40aa53c49a9)
+  Thanks [@ardatan](https://github.com/ardatan)! - Variable coercion failures from the Mesh stitch
+  executor now return a request error: `{ errors }` with no `data` key, and each error carries
+  `extensions.http.status = 400`. Gateways that use `application/graphql-response+json` can answer
+  HTTP 400 instead of HTTP 200 with `"data": null`.
+
 ## 12.0.6
 
 ### Patch Changes
