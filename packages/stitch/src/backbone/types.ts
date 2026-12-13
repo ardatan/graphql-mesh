@@ -732,9 +732,10 @@ export interface BackboneExecutionContext {
   fragments: Record<string, FragmentDefinitionNode>;
   variableValues: Record<string, any>;
   /**
-   * Explicit client/wire values for raw subgraph nodes (GQL17 `sources[].value`).
-   * Islands / local resolvers use {@link variableValues} (coerced). When absent,
-   * raw nodes fall back to `variableValues`.
+   * Flat client/wire values for raw subgraph nodes. Set from `params.variables`,
+   * `request.variables`, or GraphQL 16 serialize-back. When this map is absent,
+   * nodes read GraphQL 17 {@link variableSources} directly. Islands / local
+   * resolvers use {@link variableValues} (coerced).
    */
   wireVariableValues?: Record<string, any>;
   /**

@@ -78,12 +78,25 @@ export function executeQueryPlan(
   }
   const variableValues: Record<string, any> = bags.coerced;
   const wireVariableValues = bags.wire;
-  // Supplied names are wire keys whose value is not undefined. A missing wire
-  // map means the client supplied nothing. Object.keys runs only after that check.
+  // Supplied names come from the flat wire map when it exists. Otherwise
+  // GraphQL 17 sources are read directly: own `value`, skipping undefined.
   const suppliedVariableNames = new Set<string>();
   if (wireVariableValues != null) {
     for (const name of Object.keys(wireVariableValues)) {
       if (wireVariableValues[name] !== undefined) {
+        suppliedVariableNames.add(name);
+      }
+    }
+  } else if (bags.sources != null) {
+    for (const name of Object.keys(bags.sources)) {
+      const src = bags.sources[name];
+      if (src == null || typeof src !== 'object') {
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(src, 'value')) {
+        continue;
+      }
+      if ((src as { value: unknown }).value !== undefined) {
         suppliedVariableNames.add(name);
       }
     }

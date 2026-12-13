@@ -896,6 +896,25 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
     const variableValues =
       'variableValues' in coercedResult ? coercedResult.variableValues : coercedResult.coerced;
 
+    const bags = buildDualVariableBags(schema, operation, {
+      document,
+      info: {
+        schema,
+        operation,
+        variableValues,
+      } as any,
+      context: {},
+    });
+    expect(bags.ok).toBe(true);
+    if (bags.ok === true) {
+      if (bags.sources != null) {
+        expect(bags.wire).toBeUndefined();
+        expect((bags.sources.color as { value?: unknown } | undefined)?.value).toBe('RED');
+      } else {
+        expect(bags.wire?.color).toBe('RED');
+      }
+    }
+
     const executor = getBackboneExecutorBySchema(schema);
     const result = (await executor({
       document,

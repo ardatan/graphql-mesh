@@ -27,7 +27,7 @@ import { executeFetchNode } from './fetchNode.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
-import { mergeVariableName, shouldForwardRawNodeVariable } from './variables.js';
+import { nodeWireValue, mergeVariableName, shouldForwardRawNodeVariable } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
@@ -264,11 +264,7 @@ export function bindMergeNodeVariables(
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
       ctx.variableValues[name] !== undefined
     ) {
-      const wire = ctx.wireVariableValues;
-      variables[name] = nodeVariableValue(
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-        ctx.variableValues[name],
-      );
+      variables[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
     }
   }
   return variables;

@@ -91,6 +91,7 @@ import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } fr
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
   ensureUsedVariableValues,
+  nodeWireValue,
   isLeafOutputType,
   markLocalRootLeafKey,
   shouldForwardRawNodeVariable,
@@ -729,13 +730,7 @@ export function executeFetchNode(
         ) {
           // Prefer wire/source for subgraph JSON (enum names); coerced for
           // non-plain runtime objects (Upload-like scalars).
-          const wire = ctx.wireVariableValues;
-          variables[name] = nodeVariableValue(
-            wire != null && Object.prototype.hasOwnProperty.call(wire, name)
-              ? wire[name]
-              : undefined,
-            ctx.variableValues[name],
-          );
+          variables[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
         }
       }
     }

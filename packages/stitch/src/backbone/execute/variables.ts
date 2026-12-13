@@ -44,6 +44,31 @@ export const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
  * the subgraph sees the AST default (e.g. enum name) rather than a coerced
  * internal value.
  */
+/**
+ * Raw node value for one name. A flat wire map is read directly. When that map
+ * is absent, GraphQL 17 sources are read on demand: only an own `value` that
+ * is not undefined counts as client input.
+ */
+export function nodeWireValue(ctx: BackboneExecutionContext, name: string): unknown {
+  const wire = ctx.wireVariableValues;
+  if (wire != null) {
+    return wire[name];
+  }
+  const sources = ctx.variableSources;
+  if (sources == null) {
+    return undefined;
+  }
+  const src = sources[name];
+  if (src == null || typeof src !== 'object') {
+    return undefined;
+  }
+  if (!Object.prototype.hasOwnProperty.call(src, 'value')) {
+    return undefined;
+  }
+  const value = (src as { value: unknown }).value;
+  return value === undefined ? undefined : value;
+}
+
 export function shouldForwardRawNodeVariable(ctx: BackboneExecutionContext, name: string): boolean {
   if ((ctx.suppliedVariableNames ?? EMPTY_SUPPLIED_VARIABLE_NAMES).has(name)) {
     return true;
@@ -184,6 +209,91 @@ export function remapMergeArgsToVariables(
   return out;
 }
 
+export function filterVariableDefinitions(
+  defs: readonly VariableDefinitionNode[] | undefined,
+  used: Set<string>,
+): VariableDefinitionNode[] | undefined {
+  if (!defs?.length) {
+    return undefined;
+  }
+  const filtered = defs.filter(d => used.has(d.variable.name.value));
+  return filtered.length ? filtered : undefined;
+}
+
+/**
+ * When sibling inline fragments select the same field with conflicting
+ * nullability (User.id: ID! vs Admin.id: ID), rewrite with `_nullable_` /
+ * `_nonNullable_` aliases - same as finalizeGatewayRequest.
+ */
+
+export function addClientVariableDefinitions(
+  document: DocumentNode,
+  selectionSet: SelectionSetNode,
+  ctx: BackboneExecutionContext,
+): DocumentNode {
+  const used = new Set<string>();
+  visit(
+    { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '_' }, selectionSet },
+    {
+      Variable(v) {
+        used.add(v.name.value);
+      },
+    },
+  );
+  const clientDefs = filterVariableDefinitions(ctx.operation.variableDefinitions, used);
+  if (!clientDefs?.length) {
+    return document;
+  }
+  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
+  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
+    return document;
+  }
+  const existing = new Set((op.variableDefinitions ?? []).map(v => v.variable.name.value));
+  const extra = clientDefs.filter(d => !existing.has(d.variable.name.value));
+  if (!extra.length) {
+    return document;
+  }
+  return {
+    kind: Kind.DOCUMENT,
+    definitions: document.definitions.map(def => {
+      if (def.kind !== Kind.OPERATION_DEFINITION) {
+        return def;
+      }
+      return {
+        ...def,
+        variableDefinitions: [...(def.variableDefinitions ?? []), ...extra],
+      };
+    }),
+  };
+}
+
+export function pickClientVariables(
+  document: DocumentNode,
+  ctx: BackboneExecutionContext,
+): Record<string, unknown> {
+  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
+  const out: Record<string, unknown> = {};
+  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
+    return out;
+  }
+  for (const def of op.variableDefinitions ?? []) {
+    const name = def.variable.name.value;
+    // Same raw-node rules: only forward client-supplied names; prefer wire
+    // form (enum names / JSON) over coerced internals, with coerced fallback
+    // for non-plain runtime objects (Upload-like); keep explicit nulls.
+    if (!shouldForwardRawNodeVariable(ctx, name)) {
+      continue;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
+      ctx.variableValues[name] !== undefined
+    ) {
+      out[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
+    }
+  }
+  return out;
+}
+
 /**
  * GQL16 has no `sources[].value`. Serialize coerced runtime values back to
  * wire/input form (enum names, etc.) for raw subgraph hops.
@@ -262,30 +372,13 @@ export function wireValuesFromCoerced(
   return wire;
 }
 
-function wireFromSources(sources: Record<string, unknown>): Record<string, any> {
-  const wire: Record<string, any> = Object.create(null);
-  for (const name of Object.keys(sources)) {
-    const src = sources[name];
-    if (
-      src != null &&
-      typeof src === 'object' &&
-      Object.prototype.hasOwnProperty.call(src, 'value')
-    ) {
-      const value = (src as { value: unknown }).value;
-      if (value !== undefined) {
-        wire[name] = value;
-      }
-    }
-  }
-  return wire;
-}
-
 /**
  * Dual wire/coerced bags for execute and projection.
  *
  * - `info.variableValues` present: already coerced upstream. Do not coerce again.
- *   Wire comes from `context.params.variables` when that map exists, otherwise
- *   GraphQL 17 `sources[].value`, otherwise GraphQL 16 serialize-back.
+ *   Wire comes from `context.params.variables` when that map exists. Otherwise
+ *   GraphQL 17 hops read `sources[].value` on demand. GraphQL 16 serialize-back
+ *   still builds the wire map once.
  * - `info.variableValues` missing: `request.variables` is the raw client map.
  *   Coerce once. Coercion failure is a request error for the caller.
  *
@@ -323,7 +416,7 @@ export function buildDualVariableBags(
       return { ok: true, wire: params, coerced, sources };
     }
     if (sources != null && typeof sources === 'object' && !Array.isArray(sources)) {
-      return { ok: true, wire: wireFromSources(sources), coerced, sources };
+      return { ok: true, wire: undefined, coerced, sources };
     }
     return {
       ok: true,
@@ -387,37 +480,6 @@ export function buildDualVariableBags(
   return { ok: true, wire, coerced, sources: normalized.variableValues.sources };
 }
 
-export function pickClientVariables(
-  document: DocumentNode,
-  ctx: BackboneExecutionContext,
-): Record<string, unknown> {
-  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
-  const out: Record<string, unknown> = {};
-  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
-    return out;
-  }
-  const wire = ctx.wireVariableValues;
-  for (const def of op.variableDefinitions ?? []) {
-    const name = def.variable.name.value;
-    // Same raw-node rules: only forward client-supplied names; prefer wire
-    // form (enum names / JSON) over coerced internals, with coerced fallback
-    // for non-plain runtime objects (Upload-like); keep explicit nulls.
-    if (!shouldForwardRawNodeVariable(ctx, name)) {
-      continue;
-    }
-    if (
-      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      out[name] = nodeVariableValue(
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-        ctx.variableValues[name],
-      );
-    }
-  }
-  return out;
-}
-
 /**
  * Rewrite a delegated subgraph request so the subgraph executor receives raw
  * wire values. Client names follow the raw-node rules. Generated variables are
@@ -440,7 +502,6 @@ export function rewriteSubgraphVariables(
     (ctx.operation.variableDefinitions ?? []).map(def => def.variable.name.value),
   );
   const out: Record<string, any> = { ...variables };
-  const wire = ctx.wireVariableValues;
   for (const def of op.variableDefinitions ?? []) {
     const name = def.variable.name.value;
     if (clientNames.has(name)) {
@@ -454,10 +515,7 @@ export function rewriteSubgraphVariables(
         Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
         ctx.variableValues[name] !== undefined
       ) {
-        out[name] = nodeVariableValue(
-          wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-          ctx.variableValues[name],
-        );
+        out[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
       }
       continue;
     }
