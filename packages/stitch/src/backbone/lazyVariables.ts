@@ -10,6 +10,11 @@ import {
 } from 'graphql';
 import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
 
+/**
+ * Lazy per-variable coerce for the direct executor path.
+ * Plan-time compiled coercers will drive the leaf walk; this cache still
+ * ensures each variable is coerced once on first read.
+ */
 const LAZY_VARIABLES = Symbol('stitch.lazyVariableValues');
 
 type LazyVariableState = {
