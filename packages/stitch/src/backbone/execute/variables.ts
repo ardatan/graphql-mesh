@@ -271,22 +271,6 @@ function copySuppliedVariables(source: Record<string, any>): Record<string, any>
   return out;
 }
 
-/** Yoga / Hive Gateway request map. Absent when the caller is not a params path. */
-function paramsVariables(context: unknown): Record<string, any> | undefined {
-  if (context == null || typeof context !== 'object') {
-    return undefined;
-  }
-  const params = (context as { params?: unknown }).params;
-  if (params == null || typeof params !== 'object') {
-    return undefined;
-  }
-  const variables = (params as { variables?: unknown }).variables;
-  if (variables == null || typeof variables !== 'object' || Array.isArray(variables)) {
-    return undefined;
-  }
-  return variables as Record<string, any>;
-}
-
 function wireFromSources(sources: Record<string, unknown>): Record<string, any> {
   const wire: Record<string, any> = Object.create(null);
   for (const name of Object.keys(sources)) {
@@ -341,7 +325,9 @@ export function buildDualVariableBags(
       coercedMap !== infoValues && infoValues != null && typeof infoValues === 'object'
         ? (infoValues as { sources?: Record<string, unknown> }).sources
         : undefined;
-    const params = paramsVariables(request.context);
+    const params = (
+      request.context as { params?: { variables?: Record<string, any> | null } } | undefined
+    )?.params?.variables;
     if (params != null) {
       return { ok: true, wire: copySuppliedVariables(params), coerced, sources };
     }
