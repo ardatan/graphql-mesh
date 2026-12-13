@@ -31,7 +31,6 @@ function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): Gr
 
 const EMPTY_ENTITY_REUSE_INDEX: EntityReusePlanIndex = new Map();
 
-export { WIRE_VARIABLE_VALUES } from './execute/symbols.js';
 export { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 export { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
 export { isLeafOutputType } from './execute/variables.js';
@@ -58,9 +57,10 @@ export function executeQueryPlan(
   plan: QueryPlan,
   request: ExecutionRequest,
 ): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
-  // Live coerced map for Island / local getArgumentValues; wire bag for raw nodes.
-  // Defaults / Yoga `undefined` ghosts are still handled on first read via
-  // `ensureVariableValue` (Condition / runIf / node binds / Island args).
+  // Live coerced map for local getArgumentValues; wire bag for raw hops.
+  // `info.variableValues` means upstream already coerced. Otherwise coerce the
+  // raw request variables once. Defaults and Yoga `undefined` ghosts are still
+  // handled on first read via `ensureVariableValue`.
   const bags = buildDualVariableBags(schema, plan.operation, request);
   if (bags.ok === false) {
     // Request error: omit `data` so GraphQL over HTTP can return 4xx.

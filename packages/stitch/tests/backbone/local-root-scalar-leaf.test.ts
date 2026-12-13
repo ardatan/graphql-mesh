@@ -1,12 +1,9 @@
-import { graphql, GraphQLScalarType, Kind, parse, versionInfo } from 'graphql';
+import { getVariableValues, graphql, GraphQLScalarType, Kind, parse, versionInfo } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { nodeVariableValue } from '../../src/backbone/execute/nodeVariableValue.js';
-import {
-  buildDualVariableBags,
-  WIRE_VARIABLE_VALUES,
-} from '../../src/backbone/executeQueryPlan.js';
+import { buildDualVariableBags } from '../../src/backbone/executeQueryPlan.js';
 import { getBackboneExecutorBySchema } from '../../src/backbone/index.js';
 import { wireValuesFromCoerced } from '../../src/backbone/rootProxyingResolvers.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
@@ -231,12 +228,16 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
       }
     `);
     const operation = document.definitions[0] as any;
-    // Root-proxy shape: variables already coerced; wire is serialize-back ("7").
-    // Re-coercing from wire would throw (parseValue rejects strings).
+    // Info path: already coerced. Wire comes from context.params.variables.
+    // Re-coercing the coerced bag would throw (parseValue rejects strings).
     const request: any = {
       document,
-      variables: { x: 7 },
-      [WIRE_VARIABLE_VALUES]: { x: '7' },
+      info: {
+        schema,
+        operation,
+        variableValues: { x: 7 },
+      },
+      context: { params: { variables: { x: 7, unused: undefined } } },
     };
     const bags = buildDualVariableBags(schema, operation, request);
     expect(bags.ok).toBe(true);
@@ -244,7 +245,8 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
       return;
     }
     expect(bags.coerced.x).toBe(7);
-    expect(bags.wire.x).toBe('7');
+    expect(bags.wire.x).toBe(7);
+    expect(Object.prototype.hasOwnProperty.call(bags.wire, 'unused')).toBe(false);
   });
 
   it('Island local arg keeps runtime coerced value under root-proxy (no re-parse)', async () => {
@@ -337,9 +339,8 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
     const result = (await executor({
       document,
       variables: { x: 7 },
-      [WIRE_VARIABLE_VALUES]: wire,
       context: {},
-    } as any)) as ExecutionResult;
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ echo: 'got:7' });
     expect(seenNode).toBe(7);
@@ -421,13 +422,13 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
         },
       ],
     });
+    // No-info path treats request.variables as raw client input.
     const executor = getBackboneExecutorBySchema(schema);
     const result = (await executor({
       document,
-      variables: coerced,
-      [WIRE_VARIABLE_VALUES]: wire,
+      variables: { m: { color: 'RED', x: 7 } },
       context: {},
-    } as any)) as ExecutionResult;
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ echo: 'c:1:x:7' });
     expect(seenMix).toEqual({ color: 1, x: 7 });
@@ -635,6 +636,9 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
           }) as any,
         },
       ],
+      resolvers: {
+        Upload: uploadScalar(),
+      },
     });
 
     const document = parse(/* GraphQL */ `
@@ -642,15 +646,14 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
         read(file: $file)
       }
     `);
-    // Models GraphQL 17 root-proxy dual bag: sources[].value = Upload wrapper,
-    // coerced = parseValue Promise. Preferring wire alone breaks multipart.
+    // No-info path coerces the raw Upload wrapper. Hop prefers the coerced
+    // parseValue Promise so multipart still sees the runtime value.
     const executor = getBackboneExecutorBySchema(schema);
     const result = (await executor({
       document,
-      variables: { file: coercedFile },
-      [WIRE_VARIABLE_VALUES]: { file: upload },
+      variables: { file: upload },
       context: {},
-    } as any)) as ExecutionResult;
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ read: 'ok' });
     expect(seenNodeFile).toBe(coercedFile);
@@ -715,14 +718,12 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
         echo(when: $when, color: $color)
       }
     `);
-    const coercedWhen = new Date('2020-01-02T00:00:00.000Z');
     const executor = getBackboneExecutorBySchema(schema);
     const result = (await executor({
       document,
-      variables: { when: coercedWhen, color: 1 },
-      [WIRE_VARIABLE_VALUES]: { when: '2020-01-02', color: 'RED' },
+      variables: { when: '2020-01-02', color: 'RED' },
       context: {},
-    } as any)) as ExecutionResult;
+    })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ echo: 'ok' });
     expect(seenNode).toEqual({ when: '2020-01-02', color: 'RED' });
@@ -779,5 +780,224 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
     // Coerced parseValue Promise, not the raw Upload wrapper from sources.
     expect(seenNodeFile).toBe(upload.promise);
     expect(seenNodeFile).not.toBe(upload);
+  });
+
+  it('params.variables is the wire bag and does not iterate info sources', async () => {
+    let seenHop: unknown;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        enum Color {
+          RED
+          GREEN
+        }
+        type Query {
+          echo(color: Color): String
+        }
+      `,
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+        Query: { echo: () => 'ok' },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: (async (req: ExecutionRequest) => {
+            seenHop = req.variables?.color;
+            return { data: { echo: 'ok' } };
+          }) as any,
+        },
+      ],
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+      },
+    });
+    const document = parse(/* GraphQL */ `
+      query ($color: Color) {
+        echo(color: $color)
+      }
+    `);
+    const operation = document.definitions[0] as any;
+    const coercedResult = getVariableValues(schema, operation.variableDefinitions ?? [], {
+      color: 'RED',
+    });
+    expect('errors' in coercedResult ? coercedResult.errors : undefined).toBeUndefined();
+    if ('errors' in coercedResult) {
+      return;
+    }
+    const variableValues =
+      'variableValues' in coercedResult ? coercedResult.variableValues : coercedResult.coerced;
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = (await executor({
+      document,
+      info: {
+        schema,
+        operation,
+        variableValues,
+      } as any,
+      context: {
+        params: {
+          // Sources would say RED. Params say GREEN, so the hop must see GREEN.
+          variables: { color: 'GREEN', skipped: undefined },
+        },
+      },
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ echo: 'ok' });
+    expect(seenHop).toBe('GREEN');
+  });
+
+  it('info.variableValues without params supplies wire from sources or serialize-back', async () => {
+    let seenHop: unknown;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        enum Color {
+          RED
+          GREEN
+        }
+        type Query {
+          echo(color: Color): String
+        }
+      `,
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+        Query: { echo: () => 'ok' },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: (async (req: ExecutionRequest) => {
+            seenHop = req.variables?.color;
+            return { data: { echo: 'ok' } };
+          }) as any,
+        },
+      ],
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+      },
+    });
+    const document = parse(/* GraphQL */ `
+      query ($color: Color) {
+        echo(color: $color)
+      }
+    `);
+    const operation = document.definitions[0] as any;
+    const coercedResult = getVariableValues(schema, operation.variableDefinitions ?? [], {
+      color: 'RED',
+    });
+    expect('errors' in coercedResult ? coercedResult.errors : undefined).toBeUndefined();
+    if ('errors' in coercedResult) {
+      return;
+    }
+    const variableValues =
+      'variableValues' in coercedResult ? coercedResult.variableValues : coercedResult.coerced;
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = (await executor({
+      document,
+      info: {
+        schema,
+        operation,
+        variableValues,
+      } as any,
+      context: {},
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ echo: 'ok' });
+    expect(seenHop).toBe('RED');
+  });
+
+  it('transform delegate hop receives raw enum wire values', async () => {
+    const { RenameTypes } = await import('@graphql-tools/wrap');
+    let seenHop: unknown;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        enum Color {
+          RED
+          GREEN
+        }
+        type Query {
+          echo(color: Color): String
+        }
+      `,
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+        Query: { echo: () => 'ok' },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          transforms: [new RenameTypes(name => name)],
+          executor: (async (req: ExecutionRequest) => {
+            seenHop = req.variables?.color;
+            return { data: { echo: 'ok' } };
+          }) as any,
+        },
+      ],
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+      },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($color: Color) {
+          echo(color: $color)
+        }
+      `),
+      variables: { color: 'RED' },
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ echo: 'ok' });
+    expect(seenHop).toBe('RED');
+  });
+
+  it('omitted operation default is not forwarded as a coerced hop value', async () => {
+    let seenVars: Record<string, unknown> | undefined;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        enum Color {
+          RED
+          GREEN
+        }
+        type Query {
+          echo(color: Color = RED): String
+        }
+      `,
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+        Query: { echo: () => 'ok' },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: remote,
+          executor: (async (req: ExecutionRequest) => {
+            seenVars = { ...(req.variables ?? {}) };
+            return { data: { echo: 'ok' } };
+          }) as any,
+        },
+      ],
+      resolvers: {
+        Color: { RED: 1, GREEN: 2 },
+      },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($color: Color = RED) {
+          echo(color: $color)
+        }
+      `),
+      variables: {},
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ echo: 'ok' });
+    expect(seenVars?.color).toBeUndefined();
   });
 });

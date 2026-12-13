@@ -508,6 +508,21 @@ describe('variable coercion request errors', () => {
     expect(result.errors?.[0]?.message).toMatch(/Variable "\$n"/);
   });
 
+  test('params without info do not skip coercion and still return HTTP 400', async () => {
+    const schema = pingSchema();
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($n: Int!) {
+          ping(n: $n)
+        }
+      `),
+      variables: { n: 'bad' },
+      context: { params: { variables: { n: 'bad' } } },
+    })) as ExecutionResult;
+    expectRequestError(result);
+    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n".*invalid/i);
+  });
+
   test('invalid @oneOf input is a request error without data and HTTP 400', async () => {
     const schema = stitchSchemas({
       subschemas: [

@@ -1,22 +1,37 @@
 import {
+  astFromValue,
   getVariableValues as coerceVariableValues,
   getNamedType,
+  getNullableType,
+  isInputObjectType,
+  isInputType,
   isInterfaceType,
   isLeafType,
   isListType,
   isNonNullType,
   isObjectType,
+  Kind,
+  typeFromAST,
+  valueFromASTUntyped,
+  visit,
+  type DocumentNode,
   type GraphQLError,
+  type GraphQLInputType,
   type GraphQLOutputType,
   type GraphQLSchema,
+  type OperationDefinitionNode,
+  type SelectionNode,
+  type SelectionSetNode,
   type VariableDefinitionNode,
 } from 'graphql';
+import { createDefaultExecutor, getCoercedVariableValues } from '@graphql-tools/delegate';
+import type { Subschema } from '@graphql-tools/delegate';
 import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
-import type { ExecutionRequest } from '@graphql-tools/utils';
+import type { ExecutionRequest, Executor } from '@graphql-tools/utils';
 import { ensureVariableValue } from '../runIf.js';
 import type { BackboneExecutionContext } from '../types.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
-import { LOCAL_ROOT_LEAF_KEYS, WIRE_VARIABLE_VALUES } from './symbols.js';
+import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
 export const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
 
@@ -168,8 +183,136 @@ export function remapMergeArgsToVariables(
 }
 
 /**
- * Dual wire/coerced bags for execute and projection. Request identity is
- * unchanged - callers pass `request` through and read bags from the result.
+ * GQL16 has no `sources[].value`. Serialize coerced runtime values back to
+ * wire/input form (enum names, etc.) for raw subgraph hops.
+ *
+ * Walks lists / input objects per field so a failed asymmetric-scalar
+ * round-trip does not fall back the whole variable. Leaf rule: use
+ * serialize-back when `parseValue` accepts it; otherwise keep the coerced
+ * runtime value for that leaf only.
+ */
+function wireValueFromCoerced(type: GraphQLInputType, coerced: unknown): unknown {
+  if (coerced == null) {
+    return coerced;
+  }
+  const nullable = getNullableType(type);
+  if (isListType(nullable)) {
+    if (!Array.isArray(coerced)) {
+      return coerced;
+    }
+    return coerced.map(item => wireValueFromCoerced(nullable.ofType, item));
+  }
+  if (isInputObjectType(nullable)) {
+    if (typeof coerced !== 'object') {
+      return coerced;
+    }
+    const out: Record<string, unknown> = Object.create(null);
+    for (const [fieldName, field] of Object.entries(nullable.getFields())) {
+      if (!Object.prototype.hasOwnProperty.call(coerced, fieldName)) {
+        continue;
+      }
+      out[fieldName] = wireValueFromCoerced(
+        field.type,
+        (coerced as Record<string, unknown>)[fieldName],
+      );
+    }
+    return out;
+  }
+  try {
+    const ast = astFromValue(coerced, type);
+    if (ast == null) {
+      return coerced;
+    }
+    const serialized = valueFromASTUntyped(ast);
+    if (isLeafType(nullable)) {
+      try {
+        nullable.parseValue(serialized);
+        return serialized;
+      } catch {
+        return coerced;
+      }
+    }
+    return serialized;
+  } catch {
+    return coerced;
+  }
+}
+
+/** @internal Exported for dual-bag / GQL16 asymmetric scalar regressions. */
+export function wireValuesFromCoerced(
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+  coerced: Record<string, any>,
+): Record<string, any> {
+  const wire: Record<string, any> = Object.create(null);
+  for (const def of operation.variableDefinitions ?? []) {
+    const name = def.variable.name.value;
+    if (!Object.prototype.hasOwnProperty.call(coerced, name)) {
+      continue;
+    }
+    const type = typeFromAST(schema, def.type);
+    if (type == null || !isInputType(type)) {
+      wire[name] = coerced[name];
+      continue;
+    }
+    wire[name] = wireValueFromCoerced(type, coerced[name]);
+  }
+  return wire;
+}
+
+function copySuppliedVariables(source: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = Object.create(null);
+  for (const name of Object.keys(source)) {
+    const value = source[name];
+    if (value !== undefined) {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+/** Yoga / Hive Gateway request map. Absent when the caller is not a params path. */
+function paramsVariables(context: unknown): Record<string, any> | undefined {
+  if (context == null || typeof context !== 'object') {
+    return undefined;
+  }
+  const params = (context as { params?: unknown }).params;
+  if (params == null || typeof params !== 'object') {
+    return undefined;
+  }
+  const variables = (params as { variables?: unknown }).variables;
+  if (variables == null || typeof variables !== 'object' || Array.isArray(variables)) {
+    return undefined;
+  }
+  return variables as Record<string, any>;
+}
+
+function wireFromSources(sources: Record<string, unknown>): Record<string, any> {
+  const wire: Record<string, any> = Object.create(null);
+  for (const name of Object.keys(sources)) {
+    const src = sources[name];
+    if (
+      src != null &&
+      typeof src === 'object' &&
+      Object.prototype.hasOwnProperty.call(src, 'value')
+    ) {
+      const value = (src as { value: unknown }).value;
+      if (value !== undefined) {
+        wire[name] = value;
+      }
+    }
+  }
+  return wire;
+}
+
+/**
+ * Dual wire/coerced bags for execute and projection.
+ *
+ * - `info.variableValues` present: already coerced upstream. Do not coerce again.
+ *   Wire comes from `context.params.variables` when that map exists, otherwise
+ *   GraphQL 17 `sources[].value`, otherwise GraphQL 16 serialize-back.
+ * - `info.variableValues` missing: `request.variables` is the raw client map.
+ *   Coerce once. Coercion failure is a request error for the caller.
  *
  * - `wire`: client/source values for raw subgraph nodes (enum names, JSON)
  * - `coerced`: runtime values for Island / local `getArgumentValues`, and for
@@ -177,7 +320,7 @@ export function remapMergeArgsToVariables(
  */
 export function buildDualVariableBags(
   schema: GraphQLSchema,
-  operation: { variableDefinitions?: readonly VariableDefinitionNode[] | null },
+  operation: OperationDefinitionNode,
   request: ExecutionRequest,
 ):
   | {
@@ -187,27 +330,35 @@ export function buildDualVariableBags(
       sources?: Record<string, unknown>;
     }
   | { ok: false; errors: GraphQLError[] } {
-  const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
-  const wireAttached = (request as any)[WIRE_VARIABLE_VALUES] as Record<string, any> | undefined;
-
-  // Root-proxy attaches explicit wire and leaves `request.variables` as the
-  // graphql-js coerced bag. Keep that coerced map — re-coercing from
-  // serialize-back wire breaks GQL16 asymmetric custom scalars (serialize
-  // output is not always a valid parseValue input).
-  if (wireAttached != null) {
+  const infoValues = request.info?.variableValues;
+  if (infoValues != null) {
+    const coercedMap = getCoercedVariableValues(infoValues) ?? {};
+    const coerced = { ...coercedMap };
+    // Genuine GraphQL 17 wrapper: getCoercedVariableValues returns the inner
+    // coerced map, not the info object itself. Keep sources for subscription
+    // and publish even when the wire bag comes from params.
+    const sources =
+      coercedMap !== infoValues && infoValues != null && typeof infoValues === 'object'
+        ? (infoValues as { sources?: Record<string, unknown> }).sources
+        : undefined;
+    const params = paramsVariables(request.context);
+    if (params != null) {
+      return { ok: true, wire: copySuppliedVariables(params), coerced, sources };
+    }
+    if (sources != null && typeof sources === 'object' && !Array.isArray(sources)) {
+      return { ok: true, wire: wireFromSources(sources), coerced, sources };
+    }
     return {
       ok: true,
-      wire: { ...wireAttached },
-      coerced: requestVariables,
+      wire: wireValuesFromCoerced(schema, operation, coerced),
+      coerced,
     };
   }
 
-  // Direct executor: `request.variables` is client/wire JSON — coerce once for
-  // Island / local getArgumentValues; nodes still use the wire copy.
-  const wire: Record<string, any> = { ...requestVariables };
+  const wire = copySuppliedVariables(request.variables ?? {});
   const varDefs = operation.variableDefinitions ?? [];
   if (!varDefs.length) {
-    return { ok: true, wire, coerced: { ...requestVariables } };
+    return { ok: true, wire, coerced: { ...wire } };
   }
 
   const coercedResult = coerceVariableValues(schema, varDefs, wire, { maxErrors: 50 });
@@ -217,4 +368,125 @@ export function buildDualVariableBags(
   }
   const coerced = { ...normalized.variableValues.coerced };
   return { ok: true, wire, coerced, sources: normalized.variableValues.sources };
+}
+
+export function pickClientVariables(
+  document: DocumentNode,
+  ctx: BackboneExecutionContext,
+): Record<string, unknown> {
+  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
+  const out: Record<string, unknown> = {};
+  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
+    return out;
+  }
+  const wire = ctx.wireVariableValues;
+  for (const def of op.variableDefinitions ?? []) {
+    const name = def.variable.name.value;
+    // Same raw-node rules: only forward client-supplied names; prefer wire
+    // form (enum names / JSON) over coerced internals, with coerced fallback
+    // for non-plain runtime objects (Upload-like); keep explicit nulls.
+    if (!shouldForwardRawNodeVariable(ctx, name)) {
+      continue;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
+      ctx.variableValues[name] !== undefined
+    ) {
+      out[name] = nodeVariableValue(
+        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
+        ctx.variableValues[name],
+      );
+    }
+  }
+  return out;
+}
+
+/**
+ * Rewrite a delegated subgraph request so the subgraph executor receives raw
+ * wire values. Client names follow the raw-node rules. Generated variables are
+ * serialized back when the gateway schema can name them, then the Upload
+ * fallback still applies.
+ */
+export function rewriteSubgraphVariables(
+  document: DocumentNode,
+  variables: Record<string, any> | undefined,
+  ctx: BackboneExecutionContext,
+): Record<string, any> | undefined {
+  if (variables == null) {
+    return variables;
+  }
+  const op = document.definitions.find(def => def.kind === Kind.OPERATION_DEFINITION);
+  if (op == null || op.kind !== Kind.OPERATION_DEFINITION) {
+    return variables;
+  }
+  const clientNames = new Set(
+    (ctx.operation.variableDefinitions ?? []).map(def => def.variable.name.value),
+  );
+  const out: Record<string, any> = { ...variables };
+  const wire = ctx.wireVariableValues;
+  for (const def of op.variableDefinitions ?? []) {
+    const name = def.variable.name.value;
+    if (clientNames.has(name)) {
+      if (!shouldForwardRawNodeVariable(ctx, name)) {
+        if (def.defaultValue != null) {
+          delete out[name];
+        }
+        continue;
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
+        ctx.variableValues[name] !== undefined
+      ) {
+        out[name] = nodeVariableValue(
+          wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
+          ctx.variableValues[name],
+        );
+      }
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(out, name) || out[name] === undefined) {
+      continue;
+    }
+    const type = typeFromAST(ctx.schema, def.type);
+    const serialized =
+      type != null && isInputType(type) ? wireValueFromCoerced(type, out[name]) : out[name];
+    out[name] = nodeVariableValue(serialized, out[name]);
+  }
+  return out;
+}
+
+/**
+ * Subschema config whose executor rewrites variables before the real subgraph
+ * executor runs. A plain config avoids Subschema private fields and keeps
+ * merge resolver identity on the original subschema.
+ */
+export function subschemaWithWireVariables(
+  subschema: Subschema,
+  ctx: BackboneExecutionContext,
+): Subschema {
+  const transformedSchema = subschema.transformedSchema ?? subschema.schema;
+  // Match delegateToSchema: the subgraph executor runs against the original
+  // schema after transforms rewrite the request. The transformed schema can
+  // share field objects with the gateway, whose root resolvers are proxies.
+  const base: Executor = subschema.executor ?? createDefaultExecutor(subschema.schema);
+  // `transformedSchema` makes isSubschema true, so delegate uses the already
+  // transformed schema and does not apply transforms a second time.
+  // `schema` stays the original so delegation context matches a real Subschema.
+  return {
+    name: subschema.name,
+    schema: subschema.schema,
+    transformedSchema,
+    executor(request: ExecutionRequest) {
+      return base({
+        ...request,
+        variables: rewriteSubgraphVariables(request.document, request.variables, ctx),
+      });
+    },
+    batch: subschema.batch,
+    batchingOptions: subschema.batchingOptions,
+    defer: subschema.defer,
+    rootValue: subschema.rootValue,
+    transforms: subschema.transforms,
+    merge: subschema.merge,
+  } as unknown as Subschema;
 }

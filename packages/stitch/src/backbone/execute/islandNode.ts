@@ -19,7 +19,13 @@ import { awaitMaybePromises } from './executors.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { mergeRootValues } from './mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
-import { ensureUsedVariableValues, isLeafOutputType, markLocalRootLeafKey } from './variables.js';
+import {
+  collectUsedVariableNames,
+  ensureUsedVariableValues,
+  isLeafOutputType,
+  markLocalRootLeafKey,
+  pickClientVariables,
+} from './variables.js';
 
 export function executeIslandNode(
   node: Extract<QueryPlanNode, { kind: 'Island' }>,
@@ -90,7 +96,7 @@ export function executeIslandNode(
       () =>
         createDefaultExecutor(ctx.schema)({
           document: miniDoc,
-          variables: ctx.variableValues,
+          variables: pickClientVariables(miniDoc, ctx),
           context: ctx.contextValue,
           rootValue: ctx.rootValue,
         }) as MaybePromise<ExecutionResult>,

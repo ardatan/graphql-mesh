@@ -1,6 +1,3 @@
-/** Explicit wire/input values for raw subgraph nodes (GQL17 sources[].value). */
-export const WIRE_VARIABLE_VALUES = Symbol.for('graphql-tools.stitch.wireVariableValues');
-
 /**
  * Coerced variable bag built once in {@link executeQueryPlan}, handed to the
  * executor for projection so `parseValue` is not run a second time.

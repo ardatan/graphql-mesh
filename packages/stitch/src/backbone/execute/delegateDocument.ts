@@ -45,7 +45,14 @@ export function executeDelegatedDocument(
   info: GraphQLResolveInfo,
   returnType: unknown,
 ): MaybePromise<unknown> {
-  const variables: Record<string, unknown> = { ...ctx.variableValues };
+  // Prefer raw wire values for client-supplied names so subgraphs coerce enum
+  // names / JSON themselves. Generated merge args still come from coerced/runtime.
+  const variables: Record<string, unknown> = { ...(ctx.wireVariableValues ?? ctx.variableValues) };
+  for (const name of Object.keys(ctx.variableValues)) {
+    if (variables[name] === undefined && ctx.variableValues[name] !== undefined) {
+      variables[name] = ctx.variableValues[name];
+    }
+  }
   for (const [argName, variableName] of Object.entries(stamp.sourceArgVariables)) {
     if (Object.prototype.hasOwnProperty.call(args, argName) && args[argName] !== undefined) {
       variables[variableName] = args[argName];
