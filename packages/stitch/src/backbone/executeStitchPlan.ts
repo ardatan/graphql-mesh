@@ -1,4 +1,4 @@
-import { type GraphQLSchema } from 'graphql';
+import { type GraphQLError, type GraphQLSchema } from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
@@ -12,6 +12,22 @@ import { buildDualVariableBags } from './execute/variables.js';
 import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
+
+function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
+  for (const error of errors) {
+    const existingHttp = error.extensions?.http;
+    Object.defineProperty(error, 'extensions', {
+      value: {
+        ...error.extensions,
+        http: {
+          ...(existingHttp != null && typeof existingHttp === 'object' ? existingHttp : {}),
+          status: 400,
+        },
+      },
+    });
+  }
+  return [...errors];
+}
 
 const entityReuseIndexByRoot = new WeakMap<StitchPlanNode, EntityReusePlanIndex>();
 
@@ -56,7 +72,9 @@ export function executeStitchPlan(
   // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
   const bags = buildDualVariableBags(schema, plan.operation, request);
   if (bags.ok === false) {
-    const result: ExecutionResult = { data: null, errors: bags.errors };
+    // Request error: omit `data` so GraphQL over HTTP can return 4xx.
+    // Match graphql-js and graphql-tools executor: `{ errors }` plus HTTP 400.
+    const result: ExecutionResult = { errors: stampVariableCoercionRequestErrors(bags.errors) };
     // Handoff an empty coerced bag so executor projection does not rebuild
     // bags / re-parseValue valid scalars that already ran during this coerce.
     Object.defineProperty(result, COERCED_VARIABLE_VALUES, {

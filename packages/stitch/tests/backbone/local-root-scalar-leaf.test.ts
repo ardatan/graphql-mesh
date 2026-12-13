@@ -559,8 +559,9 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
       variables: { x: 7, color: 'NOT_A_COLOR' },
       context: {},
     })) as ExecutionResult;
-    expect(result.data).toBeNull();
+    expect('data' in result).toBe(false);
     expect(result.errors?.length).toBeGreaterThan(0);
+    expect(result.errors?.[0]?.extensions?.http).toEqual({ status: 400 });
     expect(parseCount).toBe(1);
   });
 });
