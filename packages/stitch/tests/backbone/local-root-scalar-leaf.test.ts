@@ -228,8 +228,8 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
       }
     `);
     const operation = document.definitions[0] as any;
-    // Info path: already coerced. Wire comes from context.params.variables.
-    // Re-coercing the coerced bag would throw (parseValue rejects strings).
+    // Info path: already coerced. Wire is the request variables the proxy
+    // forwarded from Yoga. Re-coercing the coerced bag would throw.
     const request: any = {
       document,
       info: {
@@ -237,7 +237,7 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
         operation,
         variableValues: { x: 7 },
       },
-      context: { params: { variables: { x: 7, unused: undefined } } },
+      variables: { x: 7, unused: undefined },
     };
     const bags = buildDualVariableBags(schema, operation, request);
     expect(bags.ok).toBe(true);
@@ -782,7 +782,7 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
     expect(seenNodeFile).not.toBe(upload);
   });
 
-  it('params.variables is the wire bag and does not iterate info sources', async () => {
+  it('request.variables is the wire bag and does not iterate info sources', async () => {
     let seenHop: unknown;
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -837,19 +837,15 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
         operation,
         variableValues,
       } as any,
-      context: {
-        params: {
-          // Sources would say RED. Params say GREEN, so the hop must see GREEN.
-          variables: { color: 'GREEN', skipped: undefined },
-        },
-      },
+      // Proxy forwards Yoga's uncoerced variables. Sources would say RED.
+      variables: { color: 'GREEN', skipped: undefined },
     })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ echo: 'ok' });
     expect(seenHop).toBe('GREEN');
   });
 
-  it('info.variableValues without params supplies wire from sources or serialize-back', async () => {
+  it('info.variableValues without request variables supplies wire from sources or serialize-back', async () => {
     let seenHop: unknown;
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

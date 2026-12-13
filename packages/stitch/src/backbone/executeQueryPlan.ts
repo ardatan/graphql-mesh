@@ -9,6 +9,7 @@ import { executeSubscription } from './execute/resolveTo/subscription.js';
 import { executeQueryPlanSelection } from './execute/runQueryPlan.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
+import { lazyVariableErrors } from './lazyVariables.js';
 import { runQueryPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
 import type { BackboneExecutionContext, QueryPlan, QueryPlanNodes } from './types.js';
@@ -58,9 +59,9 @@ export function executeQueryPlan(
   request: ExecutionRequest,
 ): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
   // Live coerced map for local getArgumentValues; wire bag for raw hops.
-  // `info.variableValues` means upstream already coerced. Otherwise coerce the
-  // raw request variables once. Defaults and Yoga `undefined` ghosts are still
-  // handled on first read via `ensureVariableValue`.
+  // `info.variableValues` means upstream already coerced. Otherwise each raw
+  // variable is coerced on first read and cached. Defaults and Yoga `undefined`
+  // ghosts are still handled on first read via `ensureVariableValue`.
   const bags = buildDualVariableBags(schema, plan.operation, request);
   if (bags.ok === false) {
     // Request error: omit `data` so GraphQL over HTTP can return 4xx.
@@ -162,6 +163,20 @@ export function executeQueryPlan(
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
+  const requestErrorFromLazy = () => {
+    const errors = lazyVariableErrors(variableValues);
+    if (errors == null) {
+      return undefined;
+    }
+    const result: ExecutionResult = { errors: stampVariableCoercionRequestErrors(errors) };
+    Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
+      value: {},
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    return result;
+  };
   const runPlan = () => {
     // Flat sync-topo execution skips the per-request dataflow pump when safe.
     // Both modes read the same nodes, dependencies, and topo order.
@@ -172,12 +187,26 @@ export function executeQueryPlan(
   };
   return handleMaybePromise(
     runPlan,
-    () =>
-      handleMaybePromise(
+    () => {
+      const failed = requestErrorFromLazy();
+      if (failed != null) {
+        return failed;
+      }
+      return handleMaybePromise(
         () => runQueryPlanPublish(plan, ctx, request),
-        () => finalizeRootResult(ctx),
-      ),
-    undefined,
+        () => {
+          const result = finalizeRootResult(ctx);
+          return requestErrorFromLazy() ?? result;
+        },
+      );
+    },
+    err => {
+      const failed = requestErrorFromLazy();
+      if (failed != null) {
+        return failed;
+      }
+      throw err;
+    },
     () => {
       // Transition even when the plan rejects so later field wrappers do not
       // take the in-progress Island path on a dead execution.

@@ -1,9 +1,7 @@
 import {
   astFromValue,
-  getVariableValues as coerceVariableValues,
   getNamedType,
   getNullableType,
-  GraphQLError,
   isInputObjectType,
   isInputType,
   isInterfaceType,
@@ -13,7 +11,6 @@ import {
   isObjectType,
   Kind,
   typeFromAST,
-  valueFromAST,
   valueFromASTUntyped,
   visit,
   type DocumentNode,
@@ -28,8 +25,8 @@ import {
 } from 'graphql';
 import { createDefaultExecutor, getCoercedVariableValues } from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
-import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
 import type { ExecutionRequest, Executor } from '@graphql-tools/utils';
+import { coerceLazyVariableValue, createLazyVariableValues } from '../lazyVariables.js';
 import { ensureVariableValue } from '../runIf.js';
 import type { BackboneExecutionContext } from '../types.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
@@ -376,11 +373,11 @@ export function wireValuesFromCoerced(
  * Dual wire/coerced bags for execute and projection.
  *
  * - `info.variableValues` present: already coerced upstream. Do not coerce again.
- *   Wire comes from `context.params.variables` when that map exists. Otherwise
- *   GraphQL 17 hops read `sources[].value` on demand. GraphQL 16 serialize-back
- *   still builds the wire map once.
+ *   Wire is `request.variables` when the proxy passed Yoga's uncoerced map.
+ *   Otherwise GraphQL 17 hops read `sources[].value` on demand. GraphQL 16
+ *   serialize-back still builds the wire map once.
  * - `info.variableValues` missing: `request.variables` is the raw client map.
- *   Coerce once. Coercion failure is a request error for the caller.
+ *   Each variable is coerced once, on first read, and the result is cached.
  *
  * - `wire`: client/source values for raw subgraph nodes (enum names, JSON)
  * - `coerced`: runtime values for Island / local `getArgumentValues`, and for
@@ -404,16 +401,13 @@ export function buildDualVariableBags(
     const coerced = { ...coercedMap };
     // Genuine GraphQL 17 wrapper: getCoercedVariableValues returns the inner
     // coerced map, not the info object itself. Keep sources for subscription
-    // and publish even when the wire bag comes from params.
+    // and publish even when the wire bag is request.variables.
     const sources =
       coercedMap !== infoValues && infoValues != null && typeof infoValues === 'object'
         ? (infoValues as { sources?: Record<string, unknown> }).sources
         : undefined;
-    const params = (
-      request.context as { params?: { variables?: Record<string, any> | null } } | undefined
-    )?.params?.variables;
-    if (params != null) {
-      return { ok: true, wire: params, coerced, sources };
+    if (request.variables != null) {
+      return { ok: true, wire: request.variables, coerced, sources };
     }
     if (sources != null && typeof sources === 'object' && !Array.isArray(sources)) {
       return { ok: true, wire: undefined, coerced, sources };
@@ -431,53 +425,8 @@ export function buildDualVariableBags(
     return { ok: true, wire, coerced: wire != null ? { ...wire } : {} };
   }
 
-  // GraphQL coercion reads the input map with hasOwn. Check a missing map
-  // before that call. Wire stays undefined when the client sent no variables.
-  if (wire == null) {
-    const coerced: Record<string, any> = {};
-    const errors: GraphQLErrorType[] = [];
-    for (const def of varDefs) {
-      const name = def.variable.name.value;
-      if (def.defaultValue != null) {
-        const type = typeFromAST(schema, def.type);
-        if (type != null && isInputType(type)) {
-          try {
-            coerced[name] = valueFromAST(def.defaultValue, type);
-          } catch (error) {
-            errors.push(
-              error instanceof GraphQLError
-                ? error
-                : new GraphQLError(`Variable "$${name}" has invalid default value.`),
-            );
-          }
-        }
-        continue;
-      }
-      const type = typeFromAST(schema, def.type);
-      if (type != null && isNonNullType(type)) {
-        errors.push(
-          new GraphQLError(
-            `Variable "$${name}" of required type "${String(type)}" was not provided.`,
-            {
-              nodes: def,
-            },
-          ),
-        );
-      }
-    }
-    if (errors.length) {
-      return { ok: false, errors };
-    }
-    return { ok: true, wire, coerced };
-  }
-
-  const coercedResult = coerceVariableValues(schema, varDefs, wire, { maxErrors: 50 });
-  const normalized = coerceGetVariableValuesResult(coercedResult);
-  if ('errors' in normalized) {
-    return { ok: false, errors: [...normalized.errors] };
-  }
-  const coerced = { ...normalized.variableValues.coerced };
-  return { ok: true, wire, coerced, sources: normalized.variableValues.sources };
+  // Plain executor: keep the raw map and coerce each variable on first read.
+  return { ok: true, wire, coerced: createLazyVariableValues(schema, varDefs, wire) };
 }
 
 /**

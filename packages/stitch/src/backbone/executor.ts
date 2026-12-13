@@ -19,6 +19,7 @@ import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpe
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
 import { COERCED_VARIABLE_VALUES, executeQueryPlan } from './executeQueryPlan.js';
+import { isLazyVariableValues } from './lazyVariables.js';
 import { completedDataForQueryPlanPublish, projectDataToOperation } from './projectResult.js';
 import { flushQueryPlanPublish } from './pubsub/publish/run.js';
 import { buildQueryPlan } from './queryPlanner.js';
@@ -224,11 +225,15 @@ export function executor(
           if (handoff != null) {
             delete (event as any)[COERCED_VARIABLE_VALUES];
           }
-          const projectionVars: Record<string, any> = {
-            ...(handoff != null ? handoff : (request.variables ?? {})),
-          };
-          for (const def of operation.variableDefinitions ?? []) {
-            ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
+          const projectionVars: Record<string, any> = isLazyVariableValues(handoff)
+            ? handoff!
+            : {
+                ...(handoff != null ? handoff : (request.variables ?? {})),
+              };
+          if (!isLazyVariableValues(projectionVars)) {
+            for (const def of operation.variableDefinitions ?? []) {
+              ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
+            }
           }
           const executionRoot =
             event != null && typeof event === 'object' && EXECUTION_ROOT in event
@@ -269,11 +274,15 @@ export function executor(
       if (alreadyProjected) {
         delete (result as any)[WIRE_ALREADY_PROJECTED];
       }
-      const projectionVars: Record<string, any> = {
-        ...(handoff != null ? handoff : (request.variables ?? {})),
-      };
-      for (const def of operation.variableDefinitions ?? []) {
-        ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
+      const projectionVars: Record<string, any> = isLazyVariableValues(handoff)
+        ? handoff!
+        : {
+            ...(handoff != null ? handoff : (request.variables ?? {})),
+          };
+      if (!isLazyVariableValues(projectionVars)) {
+        for (const def of operation.variableDefinitions ?? []) {
+          ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
+        }
       }
       // Wire fusion: finalize already projected. Root-proxy still projects here.
       if (!alreadyProjected) {

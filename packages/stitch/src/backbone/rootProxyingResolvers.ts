@@ -386,14 +386,15 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         let pending = cacheKey ? planPromiseByExecution.get(cacheKey) : undefined;
         if (!pending) {
           // Upstream execute already coerced. Pass `info` so the backbone reads
-          // coerced values from `info.variableValues` and wire values from
-          // `context.params.variables`, GraphQL 17 sources, or GraphQL 16
-          // serialize-back. Do not coerce again here.
+          // coerced values from `info.variableValues`. Yoga's uncoerced variables
+          // are already on the context. Forward them as request.variables.
+          // Do not coerce again here.
           const request: ExecutionRequest = {
             document: memoizedRootProxyDocument(info.operation, info.fragments ?? EMPTY_FRAGMENTS),
             context,
             rootValue: root,
             operationName: info.operation.name?.value,
+            variables: context?.params?.variables,
             // Shared executor: omit schema → request.info.schema.
             info,
             // Propagate client abort into proxied subgraph Fetches.

@@ -1,4 +1,4 @@
-import { buildSchema, graphql, GraphQLError, parse } from 'graphql';
+import { buildSchema, graphql, GraphQLError, GraphQLScalarType, parse } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
 import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
@@ -508,7 +508,62 @@ describe('variable coercion request errors', () => {
     expect(result.errors?.[0]?.message).toMatch(/Variable "\$n"/);
   });
 
-  test('params without info do not skip coercion and still return HTTP 400', async () => {
+  test('unused invalid variable is not coerced on a direct executor call', async () => {
+    const schema = pingSchema();
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($n: Int!, $unused: Int) {
+          ping(n: $n)
+        }
+      `),
+      variables: { n: 1, unused: 'bad' },
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ ping: 'pong' });
+  });
+
+  test('direct executor coerces a used variable once', async () => {
+    let parses = 0;
+    const Count = new GraphQLScalarType({
+      name: 'Count',
+      serialize: value => value,
+      parseValue(value) {
+        parses += 1;
+        return value;
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              scalar Count
+              type Query {
+                ping(n: Count): String
+              }
+            `,
+            resolvers: { Count, Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      resolvers: { Count },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($n: Count) {
+          a: ping(n: $n)
+          b: ping(n: $n)
+        }
+      `),
+      variables: { n: 1 },
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ a: 'pong', b: 'pong' });
+    // Gateway coerces $n once. Each subgraph hop coerces the forwarded value again.
+    expect(parses).toBe(3);
+  });
+
+  test('context params without info do not skip coercion and still return HTTP 400', async () => {
     const schema = pingSchema();
     const result = (await getBackboneExecutorBySchema(schema)({
       document: parse(/* GraphQL */ `

@@ -6,6 +6,7 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
+import { coerceLazyVariableValue } from './lazyVariables.js';
 import {
   EMPTY_PARALLEL,
   type PlanDraftNode,
@@ -61,6 +62,8 @@ export function ensureVariableValue(
   name: string,
   defaults?: Record<string, any>,
 ): any {
+  // Direct executor: coerce this name once, then read the cached value.
+  coerceLazyVariableValue(variableValues, name);
   if (Object.prototype.hasOwnProperty.call(variableValues, name)) {
     const own = variableValues[name];
     if (own !== undefined) {
