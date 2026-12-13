@@ -1,6 +1,6 @@
-import { buildSchema, graphql, GraphQLError } from 'graphql';
+import { buildSchema, graphql, GraphQLError, parse } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { stitchSchemas } from '@graphql-tools/stitch';
+import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
 import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
 import { fakeRejectPromise } from '@whatwg-node/promise-helpers';
 
@@ -454,5 +454,87 @@ describe('executor errors are propagated', () => {
         accounts: ['a'],
       },
     });
+  });
+});
+
+describe('variable coercion request errors', () => {
+  function pingSchema() {
+    return stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping(n: Int!): String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+    });
+  }
+
+  async function executePing(variables: Record<string, unknown> | undefined) {
+    const schema = pingSchema();
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($n: Int!) {
+          ping(n: $n)
+        }
+      `),
+      variables,
+    });
+    return result as ExecutionResult;
+  }
+
+  function expectRequestError(result: ExecutionResult) {
+    expect('data' in result).toBe(false);
+    expect(result.errors?.length).toBeGreaterThan(0);
+    for (const error of result.errors ?? []) {
+      expect(error.extensions?.http).toEqual({ status: 400 });
+    }
+  }
+
+  test('invalid Int variable is a request error without data and HTTP 400', async () => {
+    const result = await executePing({ n: 'bad' });
+    expectRequestError(result);
+    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n".*invalid/i);
+  });
+
+  test('missing required variable is a request error without data and HTTP 400', async () => {
+    const result = await executePing(undefined);
+    expectRequestError(result);
+    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n"/);
+  });
+
+  test('invalid @oneOf input is a request error without data and HTTP 400', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              input Filter @oneOf {
+                a: String
+                b: Int
+              }
+              type Query {
+                ping(f: Filter): String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($f: Filter) {
+          ping(f: $f)
+        }
+      `),
+      variables: { f: { a: 'x', b: 1 } },
+    })) as ExecutionResult;
+    expectRequestError(result);
   });
 });
