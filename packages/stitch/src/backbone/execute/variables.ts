@@ -3,6 +3,7 @@ import {
   getVariableValues as coerceVariableValues,
   getNamedType,
   getNullableType,
+  GraphQLError,
   isInputObjectType,
   isInputType,
   isInterfaceType,
@@ -12,10 +13,11 @@ import {
   isObjectType,
   Kind,
   typeFromAST,
+  valueFromAST,
   valueFromASTUntyped,
   visit,
   type DocumentNode,
-  type GraphQLError,
+  type GraphQLError as GraphQLErrorType,
   type GraphQLInputType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -260,17 +262,6 @@ export function wireValuesFromCoerced(
   return wire;
 }
 
-function copySuppliedVariables(source: Record<string, any>): Record<string, any> {
-  const out: Record<string, any> = Object.create(null);
-  for (const name of Object.keys(source)) {
-    const value = source[name];
-    if (value !== undefined) {
-      out[name] = value;
-    }
-  }
-  return out;
-}
-
 function wireFromSources(sources: Record<string, unknown>): Record<string, any> {
   const wire: Record<string, any> = Object.create(null);
   for (const name of Object.keys(sources)) {
@@ -309,11 +300,11 @@ export function buildDualVariableBags(
 ):
   | {
       ok: true;
-      wire: Record<string, any>;
+      wire: Record<string, any> | undefined;
       coerced: Record<string, any>;
       sources?: Record<string, unknown>;
     }
-  | { ok: false; errors: GraphQLError[] } {
+  | { ok: false; errors: GraphQLErrorType[] } {
   const infoValues = request.info?.variableValues;
   if (infoValues != null) {
     const coercedMap = getCoercedVariableValues(infoValues) ?? {};
@@ -329,7 +320,7 @@ export function buildDualVariableBags(
       request.context as { params?: { variables?: Record<string, any> | null } } | undefined
     )?.params?.variables;
     if (params != null) {
-      return { ok: true, wire: copySuppliedVariables(params), coerced, sources };
+      return { ok: true, wire: params, coerced, sources };
     }
     if (sources != null && typeof sources === 'object' && !Array.isArray(sources)) {
       return { ok: true, wire: wireFromSources(sources), coerced, sources };
@@ -341,10 +332,50 @@ export function buildDualVariableBags(
     };
   }
 
-  const wire = copySuppliedVariables(request.variables ?? {});
+  const wire = request.variables;
   const varDefs = operation.variableDefinitions ?? [];
   if (!varDefs.length) {
-    return { ok: true, wire, coerced: { ...wire } };
+    return { ok: true, wire, coerced: wire != null ? { ...wire } : {} };
+  }
+
+  // GraphQL coercion reads the input map with hasOwn. Check a missing map
+  // before that call. Wire stays undefined when the client sent no variables.
+  if (wire == null) {
+    const coerced: Record<string, any> = {};
+    const errors: GraphQLErrorType[] = [];
+    for (const def of varDefs) {
+      const name = def.variable.name.value;
+      if (def.defaultValue != null) {
+        const type = typeFromAST(schema, def.type);
+        if (type != null && isInputType(type)) {
+          try {
+            coerced[name] = valueFromAST(def.defaultValue, type);
+          } catch (error) {
+            errors.push(
+              error instanceof GraphQLError
+                ? error
+                : new GraphQLError(`Variable "$${name}" has invalid default value.`),
+            );
+          }
+        }
+        continue;
+      }
+      const type = typeFromAST(schema, def.type);
+      if (type != null && isNonNullType(type)) {
+        errors.push(
+          new GraphQLError(
+            `Variable "$${name}" of required type "${String(type)}" was not provided.`,
+            {
+              nodes: def,
+            },
+          ),
+        );
+      }
+    }
+    if (errors.length) {
+      return { ok: false, errors };
+    }
+    return { ok: true, wire, coerced };
   }
 
   const coercedResult = coerceVariableValues(schema, varDefs, wire, { maxErrors: 50 });

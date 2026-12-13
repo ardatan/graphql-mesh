@@ -245,8 +245,8 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
       return;
     }
     expect(bags.coerced.x).toBe(7);
-    expect(bags.wire.x).toBe(7);
-    expect(Object.prototype.hasOwnProperty.call(bags.wire, 'unused')).toBe(false);
+    expect(bags.wire?.x).toBe(7);
+    expect(bags.wire?.unused).toBeUndefined();
   });
 
   it('Island local arg keeps runtime coerced value under root-proxy (no re-parse)', async () => {

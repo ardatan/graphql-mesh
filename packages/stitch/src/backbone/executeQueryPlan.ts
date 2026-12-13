@@ -77,14 +77,15 @@ export function executeQueryPlan(
     return result;
   }
   const variableValues: Record<string, any> = bags.coerced;
-  const wireVariableValues: Record<string, any> = bags.wire;
-  // Wire bag is built only from client-supplied names (GQL17 sources with own
-  // `value`, including null; direct executor = request.variables). Keys are the
-  // supplied set — no separate Symbol/WeakMap.
+  const wireVariableValues = bags.wire;
+  // Supplied names are wire keys whose value is not undefined. A missing wire
+  // map means the client supplied nothing. Object.keys runs only after that check.
   const suppliedVariableNames = new Set<string>();
-  for (const name of Object.keys(wireVariableValues)) {
-    if (wireVariableValues[name] !== undefined) {
-      suppliedVariableNames.add(name);
+  if (wireVariableValues != null) {
+    for (const name of Object.keys(wireVariableValues)) {
+      if (wireVariableValues[name] !== undefined) {
+        suppliedVariableNames.add(name);
+      }
     }
   }
 
