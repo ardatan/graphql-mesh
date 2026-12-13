@@ -155,24 +155,6 @@ function splitArgsAtCommas(segment) {
   return parts;
 }
 
-function documentedDirectiveArgs(directive, docs) {
-  const args = parseDirectiveArgs(directive.text);
-  const documented = docs?.args;
-  if (!documented) return args;
-  return args.filter(arg => Object.prototype.hasOwnProperty.call(documented, arg.name));
-}
-
-function documentedDirectiveText(text, args) {
-  const names = new Set(args.map(arg => arg.name));
-  return text
-    .split('\n')
-    .filter(line => {
-      const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/);
-      return !match || names.has(match[1]);
-    })
-    .join('\n');
-}
-
 function parseDirectiveArgs(text) {
   const m = text.match(/directive\s+@\w+\s*\(([\s\S]*?)\)\s*(repeatable\s+)?on\b/);
   if (!m) return [];
@@ -403,7 +385,7 @@ function familyPage(family, sdl, docs) {
   const dirToc = directives
     .map((d, i) => {
       const id = `${dSec}.${i + 1}`;
-      const args = documentedDirectiveArgs(d, dirDocs[d.name]);
+      const args = parseDirectiveArgs(d.text);
       const sub = [
         `<li><a href="#${esc(d.id)}-authors"><span class="spec-secid">${id}.A</span>For schema authors</a></li>`,
         `<li><a href="#${esc(d.id)}-implementers"><span class="spec-secid">${id}.I</span>For implementers</a></li>`,
@@ -424,8 +406,7 @@ function familyPage(family, sdl, docs) {
     .map((d, i) => {
       const id = `${dSec}.${i + 1}`;
       const dd = dirDocs[d.name] || {};
-      const args = documentedDirectiveArgs(d, dd);
-      const directiveText = documentedDirectiveText(d.text, args);
+      const args = parseDirectiveArgs(d.text);
       const argBlocks = args
         .map((a, j) =>
           argDocBlock({
@@ -441,7 +422,7 @@ function familyPage(family, sdl, docs) {
   <section id="${esc(d.id)}" secid="${id}">
     <h2 class="spec-definition-head"><span class="spec-secid"><a href="#${esc(d.id)}">${id}</a></span>${esc(d.name)}</h2>
     ${dd.summary ? prose(dd.summary) : ''}
-    <figure class="spec-definition"><pre class="graphql"><code>${esc(directiveText)}</code></pre></figure>
+    <figure class="spec-definition"><pre class="graphql"><code>${esc(d.text)}</code></pre></figure>
     ${audienceBlock({
       id: `${d.id}-authors`,
       secid: `${id}.A`,
@@ -542,10 +523,9 @@ function familyPageMd(family, sdl, docs) {
   parts.push('## Directives', '');
   for (const d of directives) {
     const dd = dirDocs[d.name] || {};
-    const args = documentedDirectiveArgs(d, dd);
     parts.push(`### ${d.name}`, '');
     if (dd.summary) parts.push(mdProse(dd.summary), '');
-    parts.push(mdFence(documentedDirectiveText(d.text, args)), '');
+    parts.push(mdFence(d.text), '');
 
     parts.push('#### For schema authors', '');
     if (dd.authors?.intro) parts.push(mdProse(dd.authors.intro), '');
@@ -567,6 +547,7 @@ function familyPageMd(family, sdl, docs) {
     }
     if (dd.implementers?.example) parts.push(mdExampleFence(dd.implementers.example), '');
 
+    const args = parseDirectiveArgs(d.text);
     for (const a of args) {
       const ad = (dd.args || {})[a.name] || {};
       parts.push(`#### ${a.name}: ${a.type}`, '');
