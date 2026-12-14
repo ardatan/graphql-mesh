@@ -2,7 +2,6 @@ import type { FragmentDefinitionNode, GraphQLSchema, OperationDefinitionNode } f
 import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
-import { buildProjectionPlan } from '../plan/projection/build.js';
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
 import {
@@ -195,7 +194,10 @@ export function projectDataToOperation(
   if (data == null) {
     return;
   }
-  const projection = projectionPlan ?? buildProjectionPlan(schema, operation, fragments);
+  if (projectionPlan == null) {
+    return;
+  }
+  const projection = projectionPlan;
   const errorsBaseline = result.errors?.length ?? 0;
   // Direct backbone (`preserveLocalRootLeaves=false`): wireMode skips annotation
   // copy / extras. Root-proxy keeps full ExternalObject-preserving walk.

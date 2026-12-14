@@ -2,9 +2,7 @@ import {
   getNamedType as getNamedTypeImport,
   isInterfaceType as isInterfaceTypeImport,
   isObjectType as isObjectTypeImport,
-  isTypeSubTypeOf as isTypeSubTypeOfImport,
   isUnionType as isUnionTypeImport,
-  Kind,
 } from 'graphql';
 import type { GraphQLFieldMap, GraphQLOutputType, GraphQLSchema, SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
@@ -14,13 +12,13 @@ import {
   representationIdentity as representationIdentityImport,
 } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
+import type { BackboneExecutionContext, StitchReuseProgram } from '../types.js';
+import { copyReuseProgram, reuseProgramSatisfiedBy } from './reuseProgram.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
 const getNamedType = getNamedTypeImport;
 const isInterfaceType = isInterfaceTypeImport;
 const isObjectType = isObjectTypeImport;
-const isTypeSubTypeOf = isTypeSubTypeOfImport;
 const isUnionType = isUnionTypeImport;
 const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const getRepresentationIdentity = getRepresentationIdentityImport;
@@ -39,92 +37,6 @@ export type EntityReusePlanIndex = Map<string, EntityReusePlanHint>;
 
 export function entityReuseIndexKey(subschema: Subschema, entityTypeName: string): string {
   return `${subschema.name ?? ''}\0${entityTypeName}`;
-}
-
-function collectTopLevelResponseKeys(selectionSet: SelectionSetNode, into: Set<string>): void {
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (sel.name.value === '__typename') {
-        continue;
-      }
-      into.add(sel.alias?.value ?? sel.name.value);
-    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      collectTopLevelResponseKeys(sel.selectionSet, into);
-    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
-      into.add(ENTITY_REUSE_ALL_TOP_KEYS);
-    }
-  }
-}
-
-/**
- * Walk the stitch plan and record entity Fetch/BatchFetch consumers so
- * remember/seed can skip work when no later hop can reuse a representation,
- * and lean-snapshot only the top-level keys those hops select.
- * Condition both branches are visited (conservative: never under-remember).
- */
-export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlanIndex {
-  const index: EntityReusePlanIndex = new Map();
-  const add = (
-    subschema: Subschema,
-    entityTypeName: string,
-    selectionSet: SelectionSetNode,
-  ): void => {
-    const key = entityReuseIndexKey(subschema, entityTypeName);
-    let hint = index.get(key);
-    if (!hint) {
-      hint = { entityHopCount: 0, topKeys: new Set() };
-      index.set(key, hint);
-    }
-    hint.entityHopCount++;
-    collectTopLevelResponseKeys(selectionSet, hint.topKeys);
-  };
-  const visit = (node: StitchPlanNode): void => {
-    if (node.kind === 'Fetch') {
-      if (node.entityTypeName) {
-        add(node.subschema, node.entityTypeName, node.selectionSet);
-        // Prefetch seeds the same subschema+type before nested wiring; count it
-        // as a second consumer so rememberEntityForReuse keeps the snapshot.
-        if (node.prefetchDependsOn?.length && node.prefetchFlattenPaths?.length) {
-          add(node.subschema, node.entityTypeName, node.selectionSet);
-        }
-      }
-      if (node.continue) {
-        visit(node.continue);
-      }
-      return;
-    }
-    if (node.kind === 'BatchFetch') {
-      for (const alias of node.aliases) {
-        add(node.subschema, alias.entityTypeName, alias.selectionSet);
-      }
-      if (node.continue) {
-        visit(node.continue);
-      }
-      return;
-    }
-    if (node.kind === 'Island' || node.kind === 'Subscription') {
-      if (node.continue) {
-        visit(node.continue);
-      }
-      return;
-    }
-    if (node.kind === 'Condition') {
-      if (node.ifClause) {
-        visit(node.ifClause);
-      }
-      if (node.elseClause) {
-        visit(node.elseClause);
-      }
-      return;
-    }
-    if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-      for (const child of node.nodes) {
-        visit(child);
-      }
-    }
-  };
-  visit(root);
-  return index;
 }
 
 function shouldRememberForPlan(
@@ -209,285 +121,6 @@ export function undoEntityReuseHop(
     seen.delete(key);
   } else {
     seen.set(key, n - 1);
-  }
-}
-
-const reuseSelectionInfoCache = new WeakMap<SelectionSetNode, ReuseSelectionInfo>();
-
-export type ReuseSelectionInfo = {
-  leafOnly: boolean;
-  /** Top-level response keys (excl. __typename); deep nests still listed. */
-  topKeys: string[];
-  /** True when any selectable field carries arguments (not reuse-safe). */
-  hasArguments: boolean;
-};
-
-export function selectionHasArguments(selectionSet: SelectionSetNode): boolean {
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (sel.arguments?.length) {
-        return true;
-      }
-      if (sel.selectionSet && selectionHasArguments(sel.selectionSet)) {
-        return true;
-      }
-    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (selectionHasArguments(sel.selectionSet)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-export function getReuseSelectionInfo(selectionSet: SelectionSetNode): ReuseSelectionInfo {
-  const cached = reuseSelectionInfoCache.get(selectionSet);
-  if (cached) {
-    return cached;
-  }
-  let leafOnly = true;
-  const topKeys: string[] = [];
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (sel.name.value === '__typename') {
-        continue;
-      }
-      topKeys.push(sel.alias?.value ?? sel.name.value);
-      if (sel.selectionSet) {
-        leafOnly = false;
-      }
-    } else {
-      // Inline fragments / spreads: not a pure leaf key list.
-      leafOnly = false;
-    }
-  }
-  const info: ReuseSelectionInfo = {
-    leafOnly,
-    topKeys,
-    hasArguments: selectionHasArguments(selectionSet),
-  };
-  reuseSelectionInfoCache.set(selectionSet, info);
-  return info;
-}
-
-export function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
-  if (!keys.length) {
-    return false;
-  }
-  for (const k of keys) {
-    if (value[k] === undefined) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * Deep walk: nested trees + matching inline fragments. Fragment spreads → false.
- * Callers should prefer {@link selectionSatisfiedBy} which fast-paths leaves.
- */
-export function selectionSatisfiedByDeep(
-  value: Record<string, any>,
-  selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
-): boolean {
-  let sawApplicableSelection = false;
-  let sawTypeConditionedFragment = false;
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (sel.name.value === '__typename') {
-        continue;
-      }
-      // Argument-bearing fields are invocation-specific — never treat as reused.
-      if (sel.arguments?.length) {
-        return false;
-      }
-      sawApplicableSelection = true;
-      const key = sel.alias?.value ?? sel.name.value;
-      if (value[key] === undefined) {
-        return false;
-      }
-      if (!sel.selectionSet) {
-        continue;
-      }
-      const child = value[key];
-      if (child == null) {
-        continue; // null is a complete answer for the nested selection
-      }
-      if (Array.isArray(child)) {
-        for (const item of child) {
-          if (
-            item != null &&
-            typeof item === 'object' &&
-            !selectionSatisfiedBy(item, sel.selectionSet, schema)
-          ) {
-            return false;
-          }
-        }
-      } else if (typeof child === 'object') {
-        if (!selectionSatisfiedBy(child, sel.selectionSet, schema)) {
-          return false;
-        }
-      } else {
-        return false;
-      }
-    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (sel.typeCondition) {
-        sawTypeConditionedFragment = true;
-        const tn = value.__typename;
-        if (tn != null && tn !== sel.typeCondition.name.value) {
-          // Concrete runtime that implements an abstract condition still applies
-          // (e.g. Book under ... on Node). Unrelated concretes skip; interface
-          // __typename (@interfaceObject) is not yet a concrete match.
-          const runtime = schema?.getType(tn);
-          const condition = schema?.getType(sel.typeCondition.name.value);
-          if (
-            schema != null &&
-            runtime != null &&
-            condition != null &&
-            isObjectType(runtime) &&
-            isTypeSubTypeOf(schema, runtime, condition)
-          ) {
-            // apply fragment below
-          } else if (runtime != null && (isInterfaceType(runtime) || !isObjectType(runtime))) {
-            return false;
-          } else {
-            continue;
-          }
-        }
-      }
-      sawApplicableSelection = true;
-      if (!selectionSatisfiedBy(value, sel.selectionSet, schema)) {
-        return false;
-      }
-    } else {
-      return false;
-    }
-  }
-  // Stub concretes (StubMajor) under a union selection of only
-  // `... on MajorSuccess` / `... on MajorError` match no fragment — not
-  // satisfied; the merge hop must still run.
-  if (sawTypeConditionedFragment && !sawApplicableSelection) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * True when `value` already holds every field in `selectionSet`.
- * Leaf-only: O(keys) like pre-nested-reuse. Nested: top-level miss rejects
- * before any deep/list walk (federation TestQuery hot path).
- */
-export function selectionSatisfiedBy(
-  value: Record<string, any> | null | undefined,
-  selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
-): boolean {
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  const info = getReuseSelectionInfo(selectionSet);
-  // Arg-bearing selections are invocation-specific — never reuse from cache.
-  if (info.hasArguments) {
-    return false;
-  }
-  if (info.leafOnly) {
-    return leafKeysSatisfied(value, info.topKeys);
-  }
-  // Nested / fragments: cheap reject when any top-level field is missing.
-  if (info.topKeys.length && !leafKeysSatisfied(value, info.topKeys)) {
-    return false;
-  }
-  return selectionSatisfiedByDeep(value, selectionSet, schema);
-}
-
-/** Copy missing selection fields (incl. nested) from cached entity onto parent. */
-export function copySelectionFromCached(
-  parent: Record<string, any>,
-  cached: Record<string, any>,
-  selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
-): void {
-  const info = getReuseSelectionInfo(selectionSet);
-  if (info.leafOnly) {
-    for (const k of info.topKeys) {
-      if (parent[k] === undefined && cached[k] !== undefined) {
-        parent[k] = cached[k];
-      }
-    }
-    if (cached.__typename != null && parent.__typename == null) {
-      parent.__typename = cached.__typename;
-    }
-    return;
-  }
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (sel.name.value === '__typename') {
-        if (parent.__typename == null && cached.__typename != null) {
-          parent.__typename = cached.__typename;
-        }
-        continue;
-      }
-      // Never copy arg-bearing fields from a prior invocation's cache.
-      if (sel.arguments?.length) {
-        continue;
-      }
-      const key = sel.alias?.value ?? sel.name.value;
-      if (cached[key] === undefined) {
-        continue;
-      }
-      if (sel.selectionSet) {
-        if (parent[key] === undefined) {
-          parent[key] = cached[key];
-          continue;
-        }
-        const pv = parent[key];
-        const cv = cached[key];
-        if (
-          pv != null &&
-          typeof pv === 'object' &&
-          !Array.isArray(pv) &&
-          cv != null &&
-          typeof cv === 'object' &&
-          !Array.isArray(cv)
-        ) {
-          copySelectionFromCached(pv, cv, sel.selectionSet, schema);
-        } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
-          for (let i = 0; i < pv.length; i++) {
-            if (
-              pv[i] != null &&
-              typeof pv[i] === 'object' &&
-              cv[i] != null &&
-              typeof cv[i] === 'object'
-            ) {
-              copySelectionFromCached(pv[i], cv[i], sel.selectionSet, schema);
-            } else if (pv[i] === undefined && cv[i] !== undefined) {
-              pv[i] = cv[i];
-            }
-          }
-        }
-      } else if (parent[key] === undefined) {
-        parent[key] = cached[key];
-      }
-    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (sel.typeCondition) {
-        const tn = parent.__typename ?? cached.__typename;
-        if (tn != null && tn !== sel.typeCondition.name.value) {
-          const runtime = schema?.getType(tn);
-          const condition = schema?.getType(sel.typeCondition.name.value);
-          if (!(
-            schema != null &&
-            runtime != null &&
-            condition != null &&
-            isObjectType(runtime) &&
-            isTypeSubTypeOf(schema, runtime, condition)
-          )) {
-            continue;
-          }
-        }
-      }
-      copySelectionFromCached(parent, cached, sel.selectionSet, schema);
-    }
   }
 }
 
@@ -884,9 +517,13 @@ export function tryReuseEntityIntoParent(
   hopSubschema: Subschema,
   entityTypeName: string,
   parent: Record<string, any>,
-  selectionSet: SelectionSetNode,
+  _selectionSet: SelectionSetNode,
   contextIdentity?: string | null,
+  reuseProgram?: StitchReuseProgram,
 ): boolean {
+  if (reuseProgram == null) {
+    return false;
+  }
   const hasContextIdentity = contextIdentity != null && contextIdentity !== '';
   if (!entityReuseAllowed(ctx) || !ctx.entityByRepHash?.size) {
     // Fall back: parent already has the needed selection from an earlier merge.
@@ -895,11 +532,11 @@ export function tryReuseEntityIntoParent(
     if (hasContextIdentity) {
       return false;
     }
-    return selectionSatisfiedBy(parent, selectionSet, ctx.schema);
+    return reuseProgramSatisfiedBy(parent, reuseProgram, ctx.schema);
   }
   // Presence shortcut is only safe without a context identity. Contextual
   // reuse must match the stored representation under the same group key.
-  if (!hasContextIdentity && selectionSatisfiedBy(parent, selectionSet, ctx.schema)) {
+  if (!hasContextIdentity && reuseProgramSatisfiedBy(parent, reuseProgram, ctx.schema)) {
     return true;
   }
   const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
@@ -907,10 +544,9 @@ export function tryReuseEntityIntoParent(
     return false;
   }
   const cached = ctx.entityByRepHash.get(hash);
-  if (!cached || !selectionSatisfiedBy(cached, selectionSet, ctx.schema)) {
+  if (!cached || !reuseProgramSatisfiedBy(cached, reuseProgram, ctx.schema)) {
     return false;
   }
-  // Cached already satisfied the selection — copy is sufficient (no re-walk).
-  copySelectionFromCached(parent, cached, selectionSet, ctx.schema);
+  copyReuseProgram(parent, cached, reuseProgram, ctx.schema);
   return true;
 }

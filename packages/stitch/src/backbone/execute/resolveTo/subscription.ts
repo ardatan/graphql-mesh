@@ -478,6 +478,8 @@ function applyEventAndContinue(
                       ctx.errors.push(error);
                     },
                   },
+                  node.hydrateProgram,
+                  node.hydrateDepPrograms,
                 ),
               hydrated => {
                 if (cancel?.isCancelled()) {
@@ -493,6 +495,7 @@ function applyEventAndContinue(
                   node.responseKey,
                   node.continue,
                   eventInfo,
+                  node.hydrateProgram,
                 );
                 return executeDataflowPlan(node.continue, ctx, schedule);
               },

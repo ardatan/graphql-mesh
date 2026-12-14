@@ -131,6 +131,24 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       }`);
       const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
       expect(plan.incompleteReasons).toEqual(new Set());
+      const contextHops = collectEntityHops(plan.root).filter(
+        hop => hop.kind === 'Fetch' && hop.contextArguments?.length,
+      );
+      expect(contextHops.length).toBeGreaterThan(0);
+      for (const hop of contextHops) {
+        if (hop.kind !== 'Fetch') {
+          continue;
+        }
+        expect(hop.document).toBeDefined();
+        expect(JSON.stringify(hop.document)).toContain(hop.contextArguments![0]!.variableName);
+        for (const name of hop.variableNames ?? []) {
+          expect(name.startsWith('__context_')).toBe(false);
+          expect(name).not.toBe(hop.mergeVariableName);
+        }
+        expect(hop.contextPathBinds?.paths.length).toBe(hop.flattenPaths?.length);
+      }
+      expect(plan.hops?.length).toBe(plan.schedule?.waits.length);
+      expect(plan.entityReusePlanIndex).toBeDefined();
 
       // Two response positions share one Item object in ctx.data (real fork).
       const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };

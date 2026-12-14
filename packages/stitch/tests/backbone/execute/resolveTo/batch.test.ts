@@ -18,6 +18,7 @@ import {
   getBackboneExecutorBySchema,
   mergeLocalFieldHopsForTest,
 } from '../../../../src/backbone/index';
+import { compileDelegatedDocument } from '../../../../src/backbone/plan/delegate/document';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../../../src/backbone/types';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 
@@ -507,6 +508,19 @@ describe('resolveTo BatchFetch', () => {
     const batchNode: Extract<StitchPlanNode, { kind: 'BatchFetch' }> = {
       kind: 'BatchFetch',
       subschema: authorsSub,
+      delegatedDocument: compileDelegatedDocument(
+        {
+          schema,
+          fragments: {},
+          operation,
+          context: {},
+        } as any,
+        authorsSub,
+        OperationTypeNode.QUERY,
+        rf.name.value,
+        rf.selectionSet,
+        rf,
+      ),
       aliases: [
         {
           alias: '_e0',

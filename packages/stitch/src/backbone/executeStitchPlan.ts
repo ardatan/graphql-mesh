@@ -3,15 +3,14 @@ import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/util
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
-import { buildEntityReusePlanIndex, type EntityReusePlanIndex } from './execute/entityReuse.js';
+import type { EntityReusePlanIndex } from './execute/entityReuse.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
 import { executeStitchPlanProgram } from './execute/runProgram.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
-import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
-import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
+import type { BackboneExecutionContext, StitchPlan } from './types.js';
 
 function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
   for (const error of errors) {
@@ -29,16 +28,7 @@ function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): Gr
   return [...errors];
 }
 
-const entityReuseIndexByRoot = new WeakMap<StitchPlanNode, EntityReusePlanIndex>();
-
-function entityReuseIndexFor(root: StitchPlanNode): EntityReusePlanIndex {
-  let index = entityReuseIndexByRoot.get(root);
-  if (index == null) {
-    index = buildEntityReusePlanIndex(root);
-    entityReuseIndexByRoot.set(root, index);
-  }
-  return index;
-}
+const EMPTY_ENTITY_REUSE_INDEX: EntityReusePlanIndex = new Map();
 
 export { WIRE_VARIABLE_VALUES } from './execute/symbols.js';
 export { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
@@ -53,7 +43,7 @@ export { maybeAbortMutationAfterNullifiedRoot } from './execute/errors.js';
 export { finalizeRootResult } from './execute/mergeResults.js';
 export { annotateValue } from './execute/mergeResults.js';
 export { mergeRootValues } from './execute/mergeResults.js';
-export { collectUsedVariableNames } from './execute/variables.js';
+export { collectUsedVariableNames } from './plan/selection/usedVariables.js';
 export { ensureUsedVariableValues } from './execute/variables.js';
 export { collectEntitiesAtPathWithPaths } from './execute/entitiesAtPath.js';
 export { collectEntitiesWithAncestorsAtPath } from './execute/entitiesAtPath.js';
@@ -122,7 +112,7 @@ export function executeStitchPlan(
     // both wire and root-proxy paths (presence short-circuit alone is not
     // enough when a later hop needs leaves from an earlier rep fetch).
     entityByRepHash: new Map(),
-    entityReusePlanIndex: entityReuseIndexFor(plan.root),
+    entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
     // Fuse client projection into finalize on the wire query/mutation path
     // (one tree walk). Subscriptions project per-event in the executor map.
@@ -130,10 +120,12 @@ export function executeStitchPlan(
       wireFinalResult && plan.projection != null && plan.operation.operation !== 'subscription'
         ? {
             projection: plan.projection,
-            inPlace: planAllowsInPlaceWireProjection(plan.root),
+            inPlace: plan.allowsInPlaceWireProjection === true,
           }
         : undefined,
     planRoot: plan.root,
+    publishRootFields: plan.publishRootFields,
+    finalizeRootFields: plan.finalizeRootFields,
   };
 
   const subscriptionRoot = findRootSubscription(plan.root);
@@ -157,7 +149,7 @@ export function executeStitchPlan(
     if (plan.program?.mode === 'syncTopo') {
       return executeStitchPlanProgram(plan.program, ctx);
     }
-    return executeDataflowPlan(plan.root, ctx, plan.schedule);
+    return executeDataflowPlan(plan.root, ctx, plan.schedule, plan.hops);
   };
   return handleMaybePromise(
     runPlan,

@@ -7,7 +7,6 @@ import {
   type GraphQLNamedType,
 } from 'graphql';
 import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
-import { delegateToSchema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
@@ -22,6 +21,7 @@ import {
   resolveToJsonSourceArgsUsesBatch,
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import type { BackboneExecutionContext } from '../../../types.js';
+import { executeDelegatedDocument } from '../../delegateDocument.js';
 import { resolveToHopReturnType } from '../write.js';
 import { clonePlainBatchArgs, jsonBatchParentIdentity } from './identity.js';
 import { mapResolveToBatchResults } from './mapResults.js';
@@ -216,17 +216,18 @@ export function runResolveToBatchGroup({
   );
   return handleMaybePromise(
     () =>
-      delegateToSchema({
-        schema: node.subschema,
-        operation: hopOperation,
-        fieldName: sourceField.name.value,
-        args,
-        selectionSet: sourceField.selectionSet,
-        context: ctx.contextValue,
-        info: info as any,
-        returnType: hopReturnType,
-        skipTypeMerging: true,
-      }),
+      node.delegatedDocument != null
+        ? executeDelegatedDocument(
+            node.delegatedDocument,
+            node.subschema,
+            args,
+            ctx,
+            info as any,
+            hopReturnType,
+          )
+        : Promise.reject(
+            new Error('resolveTo batch hop is missing a plan-time delegated document'),
+          ),
     value => {
       if (value instanceof Error || isGraphQLErrorLike(value)) {
         writeErrorToGroupParents(value);

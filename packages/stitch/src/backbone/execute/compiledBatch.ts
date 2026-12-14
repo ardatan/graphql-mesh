@@ -11,7 +11,6 @@ import {
   bindMergeHopVariables,
   collectAliasParents,
   executeBatchFetchNode,
-  isLeafOnlySelection,
   projectRepresentations,
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
@@ -50,7 +49,7 @@ export function tryCompileBatchFetch(node: BatchHop): CompiledBatchFetch | null 
       return null;
     }
   }
-  const allLeafOnly = node.aliases.every(a => isLeafOnlySelection(a.selectionSet));
+  const allLeafOnly = node.aliases.every(a => a.leafOnly === true);
   const mixedEntityTypes = node.aliases.some(
     a => a.entityTypeName !== node.aliases[0]!.entityTypeName,
   );
@@ -112,7 +111,16 @@ export function executeCompiledBatchFetch(
       rememberEntities = phase.remember;
       if (phase.tryReuse) {
         parents = parents.filter(
-          p => !tryReuseEntityIntoParent(ctx, hopSubschema, a.entityTypeName, p, a.selectionSet),
+          p =>
+            !tryReuseEntityIntoParent(
+              ctx,
+              hopSubschema,
+              a.entityTypeName,
+              p,
+              a.selectionSet,
+              undefined,
+              a.reuseProgram,
+            ),
         );
       }
     }
@@ -211,7 +219,15 @@ export function executeCompiledBatchFetch(
             continue;
           }
           if (entity == null || typeof entity !== 'object') {
-            markNullEntityKeys(prep.parents[i]!, hopSubschema, prep.entityTypeName, stitchingInfo);
+            markNullEntityKeys(
+              prep.parents[i]!,
+              hopSubschema,
+              prep.entityTypeName,
+              stitchingInfo,
+              undefined,
+              node.aliases[prep.aliasIndex]?.nullEntityLeafNames,
+              node.aliases[prep.aliasIndex]?.allMergeKeyNames,
+            );
             continue;
           }
           mergeEntityIntoParent(
@@ -221,6 +237,7 @@ export function executeCompiledBatchFetch(
             hopSubschema,
             ctx,
             aliasSelection,
+            node.aliases[prep.aliasIndex]?.stitchKeyInjects,
           );
           if (prep.rememberEntities) {
             rememberEntityForReuse(ctx, hopSubschema, prep.entityTypeName, prep.parents[i]!);

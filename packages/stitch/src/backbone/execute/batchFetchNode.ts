@@ -1,5 +1,5 @@
-import { isInterfaceType, isObjectType, isUnionType, Kind, OperationTypeNode } from 'graphql';
-import type { FieldNode, GraphQLInterfaceType, GraphQLSchema, SelectionSetNode } from 'graphql';
+import { isInterfaceType, isObjectType, isUnionType, OperationTypeNode } from 'graphql';
+import type { FieldNode, GraphQLInterfaceType, GraphQLSchema } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, isDangerousObjectKey } from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
@@ -232,33 +232,6 @@ export function projectRepresentations(
 }
 
 /**
- * True when selection is only scalar/enum fields (+ __typename) - no nests or
- * field args. Inline fragments and `@include`/`@skip` are allowed: prebuilt
- * merge docs declare client variable defs (see buildBatchedMergeDocument).
- * Nested selections / field args still need Transformer / merge resolvers.
- */
-export function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (!sel.selectionSet || !isLeafOnlySelection(sel.selectionSet)) {
-        return false;
-      }
-      continue;
-    }
-    if (sel.kind !== Kind.FIELD) {
-      return false;
-    }
-    if (sel.name.value === '__typename') {
-      continue;
-    }
-    if (sel.selectionSet || sel.arguments?.length) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
  * Bind client vars from ctx onto merge-arg variables from argsFromKeys.
  * When the document uses a collision-free `mergeVariableName`, remap the
  * single argsFromKeys key onto that name before binding client variables so a
@@ -397,7 +370,7 @@ export function executeBatchFetchNode(
   // prebuilt doc unions same-type inline fragments for every key, which
   // mis-merges deep many-plans trees (n1.n0.n4.n5.f6). Gateway `batch`
   // still collapses same-tick Fetches.
-  const allLeafOnly = activeAliases.every(a => isLeafOnlySelection(a.selectionSet));
+  const allLeafOnly = activeAliases.every(a => a.leafOnly === true);
   const mixedEntityTypes = activeAliases.some(
     a => a.entityTypeName !== activeAliases[0]!.entityTypeName,
   );
@@ -426,7 +399,15 @@ export function executeBatchFetchNode(
         if (phase.tryReuse) {
           parents = parents.filter(
             p =>
-              !tryReuseEntityIntoParent(ctx, node.subschema, a.entityTypeName, p, a.selectionSet),
+              !tryReuseEntityIntoParent(
+                ctx,
+                node.subschema,
+                a.entityTypeName,
+                p,
+                a.selectionSet,
+                undefined,
+                a.reuseProgram,
+              ),
           );
         }
       }
@@ -528,7 +509,15 @@ export function executeBatchFetchNode(
                   node.subschema,
                   prep.entityTypeName,
                   getStitchingInfo(ctx.schema),
-                  // Alias selection may differ; stamp from type keys only.
+                  undefined,
+                  node.aliases.find(
+                    alias =>
+                      alias.alias === prep.alias || alias.entityTypeName === prep.entityTypeName,
+                  )?.nullEntityLeafNames,
+                  node.aliases.find(
+                    alias =>
+                      alias.alias === prep.alias || alias.entityTypeName === prep.entityTypeName,
+                  )?.allMergeKeyNames,
                 );
                 continue;
               }
@@ -542,6 +531,9 @@ export function executeBatchFetchNode(
                 node.subschema,
                 ctx,
                 aliasSelection,
+                node.aliases.find(
+                  a => a.alias === prep.alias || a.entityTypeName === prep.entityTypeName,
+                )?.stitchKeyInjects,
               );
               if (prep.rememberEntities !== false) {
                 rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
@@ -572,6 +564,14 @@ export function executeBatchFetchNode(
         selectionSet: a.selectionSet,
         flattenPaths: a.flattenPaths,
         runIf: a.runIf,
+        leafOnly: a.leafOnly,
+        leafKeyProgram: a.leafKeyProgram,
+        reuseProgram: a.reuseProgram,
+        stitchKeyInjects: a.stitchKeyInjects,
+        nullEntityLeafNames: a.nullEntityLeafNames,
+        mergeKeyNames: a.mergeKeyNames,
+        allMergeKeyNames: a.allMergeKeyNames,
+        contextArguments: a.contextArguments,
       },
       ctx,
     ),

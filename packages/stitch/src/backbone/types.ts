@@ -47,6 +47,17 @@ export interface StitchBatchAlias {
   representationsVariable?: string;
   /** Per-alias `@skip`/`@include` gate; off aliases send no representations. */
   runIf?: StitchRunIf;
+  /** True when {@link selectionSet} is scalar/enum leaves only. */
+  leafOnly?: boolean;
+  /** Leaf response keys compiled from {@link selectionSet}. */
+  leafKeyProgram?: StitchLeafKeyNode[];
+  reuseProgram?: StitchReuseProgram;
+  stitchKeyInjects?: StitchKeyInject[];
+  nullEntityLeafNames?: readonly string[];
+  /** Merge-key field names for this batch hop subschema. */
+  mergeKeyNames?: readonly string[];
+  /** Merge-key field names across every merged selection set of this type. */
+  allMergeKeyNames?: readonly string[];
   /** Federation `@fromContext` args for this alias's entity selection. */
   contextArguments?: StitchContextArgument[];
   /**
@@ -104,6 +115,99 @@ export interface StitchContextArgument {
    * Concrete / inline-fragment type this rewrite was collected under.
    */
   typeCondition?: string;
+}
+
+/**
+ * Plan-time context bridge binds. `paths[i]` matches the Fetch `flattenPaths[i]`.
+ * `byDepth[depth][mask][argIndex]` is the bound selection path when the context
+ * args whose bits are set in `mask` share that provider depth.
+ */
+export interface StitchLeafKeyNode {
+  key?: string;
+  typeCondition?: string;
+  children?: StitchLeafKeyNode[];
+}
+
+export interface StitchContextAliasRewriteSite {
+  variables: Array<{ path: Array<string | number>; name: string }>;
+  spreads: Array<{ path: Array<string | number>; name: string }>;
+}
+
+/** Plan-time pieces of a contextual alias document. Execute fills group copies. */
+export interface StitchContextAliasTemplate {
+  operation: OperationDefinitionNode;
+  fragments: FragmentDefinitionNode[];
+  fields: FieldNode[];
+  responseKeys: string[];
+  groupedDefinitions: NonNullable<OperationDefinitionNode['variableDefinitions']>[number][];
+  sharedDefinitions: NonNullable<OperationDefinitionNode['variableDefinitions']>[number][];
+  groupedVariables: string[];
+  reservedVarNames: string[];
+  fieldSites: StitchContextAliasRewriteSite[];
+  fragmentSites: StitchContextAliasRewriteSite[];
+  groupedDefinitionSites: StitchContextAliasRewriteSite[];
+}
+
+export interface StitchDelegatedDocument {
+  document: DocumentNode;
+  fieldName: string;
+  argVariables: Record<string, string>;
+  variableNames: string[];
+  /**
+   * Per-transform request state from plan-time transformRequest.
+   * Execute passes these into transformResult and does not rebuild the document.
+   */
+  transformationContexts: Array<Record<string, unknown>>;
+  overlappingAliases: boolean;
+}
+
+export interface StitchHydrateSelection {
+  kind: 'field' | 'fragment';
+  gate?: StitchRunIf;
+  fieldNode?: FieldNode;
+  responseKey?: string;
+  composite?: boolean;
+  fragName?: string;
+  typeCondition?: string;
+  children?: StitchHydrateSelection[];
+}
+
+export interface StitchPublishRootField {
+  responseKey: string;
+  nullable: boolean;
+  gate?: StitchRunIf;
+}
+
+export type StitchReuseNode =
+  | { kind: 'typename' }
+  | { kind: 'field'; key: string; args: boolean; children?: StitchReuseNode[] }
+  | { kind: 'fragment'; typeCondition?: string; children: StitchReuseNode[] }
+  | { kind: 'other' };
+
+export interface StitchReuseProgram {
+  leafOnly: boolean;
+  topKeys: string[];
+  hasArguments: boolean;
+  nodes: StitchReuseNode[];
+}
+
+export interface StitchKeyInject {
+  responseKey: string;
+  fieldName: string;
+  inject: boolean;
+  typeCondition?: string;
+  children?: StitchKeyInject[];
+}
+
+export interface StitchFinalizeRootField {
+  responseKey: string;
+  nullable: boolean;
+}
+
+export interface StitchContextPathBinds {
+  paths: Array<{
+    byDepth: Array<Array<Array<StitchContextPathSegment[] | null>>>;
+  }>;
 }
 
 export interface AncestorTypeGuard {
@@ -179,6 +283,61 @@ export type StitchPlanNode =
       runIf?: StitchRunIf;
       contextArguments?: StitchContextArgument[];
       /**
+       * Merge field name stamped for a contextual Fetch document.
+       * Execute reads this instead of looking up the merge entry again.
+       */
+      mergeFieldName?: string;
+      /** GraphQL argument name that `argsFromKeys` fills for the merge field. */
+      mergeArgName?: string;
+      /**
+       * True when the merge field returns a list. Singleton merge fields
+       * cannot alias context groups into one request.
+       */
+      mergeReturnsList?: boolean;
+      /**
+       * True when every context argument type is nullable, so groups may alias.
+       * Group count is still runtime.
+       */
+      contextCanAlias?: boolean;
+      /** `[mergeVariableName, ...context variable names]` for alias rewrite. */
+      groupVariableNames?: readonly string[];
+      /**
+       * Client operation variable names plus context variable names.
+       * Merge-arg remap and alias rewrite must avoid these.
+       */
+      reservedVariableNames?: ReadonlySet<string>;
+      /**
+       * Bridge ResponseKey binds per flatten path, provider depth, and the
+       * bitmask of context args that share that depth.
+       */
+      contextPathBinds?: StitchContextPathBinds;
+      /** Plan-time alias document template. Execute fills it for the group count. */
+      contextAliasTemplate?: StitchContextAliasTemplate;
+      /** Leaf response keys compiled from {@link selectionSet}. */
+      leafKeyProgram?: StitchLeafKeyNode[];
+      /** Leaf response keys compiled from {@link rootField} selection. */
+      rootLeafKeyProgram?: StitchLeafKeyNode[];
+      /** Subgraph request document for resolveTo / transformed root hops. */
+      delegatedDocument?: StitchDelegatedDocument;
+      reuseProgram?: StitchReuseProgram;
+      stitchKeyInjects?: StitchKeyInject[];
+      selectedFieldNames?: readonly string[];
+      rootTopResponseKeys?: readonly string[];
+      nullEntityLeafNames?: readonly string[];
+      /** Merge-key field names for this hop subschema. */
+      mergeKeyNames?: readonly string[];
+      /** Merge-key field names across every merged selection set of this type. */
+      allMergeKeyNames?: readonly string[];
+      /**
+       * True when {@link selectionSet} is scalar/enum leaves only.
+       * Execute skips {@link isLeafOnlySelection} when this is set.
+       */
+      leafOnly?: boolean;
+      /**
+       * Plan-time variables referenced by `resolveToWrite.clientFieldNode`.
+       */
+      usedVariableNames?: readonly string[];
+      /**
        * Hop ids whose results may already cover this entity selection.
        * Execute may copy by representation hash and skip HTTP.
        */
@@ -218,6 +377,11 @@ export type StitchPlanNode =
         sourceArgsJsonSelection?: string;
         /** Gateway field node (for `{args.*}` via getArgumentValues). */
         clientFieldNode?: FieldNode;
+        /**
+         * Plan-time variables referenced by {@link clientFieldNode}.
+         * Execute fills defaults without re-walking the AST.
+         */
+        usedVariableNames?: readonly string[];
         resultPath?: string;
         /** JSONSelection applied to the subgraph payload before write-back. */
         resultSelection?: string;
@@ -318,6 +482,8 @@ export type StitchPlanNode =
       };
       /** Nested hops after this batch completes (resolveToBatch / Island parity). */
       continue?: StitchPlanNode;
+      /** Subgraph request document for a resolveTo batch hop. */
+      delegatedDocument?: StitchDelegatedDocument;
     }
   | {
       kind: 'Island';
@@ -331,6 +497,14 @@ export type StitchPlanNode =
       /** Enclosing fragment type conditions inherited from ancestor depths. */
       ancestorTypeGuards?: readonly AncestorTypeGuard[];
       fieldNode: FieldNode;
+      /**
+       * Plan-time variables referenced by {@link fieldNode}.
+       * Execute fills defaults without re-walking the AST.
+       */
+      usedVariableNames?: readonly string[];
+      /** Plan-time introspection document for `__schema` / `__type`. */
+      document?: DocumentNode;
+      variableNames?: readonly string[];
       /**
        * Nested Island: resolve the local field on every object at these paths
        * (e.g. `Book.author` under `books`). Omit for root Islands.
@@ -377,6 +551,9 @@ export type StitchPlanNode =
       selection?: string;
       /** Plan-time field dependency table (including `@resolveTo` deps) for event hydration. */
       fieldNodesByField?: Record<string, Record<string, FieldNode[]>>;
+      /** Selection program hydrate walks with skip/include values and runtime type. */
+      hydrateProgram?: StitchHydrateSelection[];
+      hydrateDepPrograms?: Record<string, Record<string, StitchHydrateSelection[]>>;
       continue?: StitchPlanNode;
     };
 
@@ -453,6 +630,27 @@ export interface StitchPlan {
    */
   schedule?: StitchPlanSchedule;
   /**
+   * Executable hops in {@link collectExecutableHops} order when {@link schedule}
+   * is present. Dataflow skips the per-request hop collect when this matches
+   * the schedule length.
+   */
+  hops?: Array<
+    | Extract<StitchPlanNode, { kind: 'Fetch' }>
+    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
+    | Extract<StitchPlanNode, { kind: 'Island' }>
+  >;
+  /**
+   * Entity-reuse consumers (subschema+type hop counts and lean snapshot keys).
+   * Execute uses this instead of walking the plan root on first request.
+   */
+  entityReusePlanIndex?: Map<
+    string,
+    {
+      entityHopCount: number;
+      topKeys: Set<string>;
+    }
+  >;
+  /**
    * Flat hop program compiled with {@link schedule} when the plan qualifies.
    * Execute prefers sync topo over the generic dataflow pump.
    */
@@ -473,6 +671,15 @@ export interface StitchPlan {
    * isXType / getVariableValues).
    */
   projection?: ProjectionPlan;
+  /**
+   * True when wire projection may mutate execute objects in place.
+   * Stamped with the plan so execute does not walk the plan root again.
+   */
+  allowsInPlaceWireProjection?: boolean;
+  /** Mutation root fields used to decide whether publish must be skipped. */
+  publishRootFields?: StitchPublishRootField[];
+  /** Top-level root fields finalize uses for nullability bubbling. */
+  finalizeRootFields?: StitchFinalizeRootField[];
   /** When true, executor must fall back to schema execute. */
   incomplete: boolean;
   /** Reasons the plan is incomplete (hooks, unsupported nodes, etc.). */
@@ -559,6 +766,9 @@ export interface BackboneExecutionContext {
    * resolveToWrite hop will replace an abstract hop for the same responseKey).
    */
   planRoot?: StitchPlanNode;
+  /** Plan-time mutation root fields for publish suppression. */
+  publishRootFields?: StitchPublishRootField[];
+  finalizeRootFields?: StitchFinalizeRootField[];
   /**
    * Set when a non-null mutation root field fails. Remaining hops (including
    * later mutation roots) are released without running — graphql-js /

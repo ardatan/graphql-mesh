@@ -3,6 +3,7 @@ import { getDefinedRootType } from '@graphql-tools/utils';
 import { compileStitchPlanProgram } from '../../compileProgram.js';
 import { buildPlanSchedule, collectExecutableHops, planHasCondition } from '../../planSchedule.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
+import { planAllowsInPlaceWireProjection } from '../../project/inPlaceWire.js';
 import {
   andRunIf,
   collectVariableDefaults,
@@ -14,6 +15,13 @@ import {
   stampRunIf,
 } from '../../runIf.js';
 import type { StitchPlan, StitchPlanNode, StitchPlanSchedule, StitchRunIf } from '../../types.js';
+import { stampContextAliasTemplates } from '../context/aliasTemplate.js';
+import { stampContextFetchDocuments } from '../context/document.js';
+import { stampContextPathBinds } from '../context/pathBinds.js';
+import { stampDelegatedDocuments } from '../delegate/document.js';
+import { stampFinalizeRootFields } from '../finalize/rootFields.js';
+import { stampHydratePrograms } from '../hydrate/program.js';
+import { stampIslandIntrospectionDocuments } from '../island/introspection.js';
 import { flattenAndCoalescePlanHops } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/hopMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
@@ -29,12 +37,18 @@ import { compressProductsIntoDeepWave, peelLeadingEntityFetches } from '../optim
 import { peelRootParallelHeads } from '../optimize/peelMore.js';
 import { annotateEntityPrefetch } from '../optimize/prefetchCore.js';
 import { stripDependsOnCycles } from '../optimize/stripCycles.js';
+import { stampPublishRootFields } from '../publish/rootFields.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { buildEntityReusePlanIndex } from '../reuse/index.js';
 import { planRootField } from '../root/planRootField.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { rootOccurrenceForMerge } from '../selection/gatedWrapMerge.js';
+import { stampLeafKeyPrograms } from '../selection/leafKeys.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
+import { stampReusePrograms } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
+import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
+import { stampExecuteFacts } from '../stampExecuteFacts.js';
 import {
   assignRunIfDeep,
   collectRootFieldNodesPreservingSkipInclude,
@@ -313,14 +327,28 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
     flattenAndCoalescePlanHops,
   );
 
-  const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
+  const coalesced = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
+  // Coalesce can rewrite Island and resolveTo field nodes. Context documents
+  // use the final hop selection and the operation execute will see.
+  const withFacts = stampExecuteFacts(coalesced, planCtx);
+  const withDocuments = stampContextFetchDocuments(withFacts, planCtx.operation);
+  const withBinds = stampContextPathBinds(withDocuments, planCtx.operation, planCtx.fragments);
+  const withAliases = stampContextAliasTemplates(withBinds);
+  const withLeaves = stampLeafKeyPrograms(withAliases);
+  const withReuse = stampReusePrograms(withLeaves);
+  const withKeys = stampStitchKeyInjects(withReuse, planCtx);
+  const withIntrospection = stampIslandIntrospectionDocuments(withKeys, planCtx);
+  const withDelegates = stampDelegatedDocuments(withIntrospection, planCtx);
+  const root = stampHydratePrograms(withDelegates, planCtx);
   let schedule: StitchPlanSchedule | undefined;
   let program: StitchPlan['program'];
+  let hops: StitchPlan['hops'];
   if (!planHasCondition(root)) {
-    const hops = [];
-    collectExecutableHops(root, hops, {});
-    if (hops.length) {
-      schedule = buildPlanSchedule(hops);
+    const collected: NonNullable<StitchPlan['hops']> = [];
+    collectExecutableHops(root, collected, {});
+    if (collected.length) {
+      hops = collected;
+      schedule = buildPlanSchedule(collected);
       program = compileStitchPlanProgram(root, schedule);
     }
   }
@@ -329,6 +357,11 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
     fragments: planCtx.fragments,
     root,
     schedule,
+    hops,
+    entityReusePlanIndex: buildEntityReusePlanIndex(root),
+    allowsInPlaceWireProjection: planAllowsInPlaceWireProjection(root),
+    publishRootFields: stampPublishRootFields(planCtx),
+    finalizeRootFields: stampFinalizeRootFields(planCtx),
     program,
     variableDefaults: collectVariableDefaults(planCtx.operation, planCtx.schema),
     incomplete: planCtx.incompleteReasons.size > 0,

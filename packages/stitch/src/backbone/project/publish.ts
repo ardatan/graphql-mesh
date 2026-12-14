@@ -7,7 +7,6 @@ import {
 } from 'graphql';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
-import { buildProjectionPlan } from '../plan/projection/build.js';
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
 import { serializeGatewayInternalLeaf } from './leaf.js';
@@ -36,7 +35,10 @@ export function completedDataForStitchPlanPublish(
   if (!localKeys?.size) {
     return data;
   }
-  const plan = projectionPlan ?? buildProjectionPlan(schema, operation, fragments);
+  if (projectionPlan == null) {
+    return data;
+  }
+  const plan = projectionPlan;
   const fields = collectProjectionFields(plan.root, variableValues);
   const out: Record<string, unknown> = Object.create(null);
   for (const key of Object.keys(data)) {
