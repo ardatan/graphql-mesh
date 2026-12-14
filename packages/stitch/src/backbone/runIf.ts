@@ -320,7 +320,10 @@ export function evaluateRunIf(
  * Stamp additional `runIf` clauses (AND) onto every executable node under `node`.
  * BatchFetch aliases inherit the same clauses (per-alias gates for batching).
  */
-export function stampRunIf(node: QueryPlanBuildNode, extra: StitchRunIfClause[]): QueryPlanBuildNode {
+export function stampRunIf(
+  node: QueryPlanBuildNode,
+  extra: StitchRunIfClause[],
+): QueryPlanBuildNode {
   if (!extra.length) {
     return node;
   }

@@ -38,7 +38,11 @@ export {
   type StitchContextArgument,
   type StitchContextPathSegment,
 } from './types.js';
-export { buildQueryPlanDependencies, collectExecutableNodes, planHasCondition } from './planDependencies.js';
+export {
+  buildQueryPlanDependencies,
+  collectExecutableNodes,
+  planHasCondition,
+} from './planDependencies.js';
 export { flattenPlanControlFlow } from './planShape.js';
 export { evaluateRunIf, flattenConditionsToRunIf, orRunIf } from './runIf.js';
 export {

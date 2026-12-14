@@ -11,11 +11,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Kind, parse } from 'graphql';
-import { buildQueryPlan, collectExecutableNodes, type QueryPlanBuildNode } from '@graphql-tools/stitch';
+import {
+  buildQueryPlan,
+  collectExecutableNodes,
+  type QueryPlanBuildNode,
+} from '@graphql-tools/stitch';
+import { planTree } from '../../../stitch/tests/backbone/planTree';
 import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
 import { DESCRIPTIONS, QUERIES } from '../fixtures/planning-large/queries.js';
 import { ROUTER_QP_OPTIONS } from '../fixtures/routerQpOptions.js';
-import { planTree } from '../../../stitch/tests/backbone/planTree';
 
 /**
  * Minimal federation supergraph where inventory resolves fields on two entity

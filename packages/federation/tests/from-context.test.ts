@@ -19,11 +19,11 @@ import {
   resolveContextAncestor,
 } from '@graphql-tools/stitch';
 import type { ExecutionRequest } from '@graphql-tools/utils';
+import { planTree } from '../../stitch/tests/backbone/planTree';
 import {
   getStitchedSchemaFromSupergraphSdl,
   getStitchingOptionsFromSupergraphSdl,
 } from '../src/supergraph';
-import { planTree } from '../../stitch/tests/backbone/planTree';
 
 /**
  * Hand-written join v0.5 supergraph matching Guild composition output for:
@@ -4713,7 +4713,8 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
         h.aliases?.some((a: any) => a.entityTypeName === 'Magazine'),
     );
     const contextual = nodes.find(
-      (h: any) => h.kind === 'FetchNode' && h.entityTypeName === 'Item' && h.contextArguments?.length,
+      (h: any) =>
+        h.kind === 'FetchNode' && h.entityTypeName === 'Item' && h.contextArguments?.length,
     );
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();

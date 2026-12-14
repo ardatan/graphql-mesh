@@ -17,9 +17,9 @@ import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
+  QueryPlanBuildNode,
   StitchContextArgument,
   StitchLeafKeyNode,
-  QueryPlanBuildNode,
 } from '../types.js';
 import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
 import { fillContextAliasedDocument } from './contextAlias.js';
@@ -32,9 +32,9 @@ import {
 } from './entityReuse.js';
 import { isGraphQLErrorLike } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
-import { nodeVariableValue } from './nodeVariableValue.js';
 import { leafKeysFromSelection } from './leafKeys.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
+import { nodeVariableValue } from './nodeVariableValue.js';
 import { remapMergeArgsToVariables, shouldForwardRawNodeVariable } from './variables.js';
 
 const matchEntityParent = matchEntityParentImport;
@@ -749,7 +749,9 @@ export function pushMappedContextBatchErrors(
       const runtimeTypeName =
         typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
       const leaves =
-        leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
+        leafSelection != null
+          ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName)
+          : [];
       if (leaves.length) {
         for (const leaf of leaves) {
           ctx.errors.push(relocatedError(error, [...item.gatewayPath, leaf]));

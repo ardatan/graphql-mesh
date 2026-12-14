@@ -1818,7 +1818,10 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       ],
     };
     const optimized = optimizeQueryPlanForTest(parallel, schema, stitchingInfo);
-    function walkEntity(n: QueryPlanBuildNode, out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>) {
+    function walkEntity(
+      n: QueryPlanBuildNode,
+      out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+    ) {
       if (n.kind === 'FetchNode' && n.entityTypeName === 'Product') out.push(n);
       else if (n.kind === 'BatchFetchNode') {
         for (const a of n.aliases) {
@@ -1929,7 +1932,10 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       ],
     };
     const optimized = optimizeQueryPlanForTest(parallel, schema, stitchingInfo);
-    function walkEntity(n: QueryPlanBuildNode, out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>) {
+    function walkEntity(
+      n: QueryPlanBuildNode,
+      out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+    ) {
       if (n.kind === 'FetchNode' && n.entityTypeName === 'Product') out.push(n);
       else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkEntity(c, out);

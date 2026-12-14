@@ -26,8 +26,8 @@ import {
 } from '../typeGuards.js';
 import type { LocalNodeGuardScope } from '../typeGuards.js';
 import { mergeOverlappingLocalFieldNodes } from './coalesce.js';
-import { localFieldNodeContractKey, skipIncludeGateFromDirectives } from './nodeMetaMore.js';
 import { planLocalFieldIsland } from './island.js';
+import { localFieldNodeContractKey, skipIncludeGateFromDirectives } from './nodeMetaMore.js';
 
 /**
  * Cross-schema nested Query/Mutation fields (nestedRootTypes): entity merge has
@@ -233,7 +233,9 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
   nodes: QueryPlanBuildNode[],
 ): QueryPlanBuildNode[] {
   type ResolveToFetch = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & {
-    resolveToWrite: NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['resolveToWrite']>;
+    resolveToWrite: NonNullable<
+      Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['resolveToWrite']
+    >;
   };
   const abstracts = nodes.filter((n): n is ResolveToFetch => {
     if (n.kind !== 'FetchNode' || !n.resolveToWrite) {
@@ -251,7 +253,9 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
     const fetchConcrete =
       concrete.kind === 'FetchNode' && concrete.resolveToWrite?.clientFieldNode ? concrete : null;
     const batchConcrete =
-      concrete.kind === 'BatchFetchNode' && concrete.resolveToBatch?.clientFieldNode ? concrete : null;
+      concrete.kind === 'BatchFetchNode' && concrete.resolveToBatch?.clientFieldNode
+        ? concrete
+        : null;
     if (!fetchConcrete && !batchConcrete) {
       continue;
     }

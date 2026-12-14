@@ -69,7 +69,9 @@ export function clientFieldArgsIdentity(fieldNode: FieldNode | undefined): strin
  *
  * @internal Exported for resolveToWrite coalesce regressions.
  */
-export function coalesceFetchKey(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string | null {
+export function coalesceFetchKey(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): string | null {
   const sub = subschemaObjectId(node.subschema as object);
   const gate = runIfKey(node.runIf);
   const paths = node.flattenPaths;
@@ -139,7 +141,9 @@ export function selectionSetKey(ss: SelectionSetNode): string {
  *
  * @internal Exported for same-name clone / Parallel optimizer regressions.
  */
-export function entityBatchKey(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string | null {
+export function entityBatchKey(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
   }
@@ -165,7 +169,9 @@ export function fetchMergeCompatKey(
 }
 
 /** Same subgraph entity (selection/path ignored) - candidate for field union. */
-export function entityTypeKey(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string | null {
+export function entityTypeKey(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
   }

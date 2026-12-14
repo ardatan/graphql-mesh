@@ -68,7 +68,6 @@ import {
   responsePathFromSegments,
 } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
-import { nodeVariableValue } from './nodeVariableValue.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { parentMatchesIslandType } from './islandNode.js';
 import {
@@ -78,6 +77,7 @@ import {
   stampConcreteTypename,
   stampSubschema,
 } from './mergeResults.js';
+import { nodeVariableValue } from './nodeVariableValue.js';
 import { planHasActiveConcreteResolveToWrite } from './resolveTo/activeConcreteNode.js';
 import {
   coerceProjectedResolveToLeaf,
@@ -119,7 +119,9 @@ export type ExecuteFetchNodeOptions = {
    */
   forceRememberReuse?: boolean;
   /** Override {@link QueryPlanBuildNode} flattenPaths (root-depth prefetch subset). */
-  flattenPathsOverride?: NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['flattenPaths']>;
+  flattenPathsOverride?: NonNullable<
+    Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['flattenPaths']
+  >;
 };
 
 /**

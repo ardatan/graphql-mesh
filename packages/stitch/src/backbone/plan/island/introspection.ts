@@ -100,7 +100,11 @@ export function stampIslandIntrospectionDocuments(
       ? { ...stamped, continue: stampIslandIntrospectionDocuments(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'SubscriptionNode' || root.kind === 'FetchNode' || root.kind === 'BatchFetchNode') {
+  if (
+    root.kind === 'SubscriptionNode' ||
+    root.kind === 'FetchNode' ||
+    root.kind === 'BatchFetchNode'
+  ) {
     return root.continue
       ? { ...root, continue: stampIslandIntrospectionDocuments(root.continue, planCtx) }
       : root;

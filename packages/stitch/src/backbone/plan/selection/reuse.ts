@@ -86,7 +86,10 @@ function leafNames(selectionSet: SelectionSetNode): string[] {
   return names;
 }
 
-export function stampReuseSelections(root: QueryPlanBuildNode, _planCtx?: PlanCtx): QueryPlanBuildNode {
+export function stampReuseSelections(
+  root: QueryPlanBuildNode,
+  _planCtx?: PlanCtx,
+): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampReuseSelections(node)) };
   }

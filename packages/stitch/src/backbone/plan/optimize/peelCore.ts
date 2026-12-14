@@ -9,8 +9,8 @@ import { collectRequiresDeps, fetchDependsOn, tryUnionEntityFetches } from './de
 import { selectionSetKey } from './fetchKeys.js';
 import {
   batchAliasFromEntityNode,
-  nodeCompletesIdList,
   mergeNodeDependencyMeta,
+  nodeCompletesIdList,
 } from './foldHelpers.js';
 import type { EntityFetchNode } from './nodeTypes.js';
 import { sequenceContainsFetchDependingOn } from './packCore.js';
@@ -28,7 +28,10 @@ import { unionSelectionSets } from './requiresMore.js';
  * not depend on any sibling. Pulls reviews@users into the same wave as
  * inventory∥reviews@TP (Hive wave 2).
  */
-export function peelLeadingEntityFetches(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function peelLeadingEntityFetches(
+  node: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'IslandNode' ||

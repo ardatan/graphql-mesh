@@ -22,10 +22,10 @@ import {
   countFoldableEntityNodes,
   earliestNodeWave,
   foldGroupWouldCreateDependsOnCycle,
-  nodeCompletesIdList,
   isEntityFetchNode,
   isFoldableEntityNode,
   makeSubschemaKeyFn,
+  nodeCompletesIdList,
 } from './foldHelpers.js';
 import type { EntityFetchNode, ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { collapseSameSubschemaEntityFetches } from './peelCore.js';
@@ -302,7 +302,10 @@ export function withFoldDependencyMeta(
  *   possibles nest; else BatchFetch (including same root)
  * - disjoint concretes (Book||Magazine) -> BatchFetch
  */
-export function groupParallelBatchFetches(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function groupParallelBatchFetches(
+  node: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'IslandNode' ||
@@ -619,7 +622,8 @@ export function foldSameWaveSubgraphFetches(
 ): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   const subKey = makeSubschemaKeyFn();
-  const depsKey = (node: FoldableEntityNode): string => [...(node.dependsOn ?? [])].sort().join('\0');
+  const depsKey = (node: FoldableEntityNode): string =>
+    [...(node.dependsOn ?? [])].sort().join('\0');
 
   // Pass 1: exact ready-set (never delays independent chains).
   const next = foldEntityNodesByKey(

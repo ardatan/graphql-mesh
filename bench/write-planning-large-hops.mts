@@ -1,9 +1,9 @@
 /**
- * Hop-count and cold plan-time sidecar for Bench sticky (visibility + gate).
+ * Fetch-count and cold plan-time sidecar for Bench sticky (visibility + gate).
  *
- * Same fixture as unit fold-gates. Sticky fails if Mesh hops > master hops or
- * Mesh hops > reference planner hops (strict). Plan time is a separate sidecar:
- * two timed runs after a warmup, mean milliseconds, lower is better.
+ * Same fixture as unit fold-gates. Sticky fails if Mesh subgraph fetches > master
+ * fetches or Mesh fetches > reference planner fetches (strict). Plan time is a
+ * separate sidecar: two timed runs after a warmup, mean milliseconds, lower is better.
  *
  * The reference planner uses {@link ROUTER_QP_OPTIONS} (`entityReuse: true`),
  * same as fold-gates and the federation benches (`ENTITY_REUSE_ENABLED` in benchConfig).
@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Kind, parse, type FragmentDefinitionNode, type OperationDefinitionNode } from 'graphql';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
-import { buildStitchPlan, collectExecutableHops, type StitchPlanNode } from '@graphql-tools/stitch';
+import { buildQueryPlan } from '@graphql-tools/stitch';
 import { QUERIES } from '../packages/federation/tests/fixtures/planning-large/queries.js';
 import { ROUTER_QP_OPTIONS } from '../packages/federation/tests/fixtures/routerQpOptions.js';
 
@@ -80,10 +80,9 @@ function meanMs(values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-function countBackboneHttp(root: StitchPlanNode): number {
-  const hops: Parameters<typeof collectExecutableHops>[1] = [];
-  collectExecutableHops(root, hops, {});
-  return hops.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length;
+function countBackboneHttp(plan: ReturnType<typeof buildQueryPlan>): number {
+  return plan.plan.nodes.filter(node => node.kind === 'FetchNode' || node.kind === 'BatchFetchNode')
+    .length;
 }
 
 function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): number {
@@ -107,7 +106,7 @@ const hiveRouterRustQp = new QueryPlanner(SDL, ROUTER_QP_OPTIONS);
 
 const warmupSource = 'query Warm { product(id: "1") { id name sku } }';
 const warmup = parsePlanDoc(warmupSource);
-buildStitchPlan(schema, warmup.operation, warmup.fragments);
+buildQueryPlan(schema, warmup.operation, warmup.fragments);
 hiveRouterRustQp.plan(warmupSource, 'Warm', new Set(), 0);
 
 const queries: Record<string, { backbone: number; hiveRouterRustQp: number; ratio: number }> = {};
@@ -126,11 +125,11 @@ for (const { name, source } of PLAN_TIME_QUERIES) {
   const { operation, fragments } = parsePlanDoc(source);
   const meshRuns: number[] = [];
   const routerQpRuns: number[] = [];
-  let lastPlan: ReturnType<typeof buildStitchPlan> | null = null;
+  let lastPlan: ReturnType<typeof buildQueryPlan> | null = null;
   let lastQpPlan: { node?: unknown } | null = null;
   for (let run = 0; run < PLAN_TIME_RUNS; run++) {
     const meshStarted = performance.now();
-    const plan = buildStitchPlan(schema, operation, fragments);
+    const plan = buildQueryPlan(schema, operation, fragments);
     meshRuns.push(performance.now() - meshStarted);
     if (plan.incomplete) {
       throw new Error(`${name} incomplete: ${plan.incompleteReasons}`);
@@ -150,7 +149,7 @@ for (const { name, source } of PLAN_TIME_QUERIES) {
     routerQpRuns,
   };
   if (name !== 'medium' && lastPlan && lastQpPlan) {
-    const backbone = countBackboneHttp(lastPlan.root);
+    const backbone = countBackboneHttp(lastPlan);
     const hiveRouterRustQpFetches = countHiveRouterRustQueryPlannerFetches(lastQpPlan);
     queries[name] = {
       backbone,

@@ -1,7 +1,7 @@
 import { getVariableValues } from '@graphql-tools/delegate';
-import { coverageSelectionCovers } from '../coverage.js';
 import { evaluateRunIf } from '../../runIf.js';
 import type { BackboneExecutionContext, PathSegment, StitchCoverageNode } from '../../types.js';
+import { coverageSelectionCovers } from '../coverage.js';
 import { ancestorsMatchTypeGuards, parentMatchesTypeGuard } from '../typeGuards.js';
 
 /** Plan flattenPaths share the same parent location as `abstractPath`. */

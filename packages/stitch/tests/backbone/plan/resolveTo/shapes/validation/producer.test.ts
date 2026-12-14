@@ -14,8 +14,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 import { planTree } from '../../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 
 describe('producer waits and isolation remaps', () => {
   it('adds BatchFetch producer wait for pointer-suffixed parent paths in array additionalArgs', async () => {

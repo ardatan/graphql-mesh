@@ -13,8 +13,8 @@ import {
   stitchSchemas,
   ValidationLevel,
 } from '@graphql-tools/stitch';
-import { assertAsyncIterable } from '../../testing/utils';
 import { planTree } from '../../../stitch/tests/backbone/planTree';
+import { assertAsyncIterable } from '../../testing/utils';
 
 function makeReviews() {
   const data = [

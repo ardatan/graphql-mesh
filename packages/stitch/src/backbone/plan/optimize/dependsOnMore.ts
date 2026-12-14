@@ -14,7 +14,10 @@ import { entityTypeKey } from './fetchKeys.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames, findMergeFieldConfig } from './requires.js';
 
-function flattenPathsFor(fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>, planCtx?: PlanCtx) {
+function flattenPathsFor(
+  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  planCtx?: PlanCtx,
+) {
   return planCtx
     ? memoFetchFlattenPaths(planCtx, fetch, () => fetchFlattenPaths(fetch))
     : fetchFlattenPaths(fetch);

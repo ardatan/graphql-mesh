@@ -1,6 +1,6 @@
 import { Kind, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import { isMarkedPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
-import type { StitchKeyInject, QueryPlanBuildNode } from '../../types.js';
+import type { QueryPlanBuildNode, StitchKeyInject } from '../../types.js';
 import { stampFragments, type PlanCtx } from '../resolveTo/deps.js';
 
 function compileInjects(
@@ -49,7 +49,10 @@ function compileInjects(
   return out;
 }
 
-export function stampStitchKeyInjects(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function stampStitchKeyInjects(
+  root: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampStitchKeyInjects(node, planCtx)) };
   }

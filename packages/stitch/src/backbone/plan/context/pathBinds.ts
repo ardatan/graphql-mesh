@@ -1,6 +1,6 @@
 import type { FragmentDefinitionNode, OperationDefinitionNode } from 'graphql';
 import { bindContextSelectionPathForFlattenPath } from '../../contextArguments.js';
-import type { PathSegment, StitchContextPathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, QueryPlanBuildNode, StitchContextPathSegment } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 /** Bitmask tables stay small. Wider context nodes keep the runtime bind. */
@@ -72,7 +72,10 @@ function stampFetchPathBinds(
  * Bind context bridge paths for every flatten path and provider depth.
  * Depth itself stays runtime because the nearest provider depends on `__typename`.
  */
-export function stampContextPathBinds(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function stampContextPathBinds(
+  root: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const operation = stampOperation(planCtx);
   const fragments = stampFragments(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
@@ -84,12 +87,8 @@ export function stampContextPathBinds(root: QueryPlanBuildNode, planCtx: PlanCtx
   if (root.kind === 'ConditionNode') {
     return {
       ...root,
-      ifClause: root.ifClause
-        ? stampContextPathBinds(root.ifClause, planCtx)
-        : undefined,
-      elseClause: root.elseClause
-        ? stampContextPathBinds(root.elseClause, planCtx)
-        : undefined,
+      ifClause: root.ifClause ? stampContextPathBinds(root.ifClause, planCtx) : undefined,
+      elseClause: root.elseClause ? stampContextPathBinds(root.elseClause, planCtx) : undefined,
     };
   }
   if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
