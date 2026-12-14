@@ -1,4 +1,4 @@
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
 
 export function pathsHaveNesting(paths: PathSegment[][]): boolean {
   for (let i = 0; i < paths.length; i++) {
@@ -16,7 +16,7 @@ export function pathsEqual(a: PathSegment[], b: PathSegment[]): boolean {
 }
 
 export function fetchFlattenPaths(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
 ): PathSegment[][] {
   if (!node.flattenPaths?.length) {
     return [];
@@ -25,7 +25,7 @@ export function fetchFlattenPaths(
 }
 
 export function islandFlattenPaths(
-  node: Extract<StitchPlanNode, { kind: 'Island' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>,
 ): PathSegment[][] {
   if (!node.flattenPaths?.length) {
     return [];
@@ -40,21 +40,21 @@ export function pathIsPrefix(shorter: PathSegment[], longer: PathSegment[]): boo
   return shorter.every((seg, i) => seg === longer[i]);
 }
 
-export function flattenSequenceNodes(node: StitchPlanNode): StitchPlanNode[] {
+export function flattenSequenceNodes(node: QueryPlanBuildNode): QueryPlanBuildNode[] {
   if (node.kind === 'Sequence') {
     return node.nodes.flatMap(flattenSequenceNodes);
   }
   return [node];
 }
 
-export function toSeqOrSingle(nodes: StitchPlanNode[]): StitchPlanNode {
+export function toSeqOrSingle(nodes: QueryPlanBuildNode[]): QueryPlanBuildNode {
   if (nodes.length === 1) {
     return nodes[0]!;
   }
   return { kind: 'Sequence', nodes };
 }
 
-export function toParOrSingle(nodes: StitchPlanNode[]): StitchPlanNode {
+export function toParOrSingle(nodes: QueryPlanBuildNode[]): QueryPlanBuildNode {
   if (nodes.length === 1) {
     return nodes[0]!;
   }

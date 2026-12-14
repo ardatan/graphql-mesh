@@ -24,20 +24,20 @@ export interface StitchRunIfClause {
 }
 
 /**
- * Hop `runIf` in DNF: OR of AND-groups. Missing/`undefined` means always run.
+ * Node `runIf` in DNF: OR of AND-groups. Missing/`undefined` means always run.
  * Example: `[[{a,true},{b,false}],[{c,true}]]` ⇒ `(a && !b) || c`.
  * DNF of AND-groups for Fetch/BatchFetch `runIf` (`||` / `&&`).
  */
 export type StitchRunIf = StitchRunIfClause[][];
 
 /**
- * One hop inside a multi-type BatchFetch. The batched document uses a single
+ * One node inside a multi-type BatchFetch. The batched document uses a single
  * merge field (from MergedTypeConfig.fieldName) with inline fragments when
  * needed; `alias` is only a stable id for plan dumps / debugging (results are
  * sliced by key ranges).
  */
 export interface StitchBatchAlias {
-  /** Stable id for this hop (`_e0`, ...) - not a response field alias. */
+  /** Stable id for this node (`_e0`, ...) - not a response field alias. */
   alias: string;
   entityTypeName: string;
   /** Subgraph-local selection (foreign fields stripped at plan time). */
@@ -50,11 +50,11 @@ export interface StitchBatchAlias {
   /** True when {@link selectionSet} is scalar/enum leaves only. */
   leafOnly?: boolean;
   /** Leaf response keys compiled from {@link selectionSet}. */
-  leafKeyProgram?: StitchLeafKeyNode[];
-  reuseProgram?: StitchReuseProgram;
+  leafKeySelection?: StitchLeafKeyNode[];
+  reuseSelection?: StitchReuseSelection;
   stitchKeyInjects?: StitchKeyInject[];
   nullEntityLeafNames?: readonly string[];
-  /** Merge-key field names for this batch hop subschema. */
+  /** Merge-key field names for this batch node subschema. */
   mergeKeyNames?: readonly string[];
   /** Merge-key field names across every merged selection set of this type. */
   allMergeKeyNames?: readonly string[];
@@ -72,8 +72,8 @@ export interface StitchBatchAlias {
  * Operation-level stitch plan node tree.
  *
  * `Sequence` / `Parallel` are planner intermediate shape only. The final plan
- * returned from `buildStitchPlan` collapses them to a flat `Parallel` bag (or
- * a single hop); execute schedules solely from `dependsOn` / `completesIds`.
+ * returned from `buildQueryPlan` collapses them to a flat `Parallel` bag (or
+ * a single node); execute schedules solely from `dependsOn` / `completesIds`.
  */
 export type StitchContextPathSegment =
   | {
@@ -210,7 +210,7 @@ export type StitchReuseNode =
   | { kind: 'fragment'; typeCondition?: string; children: StitchReuseNode[] }
   | { kind: 'other' };
 
-export interface StitchReuseProgram {
+export interface StitchReuseSelection {
   leafOnly: boolean;
   topKeys: string[];
   hasArguments: boolean;
@@ -243,26 +243,26 @@ export interface AncestorTypeGuard {
   types: readonly string[];
 }
 
-export type StitchPlanNode =
-  | { kind: 'Sequence'; nodes: StitchPlanNode[] }
-  | { kind: 'Parallel'; nodes: StitchPlanNode[] }
+export type QueryPlanBuildNode =
+  | { kind: 'Sequence'; nodes: QueryPlanBuildNode[] }
+  | { kind: 'Parallel'; nodes: QueryPlanBuildNode[] }
   | {
-      kind: 'Fetch';
+      kind: 'FetchNode';
       /** Stable id for dataflow execute. */
       id?: string;
       /**
        * When same-type multi-path Fetches were collapsed, all original ids
-       * that this hop satisfies for downstream dependsOn.
+       * that this node satisfies for downstream dependsOn.
        */
       completesIds?: string[];
       /** Fetch/BatchFetch ids that must complete first. */
       dependsOn?: string[];
-      /** Target subschema for this hop. */
+      /** Target subschema for this node. */
       subschema: Subschema;
-      /** Root field hops write into `data[responseKey]`. */
+      /** Root field nodes write into `data[responseKey]`. */
       rootField?: FieldNode;
       /**
-       * Declaring parent type for `@resolveTo` / local hops (concrete or
+       * Declaring parent type for `@resolveTo` / local nodes (concrete or
        * interface). Used to filter parents and resolve `{args.*}` defaults.
        */
       parentTypeName?: string;
@@ -277,7 +277,7 @@ export type StitchPlanNode =
        * descending across fields (e.g. `... on ProductEvent { details { author } }`).
        */
       ancestorTypeGuards?: readonly AncestorTypeGuard[];
-      /** Entity hops: type used for merge field / merge resolver. */
+      /** Entity nodes: type used for merge field / merge resolver. */
       entityTypeName?: string;
       /** Selections to request from the target subschema. */
       selectionSet: SelectionSetNode;
@@ -303,8 +303,8 @@ export type StitchPlanNode =
        */
       mergeVariableName?: string;
       /**
-       * When set, hop runs only if any DNF AND-group matches `variableValues`.
-       * Root `@skip`/`@include` stamp runIf so the hop set stays cacheable.
+       * When set, node runs only if any DNF AND-group matches `variableValues`.
+       * Root `@skip`/`@include` stamp runIf so the node set stays cacheable.
        */
       runIf?: StitchRunIf;
       contextArguments?: StitchContextArgument[];
@@ -340,21 +340,21 @@ export type StitchPlanNode =
       /** Plan-time alias document template. Execute fills it for the group count. */
       contextAliasTemplate?: StitchContextAliasTemplate;
       /** Leaf response keys compiled from {@link selectionSet}. */
-      leafKeyProgram?: StitchLeafKeyNode[];
+      leafKeySelection?: StitchLeafKeyNode[];
       /** Leaf response keys compiled from {@link rootField} selection. */
-      rootLeafKeyProgram?: StitchLeafKeyNode[];
-      /** Subgraph request document for resolveTo / transformed root hops. */
+      rootLeafKeySelection?: StitchLeafKeyNode[];
+      /** Subgraph request document for resolveTo / transformed root nodes. */
       delegatedDocument?: StitchDelegatedDocument;
       /** Delegated selection coverage tree. Execute compares it to {@link neededCoverage}. */
       delegatedCoverage?: StitchCoverageNode[];
-      /** Client selection the concrete hop must cover before abstract suppression. */
+      /** Client selection the concrete node must cover before abstract suppression. */
       neededCoverage?: StitchCoverageNode[];
-      reuseProgram?: StitchReuseProgram;
+      reuseSelection?: StitchReuseSelection;
       stitchKeyInjects?: StitchKeyInject[];
       selectedFieldNames?: readonly string[];
       rootTopResponseKeys?: readonly string[];
       nullEntityLeafNames?: readonly string[];
-      /** Merge-key field names for this hop subschema. */
+      /** Merge-key field names for this node subschema. */
       mergeKeyNames?: readonly string[];
       /** Merge-key field names across every merged selection set of this type. */
       allMergeKeyNames?: readonly string[];
@@ -368,7 +368,7 @@ export type StitchPlanNode =
        */
       usedVariableNames?: readonly string[];
       /**
-       * Hop ids whose results may already cover this entity selection.
+       * Node ids whose results may already cover this entity selection.
        * Execute may copy by representation hash and skip HTTP.
        */
       reuseFrom?: string[];
@@ -428,11 +428,11 @@ export type StitchPlanNode =
         /** Subgraph root operation (`sourceTypeName` Query/Mutation). */
         operation?: OperationTypeNode;
       };
-      /** Nested hops after this Fetch completes (same dataflow barrier as Island). */
-      continue?: StitchPlanNode;
+      /** Nested nodes after this Fetch completes (same dataflow barrier as Island). */
+      continue?: QueryPlanBuildNode;
     }
   | {
-      kind: 'BatchFetch';
+      kind: 'BatchFetchNode';
       id?: string;
       /**
        * All Fetch ids collapsed into this batch - dataflow marks every id
@@ -441,7 +441,7 @@ export type StitchPlanNode =
       completesIds?: string[];
       dependsOn?: string[];
       subschema: Subschema;
-      /** Multi-type / multi-selection hops -> one subgraph HTTP call. */
+      /** Multi-type / multi-selection nodes -> one subgraph HTTP call. */
       aliases: StitchBatchAlias[];
       /** Prebuilt single merge-field document for one HTTP round-trip. */
       document?: DocumentNode;
@@ -455,10 +455,10 @@ export type StitchPlanNode =
        * May differ from the GraphQL argument name on collision.
        */
       mergeVariableName?: string;
-      /** Hop-level gate (DNF); also checked before any alias work. */
+      /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];
-      /** Per-batch hop context args (applied when aliases share grouping). */
+      /** Per-batch node context args (applied when aliases share grouping). */
       contextArguments?: StitchContextArgument[];
       /** Enclosing fragment type conditions that runtime parents must satisfy. */
       parentTypeGuard?: readonly string[];
@@ -510,15 +510,15 @@ export type StitchPlanNode =
         /** Classic `@resolveTo(resultType:)` for LocalField rematerialize. */
         resultType?: string;
       };
-      /** Nested hops after this batch completes (resolveToBatch / Island parity). */
-      continue?: StitchPlanNode;
-      /** Subgraph request document for a resolveTo batch hop. */
+      /** Nested nodes after this batch completes (resolveToBatch / Island parity). */
+      continue?: QueryPlanBuildNode;
+      /** Subgraph request document for a resolveTo batch node. */
       delegatedDocument?: StitchDelegatedDocument;
       delegatedCoverage?: StitchCoverageNode[];
       neededCoverage?: StitchCoverageNode[];
     }
   | {
-      kind: 'Island';
+      kind: 'IslandNode';
       /** Stable id for dataflow execute. */
       id?: string;
       completesIds?: string[];
@@ -548,7 +548,7 @@ export type StitchPlanNode =
        */
       resolveToTypename?: string;
       /** Federated follow-up after the local resolver returns a merge key. */
-      continue?: StitchPlanNode;
+      continue?: QueryPlanBuildNode;
       /** When set, Island runs only if every clause matches. */
       runIf?: StitchRunIf;
     }
@@ -558,19 +558,19 @@ export type StitchPlanNode =
        * true -> ifClause, otherwise elseClause. Evaluated at execute so the
        * plan shape stays variable-independent.
        */
-      kind: 'Condition';
+      kind: 'ConditionNode';
       condition: string;
-      ifClause?: StitchPlanNode;
-      elseClause?: StitchPlanNode;
+      ifClause?: QueryPlanBuildNode;
+      elseClause?: QueryPlanBuildNode;
     }
   | {
       /**
        * Subscription root `@resolveTo(pubsubTopic:)` / `@pubsubOperation`:
        * subscribe once, then per event hydrate missing entity fields (so event
-       * leaves win) and run {@link continue} (nested gateway-local hops and
+       * leaves win) and run {@link continue} (nested gateway-local nodes and
        * their follow-ups).
        */
-      kind: 'Subscription';
+      kind: 'SubscriptionNode';
       parentTypeName: string;
       fieldNode: FieldNode;
       responseKey: string;
@@ -583,67 +583,67 @@ export type StitchPlanNode =
       selection?: string;
       /** Plan-time field dependency table (including `@resolveTo` deps) for event hydration. */
       fieldNodesByField?: Record<string, Record<string, FieldNode[]>>;
-      /** Selection program hydrate walks with skip/include values and runtime type. */
-      hydrateProgram?: StitchHydrateSelection[];
-      hydrateDepPrograms?: Record<string, Record<string, StitchHydrateSelection[]>>;
-      continue?: StitchPlanNode;
+      /** Selection execution hydrate walks with skip/include values and runtime type. */
+      hydrateSelection?: StitchHydrateSelection[];
+      hydrateDepSelections?: Record<string, Record<string, StitchHydrateSelection[]>>;
+      continue?: QueryPlanBuildNode;
     };
 
 /** Shared empty fragments map (incomplete plans / stub ResolveInfo). */
 export const EMPTY_FRAGMENTS: Record<string, FragmentDefinitionNode> = Object.freeze({});
 
 /** Shared empty Parallel root for incomplete / collapsed-empty plans. */
-export const EMPTY_PARALLEL: Extract<StitchPlanNode, { kind: 'Parallel' }> = Object.freeze({
+export const EMPTY_PARALLEL: Extract<QueryPlanBuildNode, { kind: 'Parallel' }> = Object.freeze({
   kind: 'Parallel',
-  nodes: Object.freeze([]) as readonly StitchPlanNode[] as StitchPlanNode[],
+  nodes: Object.freeze([]) as readonly QueryPlanBuildNode[] as QueryPlanBuildNode[],
 });
 
 /**
- * Cached in-degree schedule for continuous dispatch. Hop indices match
- * {@link collectExecutableHops} order. Prefer `runIf` (var-independent hop set)
- * so the schedule can always be cached; omitted only when Condition remains.
+ * Cached in-degree dependencies for continuous dispatch. Node indices match
+ * {@link collectExecutableNodes} order. Prefer `runIf` (var-independent node set)
+ * so the dependencies can always be cached; omitted only when Condition remains.
  */
-export interface StitchPlanSchedule {
-  /** How many predecessor hops each hop waits for. */
+export interface QueryPlanDependencies {
+  /** How many predecessor nodes each node waits for. */
   waits: number[];
-  /** Hop indices that wait on each hop. */
+  /** Node indices that wait on each node. */
   dependents: number[][];
 }
 
 /**
- * Flat execute program compiled once with the stitch plan. Sync topo mode
- * runs hops in {@link topoOrder} without the per-request dataflow pump.
- * `dataflow` mode keeps the generic pump and reads the same hops and schedule.
+ * Flat execute execution compiled once with the stitch plan. Sync topo mode
+ * runs nodes in {@link topoOrder} without the per-request dataflow pump.
+ * `dataflow` mode keeps the generic pump and reads the same nodes and dependencies.
  */
-export type StitchPlanHop =
-  | Extract<StitchPlanNode, { kind: 'Fetch' }>
-  | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-  | Extract<StitchPlanNode, { kind: 'Island' }>;
+export type QueryPlanNode =
+  | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
+  | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
+  | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>;
 
-export interface StitchPlanProgram {
-  hops: StitchPlanHop[];
-  schedule: StitchPlanSchedule;
-  /** Kahn order over {@link hops} indices. */
+export interface QueryPlanNodes {
+  nodes: QueryPlanNode[];
+  dependencies: QueryPlanDependencies;
+  /** Kahn order over {@link nodes} indices. */
   topoOrder: number[];
   mode: 'syncTopo' | 'dataflow';
-  /** Concrete `@resolveTo` hops activeConcreteHop checks without walking a tree. */
-  concreteHops: StitchPlanHop[];
+  /** Concrete `@resolveTo` nodes activeConcreteNode checks without walking a tree. */
+  concreteNodes: QueryPlanNode[];
 }
 
 /**
- * Compiled execute plan. The hop tree is a build-time intermediate only.
- * Condition plans keep both branch programs; execute picks one from the variable.
+ * Compiled execute plan. The node tree is a build-time intermediate only.
+ * Condition plans keep both branch plans; execute picks one from the variable.
  */
-export interface StitchExecutePlan extends StitchPlanProgram {
-  subscription?: Extract<StitchPlanNode, { kind: 'Subscription' }>;
-  /** Continue hops for {@link subscription}. Absent when the plan has no subscription. */
-  continueProgram?: StitchPlanProgram;
-  /** Flatten paths of continue hops, collected while the continue tree still exists. */
+export interface QueryPlanExecution extends QueryPlanNodes {
+  subscription?: Extract<QueryPlanBuildNode, { kind: 'SubscriptionNode' }>;
+  /** Continue nodes for {@link subscription}. Absent when the plan has no subscription. */
+  continuePlan?: QueryPlanNodes;
+  /** Flatten paths of continue nodes, collected while the continue tree still exists. */
   continueFlattenPaths: PathSegment[][];
   branches?: {
     condition: string;
-    ifPlan: StitchPlanProgram;
-    elsePlan: StitchPlanProgram;
+    ifPlan: QueryPlanNodes;
+    elsePlan: QueryPlanNodes;
   };
 }
 
@@ -651,7 +651,7 @@ export interface StitchExecutePlan extends StitchPlanProgram {
  * One `@pubsubPublish` site collected at plan time for a mutation.
  * Execute walks `responsePath` in `ctx.data` (or fusion uses type+field metadata).
  */
-export interface StitchPlanPublishField {
+export interface QueryPlanPublishField {
   parentTypeName: string;
   fieldName: string;
   /** Client response keys from the mutation root to this publish field. */
@@ -662,47 +662,47 @@ export interface StitchPlanPublishField {
 
 /**
  * Plan-level publish descriptor: "publish this mutation result".
- * Not a scheduled hop; runs after dataflow with a fusion-injected callback.
+ * Not a scheduled node; runs after dataflow with a fusion-injected callback.
  */
-export interface StitchPlanPublish {
-  fields: StitchPlanPublishField[];
+export interface QueryPlanPublish {
+  fields: QueryPlanPublishField[];
   keyAliasPrefix: string;
   typenameAlias: string;
   didInjectKeys: boolean;
 }
 
-export interface StitchPlan {
+export interface QueryPlan {
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
   /**
    * Compiled execute plan. Built for every stitch plan. Sync topo and dataflow
-   * both read hops, schedule, and topo order. On a subscription, `hops` are the
-   * continue hops and `continueProgram` is the program those events run.
+   * both read nodes, dependencies, and topo order. On a subscription, `nodes` are the
+   * continue nodes and `continuePlan` is the execution those events run.
    */
-  plan: StitchExecutePlan;
+  plan: QueryPlanExecution;
   /**
-   * Entity-reuse consumers (subschema+type hop counts and lean snapshot keys).
+   * Entity-reuse consumers (subschema+type node counts and lean snapshot keys).
    * Execute uses this instead of walking the plan root on first request.
    */
   entityReusePlanIndex?: Map<
     string,
     {
-      entityHopCount: number;
+      entityNodeCount: number;
       topKeys: Set<string>;
     }
   >;
   /**
    * Operation variable defaults from the document AST. Execute fills a missing
-   * variable into `variableValues` on first read (Condition / runIf / hop args).
+   * variable into `variableValues` on first read (Condition / runIf / node args).
    */
   variableDefaults?: Record<string, any>;
   /**
    * Mutation `@pubsubPublish` descriptor (topic/selection/key inject). Execute
    * fires an injected publisher callback then strips injected aliases.
    */
-  publish?: StitchPlanPublish;
+  publish?: QueryPlanPublish;
   /**
-   * Response projection program built once with the client operation. Execute
+   * Response projection execution built once with the client operation. Execute
    * walks it with coerced `variableValues` (no per-request collectFields /
    * isXType / getVariableValues).
    */
@@ -729,9 +729,9 @@ export interface BackboneExecutionContext {
   fragments: Record<string, FragmentDefinitionNode>;
   variableValues: Record<string, any>;
   /**
-   * Explicit client/wire values for raw subgraph hops (GQL17 `sources[].value`).
+   * Explicit client/wire values for raw subgraph nodes (GQL17 `sources[].value`).
    * Islands / local resolvers use {@link variableValues} (coerced). When absent,
-   * raw hops fall back to `variableValues`.
+   * raw nodes fall back to `variableValues`.
    */
   wireVariableValues?: Record<string, any>;
   /**
@@ -741,11 +741,11 @@ export interface BackboneExecutionContext {
   variableSources?: Record<string, unknown>;
   /**
    * Names the client actually supplied (GQL17 `sources` with own `value`,
-   * including null). Raw hop binders forward these; plan defaults without a
+   * including null). Raw node binders forward these; plan defaults without a
    * client value stay off the wire so subgraphs see AST defaults.
    */
   suppliedVariableNames?: ReadonlySet<string>;
-  /** From {@link StitchPlan.variableDefaults}; used by on-demand fill. */
+  /** From {@link QueryPlan.variableDefaults}; used by on-demand fill. */
   variableDefaults?: Record<string, any>;
   contextValue: any;
   rootValue: any;
@@ -753,29 +753,29 @@ export interface BackboneExecutionContext {
   data: Record<string, any>;
   errors: Error[];
   /**
-   * Representation-hash → entity object for reuse across hops.
+   * Representation-hash → entity object for reuse across nodes.
    * Hash remember/copy runs on both wire and root-proxy paths so overlapping
    * entity fetches stay deduped. Skipped for mutations / after errors.
    */
   entityByRepHash?: Map<string, Record<string, any>>;
   /**
-   * Plan-time entity-reuse consumers (subschema+type hop counts and lean
-   * snapshot keys). When set, remember/seed only runs when a later entity hop
+   * Plan-time entity-reuse consumers (subschema+type node counts and lean
+   * snapshot keys). When set, remember/seed only runs when a later entity node
    * can benefit; snapshots keep only those top-level keys.
    */
   entityReusePlanIndex?: Map<
     string,
     {
-      entityHopCount: number;
+      entityNodeCount: number;
       /** Top-level response keys; `*` means fragment-spread / unknown → full snap. */
       topKeys: Set<string>;
     }
   >;
   /**
-   * How many entity hops for each subschema+type have started this request.
-   * First hop skips try-reuse (cache empty); last hop skips remember.
+   * How many entity nodes for each subschema+type have started this request.
+   * First node skips try-reuse (cache empty); last node skips remember.
    */
-  entityReuseHopSeen?: Map<string, number>;
+  entityReuseNodeSeen?: Map<string, number>;
   /**
    * Direct backbone executor (`request.info` absent): final result is the wire
    * projection. Skip deep ExternalObject annotate/stamp on that path; entity
@@ -784,33 +784,33 @@ export interface BackboneExecutionContext {
   wireFinalResult?: boolean;
   /**
    * When set with {@link wireFinalResult}, finalize runs client projection once
-   * (hop/projection fusion) so the executor does not walk the tree again.
+   * (node/projection fusion) so the executor does not walk the tree again.
    */
   wireProjection?: {
     projection: ProjectionPlan;
     inPlace: boolean;
   };
   /**
-   * Contextual hops may shallow-fork a shared parent so distinct context groups
+   * Contextual nodes may shallow-fork a shared parent so distinct context groups
    * do not leak writes. Ordinary merges into the source must also reach every
    * fork, otherwise a race (fork before ordinary write) drops fields on one
    * response position.
    */
   entityForks?: WeakMap<Record<string, any>, Array<Record<string, any>>>;
   /**
-   * Concrete `@resolveTo` hops for the program currently executing.
-   * activeConcreteHop reads this list instead of a plan tree.
+   * Concrete `@resolveTo` nodes for the execution currently executing.
+   * activeConcreteNode reads this list instead of a plan tree.
    */
-  concreteHops?: readonly StitchPlanHop[];
+  concreteNodes?: readonly QueryPlanNode[];
   /** Plan-time mutation root fields for publish suppression. */
   publishRootFields?: StitchPublishRootField[];
   finalizeRootFields?: StitchFinalizeRootField[];
   /**
-   * Set when a non-null mutation root field fails. Remaining hops (including
+   * Set when a non-null mutation root field fails. Remaining nodes (including
    * later mutation roots) are released without running — graphql-js /
    * classic stitching parity (no further side effects once data is null).
    */
-  abortRemainingHops?: boolean;
+  abortRemainingNodes?: boolean;
   /**
    * Shared-root Parallel recovery: expand whole-root errors onto selected
    * payload leaves. Ordinary root fetches keep errors at the root key.

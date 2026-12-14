@@ -1,7 +1,7 @@
 import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
-import { collectExecutableHops } from '../../planSchedule.js';
-import type { StitchPlanNode } from '../../types.js';
+import { collectExecutableNodes } from '../../planDependencies.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { assignDepsOnly } from './annotateMore.js';
 import { fetchDependsOn } from './dependsOnCore.js';
@@ -93,53 +93,53 @@ export function selectionCovers(source: SelectionSetNode, needed: SelectionSetNo
 }
 
 /**
- * Annotate entity hops that can copy fields from an earlier hop they already
+ * Annotate entity nodes that can copy fields from an earlier node they already
  * wait on (same entity type, covering selection — nested trees included).
  * Always on for queries. Adds a same-subgraph wait when a covering predecessor
  * would otherwise race the copy.
  */
-export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): StitchPlanNode {
-  const hops: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
+export function annotateEntityReuse(root: QueryPlanBuildNode, _planCtx: PlanCtx): QueryPlanBuildNode {
+  const nodes: Array<
+    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
   > = [];
-  collectExecutableHops(root, hops, {});
-  const byId = new Map<string, (typeof hops)[number]>();
-  for (const h of hops) {
+  collectExecutableNodes(root, nodes, {});
+  const byId = new Map<string, (typeof nodes)[number]>();
+  for (const h of nodes) {
     for (const id of h.completesIds?.length ? h.completesIds : h.id ? [h.id] : []) {
       byId.set(id, h);
     }
   }
 
-  const coveringSources = (hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): string[] => {
-    if (!hop.entityTypeName || hop.rootField) {
+  const coveringSources = (node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string[] => {
+    if (!node.entityTypeName || node.rootField) {
       return [];
     }
-    const needed = hop.selectionSet;
-    const selfIds = new Set(hop.completesIds?.length ? hop.completesIds : hop.id ? [hop.id] : []);
+    const needed = node.selectionSet;
+    const selfIds = new Set(node.completesIds?.length ? node.completesIds : node.id ? [node.id] : []);
     const seen = new Set<string>();
     const out: string[] = [];
-    const stack = [...(hop.dependsOn ?? [])];
+    const stack = [...(node.dependsOn ?? [])];
     while (stack.length) {
       const id = stack.pop()!;
       if (seen.has(id) || selfIds.has(id)) continue;
       seen.add(id);
       const src = byId.get(id);
-      if (!src || src === hop) continue;
+      if (!src || src === node) continue;
       for (const d of src.dependsOn ?? []) {
         if (!selfIds.has(d)) {
           stack.push(d);
         }
       }
-      if (src.kind === 'Fetch' && src.entityTypeName === hop.entityTypeName) {
+      if (src.kind === 'FetchNode' && src.entityTypeName === node.entityTypeName) {
         if (selectionCovers(src.selectionSet, needed)) {
           const srcId = src.id ?? id;
           if (!selfIds.has(srcId)) {
             out.push(srcId);
           }
         }
-      } else if (src.kind === 'Fetch' && src.rootField) {
+      } else if (src.kind === 'FetchNode' && src.rootField) {
         // Root may embed entity fields under flatten path - leaf cover only
         // when root selectionSet matches entity type fields directly.
         if (src.selectionSet && selectionCovers(src.selectionSet, needed)) {
@@ -148,14 +148,14 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
             out.push(srcId);
           }
         }
-      } else if (src.kind === 'BatchFetch') {
+      } else if (src.kind === 'BatchFetchNode') {
         // resolveToBatch selectionSet is the remote return type, not parent
         // entity fields — do not treat it as a reuse source.
         if (src.resolveToBatch) {
           continue;
         }
         for (const a of src.aliases) {
-          if (a.entityTypeName === hop.entityTypeName && selectionCovers(a.selectionSet, needed)) {
+          if (a.entityTypeName === node.entityTypeName && selectionCovers(a.selectionSet, needed)) {
             const srcId = src.id ?? id;
             if (!selfIds.has(srcId)) {
               out.push(srcId);
@@ -168,8 +168,8 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
     return out;
   };
 
-  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
-    if (node.kind === 'Fetch' && node.entityTypeName && !node.rootField) {
+  const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
+    if (node.kind === 'FetchNode' && node.entityTypeName && !node.rootField) {
       const reuseFrom = coveringSources(node);
       if (!reuseFrom.length) {
         return node;
@@ -189,20 +189,20 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
         dependsOn: [...deps].filter(id => !selfIds.has(id)),
       };
     }
-    if (node.kind === 'BatchFetch') {
+    if (node.kind === 'BatchFetchNode') {
       return node.continue ? { ...node, continue: rewrite(node.continue) } : node;
     }
     if (
-      node.kind === 'Island' ||
-      node.kind === 'Subscription' ||
-      (node.kind === 'Fetch' && node.continue)
+      node.kind === 'IslandNode' ||
+      node.kind === 'SubscriptionNode' ||
+      (node.kind === 'FetchNode' && node.continue)
     ) {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'Condition') {
+    if (node.kind === 'ConditionNode') {
       return {
         ...node,
         ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,
@@ -221,14 +221,14 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
  * Attach id/dependsOn for dataflow execute from `fetchDependsOn` (path /
  * @requires / keys). Final plans flatten Sequence/Parallel afterward.
  *
- * `serializeSequences`: mutations - later Sequence siblings wait on every hop
+ * `serializeSequences`: mutations - later Sequence siblings wait on every node
  * completed by earlier siblings (document order / shared subgraph state).
  * Islands always gate their `continue` subgraph.
  */
-export function annotateFetchDeps(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function annotateFetchDeps(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   // Mutations: Sequence siblings wait via dependsOn (document order).
   const serializeSequences = planCtx.operation.operation === 'mutation';
-  const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+  const fetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
   collectExecutableFetches(root, fetches);
   if (!fetches.length) {
     // Still annotate Islands when the plan is Island-only.

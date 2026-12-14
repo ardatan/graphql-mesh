@@ -2,13 +2,13 @@ import { type DocumentNode, type GraphQLError, type GraphQLSchema } from 'graphq
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { evaluateRunIf } from '../../runIf.js';
-import type { BackboneExecutionContext, StitchPlan, StitchPlanPublish } from '../../types.js';
+import type { BackboneExecutionContext, QueryPlan, QueryPlanPublish } from '../../types.js';
 import { stripInjectedPubSubKeys } from '../strip/injectedKeys.js';
 import { isInjectedKey } from '../strip/shared.js';
 import { getStitchPublishResult } from './plan.js';
 
 type PendingStitchPublish = {
-  publish: StitchPlanPublish;
+  publish: QueryPlanPublish;
   rawData: Record<string, unknown>;
   schema: GraphQLSchema;
   requestDocument: DocumentNode;
@@ -105,7 +105,7 @@ export function mutationRootWouldNullWhole(ctx: BackboneExecutionContext): boole
 }
 
 function stripAndFilterInjectErrors(
-  plan: StitchPlan,
+  plan: QueryPlan,
   ctx: BackboneExecutionContext,
   request: ExecutionRequest,
 ): void {
@@ -128,10 +128,10 @@ function stripAndFilterInjectErrors(
 /**
  * After mutation dataflow: stash a raw clone for keyed stubs, strip gateway
  * aliases from `ctx.data`, and drop inject-only errors. Dispatch waits until
- * {@link flushStitchPlanPublish} after client projection succeeds.
+ * {@link flushQueryPlanPublish} after client projection succeeds.
  */
-export function runStitchPlanPublish(
-  plan: StitchPlan,
+export function runQueryPlanPublish(
+  plan: QueryPlan,
   ctx: BackboneExecutionContext,
   request: ExecutionRequest,
 ): MaybePromise<void> {
@@ -142,7 +142,7 @@ export function runStitchPlanPublish(
 
   const publishFn = getStitchPublishResult(ctx.contextValue);
 
-  // Failed non-null roots: strip only; do not schedule publication.
+  // Failed non-null roots: strip only; do not dependencies publication.
   if (
     typeof publishFn !== 'function' ||
     Object.keys(ctx.data).length === 0 ||
@@ -170,7 +170,7 @@ export function runStitchPlanPublish(
  * Fire a pending publisher after client projection. Skips when projection
  * nulls the whole result (e.g. rejected non-null scalar serialize).
  */
-export function flushStitchPlanPublish(
+export function flushQueryPlanPublish(
   context: unknown,
   result: ExecutionResult,
 ): MaybePromise<void> {

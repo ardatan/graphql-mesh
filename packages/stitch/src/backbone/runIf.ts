@@ -8,7 +8,7 @@ import {
 } from 'graphql';
 import {
   EMPTY_PARALLEL,
-  type StitchPlanNode,
+  type QueryPlanBuildNode,
   type StitchRunIf,
   type StitchRunIfClause,
 } from './types.js';
@@ -53,7 +53,7 @@ export function collectVariableDefaults(
  * Resolve one variable, writing a plan default into `variableValues` once when
  * the name is missing/undefined. Own-property checks only — inherited values
  * must not override defaults; explicit `false` / `null` remain valid.
- * Yoga `undefined` ghosts may remain on the map; hop-bind skips them via
+ * Yoga `undefined` ghosts may remain on the map; node-bind skips them via
  * `hasOwnProperty && !== undefined` (no delete here).
  */
 export function ensureVariableValue(
@@ -121,7 +121,7 @@ export function asRunIfDnf(
   return [runIf as StitchRunIfClause[]];
 }
 
-/** Stable key so coalescing does not merge hops with different gates. */
+/** Stable key so coalescing does not merge nodes with different gates. */
 export function runIfKey(runIf: StitchRunIf | StitchRunIfClause[] | undefined): string {
   const dnf = asRunIfDnf(runIf);
   if (!dnf?.length) {
@@ -317,22 +317,22 @@ export function evaluateRunIf(
 }
 
 /**
- * Stamp additional `runIf` clauses (AND) onto every executable hop under `node`.
+ * Stamp additional `runIf` clauses (AND) onto every executable node under `node`.
  * BatchFetch aliases inherit the same clauses (per-alias gates for batching).
  */
-export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): StitchPlanNode {
+export function stampRunIf(node: QueryPlanBuildNode, extra: StitchRunIfClause[]): QueryPlanBuildNode {
   if (!extra.length) {
     return node;
   }
   const extraDnf: StitchRunIf = [extra];
-  if (node.kind === 'Fetch') {
+  if (node.kind === 'FetchNode') {
     return {
       ...node,
       runIf: mergeRunIf(node.runIf, extraDnf),
       continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
     };
   }
-  if (node.kind === 'BatchFetch') {
+  if (node.kind === 'BatchFetchNode') {
     return {
       ...node,
       runIf: mergeRunIf(node.runIf, extraDnf),
@@ -343,20 +343,20 @@ export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): St
       })),
     };
   }
-  if (node.kind === 'Island') {
+  if (node.kind === 'IslandNode') {
     return {
       ...node,
       runIf: mergeRunIf(node.runIf, extraDnf),
       continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
     };
   }
-  if (node.kind === 'Subscription') {
+  if (node.kind === 'SubscriptionNode') {
     return {
       ...node,
       continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
     };
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return {
       ...node,
       ifClause: node.ifClause ? stampRunIf(node.ifClause, extra) : undefined,
@@ -373,16 +373,16 @@ export function stampRunIf(node: StitchPlanNode, extra: StitchRunIfClause[]): St
 }
 
 /**
- * Replace Condition trees with `runIf` on hops so both branches stay in the
- * hop set (schedule is variable-independent; off hops no-op at execute).
+ * Replace Condition trees with `runIf` on nodes so both branches stay in the
+ * node set (dependencies is variable-independent; off nodes no-op at execute).
  */
 export function flattenConditionsToRunIf(
-  node: StitchPlanNode,
+  node: QueryPlanBuildNode,
   // Optional so one-arg callers and PlanTransform (node, planCtx) both typecheck.
   _planCtx?: unknown,
-): StitchPlanNode {
-  if (node.kind === 'Condition') {
-    const parts: StitchPlanNode[] = [];
+): QueryPlanBuildNode {
+  if (node.kind === 'ConditionNode') {
+    const parts: QueryPlanBuildNode[] = [];
     if (node.ifClause) {
       parts.push(
         stampRunIf(flattenConditionsToRunIf(node.ifClause), [
@@ -406,9 +406,9 @@ export function flattenConditionsToRunIf(
     return { kind: 'Parallel', nodes: parts };
   }
   if (
-    node.kind === 'Island' ||
-    node.kind === 'Subscription' ||
-    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+    node.kind === 'IslandNode' ||
+    node.kind === 'SubscriptionNode' ||
+    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
   ) {
     return {
       ...node,

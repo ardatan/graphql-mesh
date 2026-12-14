@@ -1,5 +1,5 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import type { StitchPlanNode } from '../types.js';
+import type { QueryPlanBuildNode } from '../types.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { mergeKeyNamesFromSelection } from './selection/mergeKeys.js';
 import { collectUsedVariableNames } from './selection/usedVariables.js';
@@ -52,7 +52,7 @@ function rootTopKeys(selectionSet: SelectionSetNode | undefined): string[] {
 
 function mergeKeysFor(
   planCtx: PlanCtx,
-  subschema: Extract<StitchPlanNode, { kind: 'Fetch' }>['subschema'],
+  subschema: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['subschema'],
   entityTypeName: string | undefined,
 ): { mergeKeyNames: string[]; allMergeKeyNames: string[] } {
   if (entityTypeName == null) {
@@ -72,31 +72,31 @@ function mergeKeysFor(
 }
 
 /**
- * Stamp facts execute used to recompute from hop AST: used variable names,
+ * Stamp facts execute used to recompute from node AST: used variable names,
  * leaf-only selections, and merge-key field names. Runs after coalesce.
  */
-export function stampExecuteFacts(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function stampExecuteFacts(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampExecuteFacts(node, planCtx)) };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
       ifClause: root.ifClause ? stampExecuteFacts(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampExecuteFacts(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'Island') {
+  if (root.kind === 'IslandNode') {
     return {
       ...root,
       usedVariableNames: usedNames(root.fieldNode),
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
     };
   }
-  if (root.kind === 'Subscription') {
+  if (root.kind === 'SubscriptionNode') {
     return root.continue ? { ...root, continue: stampExecuteFacts(root.continue, planCtx) } : root;
   }
-  if (root.kind === 'Fetch') {
+  if (root.kind === 'FetchNode') {
     const clientFieldNode = root.resolveToWrite?.clientFieldNode;
     const resolveToWrite =
       root.resolveToWrite == null
@@ -118,7 +118,7 @@ export function stampExecuteFacts(root: StitchPlanNode, planCtx: PlanCtx): Stitc
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
     };
   }
-  if (root.kind === 'BatchFetch') {
+  if (root.kind === 'BatchFetchNode') {
     const clientFieldNode = root.resolveToBatch?.clientFieldNode;
     return {
       ...root,

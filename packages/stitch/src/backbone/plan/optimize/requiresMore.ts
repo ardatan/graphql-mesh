@@ -6,7 +6,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import {
@@ -127,7 +127,7 @@ export function unionSelectionSets(a: SelectionSetNode, b: SelectionSetNode): Se
  */
 export function resolveSubschemaForUnion(
   stitchingInfo: StitchingInfo,
-  template: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  template: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   selected: ReadonlySet<string>,
 ): Subschema {
   const typeName = template.entityTypeName!;

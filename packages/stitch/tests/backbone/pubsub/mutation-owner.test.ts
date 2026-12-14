@@ -1,6 +1,6 @@
 import { parse, print } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { buildStitchPlan } from '../../../src/backbone/index.js';
+import { buildQueryPlan } from '../../../src/backbone/index.js';
 import { stitchSchemas } from '../../../src/stitchSchemas.js';
 import { planTree } from '../planTree';
 
@@ -67,10 +67,10 @@ describe('pubsub-adjacent mutation owner ranking', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findFetch = (n: any): any => {
       if (!n) return undefined;
-      if (n.kind === 'Fetch' && n.rootField?.name?.value === 'update') {
+      if (n.kind === 'FetchNode' && n.rootField?.name?.value === 'update') {
         return n;
       }
       if (n.continue) {

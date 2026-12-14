@@ -9,7 +9,7 @@ import { getNamedType, isAbstractType, isObjectType, Kind } from 'graphql';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import { projectDataToOperation as projectData } from './project/projectData.js';
-import { completedDataForStitchPlanPublish as completedData } from './project/publish.js';
+import { completedDataForQueryPlanPublish as completedData } from './project/publish.js';
 
 export type { ProjectionPlan } from './plan/projection/types.js';
 export { buildProjectionPlan } from './plan/projection/build.js';
@@ -47,7 +47,7 @@ export function projectDataToOperation(
   );
 }
 
-export function completedDataForStitchPlanPublish(
+export function completedDataForQueryPlanPublish(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,

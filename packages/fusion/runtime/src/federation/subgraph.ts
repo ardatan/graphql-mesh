@@ -224,7 +224,7 @@ export function handleFederationSubschema({
     },
     [MapperKind.OBJECT_FIELD]: (fieldConfig, fieldName, typeName, schema) => {
       const fieldDirectives = getDirectiveExtensions<FieldDirectives>(fieldConfig);
-      // Federation Spec `@lookup` (+ `@is`) → stitching `@merge` hop config.
+      // Federation Spec `@lookup` (+ `@is`) → stitching `@merge` node config.
       if (fieldDirectives.lookup?.length && !fieldDirectives.merge?.length) {
         const mergeFromLookup = synthesizeMergeFromLookup(
           fieldConfig,
@@ -717,7 +717,7 @@ function joinDirectiveTargetsSubgraph(
 }
 
 /**
- * Build stitching `@merge` hop args from Federation Spec draft `@lookup` + `@is`
+ * Build stitching `@merge` node args from Federation Spec draft `@lookup` + `@is`
  * on entity entry fields that return one object (not a list). Keeps the existing
  * stitching transformer path while preferring `@lookup` on SDL.
  */

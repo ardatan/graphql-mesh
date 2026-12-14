@@ -11,7 +11,7 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 
 /**
  * True when `selectionSet` nests fields matching `suffix` (path segments after
- * an earlier flatten path). Entity hops only "produce" deeper paths when their
+ * an earlier flatten path). Entity nodes only "produce" deeper paths when their
  * selection actually returns those nested objects - hydrating inStock on
  * Product does not create Product.reviews.author.
  */
@@ -31,7 +31,7 @@ export function selectionProducesPathSuffix(
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       // Abstract parent selections nest entity paths under inline fragments
       // (`blocks { ... on BrandSpotlight { brand { … } } }`). Skipping them
-      // left nested entity hops with empty dependsOn (wave-0 races).
+      // left nested entity nodes with empty dependsOn (wave-0 races).
       if (selectionProducesPathSuffix(sel.selectionSet, suffix, fragments)) {
         return true;
       }
@@ -40,7 +40,7 @@ export function selectionProducesPathSuffix(
     if (sel.kind === Kind.FRAGMENT_SPREAD) {
       // Stub/requires paths often live under client fragments
       // (`posts { ...PostPageFragment }` → rating). Without expanding spreads,
-      // deeper entity hops (Rating/Comment) get empty dependsOn and race.
+      // deeper entity nodes (Rating/Comment) get empty dependsOn and race.
       const frag = fragments?.[sel.name.value];
       if (frag && selectionProducesPathSuffix(frag.selectionSet, suffix, fragments)) {
         return true;

@@ -4,11 +4,11 @@ import { parseSelectionSet } from '@graphql-tools/utils';
 import {
   collapseSameSubschemaEntityFetchesForTest,
   expandBatchFetchForTest,
-  type StitchPlanNode,
+  type QueryPlanBuildNode,
 } from '../../src/backbone/index';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
-describe('BatchFetch schedule meta through expand + same-subschema collapse', () => {
+describe('BatchFetch dependencies meta through expand + same-subschema collapse', () => {
   function stitchingInfoWithContext(): {
     stitchingInfo: StitchingInfo;
     subschema: StitchingInfo['subschemaMap'] extends Map<infer K, infer V> ? V : never;
@@ -103,8 +103,8 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
 
   it('re-expand keeps per-alias completesIds and dependsOn (no positional drop)', () => {
     const { subschema } = stitchingInfoWithContext();
-    const batch: Extract<StitchPlanNode, { kind: 'BatchFetch' }> = {
-      kind: 'BatchFetch',
+    const batch: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }> = {
+      kind: 'BatchFetchNode',
       id: 'bookL',
       // Node-level union has more IDs than aliases — positional mapping would
       // assign bookR to Magazine and drop magazine.
@@ -154,8 +154,8 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
     // Ordinary BatchFetch with two same-type Book aliases (not yet coalesced) plus
     // Magazine. Expand first, then collapse with contextual Item so same-type
     // coalesce + mixed Parallel run in one path.
-    const ordinaryBatch: Extract<StitchPlanNode, { kind: 'BatchFetch' }> = {
-      kind: 'BatchFetch',
+    const ordinaryBatch: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }> = {
+      kind: 'BatchFetchNode',
       id: 'bookL',
       completesIds: ['bookL', 'bookR', 'magazine'],
       dependsOn: ['provider'],
@@ -192,10 +192,10 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
 
     const collapsed = collapseSameSubschemaEntityFetchesForTest(stitchingInfo, [
       ...(expanded as Array<
-        Extract<StitchPlanNode, { kind: 'Fetch' }> & { entityTypeName: string }
+        Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & { entityTypeName: string }
       >),
       {
-        kind: 'Fetch',
+        kind: 'FetchNode',
         id: 'item',
         completesIds: ['item'],
         dependsOn: ['provider'],
@@ -221,11 +221,11 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
     if (collapsed.kind !== 'Parallel') {
       return;
     }
-    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetch');
-    const contextual = collapsed.nodes.find(n => n.kind === 'Fetch' && n.contextArguments?.length);
+    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetchNode');
+    const contextual = collapsed.nodes.find(n => n.kind === 'FetchNode' && n.contextArguments?.length);
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();
-    if (ordinary?.kind !== 'BatchFetch' || contextual?.kind !== 'Fetch') {
+    if (ordinary?.kind !== 'BatchFetchNode' || contextual?.kind !== 'FetchNode') {
       return;
     }
 
@@ -236,7 +236,7 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
     const magazineAlias = ordinary.aliases.find(a => a.entityTypeName === 'Magazine')!;
     expect(bookAlias).toBeDefined();
     expect(magazineAlias).toBeDefined();
-    // Same-type coalesce of the two expanded Book hops.
+    // Same-type coalesce of the two expanded Book nodes.
     expect(new Set(bookAlias.completesIds)).toEqual(new Set(['bookL', 'bookR']));
     expect(magazineAlias.completesIds).toEqual(['magazine']);
     const bookPaths = bookAlias.flattenPaths ?? [];
@@ -258,7 +258,7 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
     // plus Magazine and contextual Item — the late-fold mixed shape.
     const collapsed = collapseSameSubschemaEntityFetchesForTest(stitchingInfo, [
       {
-        kind: 'Fetch',
+        kind: 'FetchNode',
         id: 'bookL',
         completesIds: ['bookL', 'bookR'],
         dependsOn: ['provider'],
@@ -271,7 +271,7 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
         ],
       },
       {
-        kind: 'Fetch',
+        kind: 'FetchNode',
         id: 'magazine',
         completesIds: ['magazine'],
         dependsOn: ['provider'],
@@ -281,7 +281,7 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
         flattenPaths: [['shelves', 'magazine']],
       },
       {
-        kind: 'Fetch',
+        kind: 'FetchNode',
         id: 'item',
         completesIds: ['item'],
         dependsOn: ['provider'],
@@ -307,11 +307,11 @@ describe('BatchFetch schedule meta through expand + same-subschema collapse', ()
     if (collapsed.kind !== 'Parallel') {
       return;
     }
-    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetch');
-    const contextual = collapsed.nodes.find(n => n.kind === 'Fetch' && n.contextArguments?.length);
+    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetchNode');
+    const contextual = collapsed.nodes.find(n => n.kind === 'FetchNode' && n.contextArguments?.length);
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();
-    if (ordinary?.kind !== 'BatchFetch' || contextual?.kind !== 'Fetch') {
+    if (ordinary?.kind !== 'BatchFetchNode' || contextual?.kind !== 'FetchNode') {
       return;
     }
 

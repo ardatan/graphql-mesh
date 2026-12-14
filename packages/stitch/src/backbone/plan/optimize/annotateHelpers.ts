@@ -1,27 +1,27 @@
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 
-export function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {
-  if (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') {
+export function collectAnnotatedIds(node: QueryPlanBuildNode, out: string[]): void {
+  if (node.kind === 'FetchNode' || node.kind === 'BatchFetchNode' || node.kind === 'IslandNode') {
     if (node.completesIds?.length) {
       out.push(...node.completesIds);
     } else if (node.id) {
       out.push(node.id);
     }
     if (
-      (node.kind === 'Island' || node.kind === 'Fetch' || node.kind === 'BatchFetch') &&
+      (node.kind === 'IslandNode' || node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') &&
       node.continue
     ) {
       collectAnnotatedIds(node.continue, out);
     }
     return;
   }
-  if (node.kind === 'Subscription') {
+  if (node.kind === 'SubscriptionNode') {
     if (node.continue) {
       collectAnnotatedIds(node.continue, out);
     }
     return;
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     if (node.ifClause) {
       collectAnnotatedIds(node.ifClause, out);
     }

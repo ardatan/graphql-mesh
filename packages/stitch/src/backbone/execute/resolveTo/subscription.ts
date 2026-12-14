@@ -27,12 +27,12 @@ import {
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
 import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
-import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
+import { executeDataflowPlan, finalizeRootResult } from '../../executeQueryPlan.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
-  StitchPlanNode,
-  StitchPlanProgram,
+  QueryPlanBuildNode,
+  QueryPlanNodes,
 } from '../../types.js';
 import {
   hydrateEventPayload,
@@ -43,7 +43,7 @@ import {
 import { EXECUTION_ROOT } from '../runtimeTypename.js';
 import { parseResolveToResultSegments } from './write.js';
 
-type SubscriptionNode = Extract<StitchPlanNode, { kind: 'Subscription' }>;
+type SubscriptionNode = Extract<QueryPlanBuildNode, { kind: 'SubscriptionNode' }>;
 
 type MeshPubSubLike = {
   subscribe(topic: string): AsyncIterable<unknown>;
@@ -138,9 +138,9 @@ function projectPubSubPayload(
   return extractPubSubResult(payload, node.result);
 }
 
-/** Unwrap Parallel/Condition wrappers to the root Subscription hop, if any. */
-export function findRootSubscription(node: StitchPlanNode): SubscriptionNode | null {
-  if (node.kind === 'Subscription') {
+/** Unwrap Parallel/Condition wrappers to the root Subscription node, if any. */
+export function findRootSubscription(node: QueryPlanBuildNode): SubscriptionNode | null {
+  if (node.kind === 'SubscriptionNode') {
     return node;
   }
   if (node.kind === 'Parallel') {
@@ -161,7 +161,7 @@ export function findRootSubscription(node: StitchPlanNode): SubscriptionNode | n
     }
     return null;
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return (
       (node.ifClause ? findRootSubscription(node.ifClause) : null) ??
       (node.elseClause ? findRootSubscription(node.elseClause) : null)
@@ -170,7 +170,7 @@ export function findRootSubscription(node: StitchPlanNode): SubscriptionNode | n
   return null;
 }
 
-export function planHasSubscription(node: StitchPlanNode): boolean {
+export function planHasSubscription(node: QueryPlanBuildNode): boolean {
   return findRootSubscription(node) != null;
 }
 
@@ -377,7 +377,7 @@ function abstractEventMissingConcreteType(
 
 type SubscriptionCancelHandle = {
   isCancelled: () => boolean;
-  /** Register an in-flight event ctx so return() can set abortRemainingHops. */
+  /** Register an in-flight event ctx so return() can set abortRemainingNodes. */
   track: (ctx: BackboneExecutionContext) => () => void;
 };
 
@@ -396,7 +396,7 @@ function applyEventAndContinue(
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
   args: Record<string, any> = Object.create(null),
-  program?: StitchPlanProgram,
+  execution?: QueryPlanNodes,
   continueFlattenPaths: readonly PathSegment[][] = [],
   cancel?: SubscriptionCancelHandle,
 ): MaybePromise<ExecutionResult> {
@@ -452,7 +452,7 @@ function applyEventAndContinue(
         errors: [...stampItemErrors],
         entityByRepHash: new Map(),
         entityForks: undefined,
-        abortRemainingHops: false,
+        abortRemainingNodes: false,
       };
       const untrack = cancel?.track(ctx);
 
@@ -460,13 +460,13 @@ function applyEventAndContinue(
       return handleMaybePromise(
         () => {
           if (cancel?.isCancelled()) {
-            ctx.abortRemainingHops = true;
+            ctx.abortRemainingNodes = true;
             return undefined;
           }
           // Missing-field hydration keeps event payload leaves (e.g. edfs publishes
           // name/price; only review needs entity resolution) and recurses into
           // nested merged stubs (Review.content) like classic pubsub did through
-          // graphql-js + defaultMergedResolver. Nested gateway-local hops
+          // graphql-js + defaultMergedResolver. Nested gateway-local nodes
           // (@resolveTo / Island) and their follow-ups run afterwards via
           // node.continue.
           const stitchingInfo = getStitchingInfo(ctx.schema);
@@ -484,40 +484,40 @@ function applyEventAndContinue(
                       ctx.errors.push(error);
                     },
                   },
-                  node.hydrateProgram,
-                  node.hydrateDepPrograms,
+                  node.hydrateSelection,
+                  node.hydrateDepSelections,
                 ),
               hydrated => {
                 if (cancel?.isCancelled()) {
-                  ctx.abortRemainingHops = true;
+                  ctx.abortRemainingNodes = true;
                   return undefined;
                 }
                 ctx.data[node.responseKey] = hydrated;
-                if (program == null || program.hops.length === 0) {
+                if (execution == null || execution.nodes.length === 0) {
                   return undefined;
                 }
-                ctx.concreteHops = program.concreteHops;
+                ctx.concreteNodes = execution.concreteNodes;
                 prepareEventParentsForContinue(
                   ctx.data,
                   node.responseKey,
                   continueFlattenPaths,
                   eventInfo,
-                  node.hydrateProgram,
+                  node.hydrateSelection,
                 );
-                return executeDataflowPlan(program, ctx);
+                return executeDataflowPlan(execution, ctx);
               },
             );
           }
-          if (program == null || program.hops.length === 0) {
+          if (execution == null || execution.nodes.length === 0) {
             return undefined;
           }
-          ctx.concreteHops = program.concreteHops;
-          return executeDataflowPlan(program, ctx);
+          ctx.concreteNodes = execution.concreteNodes;
+          return executeDataflowPlan(execution, ctx);
         },
         () => {
           untrack?.();
           if (cancel?.isCancelled()) {
-            ctx.abortRemainingHops = true;
+            ctx.abortRemainingNodes = true;
             return { data: null };
           }
           const finalized = finalizeRootResult(ctx);
@@ -530,7 +530,7 @@ function applyEventAndContinue(
           });
           return finalized;
         },
-        // Hop / source-read failures stay rejected so the pull loop can
+        // Node / source-read failures stay rejected so the pull loop can
         // terminate and close the source. Tagged type-resolution failures that
         // bubble past every nullable boundary become a null-data event so the
         // subscription stays open for later events.
@@ -575,7 +575,7 @@ export function executeSubscription(
   schema: GraphQLSchema,
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
-  program?: StitchPlanProgram,
+  execution?: QueryPlanNodes,
   continueFlattenPaths: readonly PathSegment[][] = [],
 ): AsyncIterable<ExecutionResult> | ExecutionResult {
   const pubsub = getContextPubSub(ctx.contextValue);
@@ -646,7 +646,7 @@ export function executeSubscription(
 
   // Cancellation is closed over below; onEvent reads the live flag so a stamp
   // that settles after return() skips hydration / continuation work. In-flight
-  // event contexts receive abortRemainingHops so continue hops stop pumping.
+  // event contexts receive abortRemainingNodes so continue nodes stop pumping.
   let streamCancelled = false;
   const activeEventCtxs = new Set<BackboneExecutionContext>();
   const cancel: SubscriptionCancelHandle = {
@@ -666,7 +666,7 @@ export function executeSubscription(
       rawPayload,
       field?.type,
       args,
-      program,
+      execution,
       continueFlattenPaths,
       cancel,
     );
@@ -687,7 +687,7 @@ export function executeSubscription(
         closed = true;
         streamCancelled = true;
         for (const eventCtx of activeEventCtxs) {
-          eventCtx.abortRemainingHops = true;
+          eventCtx.abortRemainingNodes = true;
         }
       };
 

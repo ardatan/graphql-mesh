@@ -1,6 +1,6 @@
 import type { ProjectionCollectedField, ProjectionObjectPlan, ProjectionSel } from './types.js';
 
-/** Merge two object projection programs (overlapping fragment contributions). */
+/** Merge two object projection selections (overlapping fragment contributions). */
 export function mergeObjectPlans(
   a: ProjectionObjectPlan | undefined,
   b: ProjectionObjectPlan | undefined,

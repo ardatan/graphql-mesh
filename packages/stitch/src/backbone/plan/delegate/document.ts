@@ -14,7 +14,7 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import type { StitchDelegatedDocument, StitchPlanNode } from '../../types.js';
+import type { StitchDelegatedDocument, QueryPlanBuildNode } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 function targetSchemaOf(subschema: Subschema) {
@@ -162,9 +162,9 @@ export function compileDelegatedDocument(
 }
 
 function stampFetch(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   planCtx: PlanCtx,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> {
+): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
   if (node.resolveToWrite && node.rootField) {
     return {
       ...node,
@@ -194,32 +194,32 @@ function stampFetch(
   return node;
 }
 
-export function stampDelegatedDocuments(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function stampDelegatedDocuments(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
       nodes: root.nodes.map(node => stampDelegatedDocuments(node, planCtx)),
     };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
       ifClause: root.ifClause ? stampDelegatedDocuments(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampDelegatedDocuments(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
     return root.continue
       ? { ...root, continue: stampDelegatedDocuments(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'Fetch') {
+  if (root.kind === 'FetchNode') {
     const stamped = stampFetch(root, planCtx);
     return stamped.continue
       ? { ...stamped, continue: stampDelegatedDocuments(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'BatchFetch') {
+  if (root.kind === 'BatchFetchNode') {
     const batch = root.resolveToBatch;
     const stamped =
       batch != null

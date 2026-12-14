@@ -317,7 +317,7 @@ function cloneDelegationMap(
 /**
  * Inventory pattern: when stage N has a non-`@requires` selection
  * on subgraph S and stage N+1 has a `@requires` selection on the same S,
- * move the non-requires fields into the requires hop so resolve-time merging
+ * move the non-requires fields into the requires node so resolve-time merging
  * does one `_entities` (e.g. `inStock` ∪ `shippingEstimate`) after PRODUCTS
  * has provided `price`/`weight`.
  *

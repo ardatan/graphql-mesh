@@ -14,7 +14,7 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from '../../mergeEntry.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import { stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { filterVariableDefinitions } from '../selection/usedVariables.js';
 import {
@@ -23,7 +23,7 @@ import {
   parseTypeString,
 } from './selection.js';
 
-function contextHopSchema(subschema: Subschema): GraphQLSchema {
+function contextNodeSchema(subschema: Subschema): GraphQLSchema {
   return (subschema.transformedSchema ?? subschema.schema) as GraphQLSchema;
 }
 
@@ -38,10 +38,10 @@ function collectSelectionVariableNames(selectionSet: SelectionSetNode): Set<stri
 }
 
 function addClientVariableDefinitions(
-  document: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['document']>,
+  document: NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['document']>,
   used: Set<string>,
   operation: OperationDefinitionNode,
-): NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['document']> {
+): NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['document']> {
   const clientDefs = filterVariableDefinitions(operation.variableDefinitions, used);
   if (!clientDefs?.length) {
     return document;
@@ -88,19 +88,19 @@ function clientVariableNames(
 
 /**
  * Build the contextual entity document and the names execute binds.
- * Selection is the hop's unfiltered `selectionSet` after context-arg rewrite,
+ * Selection is the node's unfiltered `selectionSet` after context-arg rewrite,
  * matching the document execute used to rebuild on every request.
  */
 export function stampContextFetchDocument(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   operation: OperationDefinitionNode,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> {
+): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
   const typeName = node.entityTypeName;
   const contextArguments = node.contextArguments;
   if (typeName == null || contextArguments == null || contextArguments.length === 0) {
     return node;
   }
-  const schema = contextHopSchema(node.subschema);
+  const schema = contextNodeSchema(node.subschema);
   const entry = getBatchedMergeEntry(node.subschema, typeName);
   const argName = entry != null ? inferMergeArgName(entry.argsFromKeys) : null;
   if (entry == null || argName == null) {
@@ -183,8 +183,8 @@ export function stampContextFetchDocument(
   };
 }
 
-/** Stamp contextual Fetch documents after hop selection is final. */
-export function stampContextFetchDocuments(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+/** Stamp contextual Fetch documents after node selection is final. */
+export function stampContextFetchDocuments(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   const operation = stampOperation(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
@@ -192,7 +192,7 @@ export function stampContextFetchDocuments(root: StitchPlanNode, planCtx: PlanCt
       nodes: root.nodes.map(node => stampContextFetchDocuments(node, planCtx)),
     };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
       ifClause: root.ifClause ? stampContextFetchDocuments(root.ifClause, planCtx) : undefined,
@@ -201,12 +201,12 @@ export function stampContextFetchDocuments(root: StitchPlanNode, planCtx: PlanCt
         : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
     return root.continue
       ? { ...root, continue: stampContextFetchDocuments(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'Fetch') {
+  if (root.kind === 'FetchNode') {
     const stamped =
       root.contextArguments?.length && root.entityTypeName
         ? stampContextFetchDocument(root, operation)
@@ -215,7 +215,7 @@ export function stampContextFetchDocuments(root: StitchPlanNode, planCtx: PlanCt
       ? { ...stamped, continue: stampContextFetchDocuments(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'BatchFetch' && root.continue) {
+  if (root.kind === 'BatchFetchNode' && root.continue) {
     return { ...root, continue: stampContextFetchDocuments(root.continue, planCtx) };
   }
   return root;

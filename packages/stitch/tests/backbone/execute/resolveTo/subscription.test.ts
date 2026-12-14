@@ -13,11 +13,11 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { BackboneStatus, getBackboneStatus } from '../../../../src/backbone/backboneStatus';
 import { findRootSubscription } from '../../../../src/backbone/execute/resolveTo/subscription';
-import { executeStitchPlan } from '../../../../src/backbone/executeStitchPlan';
+import { executeQueryPlan } from '../../../../src/backbone/executeQueryPlan';
 import {
-  buildStitchPlan,
+  buildQueryPlan,
   getBackboneExecutorBySchema,
-  type StitchPlanNode,
+  type QueryPlanBuildNode,
 } from '../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 import { variableValuesForSubscription } from '../../../../src/variableValues';
@@ -72,12 +72,12 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       }
     `);
     const operation = doc.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-    const plan = buildStitchPlan(schema, operation, {});
+    const plan = buildQueryPlan(schema, operation, {});
     expect(plan.incomplete).toBe(false);
-    const hop = findRootSubscription(planTree(plan));
-    expect(hop?.kind).toBe('Subscription');
-    expect(hop?.pubsubTopic).toBe('new_product');
-    expect(hop?.responseKey).toBe('newProduct');
+    const node = findRootSubscription(planTree(plan));
+    expect(node?.kind).toBe('SubscriptionNode');
+    expect(node?.pubsubTopic).toBe('new_product');
+    expect(node?.responseKey).toBe('newProduct');
   });
 
   it('subscribes and yields event payload through the backbone executor', async () => {
@@ -269,15 +269,15 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     `);
 
     // Merged entity fields are hydrated per event by hydrateEventPayload (so
-    // event leaves win), leaving hop.continue empty when there are no nested
-    // gateway-local hops.
+    // event leaves win), leaving node.continue empty when there are no nested
+    // gateway-local nodes.
     const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-    const plan = buildStitchPlan(schema, operation, {});
-    const hop = findRootSubscription(planTree(plan)) as Extract<
-      StitchPlanNode,
-      { kind: 'Subscription' }
+    const plan = buildQueryPlan(schema, operation, {});
+    const node = findRootSubscription(planTree(plan)) as Extract<
+      QueryPlanBuildNode,
+      { kind: 'SubscriptionNode' }
     >;
-    expect(hop.continue).toBeUndefined();
+    expect(node.continue).toBeUndefined();
 
     const result = await executor({ document, context: { pubsub } });
     assertAsyncIterable<ExecutionResult>(result);
@@ -1276,7 +1276,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
   });
 
   describe('@pubsubOperation', () => {
-    it('plans and executes a subgraph-level @pubsubOperation field as the Subscription hop', async () => {
+    it('plans and executes a subgraph-level @pubsubOperation field as the Subscription node', async () => {
       await using pubsub = new MemPubSub();
       const products = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
@@ -1314,9 +1314,9 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      const plan = buildStitchPlan(schema, operation, {});
+      const plan = buildQueryPlan(schema, operation, {});
       expect(findRootSubscription(planTree(plan))).toMatchObject({
-        kind: 'Subscription',
+        kind: 'SubscriptionNode',
         pubsubTopic: 'product_updated',
         filterBy: 'root.item.id === args.id',
         result: 'item',
@@ -1388,9 +1388,9 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
           }
         `);
         const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-        const plan = buildStitchPlan(schema, operation, {});
+        const plan = buildQueryPlan(schema, operation, {});
         expect(findRootSubscription(planTree(plan))).toMatchObject({
-          kind: 'Subscription',
+          kind: 'SubscriptionNode',
           pubsubTopic: 'product_updated.{$args.id}',
           selection:
             '{ id title: name want: $args.id tenant: $context.tenant fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }',
@@ -1695,7 +1695,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       await iter.return?.();
     });
 
-    it('keeps a user-supplied subscribe resolver instead of planning the Mesh PubSub hop', async () => {
+    it('keeps a user-supplied subscribe resolver instead of planning the Mesh PubSub node', async () => {
       const schema = makeSchema([], {
         Subscription: {
           newProduct: {
@@ -1714,7 +1714,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      expect(findRootSubscription(planTree(buildStitchPlan(schema, operation, {})))).toBeNull();
+      expect(findRootSubscription(planTree(buildQueryPlan(schema, operation, {})))).toBeNull();
 
       const result = await getBackboneExecutorBySchema(schema)({ document, context: {} });
       assertAsyncIterable<ExecutionResult>(result);
@@ -1820,7 +1820,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      expect(findRootSubscription(planTree(buildStitchPlan(schema, operation, {})))).toBeNull();
+      expect(findRootSubscription(planTree(buildQueryPlan(schema, operation, {})))).toBeNull();
       const result = await getBackboneExecutorBySchema(schema)({ document, context: {} });
       assertAsyncIterable<ExecutionResult>(result);
       const iter = result[Symbol.asyncIterator]();
@@ -1831,7 +1831,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       await iter.return?.();
     });
 
-    it('plans the topic hop again when the hook removes a resolver-map subscribe', async () => {
+    it('plans the topic node again when the hook removes a resolver-map subscribe', async () => {
       const schema = makeSchema(
         [],
         {
@@ -1855,7 +1855,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      expect(findRootSubscription(planTree(buildStitchPlan(schema, operation, {})))).toMatchObject({
+      expect(findRootSubscription(planTree(buildQueryPlan(schema, operation, {})))).toMatchObject({
         pubsubTopic: 't',
       });
     });
@@ -1871,7 +1871,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      const plan = buildStitchPlan(schema, operation, {});
+      const plan = buildQueryPlan(schema, operation, {});
       expect(plan.incomplete).toBe(false);
       expect(findRootSubscription(planTree(plan))).toMatchObject({ pubsubTopic: 't' });
       const result = await getBackboneExecutorBySchema(schema)({
@@ -2058,9 +2058,9 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      // The raw hop result (before the executor's projection mapper) is the
+      // The raw node result (before the executor's projection mapper) is the
       // iterable whose views share one source iterator.
-      const result = await executeStitchPlan(schema, buildStitchPlan(schema, operation, {}), {
+      const result = await executeQueryPlan(schema, buildQueryPlan(schema, operation, {}), {
         document,
         context: {
           pubsub: {
@@ -2232,7 +2232,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     });
   });
 
-  describe('nested gateway-local @resolveTo hops on event payloads', () => {
+  describe('nested gateway-local @resolveTo nodes on event payloads', () => {
     function makeNestedLocalSchema(
       opts: {
         mergeProduct?: boolean;
@@ -2645,7 +2645,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('hydrates missing @resolveTo key deps from merged subschema before running the local hop', async () => {
+    it('hydrates missing @resolveTo key deps from merged subschema before running the local node', async () => {
       const productLookups: string[] = [];
       const event = await firstEvent(
         makeNestedLocalSchema({
@@ -2953,7 +2953,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('runs merged follow-ups after @resolveTo and chained sibling @resolveTo hops', async () => {
+    it('runs merged follow-ups after @resolveTo and chained sibling @resolveTo nodes', async () => {
       const event = await firstEvent(
         makeNestedLocalSchema(),
         /* GraphQL */ `
@@ -2984,7 +2984,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('does not mutate frozen or shared nested payloads when running local hops', async () => {
+    it('does not mutate frozen or shared nested payloads when running local nodes', async () => {
       await using pubsub = new MemPubSub();
       const executor = getBackboneExecutorBySchema(makeNestedLocalSchema());
       const document = parse(/* GraphQL */ `
@@ -3114,7 +3114,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('carries non-local parent field @skip/@include gates into continuation hops', async () => {
+    it('carries non-local parent field @skip/@include gates into continuation nodes', async () => {
       const authorLookups: string[] = [];
       const schema = makeNestedLocalSchema({
         onAuthorLookup: id => authorLookups.push(id),
@@ -3609,7 +3609,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('expands nested list layers before running local hops on event payloads', async () => {
+    it('expands nested list layers before running local nodes on event payloads', async () => {
       const event = await firstEvent(
         makeNestedLocalSchema(),
         /* GraphQL */ `
@@ -3663,7 +3663,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       expect(event.errors?.[0]?.path).toEqual(['newProducts', 1, 'computedTag']);
     });
 
-    it('writes resolved local-hop values as own data properties over getter-only accessors', async () => {
+    it('writes resolved local-node values as own data properties over getter-only accessors', async () => {
       const details: Record<string, unknown> = { authorId: 'a12' };
       Object.defineProperty(details, 'author', {
         get: () => null,
@@ -3765,7 +3765,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('waits for an asynchronous sibling Island write before running a @resolveTo hop that reads it', async () => {
+    it('waits for an asynchronous sibling Island write before running a @resolveTo node that reads it', async () => {
       const event = await firstEvent(
         makeNestedLocalSchema(),
         /* GraphQL */ `
@@ -3873,7 +3873,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('resolves typeless abstract event parents via resolveType and isTypeOf for guarded hops', async () => {
+    it('resolves typeless abstract event parents via resolveType and isTypeOf for guarded nodes', async () => {
       const authorLookups: string[] = [];
       const makeTypedEventSchema = (resolvers: Record<string, any>) => {
         const eventsSub = makeExecutableSchema({
@@ -4516,7 +4516,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       });
     });
 
-    it('preserves ancestor fragment type guards across nested non-merged, merged, abstract, and batched hops', async () => {
+    it('preserves ancestor fragment type guards across nested non-merged, merged, abstract, and batched nodes', async () => {
       const authorLookups: string[] = [];
       const batchAuthorLookups: string[][] = [];
       const makeGuardedDescentSchema = (opts?: { mergeDetails?: boolean }) => {

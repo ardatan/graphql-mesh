@@ -12,7 +12,7 @@ type ResolveToArgs = {
  * Install local field resolvers for Mesh `@resolveTo` when serving a subgraph
  * via {@link buildSubgraphSchema}.
  *
- * Supergraph stitch plans `@resolveTo` hops in the backbone. Subgraph-only
+ * Supergraph stitch plans `@resolveTo` nodes in the backbone. Subgraph-only
  * mode (Hive Gateway `subgraph:` / Yoga on Mesh SDL) has no planner: without
  * local resolvers, HTTP `wrapSchema` forwards the client selection (including
  * encapsulate namespace fields like `gql`) to upstream and fails validation.

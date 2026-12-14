@@ -186,7 +186,7 @@ export function projectDataToOperation(
   variableDefaults?: Record<string, any>,
   /**
    * When true with wire mode: mutate execute objects in place. Caller must
-   * ensure the stitch plan has no `@resolveTo` / `@fromContext` hops.
+   * ensure the stitch plan has no `@resolveTo` / `@fromContext` nodes.
    */
   inPlaceWireProjection = false,
 ): void {

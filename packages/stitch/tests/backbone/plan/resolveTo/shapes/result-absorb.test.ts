@@ -2,7 +2,7 @@ import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -10,14 +10,14 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from './helpers';
+import { exec, findResolveToNode, makeTargetSchema } from './helpers';
 import { planTree } from '../../../planTree';
 
 describe('resolveTo result-absorb', () => {
-  it('keeps concrete resultSelection when absorbing overlapping interface hop', async () => {
+  it('keeps concrete resultSelection when absorbing overlapping interface node', async () => {
     // Different resultSelection on interface vs concrete → distinct contract keys →
     // unionAbstractResolveToSelectionsOntoConcrete absorbs selections onto the
-    // concrete hop and must rebuild with the concrete mapping (dotted wrap +
+    // concrete node and must rebuild with the concrete mapping (dotted wrap +
     // shared-parent subfields).
     const authorsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -112,7 +112,7 @@ describe('resolveTo result-absorb', () => {
     attachResolveTo('Book', 'data.author');
 
     // Interface-only `name` vs concrete-only `id` so absorb must keep both
-    // exclusive client fields on the concrete hop (not only shared ones).
+    // exclusive client fields on the concrete node (not only shared ones).
     const document = parse(/* GraphQL */ `
       query {
         items {
@@ -129,13 +129,13 @@ describe('resolveTo result-absorb', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(planTree(plan), 'author', 'Book');
-    expect(hop?.kind).toBe('Fetch');
-    if (hop?.kind === 'Fetch') {
-      expect(hop.parentTypeName).toBe('Book');
-      expect(hop.resolveToWrite?.resultSelection).toBe('data.author');
-      const printed = JSON.stringify(hop.rootField?.selectionSet ?? hop.selectionSet);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'author', 'Book');
+    expect(node?.kind).toBe('FetchNode');
+    if (node?.kind === 'FetchNode') {
+      expect(node.parentTypeName).toBe('Book');
+      expect(node.resolveToWrite?.resultSelection).toBe('data.author');
+      const printed = JSON.stringify(node.rootField?.selectionSet ?? node.selectionSet);
       // Concrete dotted wrap must survive absorb; both exclusive fields remain.
       expect(printed).toMatch(/"value":"data"/);
       expect(printed).toMatch(/"value":"author"/);

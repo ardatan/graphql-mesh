@@ -15,19 +15,19 @@ import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
 import type { ExecutionRequest } from '@graphql-tools/utils';
 import { ensureVariableValue } from '../runIf.js';
 import type { BackboneExecutionContext } from '../types.js';
-import { hopVariableValue } from './hopVariableValue.js';
+import { nodeVariableValue } from './nodeVariableValue.js';
 import { LOCAL_ROOT_LEAF_KEYS, WIRE_VARIABLE_VALUES } from './symbols.js';
 
 export const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
 
 /**
- * Whether a hop variable should be forwarded on a raw subgraph request.
+ * Whether a node variable should be forwarded on a raw subgraph request.
  * Typed plan defaults stay in `variableValues` for local evaluation; omit
  * originally absent names when the prepared document carries the default so
  * the subgraph sees the AST default (e.g. enum name) rather than a coerced
  * internal value.
  */
-export function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string): boolean {
+export function shouldForwardRawNodeVariable(ctx: BackboneExecutionContext, name: string): boolean {
   if ((ctx.suppliedVariableNames ?? EMPTY_SUPPLIED_VARIABLE_NAMES).has(name)) {
     return true;
   }
@@ -65,7 +65,7 @@ export function isPlainObject(value: object): boolean {
  *
  * Preserves shared object identity: when the same plain object / array appears
  * at multiple response positions (subgraph returned one shared ref), the
- * unwrapped tree keeps one shared copy so contextual hops can detect the
+ * unwrapped tree keeps one shared copy so contextual nodes can detect the
  * shared parent and fork. A fresh WeakMap is used per root call.
  *
  * When `type` is provided, leaf values (scalars / enums / JSON scalars) are
@@ -171,9 +171,9 @@ export function remapMergeArgsToVariables(
  * Dual wire/coerced bags for execute and projection. Request identity is
  * unchanged - callers pass `request` through and read bags from the result.
  *
- * - `wire`: client/source values for raw subgraph hops (enum names, JSON)
+ * - `wire`: client/source values for raw subgraph nodes (enum names, JSON)
  * - `coerced`: runtime values for Island / local `getArgumentValues`, and for
- *   Upload-like non-plain wire fallbacks on raw hops
+ *   Upload-like non-plain wire fallbacks on raw nodes
  */
 export function buildDualVariableBags(
   schema: GraphQLSchema,
@@ -203,7 +203,7 @@ export function buildDualVariableBags(
   }
 
   // Direct executor: `request.variables` is client/wire JSON — coerce once for
-  // Island / local getArgumentValues; hops still use the wire copy.
+  // Island / local getArgumentValues; nodes still use the wire copy.
   const wire: Record<string, any> = { ...requestVariables };
   const varDefs = operation.variableDefinitions ?? [];
   if (!varDefs.length) {

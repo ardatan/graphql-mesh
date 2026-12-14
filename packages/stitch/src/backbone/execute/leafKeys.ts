@@ -24,12 +24,12 @@ function fragmentApplies(
 }
 
 /** Read plan-time leaf keys. Runtime input is only the concrete type name. */
-export function leafKeysFromProgram(
-  program: readonly StitchLeafKeyNode[] | undefined,
+export function leafKeysFromSelection(
+  execution: readonly StitchLeafKeyNode[] | undefined,
   schema?: GraphQLSchema,
   runtimeTypeName?: string,
 ): string[] {
-  if (program == null) {
+  if (execution == null) {
     return [];
   }
   const keys: string[] = [];
@@ -47,6 +47,6 @@ export function leafKeysFromProgram(
       }
     }
   };
-  walk(program);
+  walk(execution);
   return keys;
 }

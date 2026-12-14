@@ -1,6 +1,6 @@
 import { Kind, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import { isMarkedPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
-import type { StitchKeyInject, StitchPlanNode } from '../../types.js';
+import type { StitchKeyInject, QueryPlanBuildNode } from '../../types.js';
 import { stampFragments, type PlanCtx } from '../resolveTo/deps.js';
 
 function compileInjects(
@@ -49,25 +49,25 @@ function compileInjects(
   return out;
 }
 
-export function stampStitchKeyInjects(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function stampStitchKeyInjects(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampStitchKeyInjects(node, planCtx)) };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
       ifClause: root.ifClause ? stampStitchKeyInjects(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampStitchKeyInjects(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
     return root.continue
       ? { ...root, continue: stampStitchKeyInjects(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'Fetch') {
+  if (root.kind === 'FetchNode') {
     const selection = root.rootField?.selectionSet ?? root.selectionSet;
-    const stamped: StitchPlanNode = {
+    const stamped: QueryPlanBuildNode = {
       ...root,
       stitchKeyInjects: selection
         ? compileInjects(selection, stampFragments(planCtx), new Set())
@@ -76,8 +76,8 @@ export function stampStitchKeyInjects(root: StitchPlanNode, planCtx: PlanCtx): S
     };
     return stamped;
   }
-  if (root.kind === 'BatchFetch') {
-    const stamped: StitchPlanNode = {
+  if (root.kind === 'BatchFetchNode') {
+    const stamped: QueryPlanBuildNode = {
       ...root,
       aliases: root.aliases.map(alias => ({
         ...alias,

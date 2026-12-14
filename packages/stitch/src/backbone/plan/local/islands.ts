@@ -3,11 +3,11 @@ import type { FieldNode, FragmentDefinitionNode, GraphQLSchema, SelectionNode } 
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { isLocalField } from '../../localFields.js';
 import { stampRunIf } from '../../runIf.js';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
 import { nestedPlanners } from '../nestedPlanners.js';
 import {
   resolveToBatchSourceSelection,
-  resolveToHopSourceSchema,
+  resolveToNodeSourceSchema,
   resolveToSourceSelection,
 } from '../resolveTo/config.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -24,9 +24,9 @@ import {
   descendGuardScope,
   narrowGuardScope,
 } from '../typeGuards.js';
-import type { LocalHopGuardScope } from '../typeGuards.js';
-import { mergeOverlappingLocalFieldHops } from './coalesce.js';
-import { localFieldHopContractKey, skipIncludeGateFromDirectives } from './hopMetaMore.js';
+import type { LocalNodeGuardScope } from '../typeGuards.js';
+import { mergeOverlappingLocalFieldNodes } from './coalesce.js';
+import { localFieldNodeContractKey, skipIncludeGateFromDirectives } from './nodeMetaMore.js';
 import { planLocalFieldIsland } from './island.js';
 
 /**
@@ -40,7 +40,7 @@ export function planNestedRootTypeIslands(
   fieldNodes: readonly FieldNode[],
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-): StitchPlanNode[] {
+): QueryPlanBuildNode[] {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -54,7 +54,7 @@ export function planNestedRootTypeIslands(
   if (parentType !== queryType && parentType !== mutationType) {
     return [];
   }
-  const islands: StitchPlanNode[] = [];
+  const islands: QueryPlanBuildNode[] = [];
   for (const fieldNode of mergeFieldNodesByResponseKey(fieldNodes)) {
     if (fieldNode.name.value === '__typename') {
       continue;
@@ -62,7 +62,7 @@ export function planNestedRootTypeIslands(
     if (!parentType.getFields()[fieldNode.name.value]) {
       continue;
     }
-    let continuePlan: StitchPlanNode | undefined;
+    let continuePlan: QueryPlanBuildNode | undefined;
     if (fieldNode.selectionSet) {
       const field = parentType.getFields()[fieldNode.name.value]!;
       const returnType = getNamedType(field.type);
@@ -110,7 +110,7 @@ export function planNestedRootTypeIslands(
       }
     }
     islands.push({
-      kind: 'Island',
+      kind: 'IslandNode',
       parentTypeName,
       fieldNode,
       flattenPaths: [flattenPath],
@@ -121,10 +121,10 @@ export function planNestedRootTypeIslands(
 }
 
 export {
-  coalesceOverlappingParallelHops,
-  mergeLocalFieldHops,
-  mergeLocalFieldHopsForTest,
-  mergeOverlappingLocalFieldHops,
+  coalesceOverlappingParallelNodes,
+  mergeLocalFieldNodes,
+  mergeLocalFieldNodesForTest,
+  mergeOverlappingLocalFieldNodes,
 } from './coalesce.js';
 
 /**
@@ -141,15 +141,15 @@ export function planLocalFieldIslandsFromSelections(
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   opts?: { recurseIntoMergedTypes?: boolean },
-  guardScope?: LocalHopGuardScope,
-): StitchPlanNode[] {
+  guardScope?: LocalNodeGuardScope,
+): QueryPlanBuildNode[] {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
   const variableValues = planCtx.planVars;
   const fieldNodes: FieldNode[] = [];
-  const islands: StitchPlanNode[] = [];
-  const effectiveScope: LocalHopGuardScope = guardScope ?? { declaredTypeName: parentTypeName };
+  const islands: QueryPlanBuildNode[] = [];
+  const effectiveScope: LocalNodeGuardScope = guardScope ?? { declaredTypeName: parentTypeName };
   for (const selection of selections) {
     if (selection.kind === Kind.FIELD) {
       fieldNodes.push(selection);
@@ -217,26 +217,26 @@ export function planLocalFieldIslandsFromSelections(
   }
   return unionAbstractResolveToSelectionsOntoConcrete(
     schema,
-    mergeOverlappingLocalFieldHops(schema, islands),
+    mergeOverlappingLocalFieldNodes(schema, islands),
   );
 }
 
 /**
- * Different-source abstract/concrete resolveToWrite hops stay separate (Book
+ * Different-source abstract/concrete resolveToWrite nodes stay separate (Book
  * keeps bookAuthor; Node keeps nodeAuthor). Execute suppresses the abstract
- * hop for concrete parents — so the concrete hop must already carry the union
+ * node for concrete parents — so the concrete node must already carry the union
  * of both selections (Node `author { id }` + Book `author { name }` → Book
  * requests both via bookAuthor). Same-source / same-selection stays a no-op.
  */
 export function unionAbstractResolveToSelectionsOntoConcrete(
   schema: GraphQLSchema,
-  nodes: StitchPlanNode[],
-): StitchPlanNode[] {
-  type ResolveToFetch = Extract<StitchPlanNode, { kind: 'Fetch' }> & {
-    resolveToWrite: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['resolveToWrite']>;
+  nodes: QueryPlanBuildNode[],
+): QueryPlanBuildNode[] {
+  type ResolveToFetch = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & {
+    resolveToWrite: NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['resolveToWrite']>;
   };
   const abstracts = nodes.filter((n): n is ResolveToFetch => {
-    if (n.kind !== 'Fetch' || !n.resolveToWrite) {
+    if (n.kind !== 'FetchNode' || !n.resolveToWrite) {
       return false;
     }
     const parent = n.parentTypeName ? schema.getType(n.parentTypeName) : undefined;
@@ -249,9 +249,9 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
   for (let ci = 0; ci < out.length; ci++) {
     const concrete = out[ci]!;
     const fetchConcrete =
-      concrete.kind === 'Fetch' && concrete.resolveToWrite?.clientFieldNode ? concrete : null;
+      concrete.kind === 'FetchNode' && concrete.resolveToWrite?.clientFieldNode ? concrete : null;
     const batchConcrete =
-      concrete.kind === 'BatchFetch' && concrete.resolveToBatch?.clientFieldNode ? concrete : null;
+      concrete.kind === 'BatchFetchNode' && concrete.resolveToBatch?.clientFieldNode ? concrete : null;
     if (!fetchConcrete && !batchConcrete) {
       continue;
     }
@@ -265,7 +265,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
     if (!concreteType || !isObjectType(concreteType)) {
       continue;
     }
-    let absorbed: StitchPlanNode = concrete;
+    let absorbed: QueryPlanBuildNode = concrete;
     for (const abstract of abstracts) {
       if (fetchConcrete && abstract === fetchConcrete) {
         continue;
@@ -289,7 +289,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
       // runtime parent can match both). Exclusive guards stay separate.
       {
         const concreteAncestorGuards =
-          absorbed.kind === 'Fetch' || absorbed.kind === 'BatchFetch'
+          absorbed.kind === 'FetchNode' || absorbed.kind === 'BatchFetchNode'
             ? absorbed.ancestorTypeGuards
             : undefined;
         const implies = ancestorTypeGuardsImpliedBy(
@@ -305,15 +305,15 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
         }
       }
       // Same contract already merged; only absorb across different sources.
-      const aKey = localFieldHopContractKey(abstract);
-      const cKey = localFieldHopContractKey(absorbed);
+      const aKey = localFieldNodeContractKey(abstract);
+      const cKey = localFieldNodeContractKey(absorbed);
       if (aKey != null && aKey === cKey) {
         continue;
       }
       if (!abstract.resolveToWrite.clientFieldNode) {
         continue;
       }
-      if (absorbed.kind === 'Fetch' && absorbed.resolveToWrite) {
+      if (absorbed.kind === 'FetchNode' && absorbed.resolveToWrite) {
         const mergedClient = mergeFieldNodes(
           clientFieldWithOccurrenceRunIfGates(absorbed),
           clientFieldWithOccurrenceRunIfGates(abstract),
@@ -345,7 +345,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
         };
         continue;
       }
-      if (absorbed.kind === 'BatchFetch' && absorbed.resolveToBatch) {
+      if (absorbed.kind === 'BatchFetchNode' && absorbed.resolveToBatch) {
         const rtb = absorbed.resolveToBatch;
         const mergedClient = mergeFieldNodes(
           batchClientWithOccurrenceRunIfGates(absorbed),
@@ -366,7 +366,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
                 rtb.valueKeyField,
                 {
                   schema,
-                  sourceSchema: resolveToHopSourceSchema(
+                  sourceSchema: resolveToNodeSourceSchema(
                     absorbed.subschema,
                     rtb.sourceTypeName,
                     rtb.rootField.name.value,
@@ -412,13 +412,13 @@ export function planLocalFieldIslands(
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   opts?: { recurseIntoMergedTypes?: boolean },
-  guardScope?: LocalHopGuardScope,
-): StitchPlanNode[] {
+  guardScope?: LocalNodeGuardScope,
+): QueryPlanBuildNode[] {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
   const variableValues = planCtx.planVars;
-  const islands: StitchPlanNode[] = [];
+  const islands: QueryPlanBuildNode[] = [];
   const parentType = schema.getType(parentTypeName);
   // Overlapping fragments yield multiple FieldNodes for the same response key;
   // merge before emitting Islands so delegateToSchema sees the full selection.
@@ -481,7 +481,7 @@ export function planLocalFieldIslands(
       flattenPath.length,
       namedReturn.name,
     );
-    const applyFieldGate = (nodes: StitchPlanNode[]) =>
+    const applyFieldGate = (nodes: QueryPlanBuildNode[]) =>
       fieldGate.clauses.length ? nodes.map(n => stampRunIf(n, fieldGate.clauses)) : nodes;
     // Preserve fragment type conditions (abstract returns) so concrete
     // gateway-local fields under `... on Concrete` are still planned.
@@ -501,23 +501,23 @@ export function planLocalFieldIslands(
       continue;
     }
     // Merged return types: for queries/mutations only emit Islands for
-    // gateway-local fields on that type (entity hops stay with
+    // gateway-local fields on that type (entity nodes stay with
     // planMergedTypeFollowUps / appendNestedForFields). Subscriptions hydrate
     // all merged depths on the event payload, so recurse through merged types.
     if (stitchingInfo.mergedTypes[namedReturn.name] && !opts?.recurseIntoMergedTypes) {
       const nestedFieldNodes = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
-      const nestedHops: StitchPlanNode[] = [];
+      const nestedNodes: QueryPlanBuildNode[] = [];
       for (const nested of nestedFieldNodes) {
         if (nested.name.value === '__typename') {
           continue;
         }
         if (isLocalField(stitchingInfo.localFields, namedReturn.name, nested.name.value)) {
-          nestedHops.push(
+          nestedNodes.push(
             planLocalFieldIsland(namedReturn.name, nested, childPath, planCtx, childGuardScope),
           );
         }
       }
-      islands.push(...applyFieldGate(nestedHops));
+      islands.push(...applyFieldGate(nestedNodes));
       continue;
     }
     // Non-merged object (or subscription walking through merged types):

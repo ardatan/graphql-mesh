@@ -20,7 +20,7 @@ import { normalizeResolveToArgs } from '@graphql-mesh/json-selection';
 import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import {
   collectResolveToArgStrings,
   evaluateResolveToArgValue,
@@ -85,7 +85,7 @@ export interface ResolveToPlanConfig {
   /** Classic selection override used instead of the client field selection. */
   sourceSelectionSet?: string;
   /**
-   * Parent fields this hop needs available after projection (merged into
+   * Parent fields this node needs available after projection (merged into
    * `fieldNodesByField` deps before inferred `{root.*}` / keyField paths).
    */
   requiredSelectionSet?: string;
@@ -298,7 +298,7 @@ export function argsFromParentTemplates(
     for (const expr of collectResolveToArgStrings(value)) {
       for (const key of getInterpolationKeys(expr)) {
         // Bare `{root}`: no field-path deps yet (whole-parent enrichment not modeled).
-        // Keep Fetch (Island would regress working hops); sibling hydration races
+        // Keep Fetch (Island would regress working nodes); sibling hydration races
         // stay a known limitation until enrichment deps land.
         if (
           key === 'root' ||
@@ -435,7 +435,7 @@ export function rootInputSuffixesFromResolveToTemplates(
 
 /** Parent property paths needed by resolveToWrite for selection deps. */
 export function resolveToWriteNeededParentPaths(
-  write: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['resolveToWrite']>,
+  write: NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['resolveToWrite']>,
 ): string[][] {
   const out: string[][] = [];
   const add = (parts: string[]) => {
@@ -883,11 +883,11 @@ export function resolveToBatchSourceSelection(
   return wrapSelectionUnderResultPath(clientSelection, resultPath);
 }
 /**
- * Schema that owns `sourceFieldName` on `sourceTypeName` for a subschema hop.
+ * Schema that owns `sourceFieldName` on `sourceTypeName` for a subschema node.
  * Prefer transformedSchema when the public/renamed field exists there so
  * resolveToBatchSourceSelection can resolve abstract result wrappers.
  */
-export function resolveToHopSourceSchema(
+export function resolveToNodeSourceSchema(
   subschema: Subschema,
   sourceTypeName: string | undefined,
   sourceFieldName: string,

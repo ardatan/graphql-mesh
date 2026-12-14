@@ -1,5 +1,5 @@
 import { isInterfaceType, isObjectType, isTypeSubTypeOf, type GraphQLSchema } from 'graphql';
-import type { StitchReuseNode, StitchReuseProgram } from '../types.js';
+import type { StitchReuseNode, StitchReuseSelection } from '../types.js';
 
 function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
   if (!keys.length) {
@@ -76,7 +76,7 @@ function satisfiedDeep(
           if (
             item != null &&
             typeof item === 'object' &&
-            !reuseProgramSatisfiedBy(
+            !reuseSelectionSatisfiedBy(
               item,
               { leafOnly: false, topKeys: [], hasArguments: false, nodes: node.children },
               schema,
@@ -87,7 +87,7 @@ function satisfiedDeep(
         }
       } else if (typeof child === 'object') {
         if (
-          !reuseProgramSatisfiedBy(
+          !reuseSelectionSatisfiedBy(
             child,
             { leafOnly: false, topKeys: [], hasArguments: false, nodes: node.children },
             schema,
@@ -121,34 +121,34 @@ function satisfiedDeep(
   return true;
 }
 
-export function reuseProgramSatisfiedBy(
+export function reuseSelectionSatisfiedBy(
   value: Record<string, any> | null | undefined,
-  program: StitchReuseProgram,
+  execution: StitchReuseSelection,
   schema?: GraphQLSchema,
 ): boolean {
   if (value == null || typeof value !== 'object' || Array.isArray(value)) {
     return false;
   }
-  if (program.hasArguments) {
+  if (execution.hasArguments) {
     return false;
   }
-  if (program.leafOnly) {
-    return leafKeysSatisfied(value, program.topKeys);
+  if (execution.leafOnly) {
+    return leafKeysSatisfied(value, execution.topKeys);
   }
-  if (program.topKeys.length && !leafKeysSatisfied(value, program.topKeys)) {
+  if (execution.topKeys.length && !leafKeysSatisfied(value, execution.topKeys)) {
     return false;
   }
-  return satisfiedDeep(value, program.nodes, schema);
+  return satisfiedDeep(value, execution.nodes, schema);
 }
 
-export function copyReuseProgram(
+export function copyReuseSelection(
   parent: Record<string, any>,
   cached: Record<string, any>,
-  program: StitchReuseProgram,
+  execution: StitchReuseSelection,
   schema?: GraphQLSchema,
 ): void {
-  if (program.leafOnly) {
-    for (const key of program.topKeys) {
+  if (execution.leafOnly) {
+    for (const key of execution.topKeys) {
       if (parent[key] === undefined && cached[key] !== undefined) {
         parent[key] = cached[key];
       }
@@ -158,7 +158,7 @@ export function copyReuseProgram(
     }
     return;
   }
-  copyNodes(parent, cached, program.nodes, schema);
+  copyNodes(parent, cached, execution.nodes, schema);
 }
 
 function copyNodes(
@@ -185,7 +185,7 @@ function copyNodes(
         }
         const pv = parent[node.key];
         const cv = cached[node.key];
-        const childProgram: StitchReuseProgram = {
+        const childSelection: StitchReuseSelection = {
           leafOnly: false,
           topKeys: [],
           hasArguments: false,
@@ -199,7 +199,7 @@ function copyNodes(
           typeof cv === 'object' &&
           !Array.isArray(cv)
         ) {
-          copyReuseProgram(pv, cv, childProgram, schema);
+          copyReuseSelection(pv, cv, childSelection, schema);
         } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
           for (let i = 0; i < pv.length; i++) {
             if (
@@ -208,7 +208,7 @@ function copyNodes(
               cv[i] != null &&
               typeof cv[i] === 'object'
             ) {
-              copyReuseProgram(pv[i], cv[i], childProgram, schema);
+              copyReuseSelection(pv[i], cv[i], childSelection, schema);
             } else if (pv[i] === undefined && cv[i] !== undefined) {
               pv[i] = cv[i];
             }

@@ -119,7 +119,7 @@ export function partitionSelectionsForSubschema(
       return false;
     }
     // Progressive override: when this subschema's override handler says the
-    // field is not active, treat it as unavailable (entity hop / other owner).
+    // field is not active, treat it as unavailable (entity node / other owner).
     if (planCtx.context != null && fieldName !== '__typename') {
       const overrideHandler = subschema.merge?.[typeName]?.fields?.[fieldName]?.override;
       if (overrideHandler != null) {
@@ -368,7 +368,7 @@ export function partitionSelectionsForSubschema(
             }
             // Do not push the bare abstract field as unavailable: concretes
             // already carry available / unavailable arms. Still fall through
-            // to inject interface-level key deps so unavailable arms can hop.
+            // to inject interface-level key deps so unavailable arms can node.
           } else {
             unavailable.push(selection);
           }
@@ -521,7 +521,7 @@ export function partitionSelectionsForSubschema(
         // Nested @provides coverage: prefer a provides entry registered on this
         // field, else walk into the parent origin's selection under this field
         // (Query.products provides `categories { subCategories {…} }` → Category
-        // sees subCategories as provided without an owner hop).
+        // sees subCategories as provided without an owner node).
         const directNestedProvided =
           stitchingInfo != null
             ? getProvidedFieldNames(stitchingInfo, typeName, selection.name.value, subschema)
@@ -598,17 +598,17 @@ export function partitionSelectionsForSubschema(
           (isObjectType(nestedReturn) || isAbstractType(nestedReturn))
         ) {
           // Exclusive-only fragments under a multi-candidate shareable path
-          // left nothing to fetch or hop; keep a typename stub so the field
+          // left nothing to fetch or node; keep a typename stub so the field
           // is not projected away as null.
           pushAvailable({
             ...selection,
             selectionSet: selectionSetOf([TYPENAME_FIELD]),
           });
         }
-        // Always surface unavailable nested selections for later entity hops —
+        // Always surface unavailable nested selections for later entity nodes —
         // even when *all* nested selections are foreign (Major stubs with only
         // `... on MajorSuccess` / `... on MajorError`). Requiring
-        // `nested.available.length` dropped those hops and left `major: {}`.
+        // `nested.available.length` dropped those nodes and left `major: {}`.
         if (nested.unavailable.length) {
           unavailable.push({
             ...selection,
@@ -881,7 +881,7 @@ export function partitionSelectionsForSubschema(
             });
           }
         } else if (exclusiveUnionMember) {
-          // Other candidates may own this member; do not schedule remnant hops.
+          // Other candidates may own this member; do not dependencies remnant nodes.
           continue;
         } else {
           unavailable.push(selection);

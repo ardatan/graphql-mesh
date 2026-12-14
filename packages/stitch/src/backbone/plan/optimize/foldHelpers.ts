@@ -1,16 +1,16 @@
 import type { Subschema } from '@graphql-tools/delegate';
-import { collectExecutableHops } from '../../planSchedule.js';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
-import type { EntityFetchHop, ExecutableHop, FoldableEntityHop } from './hopTypes.js';
+import { collectExecutableNodes } from '../../planDependencies.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { EntityFetchNode, ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { fetchFlattenPaths, islandFlattenPaths } from './paths.js';
 
-export function isEntityFetchHop(n: StitchPlanNode): n is EntityFetchHop {
-  return n.kind === 'Fetch' && Boolean(n.entityTypeName) && !n.rootField;
+export function isEntityFetchNode(n: QueryPlanBuildNode): n is EntityFetchNode {
+  return n.kind === 'FetchNode' && Boolean(n.entityTypeName) && !n.rootField;
 }
 
-export function isFoldableEntityHop(n: StitchPlanNode): n is FoldableEntityHop {
-  // `@resolveTo` BatchFetch (resolveToBatch) is not an entity merge hop.
-  return isEntityFetchHop(n) || (n.kind === 'BatchFetch' && !n.resolveToBatch);
+export function isFoldableEntityNode(n: QueryPlanBuildNode): n is FoldableEntityNode {
+  // `@resolveTo` BatchFetch (resolveToBatch) is not an entity merge node.
+  return isEntityFetchNode(n) || (n.kind === 'BatchFetchNode' && !n.resolveToBatch);
 }
 
 /**
@@ -33,11 +33,11 @@ export function makeSubschemaKeyFn(): (s: Subschema) => string {
   };
 }
 
-export function batchAliasFromEntityHop(
-  g: EntityFetchHop,
+export function batchAliasFromEntityNode(
+  g: EntityFetchNode,
   index: number,
-): Extract<StitchPlanNode, { kind: 'BatchFetch' }>['aliases'][number] {
-  const completesIds = hopCompletesIdList(g);
+): Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>['aliases'][number] {
+  const completesIds = nodeCompletesIdList(g);
   return {
     alias: `_e${index}`,
     entityTypeName: g.entityTypeName,
@@ -48,24 +48,24 @@ export function batchAliasFromEntityHop(
   };
 }
 
-export function hopCompletesIdList(hop: { id?: string; completesIds?: string[] }): string[] {
-  if (hop.completesIds?.length) {
-    return [...hop.completesIds];
+export function nodeCompletesIdList(node: { id?: string; completesIds?: string[] }): string[] {
+  if (node.completesIds?.length) {
+    return [...node.completesIds];
   }
-  return hop.id ? [hop.id] : [];
+  return node.id ? [node.id] : [];
 }
 
 /**
- * Copy union of source hops' id / completesIds / dependsOn onto a collapsed
+ * Copy union of source nodes' id / completesIds / dependsOn onto a collapsed
  * Fetch (tryUnion / mergeMultiPath / covering coalesce). Without this, same-type
- * coalescing after BatchFetch expansion drops schedule meta and mixed
+ * coalescing after BatchFetch expansion drops dependencies meta and mixed
  * Parallel(ordinary, contextual) children can lack an `id`.
  */
-export function mergeHopScheduleMeta(
-  hop: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+export function mergeNodeDependencyMeta(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> {
-  const completesIds = [...new Set(sources.flatMap(hopCompletesIdList))];
+): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
+  const completesIds = [...new Set(sources.flatMap(nodeCompletesIdList))];
   const dependsOn = new Set<string>();
   for (const h of sources) {
     for (const d of h.dependsOn ?? []) {
@@ -77,29 +77,29 @@ export function mergeHopScheduleMeta(
   }
   const depList = [...dependsOn];
   return {
-    ...hop,
-    id: hop.id ?? completesIds[0],
-    completesIds: completesIds.length ? completesIds : hop.completesIds,
-    dependsOn: depList.length ? depList : hop.dependsOn,
+    ...node,
+    id: node.id ?? completesIds[0],
+    completesIds: completesIds.length ? completesIds : node.completesIds,
+    dependsOn: depList.length ? depList : node.dependsOn,
   };
 }
 
-/** Flatten paths this hop writes into (Fetch / Island / BatchFetch aliases). */
-export function hopFlattenPaths(hop: ExecutableHop): PathSegment[][] {
-  if (hop.kind === 'Fetch') {
-    return fetchFlattenPaths(hop);
+/** Flatten paths this node writes into (Fetch / Island / BatchFetch aliases). */
+export function nodeFlattenPaths(node: ExecutableNode): PathSegment[][] {
+  if (node.kind === 'FetchNode') {
+    return fetchFlattenPaths(node);
   }
-  if (hop.kind === 'Island') {
-    return islandFlattenPaths(hop);
+  if (node.kind === 'IslandNode') {
+    return islandFlattenPaths(node);
   }
-  return hop.aliases.flatMap(a => (a.flattenPaths?.length ? a.flattenPaths.map(p => [...p]) : []));
+  return node.aliases.flatMap(a => (a.flattenPaths?.length ? a.flattenPaths.map(p => [...p]) : []));
 }
 
-export function earliestHopWave(
-  hop: { dependsOn?: string[] },
+export function earliestNodeWave(
+  node: { dependsOn?: string[] },
   waveById: Map<string, number>,
 ): number {
-  const deps = hop.dependsOn ?? [];
+  const deps = node.dependsOn ?? [];
   if (!deps.length) {
     return 0;
   }
@@ -110,18 +110,18 @@ export function earliestHopWave(
   return w;
 }
 
-export function buildCompletesWaveMap(root: StitchPlanNode): {
+export function buildCompletesWaveMap(root: QueryPlanBuildNode): {
   waves: Map<string, number>;
   cyclic: boolean;
 } {
-  const hops: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
+  const nodes: Array<
+    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
   > = [];
-  collectExecutableHops(root, hops, {});
-  const byId = new Map<string, (typeof hops)[number]>();
-  for (const h of hops) {
+  collectExecutableNodes(root, nodes, {});
+  const byId = new Map<string, (typeof nodes)[number]>();
+  for (const h of nodes) {
     for (const id of h.completesIds?.length ? h.completesIds : h.id ? [h.id] : []) {
       byId.set(id, h);
     }
@@ -155,30 +155,30 @@ export function buildCompletesWaveMap(root: StitchPlanNode): {
   return { waves: memo, cyclic };
 }
 
-export function countFoldableEntityHops(root: StitchPlanNode): number {
-  const hops: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
+export function countFoldableEntityNodes(root: QueryPlanBuildNode): number {
+  const nodes: Array<
+    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
   > = [];
-  collectExecutableHops(root, hops, {});
-  return hops.filter(isFoldableEntityHop).length;
+  collectExecutableNodes(root, nodes, {});
+  return nodes.filter(isFoldableEntityNode).length;
 }
 
 /**
- * True when unioning `group`'s dependsOn would create a cycle through a hop
+ * True when unioning `group`'s dependsOn would create a cycle through a node
  * outside the group (outside wait → … → group member). Folding would then
  * rely on stripDependsOnCycles to drop a wait and risk missing inputs.
  *
- * Walk every executable hop (entity Fetch / BatchFetch / Island / root Fetch):
+ * Walk every executable node (entity Fetch / BatchFetch / Island / root Fetch):
  * Island wait + continue-plan fetch can still close a cycle even when neither
- * endpoint is a foldable entity hop.
+ * endpoint is a foldable entity node.
  */
 export function foldGroupWouldCreateDependsOnCycle(
-  group: FoldableEntityHop[],
-  hopByCompletesId: Map<string, ExecutableHop>,
+  group: FoldableEntityNode[],
+  nodeByCompletesId: Map<string, ExecutableNode>,
 ): boolean {
-  const groupIds = new Set(group.flatMap(hopCompletesIdList));
+  const groupIds = new Set(group.flatMap(nodeCompletesIdList));
   const outsideDeps = new Set<string>();
   for (const h of group) {
     for (const d of h.dependsOn ?? []) {
@@ -201,11 +201,11 @@ export function foldGroupWouldCreateDependsOnCycle(
       continue;
     }
     seen.add(id);
-    const hop = hopByCompletesId.get(id);
-    if (!hop) {
+    const node = nodeByCompletesId.get(id);
+    if (!node) {
       continue;
     }
-    for (const d of hop.dependsOn ?? []) {
+    for (const d of node.dependsOn ?? []) {
       stack.push(d);
     }
   }

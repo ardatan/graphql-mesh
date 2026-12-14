@@ -52,7 +52,7 @@ function fragmentMatchesObject(
 }
 
 /**
- * Build a collect program for `objectType` against `selectionSet`.
+ * Build a collect execution for `objectType` against `selectionSet`.
  * Type conditions are resolved for this concrete type at plan time.
  */
 export function buildObjectProjectionPlan(

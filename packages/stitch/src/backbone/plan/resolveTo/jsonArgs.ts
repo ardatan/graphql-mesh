@@ -22,7 +22,7 @@ export type CompiledResolveToJsonArgs = {
 
 /**
  * Compile `@resolveTo` sourceArgs / additionalArgs into JSONSelection strings
- * when object maps translate safely, and detect `$batch` / classic batch hops.
+ * when object maps translate safely, and detect `$batch` / classic batch nodes.
  */
 export function compileResolveToJsonArgs(
   resolveTo: ResolveToPlanConfig,

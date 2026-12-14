@@ -7,7 +7,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { andRunIf } from '../../runIf.js';
-import type { StitchPlanNode, StitchRunIf } from '../../types.js';
+import type { QueryPlanBuildNode, StitchRunIf } from '../../types.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
 
 /**
@@ -78,22 +78,22 @@ export function stripOwnSkipIncludeDirectives(field: FieldNode): FieldNode {
 }
 
 /**
- * AND `runIf` onto every hop (and BatchFetch aliases). Nested Island/hop gates
+ * AND `runIf` onto every node (and BatchFetch aliases). Nested Island/node gates
  * (e.g. `badge @include($inner)` under `viewer @include($outer)`) must stay —
- * replacing would drop `$inner` and run the hop whenever `$outer` alone is true.
+ * replacing would drop `$inner` and run the node whenever `$outer` alone is true.
  */
 export function assignRunIfDeep(
-  node: StitchPlanNode,
+  node: QueryPlanBuildNode,
   runIf: StitchRunIf | undefined,
-): StitchPlanNode {
-  if (node.kind === 'Fetch') {
+): QueryPlanBuildNode {
+  if (node.kind === 'FetchNode') {
     return {
       ...node,
       runIf: andRunIf(node.runIf, runIf),
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'BatchFetch') {
+  if (node.kind === 'BatchFetchNode') {
     return {
       ...node,
       runIf: andRunIf(node.runIf, runIf),
@@ -104,20 +104,20 @@ export function assignRunIfDeep(
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'Island') {
+  if (node.kind === 'IslandNode') {
     return {
       ...node,
       runIf: andRunIf(node.runIf, runIf),
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'Subscription') {
+  if (node.kind === 'SubscriptionNode') {
     return {
       ...node,
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return {
       ...node,
       ifClause: node.ifClause ? assignRunIfDeep(node.ifClause, runIf) : undefined,

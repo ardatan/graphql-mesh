@@ -5,11 +5,11 @@ import { stitchingDirectives } from '@graphql-tools/stitching-directives';
 import { stitchSchemas } from '../src/index.js';
 
 /**
- * Nested Review.product returns interface Product under a User entity merge hop.
+ * Nested Review.product returns interface Product under a User entity merge node.
  * Book.price is @computed (needs weight from the books subschema); Toy.price is
  * ordinary and Toy is not merged. Bare price under the Review selection on the
- * User hop must become `... on Toy { price }` so Toy still resolves while
- * Book.price waits for weight + the reviews Book merge hop.
+ * User node must become `... on Toy { price }` so Toy still resolves while
+ * Book.price waits for weight + the reviews Book merge node.
  */
 describe('nested interface computed deferral', () => {
   const { allStitchingDirectivesTypeDefs, stitchingDirectivesTransformer } = stitchingDirectives();
@@ -24,7 +24,7 @@ describe('nested interface computed deferral', () => {
 
   const booksWeightMergeCalls: string[][] = [];
   const reviewsBookMergeCalls: Array<Array<{ upc?: string; weight?: number }>> = [];
-  const reviewsUserHopDocuments: string[] = [];
+  const reviewsUserNodeDocuments: string[] = [];
 
   const accountsSchema = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
@@ -146,7 +146,7 @@ describe('nested interface computed deferral', () => {
         executor: async request => {
           const printed = print(request.document as DocumentNode);
           if (printed.includes('_users') && printed.includes('product')) {
-            reviewsUserHopDocuments.push(printed);
+            reviewsUserNodeDocuments.push(printed);
           }
           return reviewsExecutor(request);
         },
@@ -157,10 +157,10 @@ describe('nested interface computed deferral', () => {
   beforeEach(() => {
     booksWeightMergeCalls.length = 0;
     reviewsBookMergeCalls.length = 0;
-    reviewsUserHopDocuments.length = 0;
+    reviewsUserNodeDocuments.length = 0;
   });
 
-  it('keeps non-computed concrete interface fields while deferring computed ones across a Book merge hop', async () => {
+  it('keeps non-computed concrete interface fields while deferring computed ones across a Book merge node', async () => {
     const result = await execute({
       schema,
       document: parse(/* GraphQL */ `
@@ -196,13 +196,13 @@ describe('nested interface computed deferral', () => {
       },
     });
 
-    // User entity hop into reviews: Toy.price stays under a type condition;
+    // User entity node into reviews: Toy.price stays under a type condition;
     // bare / Book price must not be selected before weight is available.
-    expect(reviewsUserHopDocuments.length).toBeGreaterThan(0);
-    const userHop = reviewsUserHopDocuments[0]!;
-    expect(userHop).toMatch(/on Toy\s*\{[\s\S]*\bprice\b/);
-    // price must not appear outside the Toy type condition on this hop
-    expect(userHop.replace(/\.\.\.\s*on\s+Toy\s*\{[\s\S]*?\}/g, '')).not.toMatch(/\bprice\b/);
+    expect(reviewsUserNodeDocuments.length).toBeGreaterThan(0);
+    const userNode = reviewsUserNodeDocuments[0]!;
+    expect(userNode).toMatch(/on Toy\s*\{[\s\S]*\bprice\b/);
+    // price must not appear outside the Toy type condition on this node
+    expect(userNode.replace(/\.\.\.\s*on\s+Toy\s*\{[\s\S]*?\}/g, '')).not.toMatch(/\bprice\b/);
 
     expect(booksWeightMergeCalls.length).toBeGreaterThanOrEqual(1);
     expect(booksWeightMergeCalls.every(call => call.includes('b1'))).toBe(true);
@@ -235,12 +235,12 @@ describe('nested interface computed deferral', () => {
       },
     });
 
-    expect(reviewsUserHopDocuments.length).toBeGreaterThan(0);
-    const userHop = reviewsUserHopDocuments[0]!;
+    expect(reviewsUserNodeDocuments.length).toBeGreaterThan(0);
+    const userNode = reviewsUserNodeDocuments[0]!;
     // Toy.price stays type-conditioned; parent-level upc must still be present
-    // so Book's follow-up hop has identity (Toy-only upc is not enough).
-    expect(userHop).toMatch(/on Toy\s*\{[\s\S]*\bprice\b/);
-    expect(userHop).toMatch(/\bupc\b/);
+    // so Book's follow-up node has identity (Toy-only upc is not enough).
+    expect(userNode).toMatch(/on Toy\s*\{[\s\S]*\bprice\b/);
+    expect(userNode).toMatch(/\bupc\b/);
     expect(reviewsBookMergeCalls).toEqual([[{ upc: 'b1', weight: 10 }]]);
   });
 });

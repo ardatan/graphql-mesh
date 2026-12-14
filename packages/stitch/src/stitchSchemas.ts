@@ -119,7 +119,7 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
 
   stitchingInfo = completeStitchingInfo(stitchingInfo, finalResolvers, schema);
 
-  // Slim stitch defaultMergedResolver: plan owns entity hops.
+  // Slim stitch defaultMergedResolver: plan owns entity nodes.
   const gatewayDefaultFieldResolver = backboneDefaultMergedResolver;
 
   addLocalFieldResolvers(

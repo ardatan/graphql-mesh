@@ -1,15 +1,15 @@
-import type { StitchPlanNode } from '../types.js';
+import type { QueryPlanBuildNode } from '../types.js';
 
-const allowsByRoot = new WeakMap<StitchPlanNode, boolean>();
+const allowsByRoot = new WeakMap<QueryPlanBuildNode, boolean>();
 
 /**
- * True when the stitch plan has no `@resolveTo` / `@fromContext` hops and no
+ * True when the stitch plan has no `@resolveTo` / `@fromContext` nodes and no
  * Island / Subscription nodes. Those paths share or fork execute objects
- * (resolver-owned caches, hop forks) across response sites; mutating them
+ * (resolver-owned caches, node forks) across response sites; mutating them
  * during wire projection would leak writes. Plain federation / merge fetch
  * plans can strip and project in place.
  */
-export function planAllowsInPlaceWireProjection(root: StitchPlanNode): boolean {
+export function planAllowsInPlaceWireProjection(root: QueryPlanBuildNode): boolean {
   const cached = allowsByRoot.get(root);
   if (cached != null) {
     return cached;
@@ -19,14 +19,14 @@ export function planAllowsInPlaceWireProjection(root: StitchPlanNode): boolean {
   return allows;
 }
 
-function visit(node: StitchPlanNode): boolean {
-  if (node.kind === 'Fetch') {
+function visit(node: QueryPlanBuildNode): boolean {
+  if (node.kind === 'FetchNode') {
     if (node.resolveToWrite != null || (node.contextArguments?.length ?? 0) > 0) {
       return false;
     }
     return node.continue == null || visit(node.continue);
   }
-  if (node.kind === 'BatchFetch') {
+  if (node.kind === 'BatchFetchNode') {
     if (node.resolveToBatch != null || (node.contextArguments?.length ?? 0) > 0) {
       return false;
     }
@@ -39,10 +39,10 @@ function visit(node: StitchPlanNode): boolean {
   }
   // Island / Subscription results are resolver-owned (may be cached objects).
   // In-place strip would delete fields from those shared values.
-  if (node.kind === 'Island' || node.kind === 'Subscription') {
+  if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
     return false;
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     if (node.ifClause != null && !visit(node.ifClause)) {
       return false;
     }

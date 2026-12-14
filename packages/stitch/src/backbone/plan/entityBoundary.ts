@@ -69,7 +69,7 @@ export function mergeKeyFieldNodesForType(
 /**
  * Under an entity-boundary nested selection, keep only `__typename`, merge
  * keys, and non-computed fields local to `subschema`. External fields and
- * nested computed fields are planned as separate hops by appendNestedForFields.
+ * nested computed fields are planned as separate nodes by appendNestedForFields.
  */
 export function shallowEntityBoundarySelections(
   selectionSet: SelectionSetNode,
@@ -78,7 +78,7 @@ export function shallowEntityBoundarySelections(
   planCtx: PlanCtx,
   /**
    * Leaf names the parent field `@provides` on `subschema` (Review.author →
-   * displayName): external on the child type but still returned by this hop.
+   * displayName): external on the child type but still returned by this node.
    */
   providedLeafNames?: ReadonlySet<string>,
 ): SelectionSetNode {
@@ -182,7 +182,7 @@ export function shallowEntityBoundarySelections(
     }
     if (nestedReturnName) {
       // Nested entity boundaries (Review.product -> Product): strip computed
-      // leaves so @requires become follow-up hops, but keep other leaves
+      // leaves so @requires become follow-up nodes, but keep other leaves
       // including @provides/@external (Review.author.username). Full entity
       // shallow would drop those provided fields and force extra subgraph calls.
       const stripComputed = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo);
@@ -238,7 +238,7 @@ export function shallowEntityBoundarySelections(
     }
   }
 
-  // Inject merge keys so follow-up hops can identify the nested object.
+  // Inject merge keys so follow-up nodes can identify the nested object.
   // Interfaces: only enrich *existing* concrete fragments with their keys.
   // Bare interface keys (or synthesizing new `... on HomeAddress { id }`
   // fragments) defeat type-conditioned @requires such as
@@ -377,7 +377,7 @@ export function shallowEntityBoundarySelections(
  * For entity Fetches: under nested merged / abstract entity-boundary return
  * types, keep only `__typename`, merge keys, and non-computed fields local to
  * `subschema`. External fields and nested computed fields are planned as
- * separate hops.
+ * separate nodes.
  */
 export function shallowMergedNestedSelections(
   selectionSet: SelectionSetNode,
@@ -386,8 +386,8 @@ export function shallowMergedNestedSelections(
   planCtx: PlanCtx,
   /**
    * When true, drop computed (@requires) leaves on this type. Used for nested
-   * entity selections under another hop so they do not resolve without deps.
-   * Top-level entity hops leave this false so their own computed fields stay.
+   * entity selections under another node so they do not resolve without deps.
+   * Top-level entity nodes leave this false so their own computed fields stay.
    */
   stripComputedLeaves = false,
 ): SelectionSetNode {
@@ -507,7 +507,7 @@ export function shallowMergedNestedSelections(
   }
 
   // When stripComputedLeaves drops a nested entity's only computed leaves
-  // (e.g. product { acceptsNewReviews }), keep merge keys so follow-up hops
+  // (e.g. product { acceptsNewReviews }), keep merge keys so follow-up nodes
   // can still identify the object. Mirrors shallowEntityBoundarySelections.
   // Skip keys already present unaliased for this parent type (bare field,
   // `... on Product { upc }`, or a Product fragment spread) so

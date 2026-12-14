@@ -1,9 +1,9 @@
 import type { FragmentDefinitionNode, OperationDefinitionNode } from 'graphql';
 import { bindContextSelectionPathForFlattenPath } from '../../contextArguments.js';
-import type { PathSegment, StitchContextPathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, StitchContextPathSegment, QueryPlanBuildNode } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
-/** Bitmask tables stay small. Wider context hops keep the runtime bind. */
+/** Bitmask tables stay small. Wider context nodes keep the runtime bind. */
 const MAX_CONTEXT_ARGS = 8;
 
 function maxProviderDepth(path: PathSegment[], parentDepths: readonly number[]): number {
@@ -17,10 +17,10 @@ function maxProviderDepth(path: PathSegment[], parentDepths: readonly number[]):
 }
 
 function stampFetchPathBinds(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> {
+): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
   const contextArguments = node.contextArguments;
   const flattenPaths = node.flattenPaths;
   if (
@@ -72,7 +72,7 @@ function stampFetchPathBinds(
  * Bind context bridge paths for every flatten path and provider depth.
  * Depth itself stays runtime because the nearest provider depends on `__typename`.
  */
-export function stampContextPathBinds(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function stampContextPathBinds(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   const operation = stampOperation(planCtx);
   const fragments = stampFragments(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
@@ -81,7 +81,7 @@ export function stampContextPathBinds(root: StitchPlanNode, planCtx: PlanCtx): S
       nodes: root.nodes.map(node => stampContextPathBinds(node, planCtx)),
     };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
       ifClause: root.ifClause
@@ -92,12 +92,12 @@ export function stampContextPathBinds(root: StitchPlanNode, planCtx: PlanCtx): S
         : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
     return root.continue
       ? { ...root, continue: stampContextPathBinds(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'Fetch') {
+  if (root.kind === 'FetchNode') {
     const stamped =
       root.contextArguments?.length && root.entityTypeName
         ? stampFetchPathBinds(root, operation, fragments)
@@ -106,7 +106,7 @@ export function stampContextPathBinds(root: StitchPlanNode, planCtx: PlanCtx): S
       ? { ...stamped, continue: stampContextPathBinds(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'BatchFetch' && root.continue) {
+  if (root.kind === 'BatchFetchNode' && root.continue) {
     return { ...root, continue: stampContextPathBinds(root.continue, planCtx) };
   }
   return root;

@@ -1,6 +1,6 @@
 import { Kind, type FieldNode, type FragmentDefinitionNode, type SelectionNode } from 'graphql';
-import type { StitchHydrateSelection, StitchPlanNode, StitchRunIf } from '../../types.js';
-import { skipIncludeGateFromDirectives } from '../local/hopMetaMore.js';
+import type { StitchHydrateSelection, QueryPlanBuildNode, StitchRunIf } from '../../types.js';
+import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 function gateFrom(directives: FieldNode['directives']): StitchRunIf | undefined {
@@ -60,32 +60,32 @@ function compileSelections(
   return out;
 }
 
-export function compileHydrateProgram(
+export function compileHydrateSelection(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
 ): StitchHydrateSelection[] {
   return compileSelections(selections, fragments, new Set());
 }
 
-export function stampHydratePrograms(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function stampHydrateSelections(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
-    return { kind: root.kind, nodes: root.nodes.map(node => stampHydratePrograms(node, planCtx)) };
+    return { kind: root.kind, nodes: root.nodes.map(node => stampHydrateSelections(node, planCtx)) };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
-      ifClause: root.ifClause ? stampHydratePrograms(root.ifClause, planCtx) : undefined,
-      elseClause: root.elseClause ? stampHydratePrograms(root.elseClause, planCtx) : undefined,
+      ifClause: root.ifClause ? stampHydrateSelections(root.ifClause, planCtx) : undefined,
+      elseClause: root.elseClause ? stampHydrateSelections(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'Subscription') {
+  if (root.kind === 'SubscriptionNode') {
     const deps: Record<string, Record<string, StitchHydrateSelection[]>> = {};
     const table = root.fieldNodesByField ?? planCtx.stitchingInfo.fieldNodesByField;
     if (table != null) {
       for (const [typeName, byField] of Object.entries(table)) {
         deps[typeName] = {};
         for (const [fieldName, fieldNodes] of Object.entries(byField)) {
-          deps[typeName]![fieldName] = compileHydrateProgram(
+          deps[typeName]![fieldName] = compileHydrateSelection(
             fieldNodes,
             planCtx.executeFragments ?? planCtx.fragments,
           );
@@ -94,17 +94,17 @@ export function stampHydratePrograms(root: StitchPlanNode, planCtx: PlanCtx): St
     }
     return {
       ...root,
-      hydrateProgram: compileHydrateProgram(
+      hydrateSelection: compileHydrateSelection(
         root.fieldNode.selectionSet?.selections ?? [],
         planCtx.executeFragments ?? planCtx.fragments,
       ),
-      hydrateDepPrograms: deps,
-      continue: root.continue ? stampHydratePrograms(root.continue, planCtx) : undefined,
+      hydrateDepSelections: deps,
+      continue: root.continue ? stampHydrateSelections(root.continue, planCtx) : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Fetch' || root.kind === 'BatchFetch') {
+  if (root.kind === 'IslandNode' || root.kind === 'FetchNode' || root.kind === 'BatchFetchNode') {
     return root.continue
-      ? { ...root, continue: stampHydratePrograms(root.continue, planCtx) }
+      ? { ...root, continue: stampHydrateSelections(root.continue, planCtx) }
       : root;
   }
   return root;

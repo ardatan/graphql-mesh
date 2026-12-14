@@ -1,8 +1,8 @@
 import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
-import { compileStitchPlanProgram } from '../../src/backbone/compileProgram';
+import { compileQueryPlanNodes } from '../../src/backbone/compileQueryPlan';
 import { tryCompileBatchFetch } from '../../src/backbone/execute/compiledBatch';
-import type { StitchPlanNode } from '../../src/backbone/types';
+import type { QueryPlanBuildNode } from '../../src/backbone/types';
 
 const emptySelection: SelectionSetNode = {
   kind: Kind.SELECTION_SET,
@@ -13,9 +13,9 @@ function fetch(
   id: string,
   dependsOn: string[],
   rootFieldName?: string,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> {
+): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
   return {
-    kind: 'Fetch',
+    kind: 'FetchNode',
     id,
     dependsOn,
     subschema: { name: 'S' } as any,
@@ -31,9 +31,9 @@ function fetch(
   };
 }
 
-describe('compileStitchPlanProgram', () => {
-  it('emits syncTopo for independent roots then a dependent hop', () => {
-    const root: StitchPlanNode = {
+describe('compileQueryPlanNodes', () => {
+  it('emits syncTopo for independent roots then a dependent node', () => {
+    const root: QueryPlanBuildNode = {
       kind: 'Sequence',
       nodes: [
         {
@@ -43,19 +43,19 @@ describe('compileStitchPlanProgram', () => {
         fetch('f2', ['f0', 'f1']),
       ],
     };
-    const program = compileStitchPlanProgram(root);
-    expect(program?.mode).toBe('syncTopo');
-    expect(program?.hops).toHaveLength(3);
-    expect(program?.topoOrder).toEqual([0, 1, 2]);
+    const execution = compileQueryPlanNodes(root);
+    expect(execution?.mode).toBe('syncTopo');
+    expect(execution?.nodes).toHaveLength(3);
+    expect(execution?.topoOrder).toEqual([0, 1, 2]);
   });
 
   it('falls back to dataflow when concurrent same-key roots exist', () => {
-    const root: StitchPlanNode = {
+    const root: QueryPlanBuildNode = {
       kind: 'Parallel',
       nodes: [fetch('f0', [], 'me'), fetch('f1', [], 'me')],
     };
-    const program = compileStitchPlanProgram(root);
-    expect(program?.mode).toBe('dataflow');
+    const execution = compileQueryPlanNodes(root);
+    expect(execution?.mode).toBe('dataflow');
   });
 
   it('falls back to dataflow when concurrent roots share an alias', () => {
@@ -71,16 +71,16 @@ describe('compileStitchPlanProgram', () => {
       alias: { kind: Kind.NAME, value: 'me' },
       name: { kind: Kind.NAME, value: 'viewer' },
     };
-    const program = compileStitchPlanProgram({
+    const execution = compileQueryPlanNodes({
       kind: 'Parallel',
       nodes: [users, viewer],
     });
-    expect(program?.mode).toBe('dataflow');
+    expect(execution?.mode).toBe('dataflow');
   });
 
   it('keeps Island plans on dataflow', () => {
-    const root: StitchPlanNode = {
-      kind: 'Island',
+    const root: QueryPlanBuildNode = {
+      kind: 'IslandNode',
       id: 'i0',
       dependsOn: [],
       parentTypeName: 'Query',
@@ -89,9 +89,9 @@ describe('compileStitchPlanProgram', () => {
         name: { kind: Kind.NAME, value: 'hello' },
       },
     };
-    const program = compileStitchPlanProgram(root);
-    expect(program?.mode).toBe('dataflow');
-    expect(program?.hops).toHaveLength(1);
+    const execution = compileQueryPlanNodes(root);
+    expect(execution?.mode).toBe('dataflow');
+    expect(execution?.nodes).toHaveLength(1);
   });
 
   it('compiles mixed-type BatchFetch via tryCompileBatchFetch', () => {
@@ -115,7 +115,7 @@ describe('compileStitchPlanProgram', () => {
       },
     };
     const node = {
-      kind: 'BatchFetch' as const,
+      kind: 'BatchFetchNode' as const,
       id: 'b0',
       dependsOn: [] as string[],
       subschema,

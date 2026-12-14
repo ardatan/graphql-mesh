@@ -35,7 +35,7 @@ function flattenResponsePath(path: GraphQLResolveInfo['path'] | undefined): Arra
  *
  * Unlike the classic leftover/`mergeFields` implementation in
  * `@graphql-tools/delegate`, this does **not** run merge plans at resolve time
- * - those hops belong on the stitch plan. It:
+ * - those nodes belong on the stitch plan. It:
  * - reads alias response keys on ExternalObjects (+ `resolveExternalValue`)
  * - falls back to literal field names (plain graphql-js semantics)
  * - runs `resolveLocalFieldResult` when the return type is merged, so

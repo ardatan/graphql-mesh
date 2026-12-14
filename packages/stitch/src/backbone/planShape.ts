@@ -1,12 +1,12 @@
-import type { StitchPlanNode } from './types.js';
+import type { QueryPlanBuildNode } from './types.js';
 
 /**
  * Collapse Sequence/Parallel into a flat bag. Execution ignores tree barriers;
  * dependsOn already encodes order. Condition and Island.continue stay nested.
  */
-export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
+export function flattenPlanControlFlow(node: QueryPlanBuildNode): QueryPlanBuildNode {
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-    const flat: StitchPlanNode[] = [];
+    const flat: QueryPlanBuildNode[] = [];
     for (const child of node.nodes) {
       const next = flattenPlanControlFlow(child);
       if (next.kind === 'Sequence' || next.kind === 'Parallel') {
@@ -25,7 +25,7 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
     }
     return { kind: 'Parallel', nodes: flat };
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return {
       ...node,
       ifClause: node.ifClause ? flattenPlanControlFlow(node.ifClause) : undefined,
@@ -33,10 +33,10 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
     };
   }
   if (
-    node.kind === 'Island' ||
-    node.kind === 'Subscription' ||
-    (node.kind === 'Fetch' && node.continue) ||
-    (node.kind === 'BatchFetch' && node.continue)
+    node.kind === 'IslandNode' ||
+    node.kind === 'SubscriptionNode' ||
+    (node.kind === 'FetchNode' && node.continue) ||
+    (node.kind === 'BatchFetchNode' && node.continue)
   ) {
     return {
       ...node,
@@ -47,24 +47,24 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
 }
 
 /** True when the node (or a descendant bag) is still Sequence. */
-export function planHasSequence(node: StitchPlanNode): boolean {
+export function planHasSequence(node: QueryPlanBuildNode): boolean {
   if (node.kind === 'Sequence') {
     return true;
   }
   if (node.kind === 'Parallel') {
     return node.nodes.some(planHasSequence);
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return (
       (node.ifClause != null && planHasSequence(node.ifClause)) ||
       (node.elseClause != null && planHasSequence(node.elseClause))
     );
   }
   if (
-    (node.kind === 'Island' ||
-      node.kind === 'Fetch' ||
-      node.kind === 'BatchFetch' ||
-      node.kind === 'Subscription') &&
+    (node.kind === 'IslandNode' ||
+      node.kind === 'FetchNode' ||
+      node.kind === 'BatchFetchNode' ||
+      node.kind === 'SubscriptionNode') &&
     node.continue
   ) {
     return planHasSequence(node.continue);

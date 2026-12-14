@@ -275,7 +275,7 @@ export function processDirectives(
         // / `@enum` / `@dictionary` / `@responseMetadata` are baked into `@connect`
         // selections / http.body. Legacy `@httpOperation` / `@oas_link` were replaced
         // by `@connect` (breaking). `@pubsubOperation` is a stitch planned Subscription
-        // hop (`context.pubsub`); do not install classic subscribe/resolve here.
+        // node (`context.pubsub`); do not install classic subscribe/resolve here.
         // Standalone subgraphs use `buildSubgraphSchema({ pubsub })` /
         // `wirePubSubDirectives` instead.
         // Former `@flatten`: OpenAPI oneOf(string|array) → `[Scalar]` needs deep-flatten.

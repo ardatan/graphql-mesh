@@ -1,7 +1,7 @@
 import { Kind, OperationTypeNode, type GraphQLSchema } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from '../constants.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { fieldNodeWithOccurrenceRunIfGates } from '../selection/gatedWrapMerge.js';
@@ -15,7 +15,7 @@ import {
   selectionSetKey,
   subschemaObjectId,
 } from './fetchKeys.js';
-import { expandFoldableToEntityFetches, withFoldScheduleMeta } from './foldCore.js';
+import { expandFoldableToEntityFetches, withFoldDependencyMeta } from './foldCore.js';
 import {
   coalesceSamePathEntityFields,
   tryBatchWithinSequence,
@@ -27,14 +27,14 @@ import { mergeMultiPathFetches } from './peelMore.js';
 
 /**
  * @internal Exported for Parallel optimizer regressions (seenExact / union-refuse).
- * Runs the same cleanup `buildStitchPlan` applies after planning.
+ * Runs the same cleanup `buildQueryPlan` applies after planning.
  */
-export function optimizeStitchPlanForTest(
-  node: StitchPlanNode,
+export function optimizeQueryPlanForTest(
+  node: QueryPlanBuildNode,
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
-): StitchPlanNode {
-  return optimizeStitchPlanNode(node, {
+): QueryPlanBuildNode {
+  return optimizeQueryPlanNode(node, {
     schema,
     stitchingInfo,
     incompleteReasons: new Set<string>(),
@@ -54,24 +54,24 @@ export function optimizeStitchPlanForTest(
 }
 
 /**
- * @internal Exported for BatchFetch re-expand schedule-meta regressions.
+ * @internal Exported for BatchFetch re-expand dependencies-meta regressions.
  * Expands a BatchFetch into entity Fetches the same way late fold does.
  */
 export function expandBatchFetchForTest(
-  hop: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
-): Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> {
-  return expandFoldableToEntityFetches(hop);
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
+): Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> {
+  return expandFoldableToEntityFetches(node);
 }
 
 /**
  * @internal Exported for same-subschema ordinary+contextual fold regressions.
- * Applies the same withFoldScheduleMeta wrap late fold uses after collapse.
+ * Applies the same withFoldDependencyMeta wrap late fold uses after collapse.
  */
 export function collapseSameSubschemaEntityFetchesForTest(
   stitchingInfo: StitchingInfo,
-  group: Array<Extract<StitchPlanNode, { kind: 'Fetch' }> & { entityTypeName: string }>,
-): StitchPlanNode {
-  return withFoldScheduleMeta(collapseSameSubschemaEntityFetches(stitchingInfo, group), group);
+  group: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & { entityTypeName: string }>,
+): QueryPlanBuildNode {
+  return withFoldDependencyMeta(collapseSameSubschemaEntityFetches(stitchingInfo, group), group);
 }
 
 /**
@@ -80,25 +80,25 @@ export function collapseSameSubschemaEntityFetchesForTest(
  *   fan-outs that must keep sameKey isolation)
  * - Drop exact-duplicate Fetches left by double nested planning
  */
-export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function optimizeQueryPlanNode(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
-    node.kind === 'Island' ||
-    node.kind === 'Subscription' ||
-    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
+    node.kind === 'IslandNode' ||
+    node.kind === 'SubscriptionNode' ||
+    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
   ) {
     return node.continue
       ? {
           ...node,
-          continue: optimizeStitchPlanNode(node.continue, planCtx),
+          continue: optimizeQueryPlanNode(node.continue, planCtx),
         }
       : node;
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return {
       ...node,
-      ifClause: node.ifClause ? optimizeStitchPlanNode(node.ifClause, planCtx) : undefined,
-      elseClause: node.elseClause ? optimizeStitchPlanNode(node.elseClause, planCtx) : undefined,
+      ifClause: node.ifClause ? optimizeQueryPlanNode(node.ifClause, planCtx) : undefined,
+      elseClause: node.elseClause ? optimizeQueryPlanNode(node.elseClause, planCtx) : undefined,
     };
   }
   if (node.kind !== 'Sequence' && node.kind !== 'Parallel') {
@@ -106,26 +106,26 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
   }
 
   const kind = node.kind;
-  const hasRootFetch = (n: StitchPlanNode): boolean => {
-    if (n.kind === 'Fetch') {
+  const hasRootFetch = (n: QueryPlanBuildNode): boolean => {
+    if (n.kind === 'FetchNode') {
       return Boolean(n.rootField);
     }
     if (n.kind === 'Parallel' || n.kind === 'Sequence') {
       return n.nodes.some(hasRootFetch);
     }
-    if (n.kind === 'Condition') {
+    if (n.kind === 'ConditionNode') {
       return (
         (n.ifClause != null && hasRootFetch(n.ifClause)) ||
         (n.elseClause != null && hasRootFetch(n.elseClause))
       );
     }
-    if (n.kind === 'Island') {
+    if (n.kind === 'IslandNode') {
       return true;
     }
     return false;
   };
-  const flat: StitchPlanNode[] = [];
-  for (const child of node.nodes.map(c => optimizeStitchPlanNode(c, planCtx))) {
+  const flat: QueryPlanBuildNode[] = [];
+  for (const child of node.nodes.map(c => optimizeQueryPlanNode(c, planCtx))) {
     // Do not flatten Parallel groups that contain root Fetches - shared-root
     // sameKey isolation (account vs chat) requires each alias's fan-out to stay
     // in its own Parallel unit.
@@ -139,12 +139,12 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
   // Parallel: union same-subgraph entity types across paths/selections first
   // (inStock∥shippingEstimate, multi-path inventory), then multi-path merge
   // for identical selections that did not union.
-  const coalesced: StitchPlanNode[] = [];
+  const coalesced: QueryPlanBuildNode[] = [];
   if (kind === 'Parallel') {
-    const byType = new Map<string, Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>>();
-    const nonEntity: StitchPlanNode[] = [];
+    const byType = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
+    const nonEntity: QueryPlanBuildNode[] = [];
     for (const child of flat) {
-      if (child.kind !== 'Fetch' || !entityTypeKey(child)) {
+      if (child.kind !== 'FetchNode' || !entityTypeKey(child)) {
         nonEntity.push(child);
         continue;
       }
@@ -156,7 +156,7 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
       }
       list.push(child);
     }
-    const afterUnion: StitchPlanNode[] = [...nonEntity];
+    const afterUnion: QueryPlanBuildNode[] = [...nonEntity];
     for (const group of byType.values()) {
       const united = tryUnionEntityFetches(stitchingInfo, group, planCtx);
       if (united) {
@@ -167,7 +167,7 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
         // Union refused (requires / arg conflict) - still merge identical
         // selections across paths within this type when fully compatible
         // (object-identity subschema + entity + selection + gate).
-        const byCompat = new Map<string, Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>>();
+        const byCompat = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
         for (const f of group) {
           const ck =
             fetchMergeCompatKey(f) ??
@@ -188,11 +188,11 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
         }
       }
     }
-    const batchGroups = new Map<string, Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>>();
-    const rest: StitchPlanNode[] = [];
+    const batchGroups = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
+    const rest: QueryPlanBuildNode[] = [];
     const seenExact = new Set<string>();
     for (const child of afterUnion) {
-      if (child.kind !== 'Fetch') {
+      if (child.kind !== 'FetchNode') {
         rest.push(child);
         continue;
       }
@@ -229,7 +229,7 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
   } else {
     const seenIslands = new Map<string, number>();
     for (const child of flat) {
-      if (child.kind === 'Island') {
+      if (child.kind === 'IslandNode') {
         const ik = `${child.parentTypeName}.${child.fieldNode.name.value}::${islandFlattenPaths(
           child,
         )
@@ -239,13 +239,13 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
         if (existingIdx != null) {
           // Same local field from overlapping fragments: merge selections
           // instead of dropping the later Island (would lose customer, etc.).
-          const existing = coalesced[existingIdx] as Extract<StitchPlanNode, { kind: 'Island' }>;
+          const existing = coalesced[existingIdx] as Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>;
           const mergedContinue =
             existing.continue && child.continue
               ? ({
                   kind: 'Parallel' as const,
                   nodes: [existing.continue, child.continue],
-                } satisfies StitchPlanNode)
+                } satisfies QueryPlanBuildNode)
               : (existing.continue ?? child.continue);
           coalesced[existingIdx] = {
             ...existing,
@@ -258,14 +258,14 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
             ),
             // Dual @include fragments on the same field: keep either gate (OR).
             runIf: orRunIf(existing.runIf, child.runIf),
-            continue: mergedContinue ? optimizeStitchPlanNode(mergedContinue, planCtx) : undefined,
+            continue: mergedContinue ? optimizeQueryPlanNode(mergedContinue, planCtx) : undefined,
           };
           continue;
         }
         seenIslands.set(ik, coalesced.length);
       }
       const prev = coalesced[coalesced.length - 1];
-      if (child.kind === 'Fetch' && prev?.kind === 'Fetch') {
+      if (child.kind === 'FetchNode' && prev?.kind === 'FetchNode') {
         const a = coalesceFetchKey(prev);
         const b = coalesceFetchKey(child);
         if (
@@ -291,7 +291,7 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
     const seqNodes = pathCoalesced.kind === 'Sequence' ? pathCoalesced.nodes : [pathCoalesced];
     const withinBatched = tryBatchWithinSequence(seqNodes, stitchingInfo);
     if (withinBatched) {
-      return optimizeStitchPlanNode({ kind: 'Sequence', nodes: withinBatched }, planCtx);
+      return optimizeQueryPlanNode({ kind: 'Sequence', nodes: withinBatched }, planCtx);
     }
     if (seqNodes.length === 1) {
       return seqNodes[0]!;
@@ -306,7 +306,7 @@ export function optimizeStitchPlanNode(node: StitchPlanNode, planCtx: PlanCtx): 
   if (kind === 'Parallel') {
     const crossBatched = tryCrossBatchSequences(coalesced, stitchingInfo);
     if (crossBatched) {
-      return optimizeStitchPlanNode(crossBatched, planCtx);
+      return optimizeQueryPlanNode(crossBatched, planCtx);
     }
   }
 

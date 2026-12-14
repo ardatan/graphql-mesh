@@ -79,7 +79,7 @@ function collectSource(
 }
 
 /** True when the planned source tree covers the planned needed tree. */
-export function coverageProgramCovers(
+export function coverageSelectionCovers(
   source: readonly StitchCoverageNode[] | undefined,
   needed: readonly StitchCoverageNode[] | undefined,
   variableValues?: CoverageVariableValues,
@@ -111,14 +111,14 @@ export function coverageProgramCovers(
         if (!match.nested) {
           return false;
         }
-        if (!coverageProgramCovers(match.nested, node.children, variableValues)) {
+        if (!coverageSelectionCovers(match.nested, node.children, variableValues)) {
           return false;
         }
       }
       continue;
     }
     if (node.kind === 'inline') {
-      if (!coverageProgramCovers(source, node.children ?? [], variableValues)) {
+      if (!coverageSelectionCovers(source, node.children ?? [], variableValues)) {
         return false;
       }
       continue;

@@ -1,15 +1,15 @@
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 
 export type FetchOccurrence =
   | {
-      kind: 'Fetch';
-      node: Extract<StitchPlanNode, { kind: 'Fetch' }>;
+      kind: 'FetchNode';
+      node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
     }
   | {
       kind: 'BatchAlias';
-      node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>;
+      node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
       aliasIndex: number;
-      synthetic: Extract<StitchPlanNode, { kind: 'Fetch' }>;
+      synthetic: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
     };
 
 /**
@@ -19,17 +19,17 @@ export type FetchOccurrence =
  * One entry per occurrence — not deduped by node identity.
  */
 export function forEachExecutableFetchOccurrence(
-  node: StitchPlanNode,
+  node: QueryPlanBuildNode,
   visit: (occurrence: FetchOccurrence) => void,
 ): void {
-  if (node.kind === 'Fetch') {
-    visit({ kind: 'Fetch', node });
+  if (node.kind === 'FetchNode') {
+    visit({ kind: 'FetchNode', node });
     if (node.continue) {
       forEachExecutableFetchOccurrence(node.continue, visit);
     }
     return;
   }
-  if (node.kind === 'BatchFetch') {
+  if (node.kind === 'BatchFetchNode') {
     for (let aliasIndex = 0; aliasIndex < node.aliases.length; aliasIndex++) {
       const alias = node.aliases[aliasIndex]!;
       visit({
@@ -37,7 +37,7 @@ export function forEachExecutableFetchOccurrence(
         node,
         aliasIndex,
         synthetic: {
-          kind: 'Fetch',
+          kind: 'FetchNode',
           subschema: node.subschema,
           entityTypeName: alias.entityTypeName,
           selectionSet: alias.selectionSet,
@@ -50,13 +50,13 @@ export function forEachExecutableFetchOccurrence(
     }
     return;
   }
-  if (node.kind === 'Island' || node.kind === 'Subscription') {
+  if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
     if (node.continue) {
       forEachExecutableFetchOccurrence(node.continue, visit);
     }
     return;
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     if (node.ifClause) {
       forEachExecutableFetchOccurrence(node.ifClause, visit);
     }

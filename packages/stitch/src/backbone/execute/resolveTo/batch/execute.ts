@@ -10,7 +10,7 @@ import {
   mergeRootValues,
   parentMatchesIslandType,
   responsePathFromSegments,
-} from '../../../executeStitchPlan.js';
+} from '../../../executeQueryPlan.js';
 import {
   evaluateResolveToArgValue,
   templatesNeedFieldArgs,
@@ -21,7 +21,7 @@ import {
   resolveToJsonSourceArgsUsesBatch,
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
+import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../../types.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
@@ -33,7 +33,7 @@ import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
  * parents, then write `responseKey` (optional valueKeyField / resultPath).
  */
 export function executeResolveToBatchFetch(
-  node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   const batch = node.resolveToBatch!;
@@ -99,7 +99,7 @@ export function executeResolveToBatchFetch(
 
   const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
     const apply = (obj: Record<string, any>) => {
-      // Same dual-write merge as resolveToWrite: overlapping interface hops can
+      // Same dual-write merge as resolveToWrite: overlapping interface nodes can
       // both write author { id } / author { name }; replace still wins for null.
       if (
         fieldValue != null &&

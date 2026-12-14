@@ -39,17 +39,17 @@ function keyMapOf(obj: Record<string | symbol, any>): Record<string, unknown> {
   return created;
 }
 
-export function stampStitchKeysFromProgram(
+export function stampStitchKeysFromSelection(
   value: unknown,
-  program: readonly StitchKeyInject[] | undefined,
+  execution: readonly StitchKeyInject[] | undefined,
   schema?: GraphQLSchema,
 ): void {
-  if (value == null || program == null) {
+  if (value == null || execution == null) {
     return;
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      stampStitchKeysFromProgram(item, program, schema);
+      stampStitchKeysFromSelection(item, execution, schema);
     }
     return;
   }
@@ -57,19 +57,19 @@ export function stampStitchKeysFromProgram(
     return;
   }
   const obj = value as Record<string | symbol, any>;
-  for (const node of program) {
+  for (const node of execution) {
     if (node.children && node.responseKey === '' && node.fieldName === '') {
       if (!fragmentApplies(schema, node.typeCondition, obj as Record<string, any>)) {
         continue;
       }
-      stampStitchKeysFromProgram(obj, node.children, schema);
+      stampStitchKeysFromSelection(obj, node.children, schema);
       continue;
     }
     if (node.inject && node.responseKey in obj) {
       keyMapOf(obj)[node.fieldName] = obj[node.responseKey];
     }
     if (node.children != null && obj[node.responseKey] != null) {
-      stampStitchKeysFromProgram(obj[node.responseKey], node.children, schema);
+      stampStitchKeysFromSelection(obj[node.responseKey], node.children, schema);
     }
   }
 }

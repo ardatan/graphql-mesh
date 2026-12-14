@@ -401,7 +401,7 @@ describe('backbone correctness: mutation serial semantics', () => {
       `),
     });
     // Error is confined to nullable Payload.optional; first root stays an object
-    // so second must still run (do not abortRemainingHops).
+    // so second must still run (do not abortRemainingNodes).
     expect(order).toEqual(['first', 'second']);
     expect(result.data).toEqual({
       first: { optional: null },
@@ -413,7 +413,7 @@ describe('backbone correctness: mutation serial semantics', () => {
   it('aborts later mutation roots when a non-null root Island resolves to null', async () => {
     const order: string[] = [];
     // Remote provides a Mutation type so stitchSchemas can extend it; the
-    // gateway-local fields below become root Islands (not Fetch hops).
+    // gateway-local fields below become root Islands (not Fetch nodes).
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Mutation {
@@ -465,7 +465,7 @@ describe('backbone correctness: mutation serial semantics', () => {
         }
       `),
     });
-    // Success-path Island null must set abortRemainingHops (Fetch parity).
+    // Success-path Island null must set abortRemainingNodes (Fetch parity).
     expect(order).toEqual(['first']);
     expect(result.data).toBeNull();
   });
@@ -555,8 +555,8 @@ describe('backbone correctness: mutation serial semantics', () => {
   });
 });
 
-describe('backbone correctness: nullable entity hop survival', () => {
-  it('keeps independent root branch when a nullable entity hop fails', async () => {
+describe('backbone correctness: nullable entity node survival', () => {
+  it('keeps independent root branch when a nullable entity node fails', async () => {
     const authors = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type User {
@@ -628,7 +628,7 @@ describe('backbone correctness: nullable entity hop survival', () => {
         }
       `),
     });
-    // Independent root `ping` must survive a failed nullable author email hop.
+    // Independent root `ping` must survive a failed nullable author email node.
     expect(result.data?.ping).toBe('pong');
     expect((result.data as any)?.post?.id).toBe('p1');
     expect((result.data as any)?.post?.author?.id).toBe('u1');

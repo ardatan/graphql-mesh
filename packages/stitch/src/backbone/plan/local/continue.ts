@@ -1,18 +1,18 @@
 import { getNamedType, isAbstractType, isInterfaceType, isObjectType } from 'graphql';
 import type { FieldNode, FragmentDefinitionNode, GraphQLSchema } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
 import { nestedPlanners } from '../nestedPlanners.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
-import { stampAncestorTypeGuardsOnLocalHops } from '../typeGuards.js';
-import type { LocalHopGuardScope } from '../typeGuards.js';
-import { mergeOverlappingLocalFieldHops, planLocalFieldIslandsFromSelections } from './islands.js';
+import { stampAncestorTypeGuardsOnLocalNodes } from '../typeGuards.js';
+import type { LocalNodeGuardScope } from '../typeGuards.js';
+import { mergeOverlappingLocalFieldNodes, planLocalFieldIslandsFromSelections } from './islands.js';
 
 /**
  * Nested field names already present under `fieldName` in `available`
  * (optionally scoped to a concrete inline fragment). Used to strip
- * @provides-covered leaves from unavailable remnants so owner hops fetch
+ * @provides-covered leaves from unavailable remnants so owner nodes fetch
  * keys only.
  */
 
@@ -22,13 +22,13 @@ export function planContinueAfterLocalField(
   childPath: PathSegment[],
   planCtx: PlanCtx,
   /**
-   * Preferred assumed source for merge follow-ups. `@resolveTo` Fetch hops
+   * Preferred assumed source for merge follow-ups. `@resolveTo` Fetch nodes
    * must continue against the targeted subschema (skipTypeMerging: true);
    * Islands keep the first merged target when omitted.
    */
   preferredSource?: Subschema,
-  guardScope?: LocalHopGuardScope,
-): StitchPlanNode | undefined {
+  guardScope?: LocalNodeGuardScope,
+): QueryPlanBuildNode | undefined {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -48,7 +48,7 @@ export function planContinueAfterLocalField(
         ? preferredSource
         : undefined) ?? (merged.targetSubschemas.keys().next().value as Subschema | undefined);
     if (someSource) {
-      // Entity hops from flattened fields; nested locals are planned from the
+      // Entity nodes from flattened fields; nested locals are planned from the
       // original selections below so `... on ProductEvent` guards survive.
       const mergedContinue = nestedPlanners.planMergedTypeFollowUps(
         returnType.name,
@@ -69,13 +69,13 @@ export function planContinueAfterLocalField(
         localGuardScope,
       );
       const stampedEntity = mergedContinue
-        ? stampAncestorTypeGuardsOnLocalHops(mergedContinue, guardScope?.ancestorGuards)
+        ? stampAncestorTypeGuardsOnLocalNodes(mergedContinue, guardScope?.ancestorGuards)
         : undefined;
       const stampedLocals = guardedLocals.length
-        ? guardedLocals.map(n => stampAncestorTypeGuardsOnLocalHops(n, guardScope?.ancestorGuards))
+        ? guardedLocals.map(n => stampAncestorTypeGuardsOnLocalNodes(n, guardScope?.ancestorGuards))
         : [];
       if (stampedEntity != null || stampedLocals.length) {
-        const combined = mergeOverlappingLocalFieldHops(schema, [
+        const combined = mergeOverlappingLocalFieldNodes(schema, [
           ...(stampedEntity == null
             ? []
             : stampedEntity.kind === 'Sequence' || stampedEntity.kind === 'Parallel'
@@ -123,14 +123,14 @@ export function planContinueAfterLocalField(
  * Continue after a Subscription event payload. Missing entity fields on the
  * event payload (and nested merged objects) are hydrated at runtime by
  * `hydrateEventPayload` so event leaves win; this continuation holds nested
- * gateway-local hops (`@resolveTo` / `Island`) and their own follow-ups.
+ * gateway-local nodes (`@resolveTo` / `Island`) and their own follow-ups.
  */
 export function planContinueAfterSubscription(
   field: { type: any },
   fieldNode: FieldNode,
   childPath: PathSegment[],
   planCtx: PlanCtx,
-): StitchPlanNode | undefined {
+): QueryPlanBuildNode | undefined {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;

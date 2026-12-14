@@ -39,7 +39,7 @@ import {
 } from './jsonSelection/index.js';
 
 /**
- * Explicit planning bag for one `buildStitchPlan` call. Filled once there,
+ * Explicit planning bag for one `buildQueryPlan` call. Filled once there,
  * then threaded read-only into planners (no module globals / AsyncLocalStorage).
  */
 export type FieldNodesByFieldTable = Record<string, Record<string, FieldNode[]>>;
@@ -58,7 +58,7 @@ export type PlanCtx = {
   /** Planning fragments for the in-flight operation. */
   fragments: Record<string, FragmentDefinitionNode>;
   /**
-   * Client operation execute and projection read. Hop planning stays on
+   * Client operation execute and projection read. Node planning stays on
    * {@link operation}. Execute stamps use this when pubsub inject widened the
    * planning document. Absent means the planning operation is also the client.
    */
@@ -648,7 +648,7 @@ export function isolateResolveToDepAgainstSelection(
   // Update overlay copies only — seed from stitch-time base when first touched.
   // fieldNodeKey ignores children, so author.profile{id} and editor.profile{editorId}
   // share a key: merge every owner's nested selections into the aliased fetch so
-  // remapped hops still see editorId / id (not only the first owner's children).
+  // remapped nodes still see editorId / id (not only the first owner's children).
   const mergedType = planFieldNodesByField(planCtx)?.[typeName];
   const sameKeyDeps: FieldNode[] = [];
   if (mergedType) {

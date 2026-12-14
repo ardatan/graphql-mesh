@@ -123,7 +123,7 @@ function calculateDelegationStage(
   const delegationMap: Map<Subschema, SelectionSetNode> = new Map();
 
   /**
-   * Schedule @requires selections for a deferred computed field so the next
+   * Dependencies @requires selections for a deferred computed field so the next
    * stage can re-enter once deps are fetched (multi-stage).
    */
   function scheduleRequiresFetch(target: Subschema, fieldName: string): void {
@@ -148,7 +148,7 @@ function calculateDelegationStage(
       // Only expand deps that already live on the initial source schema
       // (@external). Missing-from-source deps are already injected into
       // fieldsNotInSubschema via fieldNodesByField; re-scheduling those
-      // (e.g. author for byNovice) races computed hops ahead of nested
+      // (e.g. author for byNovice) races computed nodes ahead of nested
       // requires resolution.
       const onInitialSource = initialSourceSubschemas.some(s => {
         const t = s.transformedSchema.getType(mergedTypeInfo.typeName);
@@ -945,7 +945,7 @@ function selectionSetAvailableCloneLess(
     }
     // Schema presence is not enough for deferred computed fields: the defer
     // transform strips them from the initial request, so they are not on the
-    // parent until a later merge hop fetches them.
+    // parent until a later merge node fetches them.
     const onInitial = initialFieldMaps.some((fm, i) => {
       if (fm?.[fieldName] == null) {
         return false;
@@ -1035,7 +1035,7 @@ function recordFetchedFields(
 ): void {
   // Deep-record nested fields only when this subschema owns them. External
   // nested fields (author { yearsOfExperience } from B) must not count as
-  // fetched until a later hop - otherwise byNovice stages too early.
+  // fetched until a later node - otherwise byNovice stages too early.
   // Owned nested fields (data { foo } from A) do count so requirer can share
   // the same mergeFields promiseReduce before inaccessible nulling.
   for (const [subschema, selectionSet] of delegationMap) {

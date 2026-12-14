@@ -1,7 +1,7 @@
 import { Kind, type DirectiveNode, type SelectionNode } from 'graphql';
 import { andRunIf, asRunIfDnf, neverRunIf } from '../../runIf.js';
 import type { StitchRunIf, StitchRunIfClause } from '../../types.js';
-import { isUnconditionallyOmittedByDirectives } from '../local/hopMeta.js';
+import { isUnconditionallyOmittedByDirectives } from '../local/nodeMeta.js';
 
 /**
  * `@skip`/`@include` on a selection → runIf DNF, `'omit'` for literal false,

@@ -15,14 +15,14 @@ import {
   isGraphQLErrorLike,
   maybeAbortMutationAfterNullifiedRoot,
   responsePathFromSegments,
-} from '../../../executeStitchPlan.js';
+} from '../../../executeQueryPlan.js';
 import {
   applyResolveToJsonSelection,
   resolveToJsonSourceArgsUsesBatch,
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import type { BackboneExecutionContext } from '../../../types.js';
 import { executeDelegatedDocument } from '../../delegateDocument.js';
-import { resolveToHopReturnType } from '../write.js';
+import { resolveToNodeReturnType } from '../write.js';
 import { clonePlainBatchArgs, jsonBatchParentIdentity } from './identity.js';
 import { mapResolveToBatchResults } from './mapResults.js';
 import type { BatchArgGroup, ResolveToBatchNode, ResolveToBatchParent } from './types.js';
@@ -128,7 +128,7 @@ export function runResolveToBatchGroup({
     }
   }
   // Classic keysArg packing is independent of JSON arg mapping (e.g. locale
-  // from `$context` plus `ids` from keyField). `$batch` hops omit keysArg.
+  // from `$context` plus `ids` from keyField). `$batch` nodes omit keysArg.
   if (keysArg) {
     deepSetPath(args, keysArg, keys);
   }
@@ -208,10 +208,10 @@ export function runResolveToBatchGroup({
     });
   };
 
-  const hopOperation = sourceOperation ?? OperationTypeNode.QUERY;
-  const hopReturnType = resolveToHopReturnType(
+  const nodeOperation = sourceOperation ?? OperationTypeNode.QUERY;
+  const nodeReturnType = resolveToNodeReturnType(
     node.subschema,
-    hopOperation,
+    nodeOperation,
     sourceField.name.value,
   );
   return handleMaybePromise(
@@ -223,10 +223,10 @@ export function runResolveToBatchGroup({
             args,
             ctx,
             info as any,
-            hopReturnType,
+            nodeReturnType,
           )
         : Promise.reject(
-            new Error('resolveTo batch hop is missing a plan-time delegated document'),
+            new Error('resolveTo batch node is missing a plan-time delegated document'),
           ),
     value => {
       if (value instanceof Error || isGraphQLErrorLike(value)) {

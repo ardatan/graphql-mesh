@@ -401,7 +401,7 @@ export type BatchedMergeDocumentResult = {
 };
 
 /**
- * Prebuilt merge hop document from MergedTypeConfig + subgraph schema
+ * Prebuilt merge node document from MergedTypeConfig + subgraph schema
  * (not federation-hardcoded `_entities` / `representations` / `_Any`).
  * Forwards the client operation name when present (subgraph tracing/logs).
  *

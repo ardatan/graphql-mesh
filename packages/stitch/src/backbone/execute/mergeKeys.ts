@@ -3,8 +3,8 @@ import { parentHasStitchedMergeKeyField, readStitchedMergeKeyField } from '../st
 /**
  * True when every merge-key leaf was selected onto `parent` (runtime
  * satisfiability). Explicit `null` counts as present (federation null-keys:
- * intermediate entity returned null) so downstream hops skip silently.
- * Missing keys (`!(key in parent)`) → leftover hop would send
+ * intermediate entity returned null) so downstream nodes skip silently.
+ * Missing keys (`!(key in parent)`) → leftover node would send
  * `email: undefined` and produce a variable error instead of SATISFIABILITY_ERROR.
  */
 export function parentHasMergeKeys(

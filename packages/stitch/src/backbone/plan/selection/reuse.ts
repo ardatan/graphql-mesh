@@ -1,5 +1,5 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import type { StitchPlanNode, StitchReuseNode, StitchReuseProgram } from '../../types.js';
+import type { QueryPlanBuildNode, StitchReuseNode, StitchReuseSelection } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 function compileNodes(selectionSet: SelectionSetNode): StitchReuseNode[] {
@@ -44,7 +44,7 @@ function hasArguments(nodes: readonly StitchReuseNode[]): boolean {
   return false;
 }
 
-export function compileReuseProgram(selectionSet: SelectionSetNode): StitchReuseProgram {
+export function compileReuseSelection(selectionSet: SelectionSetNode): StitchReuseSelection {
   let leafOnly = true;
   const topKeys: string[] = [];
   for (const sel of selectionSet.selections) {
@@ -86,38 +86,38 @@ function leafNames(selectionSet: SelectionSetNode): string[] {
   return names;
 }
 
-export function stampReusePrograms(root: StitchPlanNode, _planCtx?: PlanCtx): StitchPlanNode {
+export function stampReuseSelections(root: QueryPlanBuildNode, _planCtx?: PlanCtx): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
-    return { kind: root.kind, nodes: root.nodes.map(node => stampReusePrograms(node)) };
+    return { kind: root.kind, nodes: root.nodes.map(node => stampReuseSelections(node)) };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
-      ifClause: root.ifClause ? stampReusePrograms(root.ifClause) : undefined,
-      elseClause: root.elseClause ? stampReusePrograms(root.elseClause) : undefined,
+      ifClause: root.ifClause ? stampReuseSelections(root.ifClause) : undefined,
+      elseClause: root.elseClause ? stampReuseSelections(root.elseClause) : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
-    return root.continue ? { ...root, continue: stampReusePrograms(root.continue) } : root;
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+    return root.continue ? { ...root, continue: stampReuseSelections(root.continue) } : root;
   }
-  if (root.kind === 'Fetch') {
-    const stamped: StitchPlanNode = {
+  if (root.kind === 'FetchNode') {
+    const stamped: QueryPlanBuildNode = {
       ...root,
-      reuseProgram: compileReuseProgram(root.selectionSet),
+      reuseSelection: compileReuseSelection(root.selectionSet),
       nullEntityLeafNames: leafNames(root.selectionSet),
-      continue: root.continue ? stampReusePrograms(root.continue) : undefined,
+      continue: root.continue ? stampReuseSelections(root.continue) : undefined,
     };
     return stamped;
   }
-  if (root.kind === 'BatchFetch') {
+  if (root.kind === 'BatchFetchNode') {
     return {
       ...root,
       aliases: root.aliases.map(alias => ({
         ...alias,
-        reuseProgram: compileReuseProgram(alias.selectionSet),
+        reuseSelection: compileReuseSelection(alias.selectionSet),
         nullEntityLeafNames: leafNames(alias.selectionSet),
       })),
-      continue: root.continue ? stampReusePrograms(root.continue) : undefined,
+      continue: root.continue ? stampReuseSelections(root.continue) : undefined,
     };
   }
   return root;

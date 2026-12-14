@@ -12,8 +12,8 @@ import {
   representationIdentity as representationIdentityImport,
 } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, StitchReuseProgram } from '../types.js';
-import { copyReuseProgram, reuseProgramSatisfiedBy } from './reuseProgram.js';
+import type { BackboneExecutionContext, StitchReuseSelection } from '../types.js';
+import { copyReuseSelection, reuseSelectionSatisfiedBy } from './reuseSelection.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
 const getNamedType = getNamedTypeImport;
@@ -29,7 +29,7 @@ const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
 export const ENTITY_REUSE_ALL_TOP_KEYS = '*';
 
 export type EntityReusePlanHint = {
-  entityHopCount: number;
+  entityNodeCount: number;
   topKeys: Set<string>;
 };
 
@@ -41,7 +41,7 @@ export function entityReuseIndexKey(subschema: Subschema, entityTypeName: string
 
 function shouldRememberForPlan(
   ctx: BackboneExecutionContext,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
   source: 'seed' | 'entity',
 ): boolean {
@@ -50,69 +50,69 @@ function shouldRememberForPlan(
   if (index == null) {
     return true;
   }
-  const hint = index.get(entityReuseIndexKey(hopSubschema, entityTypeName));
+  const hint = index.get(entityReuseIndexKey(nodeSubschema, entityTypeName));
   if (hint == null) {
     return false;
   }
-  // Seed from root/island when at least one entity hop can consume it.
+  // Seed from root/island when at least one entity node can consume it.
   if (source === 'seed') {
-    return hint.entityHopCount >= 1;
+    return hint.entityNodeCount >= 1;
   }
-  // After an entity hop, only remember when another entity hop for the same
-  // subschema+type exists (cross-hop dedupe). Same-batch parents share HTTP.
-  return hint.entityHopCount >= 2;
+  // After an entity node, only remember when another entity node for the same
+  // subschema+type exists (cross-node dedupe). Same-batch parents share HTTP.
+  return hint.entityNodeCount >= 2;
 }
 
-export type EntityReuseHopPhase = {
-  /** False on the first executed hop for this subschema+type (nothing remembered yet). */
+export type EntityReuseNodePhase = {
+  /** False on the first executed node for this subschema+type (nothing remembered yet). */
   tryReuse: boolean;
-  /** False on the last executed hop (no later consumer). */
+  /** False on the last executed node (no later consumer). */
   remember: boolean;
 };
 
 /**
- * Once per executed entity hop. Pair with {@link undoEntityReuseHop} when a
+ * Once per executed entity node. Pair with {@link undoEntityReuseNode} when a
  * BatchFetch probes reuse then falls through to per-alias Fetch.
  */
-export function beginEntityReuseHop(
+export function beginEntityReuseNode(
   ctx: BackboneExecutionContext,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
-): EntityReuseHopPhase {
+): EntityReuseNodePhase {
   const index = ctx.entityReusePlanIndex;
   if (index == null) {
     return { tryReuse: true, remember: true };
   }
-  const key = entityReuseIndexKey(hopSubschema, entityTypeName);
+  const key = entityReuseIndexKey(nodeSubschema, entityTypeName);
   const hint = index.get(key);
-  if (hint == null || hint.entityHopCount < 1) {
+  if (hint == null || hint.entityNodeCount < 1) {
     return { tryReuse: false, remember: false };
   }
-  let seen = ctx.entityReuseHopSeen;
+  let seen = ctx.entityReuseNodeSeen;
   if (seen == null) {
     seen = new Map();
-    ctx.entityReuseHopSeen = seen;
+    ctx.entityReuseNodeSeen = seen;
   }
   const n = (seen.get(key) ?? 0) + 1;
   seen.set(key, n);
-  // tryReuse stays on for the first hop: root/island seed may already have
-  // remembered this representation. Remember only when a later hop can read it.
+  // tryReuse stays on for the first node: root/island seed may already have
+  // remembered this representation. Remember only when a later node can read it.
   return {
     tryReuse: true,
-    remember: n < hint.entityHopCount,
+    remember: n < hint.entityNodeCount,
   };
 }
 
-export function undoEntityReuseHop(
+export function undoEntityReuseNode(
   ctx: BackboneExecutionContext,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
 ): void {
-  const seen = ctx.entityReuseHopSeen;
+  const seen = ctx.entityReuseNodeSeen;
   if (seen == null) {
     return;
   }
-  const key = entityReuseIndexKey(hopSubschema, entityTypeName);
+  const key = entityReuseIndexKey(nodeSubschema, entityTypeName);
   const n = seen.get(key);
   if (n == null) {
     return;
@@ -127,7 +127,7 @@ export function undoEntityReuseHop(
 /**
  * Hash remember/copy for entity reuse. Off for mutations and after errors.
  * Kept on for the direct wire path too: skipping it increases subgraph
- * `_entities` request counts when a later hop needs leaves already fetched
+ * `_entities` request counts when a later node needs leaves already fetched
  * for the same representation.
  */
 export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
@@ -164,16 +164,16 @@ export function encodeEntityReuseHash(
 
 export function representationHash(
   parent: Record<string, any>,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
-  /** Context value tuple identity; required for contextual hops. */
+  /** Context value tuple identity; required for contextual nodes. */
   contextIdentity?: string | null,
 ): string | null {
-  const sub = hopSubschema.name ?? `anon:${entityTypeName}`;
+  const sub = nodeSubschema.name ?? `anon:${entityTypeName}`;
   const hashTuple = (kind: string, identity: string) =>
     encodeEntityReuseHash(sub, entityTypeName, kind, identity, contextIdentity);
   const keyedParent = parentWithStitchKeysAsFields(parent);
-  const entry = getBatchedMergeEntry(hopSubschema, entityTypeName);
+  const entry = getBatchedMergeEntry(nodeSubschema, entityTypeName);
   if (entry) {
     // Always go through entry.key — a key callback may map parent.sku → {id},
     // so reading parent[learnedField] would collide unrelated entities.
@@ -192,7 +192,7 @@ export function representationHash(
   // Classic stitching merge (`args` / selectionSet) — hash key fields from
   // selectionSet so we do not invoke user `args()` (call-count sensitive;
   // also may be expensive). Fall back to args() only when no selectionSet.
-  const mergeConfig = hopSubschema.merge?.[entityTypeName];
+  const mergeConfig = nodeSubschema.merge?.[entityTypeName];
   if (!mergeConfig) {
     return null;
   }
@@ -234,7 +234,7 @@ export function representationHash(
 const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
 
 /** Per-subschema transformed schema + field maps. Plan/execute lookups share one cache. */
-const hopSchemaCache = new WeakMap<
+const nodeSchemaCache = new WeakMap<
   Subschema,
   {
     schema: GraphQLSchema | undefined;
@@ -242,23 +242,23 @@ const hopSchemaCache = new WeakMap<
   }
 >();
 
-function hopSchemaEntry(hopSubschema: Subschema) {
-  let entry = hopSchemaCache.get(hopSubschema);
+function nodeSchemaEntry(nodeSubschema: Subschema) {
+  let entry = nodeSchemaCache.get(nodeSubschema);
   if (!entry) {
     entry = {
-      schema: hopSubschema.transformedSchema ?? hopSubschema.schema,
+      schema: nodeSubschema.transformedSchema ?? nodeSubschema.schema,
       fieldsByType: new Map(),
     };
-    hopSchemaCache.set(hopSubschema, entry);
+    nodeSchemaCache.set(nodeSubschema, entry);
   }
   return entry;
 }
 
-function hopEntityFields(
-  hopSubschema: Subschema,
+function nodeEntityFields(
+  nodeSubschema: Subschema,
   entityTypeName: string,
 ): GraphQLFieldMap<any, any> | undefined {
-  const entry = hopSchemaEntry(hopSubschema);
+  const entry = nodeSchemaEntry(nodeSubschema);
   const cached = entry.fieldsByType.get(entityTypeName);
   if (cached !== undefined) {
     return cached ?? undefined;
@@ -361,24 +361,24 @@ export function batchedKeyIdentity(
 }
 
 /**
- * Merge-key field names for an entity on a hop subschema (selectionSet keys).
+ * Merge-key field names for an entity on a node subschema (selectionSet keys).
  * Always retained in the reuse snapshot even when the field def has args.
  */
 export function entityMergeKeyFieldNames(
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
 ): Set<string> {
-  let byType = mergeKeyFieldNamesBySubschema.get(hopSubschema);
+  let byType = mergeKeyFieldNamesBySubschema.get(nodeSubschema);
   if (!byType) {
     byType = new Map();
-    mergeKeyFieldNamesBySubschema.set(hopSubschema, byType);
+    mergeKeyFieldNamesBySubschema.set(nodeSubschema, byType);
   }
   const cached = byType.get(entityTypeName);
   if (cached) {
     return cached;
   }
   const names = new Set<string>();
-  const mergeConfig = hopSubschema.merge?.[entityTypeName];
+  const mergeConfig = nodeSubschema.merge?.[entityTypeName];
   if (mergeConfig?.selectionSet != null) {
     const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
     if (typeof ss === 'string') {
@@ -403,15 +403,15 @@ export function entityMergeKeyFieldNames(
  */
 export function snapshotEntityForReuse(
   parent: Record<string, any>,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
   leanTopKeys?: ReadonlySet<string> | null,
 ): Record<string, any> {
-  const fields = hopEntityFields(hopSubschema, entityTypeName);
+  const fields = nodeEntityFields(nodeSubschema, entityTypeName);
   if (fields == null) {
     return { ...parent };
   }
-  const keyFields = entityMergeKeyFieldNames(hopSubschema, entityTypeName);
+  const keyFields = entityMergeKeyFieldNames(nodeSubschema, entityTypeName);
   const lean =
     leanTopKeys != null && leanTopKeys.size > 0 && !leanTopKeys.has(ENTITY_REUSE_ALL_TOP_KEYS)
       ? leanTopKeys
@@ -437,20 +437,20 @@ export function snapshotEntityForReuse(
 
 export function rememberEntityForReuse(
   ctx: BackboneExecutionContext,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
   parent: Record<string, any>,
   contextIdentity?: string | null,
-  /** `seed` = root/island result; `entity` = after an entity hop (default). */
+  /** `seed` = root/island result; `entity` = after an entity node (default). */
   source: 'seed' | 'entity' = 'entity',
 ): void {
   if (!entityReuseAllowed(ctx)) {
     return;
   }
-  if (!shouldRememberForPlan(ctx, hopSubschema, entityTypeName, source)) {
+  if (!shouldRememberForPlan(ctx, nodeSubschema, entityTypeName, source)) {
     return;
   }
-  const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
+  const hash = representationHash(parent, nodeSubschema, entityTypeName, contextIdentity);
   if (!hash) {
     return;
   }
@@ -458,11 +458,11 @@ export function rememberEntityForReuse(
     ctx.entityByRepHash = new Map();
   }
   const leanTopKeys = ctx.entityReusePlanIndex?.get(
-    entityReuseIndexKey(hopSubschema, entityTypeName),
+    entityReuseIndexKey(nodeSubschema, entityTypeName),
   )?.topKeys;
   // Snapshot parent once (arg fields already stripped). Prefer the richer
-  // snapshot when the same rep was already seeded (root + later entity hop).
-  const snap = snapshotEntityForReuse(parent, hopSubschema, entityTypeName, leanTopKeys);
+  // snapshot when the same rep was already seeded (root + later entity node).
+  const snap = snapshotEntityForReuse(parent, nodeSubschema, entityTypeName, leanTopKeys);
   const prior = ctx.entityByRepHash.get(hash);
   // `prior` is always a previous snapshot (no arg fields), so merging snap on
   // top matches snapshot({ ...prior, ...parent }) without a second filter pass.
@@ -471,13 +471,13 @@ export function rememberEntityForReuse(
 
 /**
  * Seed entity-reuse cache from root Query/Mutation field results so later
- * `_entities` hops for the same rep (overlapping IDs across roots vs nested
+ * `_entities` nodes for the same rep (overlapping IDs across roots vs nested
  * paths) can skip HTTP. Only top-level return objects are seeded — nested
  * foreign stubs in the same payload are incomplete keys from other subgraphs.
  */
 export function seedEntityReuseFromRootValue(
   ctx: BackboneExecutionContext,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   value: unknown,
   returnType: GraphQLOutputType | undefined,
 ): void {
@@ -504,49 +504,49 @@ export function seedEntityReuseFromRootValue(
       continue;
     }
     // representationHash no-ops when this subschema does not merge `typeName`.
-    rememberEntityForReuse(ctx, hopSubschema, typeName, record, undefined, 'seed');
+    rememberEntityForReuse(ctx, nodeSubschema, typeName, record, undefined, 'seed');
   }
 }
 
 /**
- * Copy reused fields onto parent when a prior hop already produced the same
+ * Copy reused fields onto parent when a prior node already produced the same
  * representation with the needed leaves. Returns true when parent is complete.
  */
 export function tryReuseEntityIntoParent(
   ctx: BackboneExecutionContext,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
   parent: Record<string, any>,
   _selectionSet: SelectionSetNode,
   contextIdentity?: string | null,
-  reuseProgram?: StitchReuseProgram,
+  reuseSelection?: StitchReuseSelection,
 ): boolean {
-  if (reuseProgram == null) {
+  if (reuseSelection == null) {
     return false;
   }
   const hasContextIdentity = contextIdentity != null && contextIdentity !== '';
   if (!entityReuseAllowed(ctx) || !ctx.entityByRepHash?.size) {
     // Fall back: parent already has the needed selection from an earlier merge.
-    // Contextual hops must not reuse on presence alone — a prior hop may have
+    // Contextual nodes must not reuse on presence alone — a prior node may have
     // written the same leaves under a different context identity.
     if (hasContextIdentity) {
       return false;
     }
-    return reuseProgramSatisfiedBy(parent, reuseProgram, ctx.schema);
+    return reuseSelectionSatisfiedBy(parent, reuseSelection, ctx.schema);
   }
   // Presence shortcut is only safe without a context identity. Contextual
   // reuse must match the stored representation under the same group key.
-  if (!hasContextIdentity && reuseProgramSatisfiedBy(parent, reuseProgram, ctx.schema)) {
+  if (!hasContextIdentity && reuseSelectionSatisfiedBy(parent, reuseSelection, ctx.schema)) {
     return true;
   }
-  const hash = representationHash(parent, hopSubschema, entityTypeName, contextIdentity);
+  const hash = representationHash(parent, nodeSubschema, entityTypeName, contextIdentity);
   if (!hash) {
     return false;
   }
   const cached = ctx.entityByRepHash.get(hash);
-  if (!cached || !reuseProgramSatisfiedBy(cached, reuseProgram, ctx.schema)) {
+  if (!cached || !reuseSelectionSatisfiedBy(cached, reuseSelection, ctx.schema)) {
     return false;
   }
-  copyReuseProgram(parent, cached, reuseProgram, ctx.schema);
+  copyReuseSelection(parent, cached, reuseSelection, ctx.schema);
   return true;
 }

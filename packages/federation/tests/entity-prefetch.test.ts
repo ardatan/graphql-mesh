@@ -1,6 +1,6 @@
 import { getOperationAST, parse, print } from 'graphql';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import { buildStitchPlan } from '@graphql-tools/stitch';
+import { buildQueryPlan } from '@graphql-tools/stitch';
 import { exampleOperation } from '../../../bench/federation/fixtures/exampleOperation';
 import { schema as accounts } from '../../../bench/federation/fixtures/services/accounts/server';
 import { schema as inventory } from '../../../bench/federation/fixtures/services/inventory/server';
@@ -22,13 +22,13 @@ describe('inventory entity prefetch', () => {
     const fragments = Object.fromEntries(
       doc.definitions.filter(d => d.kind === 'FragmentDefinition').map(d => [d.name.value, d]),
     );
-    const plan = buildStitchPlan(stitched, operation, fragments as any);
-    const inv = plan.plan!.hops.find(
-      h => h.kind === 'Fetch' && h.subschema.name === 'INVENTORY',
+    const plan = buildQueryPlan(stitched, operation, fragments as any);
+    const inv = plan.plan!.nodes.find(
+      h => h.kind === 'FetchNode' && h.subschema.name === 'INVENTORY',
     ) as any;
     expect(inv?.prefetchDependsOn).toEqual(['f1']);
     expect(inv?.prefetchFlattenPaths).toEqual([['topProducts']]);
-    expect(plan.plan!.hops).toHaveLength(6);
+    expect(plan.plan!.nodes).toHaveLength(6);
 
     const result = await normalizedExecutor({
       schema: stitched,

@@ -1,4 +1,4 @@
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
 import { resolveToBatchInputPathSuffixes } from '../resolveTo/planBatch/deps.js';
 import { wireResolveToBatchArgDeps } from '../resolveTo/planBatch/wire.js';
 import { collectAnnotatedIds } from './annotateHelpers.js';
@@ -6,15 +6,15 @@ import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 
 export function assignDepsOnly(
-  root: StitchPlanNode,
+  root: QueryPlanBuildNode,
   fetchDepMap: Map<number, { id: string; dependsOn: string[] }>,
   opts: { serializeSequences: boolean },
-): StitchPlanNode {
+): QueryPlanBuildNode {
   // First pass: materialize Fetch nodes with ids so Islands can depend on
-  // path-producing hops (nested Island under books[] waits for books Fetch).
+  // path-producing nodes (nested Island under books[] waits for books Fetch).
   // Ordinals follow {@link forEachExecutableFetchOccurrence} (same order as
   // collectExecutableFetches) so fetchDepMap slots stay aligned.
-  type AnnotatedFetch = Extract<StitchPlanNode, { kind: 'Fetch' }> & {
+  type AnnotatedFetch = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & {
     id: string;
   };
   const annotatedFetches: AnnotatedFetch[] = [];
@@ -62,8 +62,8 @@ export function assignDepsOnly(
     return [...new Set(ids)];
   };
 
-  const assign = (node: StitchPlanNode, islandBarrier: string[]): StitchPlanNode => {
-    if (node.kind === 'Fetch') {
+  const assign = (node: QueryPlanBuildNode, islandBarrier: string[]): QueryPlanBuildNode => {
+    if (node.kind === 'FetchNode') {
       const meta = fetchDepMap.get(counter) ?? {
         id: `f${counter}`,
         dependsOn: [] as string[],
@@ -79,7 +79,7 @@ export function assignDepsOnly(
       annotatedFetches.push(annotated as AnnotatedFetch);
       return annotated;
     }
-    if (node.kind === 'BatchFetch') {
+    if (node.kind === 'BatchFetchNode') {
       const completesIds: string[] = [];
       const dependsOn = new Set<string>(islandBarrier);
       for (let aliasIndex = 0; aliasIndex < node.aliases.length; aliasIndex++) {
@@ -96,7 +96,7 @@ export function assignDepsOnly(
       // resolveToBatch only: wait for parent-producing Fetches (Book.author
       // waits for books) and for descendant producers of keyField / `{root.*}`
       // paths (books waits for books.account when keyField is account.num).
-      // Skip for entity-merge BatchFetch; path producers there inflate hops.
+      // Skip for entity-merge BatchFetch; path producers there inflate nodes.
       if (node.resolveToBatch) {
         const batch = node.resolveToBatch;
         const inputSuffixes = resolveToBatchInputPathSuffixes(batch);
@@ -133,7 +133,7 @@ export function assignDepsOnly(
           : undefined,
       };
     }
-    if (node.kind === 'Island') {
+    if (node.kind === 'IslandNode') {
       const islandId = `is${islandSeq++}`;
       const islandPaths = node.flattenPaths;
       const producers = pathProducersFor(islandPaths);
@@ -150,14 +150,14 @@ export function assignDepsOnly(
         continue: node.continue ? assign(node.continue, [...islandBarrier, islandId]) : undefined,
       };
     }
-    if (node.kind === 'Subscription') {
-      // Subscribe itself is not a ScheduledHop; annotate continue Fetches only.
+    if (node.kind === 'SubscriptionNode') {
+      // Subscribe itself is not a ScheduledNode; annotate continue Fetches only.
       return {
         ...node,
         continue: node.continue ? assign(node.continue, islandBarrier) : undefined,
       };
     }
-    if (node.kind === 'Condition') {
+    if (node.kind === 'ConditionNode') {
       return {
         ...node,
         ifClause: node.ifClause ? assign(node.ifClause, islandBarrier) : undefined,
@@ -177,8 +177,8 @@ export function assignDepsOnly(
           nodes: node.nodes.map(c => assign(c, islandBarrier)),
         };
       }
-      // Mutation document order: each sibling waits on prior siblings' hops.
-      const next: StitchPlanNode[] = [];
+      // Mutation document order: each sibling waits on prior siblings' nodes.
+      const next: QueryPlanBuildNode[] = [];
       let barrier = islandBarrier;
       for (const child of node.nodes) {
         const assigned = assign(child, barrier);

@@ -1,5 +1,5 @@
 import { getVariableValues } from '@graphql-tools/delegate';
-import { coverageProgramCovers } from '../coverage.js';
+import { coverageSelectionCovers } from '../coverage.js';
 import { evaluateRunIf } from '../../runIf.js';
 import type { BackboneExecutionContext, PathSegment, StitchCoverageNode } from '../../types.js';
 import { ancestorsMatchTypeGuards, parentMatchesTypeGuard } from '../typeGuards.js';
@@ -21,11 +21,11 @@ function resolveToWriteFlattenPathsOverlap(
 }
 
 /**
- * True when the plan includes an *active* resolveToWrite / resolveToBatch hop
+ * True when the plan includes an *active* resolveToWrite / resolveToBatch node
  * for `responseKey` whose parentTypeName is exactly `concreteTypeName`, and
- * whose delegated coverage tree covers the abstract hop's needed tree.
- * Partial-overlap guards can leave both hops in the plan; suppression must not
- * drop abstract fields the concrete hop does not request.
+ * whose delegated coverage tree covers the abstract node's needed tree.
+ * Partial-overlap guards can leave both nodes in the plan; suppression must not
+ * drop abstract fields the concrete node does not request.
  */
 export function planHasActiveConcreteResolveToWrite(
   ctx: BackboneExecutionContext,
@@ -35,14 +35,14 @@ export function planHasActiveConcreteResolveToWrite(
   ancestors?: readonly object[],
   neededCoverage?: readonly StitchCoverageNode[],
 ): boolean {
-  const concreteHops = ctx.concreteHops;
-  if (!concreteHops?.length || !concreteTypeName) {
+  const concreteNodes = ctx.concreteNodes;
+  if (!concreteNodes?.length || !concreteTypeName) {
     return false;
   }
   const variableValues = getVariableValues(ctx.variableValues);
-  for (const n of concreteHops) {
+  for (const n of concreteNodes) {
     if (
-      n.kind === 'Fetch' &&
+      n.kind === 'FetchNode' &&
       n.resolveToWrite?.responseKey === responseKey &&
       n.parentTypeName === concreteTypeName &&
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
@@ -50,12 +50,12 @@ export function planHasActiveConcreteResolveToWrite(
         ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath) &&
-      coverageProgramCovers(n.delegatedCoverage, neededCoverage, variableValues)
+      coverageSelectionCovers(n.delegatedCoverage, neededCoverage, variableValues)
     ) {
       return true;
     }
     if (
-      n.kind === 'BatchFetch' &&
+      n.kind === 'BatchFetchNode' &&
       n.resolveToBatch?.responseKey === responseKey &&
       n.resolveToBatch.parentTypeName === concreteTypeName &&
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
@@ -66,7 +66,7 @@ export function planHasActiveConcreteResolveToWrite(
         n.aliases.flatMap(a => a.flattenPaths),
         abstractFlattenPath,
       ) &&
-      coverageProgramCovers(n.delegatedCoverage, neededCoverage, variableValues)
+      coverageSelectionCovers(n.delegatedCoverage, neededCoverage, variableValues)
     ) {
       return true;
     }

@@ -29,7 +29,7 @@ import { selectionSetOf } from './selection/setBasics.js';
 
 /**
  * True when the field exists on the subschema AND any @requires deps are either
- * already provided or also available on the same hop. Fields like
+ * already provided or also available on the same node. Fields like
  * `username @requires(fields: "name")` stay out of the root Fetch when `name`
  * is external - they become a later entity stage after the dep is fetched.
  */
@@ -51,7 +51,7 @@ export function fieldFetchableOnSubschema(
   // NOT block reading a locally-owned key - Hive QP still fetches Book.upc
   // from A without id.
   const mergeField = subschema.merge?.[typeName]?.fields?.[fieldName];
-  // Federation `@fromContext` always needs a later entity hop after the
+  // Federation `@fromContext` always needs a later entity node after the
   // ancestor context value exists (even in the same subgraph).
   if (mergeField?.contextArguments?.length) {
     return false;
@@ -159,7 +159,7 @@ export function getNestedProvidesSelectionSet(
 }
 
 /**
- * Whether `source` can supply the entity key required to hop to `target`
+ * Whether `source` can supply the entity key required to node to `target`
  * (same test the delegation planner uses for proxiable targets).
  */
 export function sourceCanSupplyTargetEntityKey(
@@ -181,7 +181,7 @@ export function sourceCanSupplyTargetEntityKey(
 }
 
 /**
- * Whether `source` can supply the fields in `selectionSet` for a hop whose
+ * Whether `source` can supply the fields in `selectionSet` for a node whose
  * typed arms are evaluated against the *target* entity type (lookup key), then
  * checked as plain fields on the source.
  */
@@ -201,13 +201,13 @@ export function sourceCanSupplyTargetSelectionSet(
   ) {
     return false;
   }
-  return hopSelectionSetAvailable(sourceType, targetType, selectionSet);
+  return nodeSelectionSetAvailable(sourceType, targetType, selectionSet);
 }
 
 /**
  * Target decides which typed key arms apply; source must supply those fields.
  */
-export function hopSelectionSetAvailable(
+export function nodeSelectionSetAvailable(
   sourceType: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
   targetType: GraphQLObjectType | GraphQLInterfaceType | GraphQLUnionType,
   selectionSet: SelectionSetNode,
@@ -242,7 +242,7 @@ export function hopSelectionSetAvailable(
         ) {
           return false;
         }
-        if (!hopSelectionSetAvailable(sourceNested, targetNested, selection.selectionSet)) {
+        if (!nodeSelectionSetAvailable(sourceNested, targetNested, selection.selectionSet)) {
           return false;
         }
       }
@@ -251,7 +251,7 @@ export function hopSelectionSetAvailable(
       if (condName == null || typeConditionAppliesToComposite(targetType, condName)) {
         // Arm required by the target: source must supply its fields as if
         // unconditioned on the source entity type.
-        if (!hopSelectionSetAvailable(sourceType, targetType, selection.selectionSet)) {
+        if (!nodeSelectionSetAvailable(sourceType, targetType, selection.selectionSet)) {
           return false;
         }
       }

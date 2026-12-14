@@ -2,7 +2,7 @@ import { Kind, type SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { ENTITY_REUSE_ALL_TOP_KEYS, entityReuseIndexKey } from '../../execute/entityReuse.js';
 import type { EntityReusePlanIndex } from '../../execute/entityReuse.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 
 export type { EntityReusePlanHint, EntityReusePlanIndex } from '../../execute/entityReuse.js';
 
@@ -23,11 +23,11 @@ function collectTopLevelResponseKeys(selectionSet: SelectionSetNode, into: Set<s
 
 /**
  * Walk the stitch plan and record entity Fetch/BatchFetch consumers so
- * remember/seed can skip work when no later hop can reuse a representation,
- * and lean-snapshot only the top-level keys those hops select.
+ * remember/seed can skip work when no later node can reuse a representation,
+ * and lean-snapshot only the top-level keys those nodes select.
  * Condition both branches are visited.
  */
-export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlanIndex {
+export function buildEntityReusePlanIndex(root: QueryPlanBuildNode): EntityReusePlanIndex {
   const index: EntityReusePlanIndex = new Map();
   const add = (
     subschema: Subschema,
@@ -37,14 +37,14 @@ export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlan
     const key = entityReuseIndexKey(subschema, entityTypeName);
     let hint = index.get(key);
     if (!hint) {
-      hint = { entityHopCount: 0, topKeys: new Set() };
+      hint = { entityNodeCount: 0, topKeys: new Set() };
       index.set(key, hint);
     }
-    hint.entityHopCount++;
+    hint.entityNodeCount++;
     collectTopLevelResponseKeys(selectionSet, hint.topKeys);
   };
-  const visit = (node: StitchPlanNode): void => {
-    if (node.kind === 'Fetch') {
+  const visit = (node: QueryPlanBuildNode): void => {
+    if (node.kind === 'FetchNode') {
       if (node.entityTypeName) {
         add(node.subschema, node.entityTypeName, node.selectionSet);
         if (node.prefetchDependsOn?.length && node.prefetchFlattenPaths?.length) {
@@ -56,7 +56,7 @@ export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlan
       }
       return;
     }
-    if (node.kind === 'BatchFetch') {
+    if (node.kind === 'BatchFetchNode') {
       for (const alias of node.aliases) {
         add(node.subschema, alias.entityTypeName, alias.selectionSet);
       }
@@ -65,13 +65,13 @@ export function buildEntityReusePlanIndex(root: StitchPlanNode): EntityReusePlan
       }
       return;
     }
-    if (node.kind === 'Island' || node.kind === 'Subscription') {
+    if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
       if (node.continue) {
         visit(node.continue);
       }
       return;
     }
-    if (node.kind === 'Condition') {
+    if (node.kind === 'ConditionNode') {
       if (node.ifClause) {
         visit(node.ifClause);
       }

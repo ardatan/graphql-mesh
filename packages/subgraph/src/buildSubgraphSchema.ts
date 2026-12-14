@@ -301,7 +301,7 @@ export function buildSubgraphSchema(
     }
     // Optional pubsub: wire Mesh `@pubsubOperation` / `@pubsubPublish`, or no-op.
     next = wirePubSubDirectives(next, options.pubsub);
-    // Subgraph-only `@resolveTo` (encapsulate namespace / same-schema hops).
+    // Subgraph-only `@resolveTo` (encapsulate namespace / same-schema nodes).
     // Supergraph stitch plans these in the backbone; wrapSchema must not forward
     // namespace fields like `gql` to upstream.
     next = wireResolveToDirectives(next);

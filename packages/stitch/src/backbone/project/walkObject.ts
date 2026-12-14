@@ -233,7 +233,7 @@ function projectObjectInPlace(
   objectFromSubgraph: boolean,
 ): Record<string, any> | null | undefined {
   // Stable projection field lists are plan-cached identities — prep keep bag
-  // once per list instead of per projected object (hop/projection fusion).
+  // once per list instead of per projected object (node/projection fusion).
   const prep = prepInPlaceFields(fields);
   if (!prep.ok) {
     return undefined;

@@ -6,14 +6,14 @@ import {
   type FragmentDefinitionNode,
   type OperationDefinitionNode,
 } from 'graphql';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { collectUsedVariableNames } from '../selection/usedVariables.js';
 
 function stampIslandDocument(
-  node: Extract<StitchPlanNode, { kind: 'Island' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>,
   planCtx: PlanCtx,
-): Extract<StitchPlanNode, { kind: 'Island' }> {
+): Extract<QueryPlanBuildNode, { kind: 'IslandNode' }> {
   const fieldName = node.fieldNode.name.value;
   if (fieldName !== '__schema' && fieldName !== '__type') {
     return node;
@@ -74,16 +74,16 @@ function stampIslandDocument(
 }
 
 export function stampIslandIntrospectionDocuments(
-  root: StitchPlanNode,
+  root: QueryPlanBuildNode,
   planCtx: PlanCtx,
-): StitchPlanNode {
+): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
       nodes: root.nodes.map(node => stampIslandIntrospectionDocuments(node, planCtx)),
     };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
       ifClause: root.ifClause
@@ -94,13 +94,13 @@ export function stampIslandIntrospectionDocuments(
         : undefined,
     };
   }
-  if (root.kind === 'Island') {
+  if (root.kind === 'IslandNode') {
     const stamped = stampIslandDocument(root, planCtx);
     return stamped.continue
       ? { ...stamped, continue: stampIslandIntrospectionDocuments(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'Subscription' || root.kind === 'Fetch' || root.kind === 'BatchFetch') {
+  if (root.kind === 'SubscriptionNode' || root.kind === 'FetchNode' || root.kind === 'BatchFetchNode') {
     return root.continue
       ? { ...root, continue: stampIslandIntrospectionDocuments(root.continue, planCtx) }
       : root;

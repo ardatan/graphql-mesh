@@ -1,16 +1,16 @@
-import type { StitchPlan, StitchPlanHop, StitchPlanNode } from '../../src/backbone/types';
+import type { QueryPlan, QueryPlanNode, QueryPlanBuildNode } from '../../src/backbone/types';
 
 /**
- * Rebuild a walkable tree from the compiled hop list.
+ * Rebuild a walkable tree from the compiled node list.
  * Tests inspect plan shape through this helper; the planner does not keep root.
  */
-export function planTree(plan: StitchPlan): StitchPlanNode {
+export function planTree(plan: QueryPlan): QueryPlanBuildNode {
   if (plan.plan.subscription) {
     return plan.plan.subscription;
   }
-  const hops = plan.plan.hops;
-  const nested = new Set<StitchPlanNode>();
-  const markContinue = (node: StitchPlanNode | undefined): void => {
+  const nodes = plan.plan.nodes;
+  const nested = new Set<QueryPlanBuildNode>();
+  const markContinue = (node: QueryPlanBuildNode | undefined): void => {
     if (node == null || nested.has(node)) {
       return;
     }
@@ -21,7 +21,7 @@ export function planTree(plan: StitchPlan): StitchPlanNode {
       }
       return;
     }
-    if (node.kind === 'Condition') {
+    if (node.kind === 'ConditionNode') {
       markContinue(node.ifClause);
       markContinue(node.elseClause);
       return;
@@ -30,17 +30,17 @@ export function planTree(plan: StitchPlan): StitchPlanNode {
       markContinue(node.continue);
     }
   };
-  for (const hop of hops) {
-    if ('continue' in hop) {
-      markContinue(hop.continue);
+  for (const node of nodes) {
+    if ('continue' in node) {
+      markContinue(node.continue);
     }
   }
-  const top = hops.filter(hop => !nested.has(hop));
+  const top = nodes.filter(node => !nested.has(node));
   if (top.length === 0) {
     return { kind: 'Parallel', nodes: [] };
   }
   if (top.length === 1) {
     return top[0]!;
   }
-  return { kind: 'Parallel', nodes: top as StitchPlanHop[] };
+  return { kind: 'Parallel', nodes: top as QueryPlanNode[] };
 }

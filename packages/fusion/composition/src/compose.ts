@@ -1350,7 +1350,7 @@ function addAnnotationsForSemanticConventions({
           const nullableReturn = getNullableType(queryFieldConfig.type);
           const returnsList = isListType(nullableReturn);
           // Multi-arg entry (extra defaults / locale / …) stays on Mesh `@merge` —
-          // `@lookup` hop synthesis maps one keyArg today. Non-Query roots also
+          // `@lookup` node synthesis maps one keyArg today. Non-Query roots also
           // keep `@merge` (Fed draft: `@lookup` must be Query-reachable).
           const argCount = Object.keys(queryFieldConfig.args || {}).length;
           if (batchListArg || returnsList || argCount > 1 || !allowLookup) {

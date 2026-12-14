@@ -1,7 +1,7 @@
 import { Kind, print, type FieldNode, type SelectionSetNode } from 'graphql';
 import type { StitchCoverageNode, StitchRunIf } from '../../types.js';
-import { isUnconditionallyOmittedByDirectives } from '../local/hopMeta.js';
-import { skipIncludeGateFromDirectives } from '../local/hopMetaMore.js';
+import { isUnconditionallyOmittedByDirectives } from '../local/nodeMeta.js';
+import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 
 function gateOf(directives: FieldNode['directives']): { gate?: StitchRunIf; omit?: boolean } {
   const omit = isUnconditionallyOmittedByDirectives(directives) || undefined;
@@ -30,7 +30,7 @@ function argsSig(field: FieldNode): string {
  * Compile a selection set into a coverage tree. `source` trees drop fields that
  * appear only under a typed inline fragment, matching the previous runtime walk.
  */
-export function compileCoverageProgram(
+export function compileCoverageSelection(
   selectionSet: SelectionSetNode | undefined,
   source: boolean,
 ): StitchCoverageNode[] {
@@ -49,7 +49,7 @@ export function compileCoverageProgram(
         ...gate,
         responseKey: sel.alias?.value ?? sel.name.value,
         argsSig: argsSig(sel),
-        children: sel.selectionSet ? compileCoverageProgram(sel.selectionSet, source) : undefined,
+        children: sel.selectionSet ? compileCoverageSelection(sel.selectionSet, source) : undefined,
       });
       continue;
     }
@@ -58,7 +58,7 @@ export function compileCoverageProgram(
         kind: 'inline',
         ...gate,
         typed: source && sel.typeCondition != null ? true : undefined,
-        children: compileCoverageProgram(sel.selectionSet, source),
+        children: compileCoverageSelection(sel.selectionSet, source),
       });
       continue;
     }
@@ -77,5 +77,5 @@ export function compileFieldCoverage(
   if (field?.selectionSet == null) {
     return undefined;
   }
-  return compileCoverageProgram(field.selectionSet, source);
+  return compileCoverageSelection(field.selectionSet, source);
 }
