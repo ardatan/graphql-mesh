@@ -127,7 +127,7 @@ export function unionSelectionSets(a: SelectionSetNode, b: SelectionSetNode): Se
  */
 export function resolveSubschemaForUnion(
   stitchingInfo: StitchingInfo,
-  template: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  template: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   selected: ReadonlySet<string>,
 ): Subschema {
   const typeName = template.entityTypeName!;

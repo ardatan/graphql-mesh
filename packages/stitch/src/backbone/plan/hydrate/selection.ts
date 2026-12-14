@@ -77,14 +77,14 @@ export function stampHydrateSelections(
       nodes: root.nodes.map(node => stampHydrateSelections(node, planCtx)),
     };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampHydrateSelections(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampHydrateSelections(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Subscription') {
     const deps: Record<string, Record<string, StitchHydrateSelection[]>> = {};
     const table = root.fieldNodesByField ?? planCtx.stitchingInfo.fieldNodesByField;
     if (table != null) {
@@ -108,7 +108,7 @@ export function stampHydrateSelections(
       continue: root.continue ? stampHydrateSelections(root.continue, planCtx) : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'FetchNode' || root.kind === 'BatchFetchNode') {
+  if (root.kind === 'Island' || root.kind === 'Fetch' || root.kind === 'BatchFetch') {
     return root.continue
       ? { ...root, continue: stampHydrateSelections(root.continue, planCtx) }
       : root;

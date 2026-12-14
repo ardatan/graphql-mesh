@@ -349,7 +349,7 @@ export function stampAncestorTypeGuardsOnLocalNodes(
       nodes: node.nodes.map(child => stampAncestorTypeGuardsOnLocalNodes(child, guards)),
     };
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause
@@ -360,7 +360,7 @@ export function stampAncestorTypeGuardsOnLocalNodes(
         : undefined,
     };
   }
-  if (node.kind === 'IslandNode') {
+  if (node.kind === 'Island') {
     return {
       ...node,
       ancestorTypeGuards: mergeAncestorTypeGuards(guards, node.ancestorTypeGuards),
@@ -369,7 +369,7 @@ export function stampAncestorTypeGuardsOnLocalNodes(
         : undefined,
     };
   }
-  if (node.kind === 'FetchNode' && node.resolveToWrite) {
+  if (node.kind === 'Fetch' && node.resolveToWrite) {
     return {
       ...node,
       ancestorTypeGuards: mergeAncestorTypeGuards(guards, node.ancestorTypeGuards),
@@ -378,7 +378,7 @@ export function stampAncestorTypeGuardsOnLocalNodes(
         : undefined,
     };
   }
-  if (node.kind === 'BatchFetchNode' && node.resolveToBatch) {
+  if (node.kind === 'BatchFetch' && node.resolveToBatch) {
     return {
       ...node,
       ancestorTypeGuards: mergeAncestorTypeGuards(guards, node.ancestorTypeGuards),

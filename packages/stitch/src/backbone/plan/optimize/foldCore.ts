@@ -32,7 +32,7 @@ import { collapseSameSubschemaEntityFetches } from './peelCore.js';
 import { completesIdsForBatchAlias } from './peelMore.js';
 
 export function expandFoldableToEntityFetches(node: FoldableEntityNode): EntityFetchNode[] {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     return [node];
   }
   // Prefer each alias's own completesIds so a re-fold after same-type
@@ -40,7 +40,7 @@ export function expandFoldableToEntityFetches(node: FoldableEntityNode): EntityF
   return node.aliases.map((a, i) => {
     const ids = completesIdsForBatchAlias(node, i);
     return {
-      kind: 'FetchNode' as const,
+      kind: 'Fetch' as const,
       ...(ids.length ? { id: ids[0], completesIds: ids } : {}),
       ...(node.dependsOn?.length ? { dependsOn: node.dependsOn } : {}),
       subschema: node.subschema,
@@ -95,7 +95,7 @@ function attachContextArgumentsToPlanRec(
       ),
     };
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause
@@ -107,9 +107,9 @@ function attachContextArgumentsToPlanRec(
     };
   }
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    (node.kind === 'FetchNode' && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    (node.kind === 'Fetch' && node.continue)
   ) {
     return node.continue
       ? {
@@ -123,7 +123,7 @@ function attachContextArgumentsToPlanRec(
         }
       : node;
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     if (node.resolveToBatch) {
       return node.continue
         ? {
@@ -170,7 +170,7 @@ function attachContextArgumentsToPlanRec(
         attachCtx,
       );
       contextual.push({
-        kind: 'FetchNode',
+        kind: 'Fetch',
         id: aliasCompletes[0] ?? node.id,
         completesIds: aliasCompletes.length
           ? aliasCompletes
@@ -198,7 +198,7 @@ function attachContextArgumentsToPlanRec(
     };
     return { kind: 'Parallel', nodes: [batchRest, ...contextual] };
   }
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     if (
       !node.entityTypeName ||
       !node.flattenPaths?.length ||
@@ -248,7 +248,7 @@ export function withFoldDependencyMeta(
     dependsOn.delete(id);
   }
   const depList = [...dependsOn];
-  if (collapsed.kind === 'FetchNode') {
+  if (collapsed.kind === 'Fetch') {
     return {
       ...collapsed,
       id: completesIds[0] ?? collapsed.id,
@@ -256,7 +256,7 @@ export function withFoldDependencyMeta(
       dependsOn: depList.length ? depList : collapsed.dependsOn,
     };
   }
-  if (collapsed.kind === 'BatchFetchNode') {
+  if (collapsed.kind === 'BatchFetch') {
     return {
       ...collapsed,
       id: completesIds[0] ?? collapsed.id,
@@ -271,7 +271,7 @@ export function withFoldDependencyMeta(
     return {
       kind: 'Parallel',
       nodes: collapsed.nodes.map((child, i) => {
-        if (child.kind !== 'FetchNode' && child.kind !== 'BatchFetchNode') {
+        if (child.kind !== 'Fetch' && child.kind !== 'BatchFetch') {
           return child;
         }
         const ownCompletes = nodeCompletesIdList(child);
@@ -308,9 +308,9 @@ export function groupParallelBatchFetches(
 ): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
   ) {
     return node.continue
       ? {
@@ -319,7 +319,7 @@ export function groupParallelBatchFetches(
         }
       : node;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? groupParallelBatchFetches(node.ifClause, planCtx) : undefined,
@@ -446,9 +446,9 @@ export function foldEntityNodesByKey(
   opts: { requireTrueBatchHttp?: boolean } = {},
 ): QueryPlanBuildNode {
   const allNodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, allNodes, {});
   const foldable = allNodes.filter(isFoldableEntityNode);
@@ -517,15 +517,15 @@ export function foldEntityNodesByKey(
       return rep;
     }
     if (
-      node.kind === 'IslandNode' ||
-      node.kind === 'SubscriptionNode' ||
-      (node.kind === 'FetchNode' && node.continue) ||
-      (node.kind === 'BatchFetchNode' && node.continue)
+      node.kind === 'Island' ||
+      node.kind === 'Subscription' ||
+      (node.kind === 'Fetch' && node.continue) ||
+      (node.kind === 'BatchFetch' && node.continue)
     ) {
       const cont = node.continue ? rewrite(node.continue) : undefined;
       return cont === node.continue ? node : { ...node, continue: cont ?? undefined };
     }
-    if (node.kind === 'ConditionNode') {
+    if (node.kind === 'Condition') {
       const ifClause = node.ifClause ? rewrite(node.ifClause) : undefined;
       const elseClause = node.elseClause ? rewrite(node.elseClause) : undefined;
       return {
@@ -663,7 +663,7 @@ export function foldSameWaveSubgraphFetches(
       if (nodeEligibleForCrossWaveSubgraphSink(node, planCtx)) {
         return `sinksub:${subKey(node.subschema)}`;
       }
-      if (node.kind === 'FetchNode') {
+      if (node.kind === 'Fetch') {
         const tk = entityTypeKey(node);
         const schema = planCtx.schema;
         // Prefer type-union for leaf-only non-recursive entities so differing

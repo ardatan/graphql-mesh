@@ -20,7 +20,7 @@ import type { ResolveToBatchParent } from './types.js';
 
 export type MapResolveToBatchResultsArgs = {
   raw: any;
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
   ctx: BackboneExecutionContext;
   parentsWithPaths: ResolveToBatchParent[];
   parentIndices: number[];

@@ -56,19 +56,19 @@ export function stampStitchKeyInjects(
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampStitchKeyInjects(node, planCtx)) };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampStitchKeyInjects(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampStitchKeyInjects(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
       ? { ...root, continue: stampStitchKeyInjects(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const selection = root.rootField?.selectionSet ?? root.selectionSet;
     const stamped: QueryPlanBuildNode = {
       ...root,
@@ -79,7 +79,7 @@ export function stampStitchKeyInjects(
     };
     return stamped;
   }
-  if (root.kind === 'BatchFetchNode') {
+  if (root.kind === 'BatchFetch') {
     const stamped: QueryPlanBuildNode = {
       ...root,
       aliases: root.aliases.map(alias => ({

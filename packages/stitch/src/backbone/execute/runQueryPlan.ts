@@ -47,7 +47,7 @@ function prefetchPlanFor(execution: QueryPlanNodes): PrefetchPlan | null {
   for (let i = 0; i < n; i++) {
     const node = execution.nodes[i]!;
     if (
-      node.kind !== 'FetchNode' ||
+      node.kind !== 'Fetch' ||
       !node.prefetchDependsOn?.length ||
       !node.prefetchFlattenPaths?.length
     ) {
@@ -90,7 +90,7 @@ function runnersFor(execution: QueryPlanNodes) {
   let runners = runnersBySelection.get(execution);
   if (runners == null) {
     runners = execution.nodes.map(node => {
-      if (node.kind === 'BatchFetchNode') {
+      if (node.kind === 'BatchFetch') {
         const compiled = node.runIf == null ? tryCompileBatchFetch(node) : null;
         if (compiled != null) {
           return (ctx: BackboneExecutionContext) => executeCompiledBatchFetch(compiled, ctx);
@@ -100,7 +100,7 @@ function runnersFor(execution: QueryPlanNodes) {
         }
         return (ctx: BackboneExecutionContext) => runOneNode(node, ctx);
       }
-      if (node.kind === 'FetchNode' && node.runIf == null) {
+      if (node.kind === 'Fetch' && node.runIf == null) {
         return (ctx: BackboneExecutionContext) => executeFetchNode(node, ctx);
       }
       return (ctx: BackboneExecutionContext) => runOneNode(node, ctx);
@@ -222,7 +222,7 @@ export function executeQueryPlanSelection(
               continue;
             }
             const node = execution.nodes[index]!;
-            if (node.kind !== 'FetchNode') {
+            if (node.kind !== 'Fetch') {
               prefetchDone[index] = 1;
               continue;
             }

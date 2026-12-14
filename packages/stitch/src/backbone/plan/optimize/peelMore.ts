@@ -8,8 +8,8 @@ import { mergeNodeDependencyMeta } from './foldHelpers.js';
 import { fetchFlattenPaths, toSeqOrSingle } from './paths.js';
 
 export function mergeMultiPathFetches(
-  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
+  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
   const paths = fetches.flatMap(fetchFlattenPaths);
   const template = fetches[0]!;
   let runIf = template.runIf;
@@ -18,7 +18,7 @@ export function mergeMultiPathFetches(
   }
   return mergeNodeDependencyMeta(
     {
-      kind: 'FetchNode',
+      kind: 'Fetch',
       subschema: template.subschema,
       entityTypeName: template.entityTypeName,
       selectionSet: template.selectionSet,
@@ -31,10 +31,10 @@ export function mergeMultiPathFetches(
 
 export function collectExecutableFetches(
   node: QueryPlanBuildNode,
-  out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+  out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
 ): void {
   forEachExecutableFetchOccurrence(node, occ => {
-    if (occ.kind === 'FetchNode') {
+    if (occ.kind === 'Fetch') {
       out.push(occ.node);
     } else {
       // Expand BatchFetch aliases for reschedule input - shouldn't appear before reschedule.
@@ -54,9 +54,9 @@ export function peelRootParallelHeads(
 ): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
   ) {
     return node.continue
       ? {
@@ -65,7 +65,7 @@ export function peelRootParallelHeads(
         }
       : node;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? peelRootParallelHeads(node.ifClause, planCtx) : undefined,
@@ -89,7 +89,7 @@ export function peelRootParallelHeads(
   const peels: Array<Peel | null> = children.map(child => {
     if (child.kind === 'Sequence' && child.nodes.length > 0) {
       const head = child.nodes[0]!;
-      if (head.kind !== 'FetchNode' || !head.rootField) {
+      if (head.kind !== 'Fetch' || !head.rootField) {
         return null;
       }
       return {
@@ -97,7 +97,7 @@ export function peelRootParallelHeads(
         rest: child.nodes.length > 1 ? toSeqOrSingle(child.nodes.slice(1)) : null,
       };
     }
-    if (child.kind === 'FetchNode' && child.rootField) {
+    if (child.kind === 'Fetch' && child.rootField) {
       return { head: child, rest: null };
     }
     return null;
@@ -137,7 +137,7 @@ export function resolveEntityGraphqlType(stitchingInfo: StitchingInfo, typeName:
  * Fall back to one node-level id per alias only when counts match.
  */
 export function completesIdsForBatchAlias(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
   aliasIndex: number,
 ): string[] {
   const alias = node.aliases[aliasIndex]!;

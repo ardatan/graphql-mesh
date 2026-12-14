@@ -103,9 +103,9 @@ export function annotateEntityReuse(
   _planCtx: PlanCtx,
 ): QueryPlanBuildNode {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   const byId = new Map<string, (typeof nodes)[number]>();
@@ -115,7 +115,7 @@ export function annotateEntityReuse(
     }
   }
 
-  const coveringSources = (node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string[] => {
+  const coveringSources = (node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>): string[] => {
     if (!node.entityTypeName || node.rootField) {
       return [];
     }
@@ -137,14 +137,14 @@ export function annotateEntityReuse(
           stack.push(d);
         }
       }
-      if (src.kind === 'FetchNode' && src.entityTypeName === node.entityTypeName) {
+      if (src.kind === 'Fetch' && src.entityTypeName === node.entityTypeName) {
         if (selectionCovers(src.selectionSet, needed)) {
           const srcId = src.id ?? id;
           if (!selfIds.has(srcId)) {
             out.push(srcId);
           }
         }
-      } else if (src.kind === 'FetchNode' && src.rootField) {
+      } else if (src.kind === 'Fetch' && src.rootField) {
         // Root may embed entity fields under flatten path - leaf cover only
         // when root selectionSet matches entity type fields directly.
         if (src.selectionSet && selectionCovers(src.selectionSet, needed)) {
@@ -153,7 +153,7 @@ export function annotateEntityReuse(
             out.push(srcId);
           }
         }
-      } else if (src.kind === 'BatchFetchNode') {
+      } else if (src.kind === 'BatchFetch') {
         // resolveToBatch selectionSet is the remote return type, not parent
         // entity fields — do not treat it as a reuse source.
         if (src.resolveToBatch) {
@@ -174,7 +174,7 @@ export function annotateEntityReuse(
   };
 
   const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
-    if (node.kind === 'FetchNode' && node.entityTypeName && !node.rootField) {
+    if (node.kind === 'Fetch' && node.entityTypeName && !node.rootField) {
       const reuseFrom = coveringSources(node);
       if (!reuseFrom.length) {
         return node;
@@ -194,20 +194,20 @@ export function annotateEntityReuse(
         dependsOn: [...deps].filter(id => !selfIds.has(id)),
       };
     }
-    if (node.kind === 'BatchFetchNode') {
+    if (node.kind === 'BatchFetch') {
       return node.continue ? { ...node, continue: rewrite(node.continue) } : node;
     }
     if (
-      node.kind === 'IslandNode' ||
-      node.kind === 'SubscriptionNode' ||
-      (node.kind === 'FetchNode' && node.continue)
+      node.kind === 'Island' ||
+      node.kind === 'Subscription' ||
+      (node.kind === 'Fetch' && node.continue)
     ) {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'ConditionNode') {
+    if (node.kind === 'Condition') {
       return {
         ...node,
         ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,
@@ -233,7 +233,7 @@ export function annotateEntityReuse(
 export function annotateFetchDeps(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   // Mutations: Sequence siblings wait via dependsOn (document order).
   const serializeSequences = planCtx.operation.operation === 'mutation';
-  const fetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+  const fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(root, fetches);
   if (!fetches.length) {
     // Still annotate Islands when the plan is Island-only.

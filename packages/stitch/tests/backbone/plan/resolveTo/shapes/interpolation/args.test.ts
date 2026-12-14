@@ -70,8 +70,8 @@ describe('resolveTo interpolation-args', () => {
       `);
       const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
       const node = findResolveToNode(planTree(plan), 'lookupItem');
-      expect(node?.kind).toBe('FetchNode');
-      if (node?.kind === 'FetchNode') {
+      expect(node?.kind).toBe('Fetch');
+      if (node?.kind === 'Fetch') {
         // Classic object form compiles to JSONSelection at plan time.
         expect(node.resolveToWrite?.sourceArgTemplates).toBeUndefined();
         expect(node.resolveToWrite?.sourceArgsJsonSelection).toMatch(/\$args\.itemId/);
@@ -170,7 +170,7 @@ describe('resolveTo interpolation-args', () => {
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('FetchNode');
+    expect(node?.kind).toBe('Fetch');
     const executor = getBackboneExecutorBySchema(stitched);
     const headers = new Headers({ 'x-tenant': 'acme' });
     const res = await exec(executor, {
@@ -260,8 +260,8 @@ describe('resolveTo interpolation-args', () => {
     `);
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       expect(node.resolveToWrite?.sourceArgTemplates).toBeUndefined();
       expect(node.resolveToWrite?.sourceArgsJsonSelection).toMatch(/\$this\.authorId/);
       expect(node.resolveToWrite?.argsFromParent).toEqual({ id: 'authorId' });

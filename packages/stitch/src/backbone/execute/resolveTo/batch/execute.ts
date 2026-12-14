@@ -33,7 +33,7 @@ import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
  * parents, then write `responseKey` (optional valueKeyField / resultPath).
  */
 export function executeResolveToBatchFetch(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   const batch = node.resolveToBatch!;

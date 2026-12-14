@@ -271,7 +271,7 @@ describe('Federation @context / @fromContext', () => {
       if (!node) {
         return;
       }
-      if (node.kind === 'FetchNode' && node.contextArguments?.length) {
+      if (node.kind === 'Fetch' && node.contextArguments?.length) {
         found = true;
         expect(node.contextArguments[0].parentDepth).toBe(1);
         expect(node.contextArguments[0].argName).toBe('code');
@@ -1071,7 +1071,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     );
     let depth: number | undefined;
     const walk = (n: any) => {
-      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]) {
+      if (n?.kind === 'Fetch' && n.contextArguments?.[0]) {
         depth = n.contextArguments[0].parentDepth;
       }
       for (const c of n?.nodes ?? []) walk(c);
@@ -1180,7 +1180,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     let sawProviders = false;
     let coalescedFetch: any;
     const walk = (n: any) => {
-      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]?.providerTypeNames?.length) {
+      if (n?.kind === 'Fetch' && n.contextArguments?.[0]?.providerTypeNames?.length) {
         sawProviders = true;
         expect(n.contextArguments[0].providerTypeNames).toContain('User');
         const paths = (n.flattenPaths ?? []) as string[][];
@@ -1257,7 +1257,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     let coalescedFetch: any;
     const walk = (n: any) => {
-      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]?.providerTypeNames?.length) {
+      if (n?.kind === 'Fetch' && n.contextArguments?.[0]?.providerTypeNames?.length) {
         const paths = (n.flattenPaths ?? []) as string[][];
         if (paths.length >= 4) {
           coalescedFetch = n;
@@ -1812,7 +1812,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const contextualFetches: any[] = [];
     const walk = (n: any) => {
-      if (n?.kind === 'FetchNode' && n.contextArguments?.length) {
+      if (n?.kind === 'Fetch' && n.contextArguments?.length) {
         contextualFetches.push(n);
       }
       for (const c of n?.nodes ?? []) walk(c);
@@ -2572,7 +2572,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     const fetches: FetchNode[] = [];
     const walk = (n: any) => {
       if (!n || typeof n !== 'object') return;
-      if (n.kind === 'FetchNode') fetches.push(n);
+      if (n.kind === 'Fetch') fetches.push(n);
       if (Array.isArray(n.nodes)) n.nodes.forEach(walk);
       if (Array.isArray(n.aliases)) n.aliases.forEach(walk);
       if (n.continue) walk(n.continue);
@@ -2802,7 +2802,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     const fetches: FetchNode[] = [];
     const walk = (n: any) => {
       if (!n || typeof n !== 'object') return;
-      if (n.kind === 'FetchNode') fetches.push(n);
+      if (n.kind === 'Fetch') fetches.push(n);
       if (Array.isArray(n.nodes)) n.nodes.forEach(walk);
       if (Array.isArray(n.aliases)) n.aliases.forEach(walk);
       if (n.continue) walk(n.continue);
@@ -3333,7 +3333,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
     );
     let depth: number | undefined;
     const walk = (n: any) => {
-      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]) {
+      if (n?.kind === 'Fetch' && n.contextArguments?.[0]) {
         depth = n.contextArguments[0].parentDepth;
       }
       for (const c of n?.nodes ?? []) walk(c);
@@ -4691,7 +4691,7 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
 
     const nodes: any[] = [];
     const walk = (n: any) => {
-      if (n?.kind === 'FetchNode' || n?.kind === 'BatchFetchNode') {
+      if (n?.kind === 'Fetch' || n?.kind === 'BatchFetch') {
         nodes.push(n);
       }
       for (const c of n?.nodes ?? []) walk(c);
@@ -4708,13 +4708,12 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
     // not a flat Parallel coincidence of unrelated root Fetches.
     const ordinary = nodes.find(
       (h: any) =>
-        h.kind === 'BatchFetchNode' &&
+        h.kind === 'BatchFetch' &&
         h.aliases?.some((a: any) => a.entityTypeName === 'Book') &&
         h.aliases?.some((a: any) => a.entityTypeName === 'Magazine'),
     );
     const contextual = nodes.find(
-      (h: any) =>
-        h.kind === 'FetchNode' && h.entityTypeName === 'Item' && h.contextArguments?.length,
+      (h: any) => h.kind === 'Fetch' && h.entityTypeName === 'Item' && h.contextArguments?.length,
     );
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();

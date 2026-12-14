@@ -16,7 +16,7 @@ export function pathsEqual(a: PathSegment[], b: PathSegment[]): boolean {
 }
 
 export function fetchFlattenPaths(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
 ): PathSegment[][] {
   if (!node.flattenPaths?.length) {
     return [];
@@ -25,7 +25,7 @@ export function fetchFlattenPaths(
 }
 
 export function islandFlattenPaths(
-  node: Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Island' }>,
 ): PathSegment[][] {
   if (!node.flattenPaths?.length) {
     return [];

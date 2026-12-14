@@ -22,7 +22,7 @@ import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import { ensureUsedVariableValues, isLeafOutputType, markLocalRootLeafKey } from './variables.js';
 
 export function executeIslandNode(
-  node: Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Island' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   const parentType = ctx.schema.getType(node.parentTypeName);

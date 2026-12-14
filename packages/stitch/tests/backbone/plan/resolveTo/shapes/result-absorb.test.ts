@@ -131,8 +131,8 @@ describe('resolveTo result-absorb', () => {
     `);
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'author', 'Book');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       expect(node.parentTypeName).toBe('Book');
       expect(node.resolveToWrite?.resultSelection).toBe('data.author');
       const printed = JSON.stringify(node.rootField?.selectionSet ?? node.selectionSet);

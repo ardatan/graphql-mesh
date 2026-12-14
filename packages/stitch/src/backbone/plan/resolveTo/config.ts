@@ -435,7 +435,7 @@ export function rootInputSuffixesFromResolveToTemplates(
 
 /** Parent property paths needed by resolveToWrite for selection deps. */
 export function resolveToWriteNeededParentPaths(
-  write: NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['resolveToWrite']>,
+  write: NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['resolveToWrite']>,
 ): string[][] {
   const out: string[][] = [];
   const add = (parts: string[]) => {

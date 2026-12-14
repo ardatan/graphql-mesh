@@ -3,7 +3,7 @@ import type { MergedFieldConfig, StitchingInfo, Subschema } from '@graphql-tools
 import type { PathSegment, QueryPlanBuildNode } from '../types.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 
-type EntityFetch = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+type EntityFetch = Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
 
 /**
  * Per-plan lookup tables. Lives on {@link PlanCtx} only (no module globals).

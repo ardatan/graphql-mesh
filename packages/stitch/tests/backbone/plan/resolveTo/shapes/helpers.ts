@@ -22,12 +22,12 @@ export function findResolveToNode(
   parentTypeName?: string,
 ): QueryPlanBuildNode | null {
   if (!node) return null;
-  if (node.kind === 'FetchNode' && node.resolveToWrite?.responseKey === responseKey) {
+  if (node.kind === 'Fetch' && node.resolveToWrite?.responseKey === responseKey) {
     if (!parentTypeName || node.parentTypeName === parentTypeName) {
       return node;
     }
   }
-  if (node.kind === 'BatchFetchNode' && node.resolveToBatch?.responseKey === responseKey) {
+  if (node.kind === 'BatchFetch' && node.resolveToBatch?.responseKey === responseKey) {
     if (!parentTypeName || node.resolveToBatch.parentTypeName === parentTypeName) {
       return node;
     }
@@ -42,7 +42,7 @@ export function findResolveToNode(
       if (found) return found;
     }
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return (
       findResolveToNode(node.ifClause, responseKey, parentTypeName) ??
       findResolveToNode(node.elseClause, responseKey, parentTypeName)

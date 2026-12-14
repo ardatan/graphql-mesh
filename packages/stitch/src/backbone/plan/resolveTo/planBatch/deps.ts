@@ -9,7 +9,7 @@ import { parentPathsFromJsonSelection } from '../jsonSelection/index.js';
 export { wireResolveToBatchArgDeps } from './wire.js';
 
 type ResolveToBatch = NonNullable<
-  Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>['resolveToBatch']
+  Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>['resolveToBatch']
 >;
 
 /**

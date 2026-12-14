@@ -141,7 +141,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
     );
     expect(libraryFetch).toBeTruthy();
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
@@ -150,7 +150,7 @@ describe('resolveTo requiredSelectionSet', () => {
 
     const authorBatch = findBy(
       planTree(plan),
-      n => n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author',
+      n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch.resolveToBatch.keyField).toBe('__mesh_rss_profile.id');
 
@@ -305,7 +305,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
     );
     expect(libraryFetch).toBeTruthy();
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
@@ -318,7 +318,7 @@ describe('resolveTo requiredSelectionSet', () => {
 
     const authorBatch = findBy(
       planTree(plan),
-      n => n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author',
+      n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch.resolveToBatch.keyField).toBe('__mesh_rss_profile.id');
 
@@ -487,7 +487,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
     );
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
     expect(printed).toMatch(/@include\(if:\s*\$a\)/);
@@ -767,7 +767,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
     );
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
     expect(printed).toMatch(/@include\(if:\s*\$a\)[\s\S]*\bid\b[\s\S]*\blang\b/);
@@ -915,7 +915,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
     );
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
     expect(printed).toMatch(/@include\(if:\s*\$a\)/);
@@ -1068,7 +1068,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
     );
     expect(libraryFetch).toBeTruthy();
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
@@ -1077,7 +1077,7 @@ describe('resolveTo requiredSelectionSet', () => {
 
     const authorBatch = findBy(
       planTree(plan),
-      n => n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author',
+      n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch.resolveToBatch.keyField).toBe('__mesh_rss_profile.id');
 
@@ -1298,7 +1298,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const authorFetch = findBy(
       planTree(plan),
-      n => n.kind === 'FetchNode' && n.resolveToWrite?.responseKey === 'author',
+      n => n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author',
     );
     expect(authorFetch.resolveToWrite.sourceArgsJsonSelection).toMatch(
       /\$this\.__mesh_rss_profile\.id/,

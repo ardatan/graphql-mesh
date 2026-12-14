@@ -33,9 +33,9 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
     expect(classicPlan.incompleteReasons).toEqual(new Set());
     const classicNode = findResolveToNode(planTree(classicPlan), 'complexDataItem', 'Target');
     const shortNode = findResolveToNode(planTree(shortPlan), 'complexDataItem', 'Target');
-    expect(shortNode?.kind).toBe('FetchNode');
-    expect(classicNode?.kind).toBe('FetchNode');
-    if (shortNode?.kind === 'FetchNode' && classicNode?.kind === 'FetchNode') {
+    expect(shortNode?.kind).toBe('Fetch');
+    expect(classicNode?.kind).toBe('Fetch');
+    if (shortNode?.kind === 'Fetch' && classicNode?.kind === 'Fetch') {
       expect(shortNode.subschema.name).toBe(classicNode.subschema.name);
       expect(shortNode.resolveToWrite?.sourceArgsJsonSelection).toBe(
         classicNode.resolveToWrite?.sourceArgsJsonSelection,

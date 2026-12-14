@@ -103,8 +103,8 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
 
   it('re-expand keeps per-alias completesIds and dependsOn (no positional drop)', () => {
     const { subschema } = stitchingInfoWithContext();
-    const batch: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }> = {
-      kind: 'BatchFetchNode',
+    const batch: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }> = {
+      kind: 'BatchFetch',
       id: 'bookL',
       // Node-level union has more IDs than aliases — positional mapping would
       // assign bookR to Magazine and drop magazine.
@@ -154,8 +154,8 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
     // Ordinary BatchFetch with two same-type Book aliases (not yet coalesced) plus
     // Magazine. Expand first, then collapse with contextual Item so same-type
     // coalesce + mixed Parallel run in one path.
-    const ordinaryBatch: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }> = {
-      kind: 'BatchFetchNode',
+    const ordinaryBatch: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }> = {
+      kind: 'BatchFetch',
       id: 'bookL',
       completesIds: ['bookL', 'bookR', 'magazine'],
       dependsOn: ['provider'],
@@ -192,10 +192,10 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
 
     const collapsed = collapseSameSubschemaEntityFetchesForTest(stitchingInfo, [
       ...(expanded as Array<
-        Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & { entityTypeName: string }
+        Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & { entityTypeName: string }
       >),
       {
-        kind: 'FetchNode',
+        kind: 'Fetch',
         id: 'item',
         completesIds: ['item'],
         dependsOn: ['provider'],
@@ -221,13 +221,11 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
     if (collapsed.kind !== 'Parallel') {
       return;
     }
-    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetchNode');
-    const contextual = collapsed.nodes.find(
-      n => n.kind === 'FetchNode' && n.contextArguments?.length,
-    );
+    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetch');
+    const contextual = collapsed.nodes.find(n => n.kind === 'Fetch' && n.contextArguments?.length);
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();
-    if (ordinary?.kind !== 'BatchFetchNode' || contextual?.kind !== 'FetchNode') {
+    if (ordinary?.kind !== 'BatchFetch' || contextual?.kind !== 'Fetch') {
       return;
     }
 
@@ -260,7 +258,7 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
     // plus Magazine and contextual Item — the late-fold mixed shape.
     const collapsed = collapseSameSubschemaEntityFetchesForTest(stitchingInfo, [
       {
-        kind: 'FetchNode',
+        kind: 'Fetch',
         id: 'bookL',
         completesIds: ['bookL', 'bookR'],
         dependsOn: ['provider'],
@@ -273,7 +271,7 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
         ],
       },
       {
-        kind: 'FetchNode',
+        kind: 'Fetch',
         id: 'magazine',
         completesIds: ['magazine'],
         dependsOn: ['provider'],
@@ -283,7 +281,7 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
         flattenPaths: [['shelves', 'magazine']],
       },
       {
-        kind: 'FetchNode',
+        kind: 'Fetch',
         id: 'item',
         completesIds: ['item'],
         dependsOn: ['provider'],
@@ -309,13 +307,11 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
     if (collapsed.kind !== 'Parallel') {
       return;
     }
-    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetchNode');
-    const contextual = collapsed.nodes.find(
-      n => n.kind === 'FetchNode' && n.contextArguments?.length,
-    );
+    const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetch');
+    const contextual = collapsed.nodes.find(n => n.kind === 'Fetch' && n.contextArguments?.length);
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();
-    if (ordinary?.kind !== 'BatchFetchNode' || contextual?.kind !== 'FetchNode') {
+    if (ordinary?.kind !== 'BatchFetch' || contextual?.kind !== 'Fetch') {
       return;
     }
 

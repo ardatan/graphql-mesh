@@ -67,7 +67,7 @@ describe('bracketed source arg names', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'complexDataItem');
-    expect(node?.kind).toBe('FetchNode');
+    expect(node?.kind).toBe('Fetch');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -103,7 +103,7 @@ describe('bracketed source arg names', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'complexDataItem');
-    expect(node?.kind).toBe('BatchFetchNode');
+    expect(node?.kind).toBe('BatchFetch');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -159,8 +159,8 @@ describe("quoted-bracket args['x'] keys", () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'complexDataItem');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       expect(node.resolveToWrite?.argsFromFieldArgs).toEqual({
         id: 'x',
         cursor: 'y',
@@ -203,7 +203,7 @@ describe("quoted-bracket args['x'] keys", () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'complexDataItem');
-    expect(node?.kind).toBe('BatchFetchNode');
+    expect(node?.kind).toBe('BatchFetch');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -244,7 +244,7 @@ describe('array, number, boolean, and null leaf values', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'complexDataItem');
-    expect(node?.kind).toBe('FetchNode');
+    expect(node?.kind).toBe('Fetch');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -285,7 +285,7 @@ describe('array, number, boolean, and null leaf values', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'complexDataItem');
-    expect(node?.kind).toBe('BatchFetchNode');
+    expect(node?.kind).toBe('BatchFetch');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();

@@ -2,14 +2,14 @@ import type { QueryPlanBuildNode } from '../../types.js';
 
 export type FetchOccurrence =
   | {
-      kind: 'FetchNode';
-      node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+      kind: 'Fetch';
+      node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
     }
   | {
       kind: 'BatchAlias';
-      node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
+      node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
       aliasIndex: number;
-      synthetic: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+      synthetic: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
     };
 
 /**
@@ -22,14 +22,14 @@ export function forEachExecutableFetchOccurrence(
   node: QueryPlanBuildNode,
   visit: (occurrence: FetchOccurrence) => void,
 ): void {
-  if (node.kind === 'FetchNode') {
-    visit({ kind: 'FetchNode', node });
+  if (node.kind === 'Fetch') {
+    visit({ kind: 'Fetch', node });
     if (node.continue) {
       forEachExecutableFetchOccurrence(node.continue, visit);
     }
     return;
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     for (let aliasIndex = 0; aliasIndex < node.aliases.length; aliasIndex++) {
       const alias = node.aliases[aliasIndex]!;
       visit({
@@ -37,7 +37,7 @@ export function forEachExecutableFetchOccurrence(
         node,
         aliasIndex,
         synthetic: {
-          kind: 'FetchNode',
+          kind: 'Fetch',
           subschema: node.subschema,
           entityTypeName: alias.entityTypeName,
           selectionSet: alias.selectionSet,
@@ -50,13 +50,13 @@ export function forEachExecutableFetchOccurrence(
     }
     return;
   }
-  if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Island' || node.kind === 'Subscription') {
     if (node.continue) {
       forEachExecutableFetchOccurrence(node.continue, visit);
     }
     return;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     if (node.ifClause) {
       forEachExecutableFetchOccurrence(node.ifClause, visit);
     }

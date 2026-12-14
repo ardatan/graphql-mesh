@@ -120,7 +120,7 @@ export type ExecuteFetchNodeOptions = {
   forceRememberReuse?: boolean;
   /** Override {@link QueryPlanBuildNode} flattenPaths (root-depth prefetch subset). */
   flattenPathsOverride?: NonNullable<
-    Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['flattenPaths']
+    Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['flattenPaths']
   >;
 };
 
@@ -130,7 +130,7 @@ export type ExecuteFetchNodeOptions = {
  * nested parents (usually without a second upstream call).
  */
 export function prefetchEntityFetch(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (!node.prefetchFlattenPaths?.length || !node.entityTypeName) {
@@ -143,7 +143,7 @@ export function prefetchEntityFetch(
 }
 
 export function executeFetchNode(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
   opts?: ExecuteFetchNodeOptions,
 ): MaybePromise<void> {

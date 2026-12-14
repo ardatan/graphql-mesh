@@ -22,7 +22,7 @@ const RESOLVE_TO_GATEWAY_SDL = /* GraphQL */ `
 
 function walkResolveToWrites(node: any, responseKey: string, out: any[] = []): any[] {
   if (!node) return out;
-  if (node.kind === 'FetchNode' && node.resolveToWrite?.responseKey === responseKey) out.push(node);
+  if (node.kind === 'Fetch' && node.resolveToWrite?.responseKey === responseKey) out.push(node);
   if (node.continue) walkResolveToWrites(node.continue, responseKey, out);
   if (node.nodes) for (const child of node.nodes) walkResolveToWrites(child, responseKey, out);
   return out;
@@ -138,7 +138,7 @@ describe('resolveTo abstract absorb preserves resultType', () => {
     const writes: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'FetchNode' && n.resolveToWrite?.responseKey === 'author') writes.push(n);
+      if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') writes.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };

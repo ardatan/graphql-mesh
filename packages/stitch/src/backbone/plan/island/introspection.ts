@@ -11,9 +11,9 @@ import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.
 import { collectUsedVariableNames } from '../selection/usedVariables.js';
 
 function stampIslandDocument(
-  node: Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Island' }>,
   planCtx: PlanCtx,
-): Extract<QueryPlanBuildNode, { kind: 'IslandNode' }> {
+): Extract<QueryPlanBuildNode, { kind: 'Island' }> {
   const fieldName = node.fieldNode.name.value;
   if (fieldName !== '__schema' && fieldName !== '__type') {
     return node;
@@ -83,7 +83,7 @@ export function stampIslandIntrospectionDocuments(
       nodes: root.nodes.map(node => stampIslandIntrospectionDocuments(node, planCtx)),
     };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause
@@ -94,17 +94,13 @@ export function stampIslandIntrospectionDocuments(
         : undefined,
     };
   }
-  if (root.kind === 'IslandNode') {
+  if (root.kind === 'Island') {
     const stamped = stampIslandDocument(root, planCtx);
     return stamped.continue
       ? { ...stamped, continue: stampIslandIntrospectionDocuments(stamped.continue, planCtx) }
       : stamped;
   }
-  if (
-    root.kind === 'SubscriptionNode' ||
-    root.kind === 'FetchNode' ||
-    root.kind === 'BatchFetchNode'
-  ) {
+  if (root.kind === 'Subscription' || root.kind === 'Fetch' || root.kind === 'BatchFetch') {
     return root.continue
       ? { ...root, continue: stampIslandIntrospectionDocuments(root.continue, planCtx) }
       : root;

@@ -14,10 +14,7 @@ import { entityTypeKey } from './fetchKeys.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames, findMergeFieldConfig } from './requires.js';
 
-function flattenPathsFor(
-  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  planCtx?: PlanCtx,
-) {
+function flattenPathsFor(fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>, planCtx?: PlanCtx) {
   return planCtx
     ? memoFetchFlattenPaths(planCtx, fetch, () => fetchFlattenPaths(fetch))
     : fetchFlattenPaths(fetch);
@@ -119,8 +116,8 @@ export function collectContextNeeds(
  */
 export function nestedEntityKeyDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
@@ -199,8 +196,8 @@ export function nestedEntityKeyDependsOn(
  * Kept out of the prefix loop's same-path exclusion (avoids A↔B cycles there).
  */
 export function resolveToArgsDependsOn(
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   const write = later.resolveToWrite;
@@ -271,8 +268,8 @@ export function resolveToArgsDependsOn(
 
 export function entityKeyDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
@@ -335,12 +332,12 @@ export function entityKeyDependsOn(
 export function collectEntityFetchOrders(
   node: QueryPlanBuildNode,
   locs: Array<{
-    fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
     order: number;
   }>,
   counter: { n: number },
 ): void {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     if (entityTypeKey(node)) {
       locs.push({ fetch: node, order: counter.n });
     }
@@ -350,13 +347,13 @@ export function collectEntityFetchOrders(
     }
     return;
   }
-  if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Island' || node.kind === 'Subscription') {
     if (node.continue) {
       collectEntityFetchOrders(node.continue, locs, counter);
     }
     return;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     if (node.ifClause) {
       collectEntityFetchOrders(node.ifClause, locs, counter);
     }
@@ -374,12 +371,12 @@ export function collectEntityFetchOrders(
 
 export function applyFetchOrderUpdates(
   node: QueryPlanBuildNode,
-  updates: Map<number, Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null>,
+  updates: Map<number, Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null>,
   counter: { n: number },
 ): QueryPlanBuildNode | null {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     const my = counter.n++;
-    let next: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null = node;
+    let next: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null = node;
     if (updates.has(my)) {
       next = updates.get(my) ?? null;
     }
@@ -395,7 +392,7 @@ export function applyFetchOrderUpdates(
     }
     return cont === next.continue ? next : { ...next, continue: cont };
   }
-  if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Island' || node.kind === 'Subscription') {
     if (!node.continue) {
       return node;
     }
@@ -405,7 +402,7 @@ export function applyFetchOrderUpdates(
     }
     return { ...node, continue: cont };
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause

@@ -328,14 +328,14 @@ export function stampRunIf(
     return node;
   }
   const extraDnf: StitchRunIf = [extra];
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     return {
       ...node,
       runIf: mergeRunIf(node.runIf, extraDnf),
       continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
     };
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     return {
       ...node,
       runIf: mergeRunIf(node.runIf, extraDnf),
@@ -346,20 +346,20 @@ export function stampRunIf(
       })),
     };
   }
-  if (node.kind === 'IslandNode') {
+  if (node.kind === 'Island') {
     return {
       ...node,
       runIf: mergeRunIf(node.runIf, extraDnf),
       continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
     };
   }
-  if (node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Subscription') {
     return {
       ...node,
       continue: node.continue ? stampRunIf(node.continue, extra) : undefined,
     };
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? stampRunIf(node.ifClause, extra) : undefined,
@@ -384,7 +384,7 @@ export function flattenConditionsToRunIf(
   // Optional so one-arg callers and PlanTransform (node, planCtx) both typecheck.
   _planCtx?: unknown,
 ): QueryPlanBuildNode {
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     const parts: QueryPlanBuildNode[] = [];
     if (node.ifClause) {
       parts.push(
@@ -409,9 +409,9 @@ export function flattenConditionsToRunIf(
     return { kind: 'Parallel', nodes: parts };
   }
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
   ) {
     return {
       ...node,

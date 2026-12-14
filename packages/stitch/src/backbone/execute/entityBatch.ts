@@ -89,7 +89,7 @@ export function normalizeExecutorRejection(err: unknown): Error {
  * federation `_entities` or plain stitching `usersByIds` alike.
  */
 export function tryExecuteEntitiesBatch(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   parentsWithPaths: ParentWithGatewayPath[],
   nodeSubschema: Subschema,
   ctx: BackboneExecutionContext,

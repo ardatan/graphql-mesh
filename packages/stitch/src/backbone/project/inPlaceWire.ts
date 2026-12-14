@@ -20,13 +20,13 @@ export function planAllowsInPlaceWireProjection(root: QueryPlanBuildNode): boole
 }
 
 function visit(node: QueryPlanBuildNode): boolean {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     if (node.resolveToWrite != null || (node.contextArguments?.length ?? 0) > 0) {
       return false;
     }
     return node.continue == null || visit(node.continue);
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     if (node.resolveToBatch != null || (node.contextArguments?.length ?? 0) > 0) {
       return false;
     }
@@ -39,10 +39,10 @@ function visit(node: QueryPlanBuildNode): boolean {
   }
   // Island / Subscription results are resolver-owned (may be cached objects).
   // In-place strip would delete fields from those shared values.
-  if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Island' || node.kind === 'Subscription') {
     return false;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     if (node.ifClause != null && !visit(node.ifClause)) {
       return false;
     }

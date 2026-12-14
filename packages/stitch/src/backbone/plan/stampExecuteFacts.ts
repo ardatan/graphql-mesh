@@ -52,7 +52,7 @@ function rootTopKeys(selectionSet: SelectionSetNode | undefined): string[] {
 
 function mergeKeysFor(
   planCtx: PlanCtx,
-  subschema: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['subschema'],
+  subschema: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['subschema'],
   entityTypeName: string | undefined,
 ): { mergeKeyNames: string[]; allMergeKeyNames: string[] } {
   if (entityTypeName == null) {
@@ -79,24 +79,24 @@ export function stampExecuteFacts(root: QueryPlanBuildNode, planCtx: PlanCtx): Q
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampExecuteFacts(node, planCtx)) };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampExecuteFacts(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampExecuteFacts(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'IslandNode') {
+  if (root.kind === 'Island') {
     return {
       ...root,
       usedVariableNames: usedNames(root.fieldNode),
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
     };
   }
-  if (root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Subscription') {
     return root.continue ? { ...root, continue: stampExecuteFacts(root.continue, planCtx) } : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const clientFieldNode = root.resolveToWrite?.clientFieldNode;
     const resolveToWrite =
       root.resolveToWrite == null
@@ -118,7 +118,7 @@ export function stampExecuteFacts(root: QueryPlanBuildNode, planCtx: PlanCtx): Q
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
     };
   }
-  if (root.kind === 'BatchFetchNode') {
+  if (root.kind === 'BatchFetch') {
     const clientFieldNode = root.resolveToBatch?.clientFieldNode;
     return {
       ...root,

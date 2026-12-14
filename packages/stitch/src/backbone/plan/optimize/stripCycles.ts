@@ -295,7 +295,7 @@ export function stripDependsOnCycles(
     reuseOuter: for (const i of stuckCycle) {
       const node = nodes[i]!;
       const reuse =
-        node.kind === 'FetchNode' || node.kind === 'BatchFetchNode'
+        node.kind === 'Fetch' || node.kind === 'BatchFetch'
           ? new Set(('reuseFrom' in node && node.reuseFrom) || [])
           : new Set<string>();
       if (!reuse.size) {
@@ -521,7 +521,7 @@ export function stripDependsOnCycles(
   }
 
   const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
-    if (node.kind === 'FetchNode' || node.kind === 'BatchFetchNode' || node.kind === 'IslandNode') {
+    if (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') {
       const idx = nodes.indexOf(node as (typeof nodes)[number]);
       const removePreds = idx >= 0 ? dropForNode.get(idx) : undefined;
       let next: QueryPlanBuildNode = node;
@@ -535,19 +535,17 @@ export function stripDependsOnCycles(
         }
       }
       if (
-        (next.kind === 'IslandNode' ||
-          next.kind === 'FetchNode' ||
-          next.kind === 'BatchFetchNode') &&
+        (next.kind === 'Island' || next.kind === 'Fetch' || next.kind === 'BatchFetch') &&
         next.continue
       ) {
         return { ...next, continue: rewrite(next.continue) };
       }
       return next;
     }
-    if (node.kind === 'SubscriptionNode') {
+    if (node.kind === 'Subscription') {
       return node.continue ? { ...node, continue: rewrite(node.continue) } : node;
     }
-    if (node.kind === 'ConditionNode') {
+    if (node.kind === 'Condition') {
       return {
         ...node,
         ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,

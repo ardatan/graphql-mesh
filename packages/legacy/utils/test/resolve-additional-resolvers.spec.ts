@@ -929,7 +929,7 @@ describe('@resolveTo result path when the source field is missing from the gatew
     expect(plan.incompleteReasons).toEqual(new Set());
     const hasComplexIsland = (n: any): boolean => {
       if (!n) return false;
-      if (n.kind === 'IslandNode' && n.fieldNode?.name?.value === 'complexDataItem') return true;
+      if (n.kind === 'Island' && n.fieldNode?.name?.value === 'complexDataItem') return true;
       if (n.continue && hasComplexIsland(n.continue)) return true;
       if (n.nodes) return n.nodes.some(hasComplexIsland);
       return false;
@@ -1106,7 +1106,7 @@ describe('@resolveTo result path when the source field is missing from the gatew
     expect(plan.incompleteReasons).toEqual(new Set());
     const hasComplexIsland = (n: any): boolean => {
       if (!n) return false;
-      if (n.kind === 'IslandNode' && n.fieldNode?.name?.value === 'complexDataItem') return true;
+      if (n.kind === 'Island' && n.fieldNode?.name?.value === 'complexDataItem') return true;
       if (n.continue && hasComplexIsland(n.continue)) return true;
       if (n.nodes) return n.nodes.some(hasComplexIsland);
       return false;

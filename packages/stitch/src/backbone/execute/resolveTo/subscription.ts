@@ -43,7 +43,7 @@ import {
 import { EXECUTION_ROOT } from '../runtimeTypename.js';
 import { parseResolveToResultSegments } from './write.js';
 
-type SubscriptionNode = Extract<QueryPlanBuildNode, { kind: 'SubscriptionNode' }>;
+type SubscriptionNode = Extract<QueryPlanBuildNode, { kind: 'Subscription' }>;
 
 type MeshPubSubLike = {
   subscribe(topic: string): AsyncIterable<unknown>;
@@ -140,7 +140,7 @@ function projectPubSubPayload(
 
 /** Unwrap Parallel/Condition wrappers to the root Subscription node, if any. */
 export function findRootSubscription(node: QueryPlanBuildNode): SubscriptionNode | null {
-  if (node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Subscription') {
     return node;
   }
   if (node.kind === 'Parallel') {
@@ -161,7 +161,7 @@ export function findRootSubscription(node: QueryPlanBuildNode): SubscriptionNode
     }
     return null;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return (
       (node.ifClause ? findRootSubscription(node.ifClause) : null) ??
       (node.elseClause ? findRootSubscription(node.elseClause) : null)

@@ -5,12 +5,12 @@ import type { EntityFetchNode, ExecutableNode, FoldableEntityNode } from './node
 import { fetchFlattenPaths, islandFlattenPaths } from './paths.js';
 
 export function isEntityFetchNode(n: QueryPlanBuildNode): n is EntityFetchNode {
-  return n.kind === 'FetchNode' && Boolean(n.entityTypeName) && !n.rootField;
+  return n.kind === 'Fetch' && Boolean(n.entityTypeName) && !n.rootField;
 }
 
 export function isFoldableEntityNode(n: QueryPlanBuildNode): n is FoldableEntityNode {
   // `@resolveTo` BatchFetch (resolveToBatch) is not an entity merge node.
-  return isEntityFetchNode(n) || (n.kind === 'BatchFetchNode' && !n.resolveToBatch);
+  return isEntityFetchNode(n) || (n.kind === 'BatchFetch' && !n.resolveToBatch);
 }
 
 /**
@@ -36,7 +36,7 @@ export function makeSubschemaKeyFn(): (s: Subschema) => string {
 export function batchAliasFromEntityNode(
   g: EntityFetchNode,
   index: number,
-): Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>['aliases'][number] {
+): Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>['aliases'][number] {
   const completesIds = nodeCompletesIdList(g);
   return {
     alias: `_e${index}`,
@@ -62,9 +62,9 @@ export function nodeCompletesIdList(node: { id?: string; completesIds?: string[]
  * Parallel(ordinary, contextual) children can lack an `id`.
  */
 export function mergeNodeDependencyMeta(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
   const completesIds = [...new Set(sources.flatMap(nodeCompletesIdList))];
   const dependsOn = new Set<string>();
   for (const h of sources) {
@@ -86,10 +86,10 @@ export function mergeNodeDependencyMeta(
 
 /** Flatten paths this node writes into (Fetch / Island / BatchFetch aliases). */
 export function nodeFlattenPaths(node: ExecutableNode): PathSegment[][] {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     return fetchFlattenPaths(node);
   }
-  if (node.kind === 'IslandNode') {
+  if (node.kind === 'Island') {
     return islandFlattenPaths(node);
   }
   return node.aliases.flatMap(a => (a.flattenPaths?.length ? a.flattenPaths.map(p => [...p]) : []));
@@ -115,9 +115,9 @@ export function buildCompletesWaveMap(root: QueryPlanBuildNode): {
   cyclic: boolean;
 } {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   const byId = new Map<string, (typeof nodes)[number]>();
@@ -157,9 +157,9 @@ export function buildCompletesWaveMap(root: QueryPlanBuildNode): {
 
 export function countFoldableEntityNodes(root: QueryPlanBuildNode): number {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   return nodes.filter(isFoldableEntityNode).length;

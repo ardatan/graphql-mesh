@@ -106,7 +106,7 @@ describe('resolveTo batch-nested-key', () => {
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'profile');
-    expect(node?.kind).toBe('BatchFetchNode');
+    expect(node?.kind).toBe('BatchFetch');
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });
     expect(res.errors).toBeUndefined();
@@ -210,8 +210,8 @@ describe('resolveTo batch-nested-key', () => {
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('BatchFetchNode');
-    if (node?.kind === 'BatchFetchNode') {
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
       expect(node.resolveToBatch?.keyField).toBe('authorId');
     }
     const executor = getBackboneExecutorBySchema(stitched);

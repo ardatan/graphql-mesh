@@ -85,7 +85,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
   // Meta-field: Island writes the root type name (pure `{ __typename }` included).
   if (fieldName === '__typename') {
     return {
-      kind: 'IslandNode',
+      kind: 'Island',
       parentTypeName: rootType.name,
       fieldNode,
     };
@@ -126,7 +126,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
           })
         : undefined;
       return {
-        kind: 'SubscriptionNode',
+        kind: 'Subscription',
         parentTypeName: rootType.name,
         fieldNode,
         responseKey,
@@ -175,7 +175,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
   if (!owners.length) {
     planCtx.incompleteReasons.add(`No subschema owns root field ${fieldName}`);
     return {
-      kind: 'IslandNode',
+      kind: 'Island',
       parentTypeName: rootType.name,
       fieldNode,
     };
@@ -553,7 +553,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
   const rootFetches: QueryPlanBuildNode[] = usedPartitions.map(p => {
     if (p.leafField) {
       return {
-        kind: 'FetchNode' as const,
+        kind: 'Fetch' as const,
         subschema: p.owner,
         rootField: { ...fieldNode, selectionSet: undefined },
         selectionSet: selectionSetOf([]),
@@ -569,7 +569,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
         ? ensureTypename(selectionSetOf(p.available))
         : selectionSetOf(p.available);
     return {
-      kind: 'FetchNode' as const,
+      kind: 'Fetch' as const,
       subschema: p.owner,
       rootField: {
         ...fieldNode,
@@ -582,7 +582,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
   if (!rootFetches.length) {
     planCtx.incompleteReasons.add(`No subschema could satisfy root field ${fieldName}`);
     return {
-      kind: 'IslandNode',
+      kind: 'Island',
       parentTypeName: rootType.name,
       fieldNode,
     };
@@ -638,7 +638,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
           `No paths found for selection item: ${fieldName} (unresolvable interface field ${bareName})`,
         );
         return {
-          kind: 'IslandNode',
+          kind: 'Island',
           parentTypeName: rootType.name,
           fieldNode,
         };
@@ -1538,7 +1538,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
         );
         if (concreteOwner) {
           child = {
-            kind: 'FetchNode',
+            kind: 'Fetch',
             subschema: concreteOwner,
             entityTypeName: returnType.name,
             selectionSet: ensureTypename(selectionSetOf([])),
@@ -1561,7 +1561,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
         );
         if (concreteOwner) {
           child = {
-            kind: 'FetchNode',
+            kind: 'Fetch',
             subschema: concreteOwner,
             entityTypeName: returnType.name,
             selectionSet: ensureTypename(selectionSetOf([])),

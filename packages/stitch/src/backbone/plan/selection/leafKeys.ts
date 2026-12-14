@@ -28,17 +28,17 @@ export function stampLeafKeySelections(
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampLeafKeySelections(node)) };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampLeafKeySelections(root.ifClause) : undefined,
       elseClause: root.elseClause ? stampLeafKeySelections(root.elseClause) : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue ? { ...root, continue: stampLeafKeySelections(root.continue) } : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const stamped: QueryPlanBuildNode = {
       ...root,
       leafKeySelection: compileLeafKeySelection(root.selectionSet),
@@ -49,7 +49,7 @@ export function stampLeafKeySelections(
     };
     return stamped;
   }
-  if (root.kind === 'BatchFetchNode') {
+  if (root.kind === 'BatchFetch') {
     return {
       ...root,
       aliases: root.aliases.map(alias => ({

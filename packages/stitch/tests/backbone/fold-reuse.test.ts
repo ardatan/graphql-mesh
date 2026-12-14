@@ -423,13 +423,13 @@ describe('representationIdentity', () => {
 describe('backbone aggressive BatchFetch + entityReuse', () => {
   function walkBatches(
     n: QueryPlanBuildNode,
-    out: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>>,
+    out: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>>,
   ) {
-    if (n.kind === 'BatchFetchNode') out.push(n);
+    if (n.kind === 'BatchFetch') out.push(n);
     else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
       for (const c of n.nodes) walkBatches(c, out);
-    } else if (n.kind === 'IslandNode' && n.continue) walkBatches(n.continue, out);
-    else if (n.kind === 'ConditionNode') {
+    } else if (n.kind === 'Island' && n.continue) walkBatches(n.continue, out);
+    else if (n.kind === 'Condition') {
       if (n.ifClause) walkBatches(n.ifClause, out);
       if (n.elseClause) walkBatches(n.elseClause, out);
     }
@@ -538,7 +538,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     `);
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>> = [];
+    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(planTree(plan), batches);
     expect(batches.length).toBeGreaterThanOrEqual(1);
     const types = new Set(batches.flatMap(b => b.aliases.map(a => a.entityTypeName)));
@@ -660,18 +660,18 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       undefined,
     );
     expect(plan.incompleteReasons).toEqual(new Set());
-    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>> = [];
+    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(planTree(plan), batches);
-    const entityFetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+    const entityFetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
     const walkFetches = (n: QueryPlanBuildNode) => {
-      if (n.kind === 'FetchNode' && n.entityTypeName && !n.rootField) {
+      if (n.kind === 'Fetch' && n.entityTypeName && !n.rootField) {
         entityFetches.push(n);
       } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkFetches(c);
-      } else if (n.kind === 'IslandNode' && n.continue) walkFetches(n.continue);
+      } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue);
     };
     walkFetches(planTree(plan));
-    const fieldNames = (f: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>) => {
+    const fieldNames = (f: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>) => {
       const names = new Set<string>();
       const visit = (ss: (typeof f)['selectionSet']) => {
         for (const s of ss.selections) {
@@ -847,15 +847,15 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       undefined,
     );
     expect(plan.incompleteReasons).toEqual(new Set());
-    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>> = [];
+    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(planTree(plan), batches);
-    const entityFetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+    const entityFetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
     const walkFetches = (n: QueryPlanBuildNode) => {
-      if (n.kind === 'FetchNode' && n.entityTypeName && !n.rootField) {
+      if (n.kind === 'Fetch' && n.entityTypeName && !n.rootField) {
         entityFetches.push(n);
       } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkFetches(c);
-      } else if (n.kind === 'IslandNode' && n.continue) walkFetches(n.continue);
+      } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue);
     };
     walkFetches(planTree(plan));
     const covering = entityFetches.find(
@@ -939,7 +939,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     `);
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>> = [];
+    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(planTree(plan), batches);
     const multi = batches.find(
       b =>
@@ -1329,14 +1329,14 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     let http = 0;
     let batch = 0;
     const walk = (n: QueryPlanBuildNode) => {
-      if (n.kind === 'FetchNode' || n.kind === 'BatchFetchNode') {
+      if (n.kind === 'Fetch' || n.kind === 'BatchFetch') {
         http++;
-        if (n.kind === 'BatchFetchNode') batch++;
-      } else if (n.kind === 'IslandNode' && n.continue) {
+        if (n.kind === 'BatchFetch') batch++;
+      } else if (n.kind === 'Island' && n.continue) {
         walk(n.continue);
       } else if (n.kind === 'Sequence' || n.kind === 'Parallel') {
         for (const c of n.nodes) walk(c);
-      } else if (n.kind === 'ConditionNode') {
+      } else if (n.kind === 'Condition') {
         if (n.ifClause) walk(n.ifClause);
         if (n.elseClause) walk(n.elseClause);
       }
@@ -1462,7 +1462,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     `);
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>> = [];
+    const batches: Array<Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>> = [];
     walkBatches(planTree(plan), batches);
     const invBatch = batches.find(
       b =>
@@ -1480,13 +1480,13 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     // not selection alone — mergeMultiPathFetches keeps only the first entity type.
     function collectEntityFetches(
       n: QueryPlanBuildNode,
-      out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+      out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
     ) {
-      if (n.kind === 'FetchNode' && n.entityTypeName) out.push(n);
-      else if (n.kind === 'BatchFetchNode') {
+      if (n.kind === 'Fetch' && n.entityTypeName) out.push(n);
+      else if (n.kind === 'BatchFetch') {
         for (const a of n.aliases) {
           out.push({
-            kind: 'FetchNode',
+            kind: 'Fetch',
             subschema: n.subschema,
             entityTypeName: a.entityTypeName,
             selectionSet: a.selectionSet,
@@ -1495,13 +1495,13 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) collectEntityFetches(c, out);
-      } else if (n.kind === 'IslandNode' && n.continue) collectEntityFetches(n.continue, out);
-      else if (n.kind === 'ConditionNode') {
+      } else if (n.kind === 'Island' && n.continue) collectEntityFetches(n.continue, out);
+      else if (n.kind === 'Condition') {
         if (n.ifClause) collectEntityFetches(n.ifClause, out);
         if (n.elseClause) collectEntityFetches(n.elseClause, out);
       }
     }
-    const entityFetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+    const entityFetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
     collectEntityFetches(planTree(plan), entityFetches);
     const inStockTypes = new Set(
       entityFetches
@@ -1631,13 +1631,13 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     expect(plan.incompleteReasons).toEqual(new Set());
     function walkFetches(
       n: QueryPlanBuildNode,
-      out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+      out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
     ) {
-      if (n.kind === 'FetchNode' && n.entityTypeName) out.push(n);
-      else if (n.kind === 'BatchFetchNode') {
+      if (n.kind === 'Fetch' && n.entityTypeName) out.push(n);
+      else if (n.kind === 'BatchFetch') {
         for (const a of n.aliases) {
           out.push({
-            kind: 'FetchNode',
+            kind: 'Fetch',
             subschema: n.subschema,
             entityTypeName: a.entityTypeName,
             selectionSet: a.selectionSet,
@@ -1645,9 +1645,9 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkFetches(c, out);
-      } else if (n.kind === 'IslandNode' && n.continue) walkFetches(n.continue, out);
+      } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue, out);
     }
-    const fetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+    const fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
     walkFetches(planTree(plan), fetches);
     const inStock = fetches.filter(f => JSON.stringify(f.selectionSet).includes('inStock'));
     const types = new Set(inStock.map(f => f.entityTypeName));
@@ -1672,14 +1672,14 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       merge: { Product: { fieldName: '_productB' } },
     };
     const fetchA = {
-      kind: 'FetchNode' as const,
+      kind: 'Fetch' as const,
       subschema: cloneA as any,
       entityTypeName: 'Product',
       selectionSet,
       flattenPaths: [['topProducts']],
     };
     const fetchB = {
-      kind: 'FetchNode' as const,
+      kind: 'Fetch' as const,
       subschema: cloneB as any,
       entityTypeName: 'Product',
       selectionSet,
@@ -1802,14 +1802,14 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       kind: 'Parallel',
       nodes: [
         {
-          kind: 'FetchNode',
+          kind: 'Fetch',
           subschema: clones[0]!,
           entityTypeName: 'Product',
           selectionSet,
           flattenPaths: [['topProducts']],
         },
         {
-          kind: 'FetchNode',
+          kind: 'Fetch',
           subschema: clones[1]!,
           entityTypeName: 'Product',
           selectionSet,
@@ -1820,14 +1820,14 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     const optimized = optimizeQueryPlanForTest(parallel, schema, stitchingInfo);
     function walkEntity(
       n: QueryPlanBuildNode,
-      out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+      out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
     ) {
-      if (n.kind === 'FetchNode' && n.entityTypeName === 'Product') out.push(n);
-      else if (n.kind === 'BatchFetchNode') {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') out.push(n);
+      else if (n.kind === 'BatchFetch') {
         for (const a of n.aliases) {
           if (a.entityTypeName === 'Product') {
             out.push({
-              kind: 'FetchNode',
+              kind: 'Fetch',
               subschema: n.subschema,
               entityTypeName: a.entityTypeName,
               selectionSet: a.selectionSet,
@@ -1839,7 +1839,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         for (const c of n.nodes) walkEntity(c, out);
       }
     }
-    const entity: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+    const entity: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
     walkEntity(optimized, entity);
     expect(entity.length).toBe(2);
     expect(new Set(entity.map(f => f.subschema)).size).toBe(2);
@@ -1914,7 +1914,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       kind: 'Parallel',
       nodes: [
         {
-          kind: 'FetchNode',
+          kind: 'Fetch',
           subschema: inv!,
           entityTypeName: 'Product',
           selectionSet,
@@ -1922,7 +1922,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
           runIf: runIfA,
         },
         {
-          kind: 'FetchNode',
+          kind: 'Fetch',
           subschema: inv!,
           entityTypeName: 'Product',
           selectionSet,
@@ -1934,16 +1934,16 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     const optimized = optimizeQueryPlanForTest(parallel, schema, stitchingInfo);
     function walkEntity(
       n: QueryPlanBuildNode,
-      out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+      out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
     ) {
-      if (n.kind === 'FetchNode' && n.entityTypeName === 'Product') out.push(n);
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') out.push(n);
       else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkEntity(c, out);
-      } else if (n.kind === 'BatchFetchNode') {
+      } else if (n.kind === 'BatchFetch') {
         for (const a of n.aliases) {
           if (a.entityTypeName === 'Product') {
             out.push({
-              kind: 'FetchNode',
+              kind: 'Fetch',
               subschema: n.subschema,
               entityTypeName: a.entityTypeName,
               selectionSet: a.selectionSet,
@@ -1954,7 +1954,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       }
     }
-    const entity: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+    const entity: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
     walkEntity(optimized, entity);
     expect(entity.length).toBe(2);
     const gates = entity.map(f => f.runIf);
@@ -2164,9 +2164,9 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     // same-subgraph Product nodes while keeping per-alias selections).
     const units: Array<{ selectionSet: unknown; flattenPaths?: unknown[] }> = [];
     const walk = (n: QueryPlanBuildNode) => {
-      if (n.kind === 'FetchNode' && n.entityTypeName === 'Product') {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') {
         units.push({ selectionSet: n.selectionSet, flattenPaths: n.flattenPaths });
-      } else if (n.kind === 'BatchFetchNode') {
+      } else if (n.kind === 'BatchFetch') {
         for (const a of n.aliases) {
           if (a.entityTypeName === 'Product') {
             units.push({ selectionSet: a.selectionSet, flattenPaths: a.flattenPaths });
@@ -2174,8 +2174,8 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walk(c);
-      } else if (n.kind === 'IslandNode' && n.continue) walk(n.continue);
-      else if (n.kind === 'ConditionNode') {
+      } else if (n.kind === 'Island' && n.continue) walk(n.continue);
+      else if (n.kind === 'Condition') {
         if (n.ifClause) walk(n.ifClause);
         if (n.elseClause) walk(n.elseClause);
       }
@@ -2300,9 +2300,9 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     expect(plan.incompleteReasons).toEqual(new Set());
     const units: Array<{ selectionSet: unknown; flattenPaths?: unknown[] }> = [];
     const walk = (n: QueryPlanBuildNode) => {
-      if (n.kind === 'FetchNode' && n.entityTypeName === 'Product') {
+      if (n.kind === 'Fetch' && n.entityTypeName === 'Product') {
         units.push({ selectionSet: n.selectionSet, flattenPaths: n.flattenPaths });
-      } else if (n.kind === 'BatchFetchNode') {
+      } else if (n.kind === 'BatchFetch') {
         for (const a of n.aliases) {
           if (a.entityTypeName === 'Product') {
             units.push({ selectionSet: a.selectionSet, flattenPaths: a.flattenPaths });
@@ -2310,8 +2310,8 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         }
       } else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walk(c);
-      } else if (n.kind === 'IslandNode' && n.continue) walk(n.continue);
-      else if (n.kind === 'ConditionNode') {
+      } else if (n.kind === 'Island' && n.continue) walk(n.continue);
+      else if (n.kind === 'Condition') {
         if (n.ifClause) walk(n.ifClause);
         if (n.elseClause) walk(n.elseClause);
       }
