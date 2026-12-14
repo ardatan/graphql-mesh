@@ -1,5 +1,15 @@
-import { isInterfaceType, isObjectType, isTypeSubTypeOf, type GraphQLSchema } from 'graphql';
+import {
+  isInterfaceType as isInterfaceTypeImport,
+  isObjectType as isObjectTypeImport,
+  isTypeSubTypeOf as isTypeSubTypeOfImport,
+  type GraphQLSchema,
+} from 'graphql';
 import type { StitchReuseNode, StitchReuseSelection } from '../types.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const isInterfaceType = isInterfaceTypeImport;
+const isObjectType = isObjectTypeImport;
+const isTypeSubTypeOf = isTypeSubTypeOfImport;
 
 function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
   if (!keys.length) {

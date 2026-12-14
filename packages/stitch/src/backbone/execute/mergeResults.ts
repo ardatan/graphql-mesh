@@ -21,7 +21,7 @@ import {
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
-import { stampStitchKeysFromSelection } from './stitchKeySelection.js';
+import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import {
   COERCED_VARIABLE_VALUES,
   LOCAL_ROOT_LEAF_KEYS,
@@ -33,6 +33,7 @@ const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
 const mergeDeep = mergeDeepImport;
+const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 
 /** Stamp subschema symbols without Object.defineProperties. */
 export function stampSubschema(

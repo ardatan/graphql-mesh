@@ -1,6 +1,14 @@
-import { isObjectType, isTypeSubTypeOf, type GraphQLSchema } from 'graphql';
+import {
+  isObjectType as isObjectTypeImport,
+  isTypeSubTypeOf as isTypeSubTypeOfImport,
+  type GraphQLSchema,
+} from 'graphql';
 import { STITCH_KEY_VALUES } from '../stitchKeyAlias.js';
 import type { StitchKeyInject } from '../types.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const isObjectType = isObjectTypeImport;
+const isTypeSubTypeOf = isTypeSubTypeOfImport;
 
 function fragmentApplies(
   schema: GraphQLSchema | undefined,
