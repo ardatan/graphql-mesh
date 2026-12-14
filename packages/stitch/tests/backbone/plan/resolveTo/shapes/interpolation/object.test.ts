@@ -12,6 +12,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbo
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
 
 describe('resolveTo interpolation-object', () => {
   it('object-form and string-form sourceArgs produce identical plans and results', async () => {
@@ -112,8 +113,8 @@ describe('resolveTo interpolation-object', () => {
     const stringPlan = buildStitchPlan(stringSchema, document.definitions[0] as any, {}, undefined);
     expect(objectPlan.incompleteReasons).toEqual(new Set());
     expect(stringPlan.incompleteReasons).toEqual(new Set());
-    const objectHop = findResolveToHop(objectPlan.root, 'author');
-    const stringHop = findResolveToHop(stringPlan.root, 'author');
+    const objectHop = findResolveToHop(planTree(objectPlan), 'author');
+    const stringHop = findResolveToHop(planTree(stringPlan), 'author');
     expect(objectHop?.kind).toBe('Fetch');
     expect(stringHop?.kind).toBe('Fetch');
     if (objectHop?.kind === 'Fetch' && stringHop?.kind === 'Fetch') {
@@ -157,7 +158,7 @@ describe('resolveTo interpolation-object', () => {
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'complexDataItem');
+    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
       expect(hop.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();
@@ -248,7 +249,7 @@ describe('resolveTo interpolation-object', () => {
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
       expect(hop.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();

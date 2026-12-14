@@ -17,7 +17,6 @@ import {
 } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import { buildStitchPlan } from './buildStitchPlan.js';
-import { planHasSubscription } from './execute/resolveTo/subscription.js';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
 import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
@@ -191,7 +190,7 @@ export function executor(
   // when the plan has no first-class Subscription hop.
   if (
     operation.operation === 'subscription' &&
-    (!planHasSubscription(plan.root) || plan.incomplete)
+    (plan.plan.subscription == null || plan.incomplete)
   ) {
     return executorFromSchema(schema)(request);
   }

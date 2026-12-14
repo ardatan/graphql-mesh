@@ -23,6 +23,7 @@ import {
   getStitchedSchemaFromSupergraphSdl,
   getStitchingOptionsFromSupergraphSdl,
 } from '../src/supergraph';
+import { planTree } from '../../stitch/tests/backbone/planTree';
 
 /**
  * Hand-written join v0.5 supergraph matching Guild composition output for:
@@ -297,7 +298,7 @@ describe('Federation @context / @fromContext', () => {
         }
       }
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(found).toBe(true);
   });
 
@@ -1076,7 +1077,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(depth).toBe(2);
     void bag;
   });
@@ -1196,7 +1197,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(sawProviders).toBe(true);
     // Both paths must share one Fetch — the coalesced multi-depth case.
     expect(coalescedFetch).toBeDefined();
@@ -1265,7 +1266,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(coalescedFetch).toBeDefined();
     expect(coalescedFetch.flattenPaths.length).toBeGreaterThanOrEqual(4);
 
@@ -1822,7 +1823,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
         }
       }
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(contextualFetches.length).toBeGreaterThanOrEqual(1);
     const shared = contextualFetches.find(
       f =>
@@ -2576,7 +2577,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
       if (Array.isArray(n.aliases)) n.aliases.forEach(walk);
       if (n.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
 
     const pathKey = (p: Array<string | number>) => p.join('.');
     const orderPrefs = fetches.filter(
@@ -2806,7 +2807,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
       if (Array.isArray(n.aliases)) n.aliases.forEach(walk);
       if (n.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
 
     const pathKey = (p: Array<string | number>) => p.join('.');
     const prefsFetch = fetches.find(
@@ -3338,7 +3339,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(depth).toBe(1);
 
     const result = await getBackboneExecutorBySchema(schema)({
@@ -4696,7 +4697,7 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(hops.length).toBeGreaterThan(0);
     for (const h of hops) {
       expect(typeof h.id).toBe('string');

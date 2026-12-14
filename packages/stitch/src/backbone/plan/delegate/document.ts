@@ -94,9 +94,26 @@ export function compileDelegatedDocument(
   const transformationContexts = transforms.map(
     () => Object.create(null) as Record<string, unknown>,
   );
+  const sourceDocument = prepareGatewayDocument(request.document, delegationContext);
+  const sourceOperation = sourceDocument.definitions.find(
+    definition => definition.kind === Kind.OPERATION_DEFINITION,
+  );
+  const sourceArgVariables: Record<string, string> = {};
+  if (sourceOperation?.kind === Kind.OPERATION_DEFINITION) {
+    const sourceField = sourceOperation.selectionSet.selections.find(
+      selection => selection.kind === Kind.FIELD,
+    );
+    if (sourceField?.kind === Kind.FIELD) {
+      for (const argument of sourceField.arguments ?? []) {
+        if (argument.value.kind === Kind.VARIABLE) {
+          sourceArgVariables[argument.name.value] = argument.value.name.value;
+        }
+      }
+    }
+  }
   let transformedRequest = {
     ...request,
-    document: prepareGatewayDocument(request.document, delegationContext),
+    document: sourceDocument,
   };
   for (let index = 0; index < transforms.length; index++) {
     const transform = transforms[index];
@@ -129,10 +146,12 @@ export function compileDelegatedDocument(
   }
   return {
     document: transformed.document as DocumentNode,
+    sourceDocument,
     // transformResult unwraps by the delegation field name, which is the
     // gateway field passed to delegateToSchema, not the first subgraph selection.
     fieldName,
     argVariables,
+    sourceArgVariables,
     variableNames: (transformedOperation?.kind === Kind.OPERATION_DEFINITION
       ? (transformedOperation.variableDefinitions ?? [])
       : []

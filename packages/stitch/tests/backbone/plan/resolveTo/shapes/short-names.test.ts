@@ -11,6 +11,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../src/backbone/
 import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from './helpers';
+import { planTree } from '../../../planTree';
 
 describe('short @resolveTo names (subgraph/coordinate/args)', () => {
   it('plans the short form like the classic sourceName/sourceTypeName/sourceFieldName/sourceArgs form', () => {
@@ -30,8 +31,8 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
     const shortPlan = buildStitchPlan(short, document.definitions[0] as any, {}, undefined);
     expect(shortPlan.incompleteReasons).toEqual(new Set());
     expect(classicPlan.incompleteReasons).toEqual(new Set());
-    const classicHop = findResolveToHop(classicPlan.root, 'complexDataItem', 'Target');
-    const shortHop = findResolveToHop(shortPlan.root, 'complexDataItem', 'Target');
+    const classicHop = findResolveToHop(planTree(classicPlan), 'complexDataItem', 'Target');
+    const shortHop = findResolveToHop(planTree(shortPlan), 'complexDataItem', 'Target');
     expect(shortHop?.kind).toBe('Fetch');
     expect(classicHop?.kind).toBe('Fetch');
     if (shortHop?.kind === 'Fetch' && classicHop?.kind === 'Fetch') {

@@ -4,6 +4,7 @@ import {
   type DelegationContext,
   type Subschema,
 } from '@graphql-tools/delegate';
+import type { ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import type { BackboneExecutionContext, StitchDelegatedDocument } from '../types.js';
 import { getSubschemaExecutor } from './executors.js';
@@ -30,8 +31,10 @@ function removeOverlappingAliases(result: any): any {
 }
 
 /**
- * Execute a plan-time delegated document. Variable values and transform
- * result handling are runtime. The subgraph document is not rebuilt here.
+ * Execute a plan-time delegated document. The gateway document is prepared at
+ * plan time. Request transforms run here with the real argument values, then
+ * the subgraph executor runs the transformed document. Result transforms stay
+ * at execute because they depend on the response.
  */
 export function executeDelegatedDocument(
   stamp: StitchDelegatedDocument,
@@ -42,7 +45,7 @@ export function executeDelegatedDocument(
   returnType: unknown,
 ): MaybePromise<unknown> {
   const variables: Record<string, unknown> = { ...ctx.variableValues };
-  for (const [argName, variableName] of Object.entries(stamp.argVariables)) {
+  for (const [argName, variableName] of Object.entries(stamp.sourceArgVariables)) {
     if (Object.prototype.hasOwnProperty.call(args, argName) && args[argName] !== undefined) {
       variables[variableName] = args[argName];
     }
@@ -62,12 +65,26 @@ export function executeDelegatedDocument(
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;
+  let request: ExecutionRequest = {
+    document: stamp.sourceDocument,
+    variables,
+  };
+  for (let index = 0; index < transforms.length; index++) {
+    const transform = transforms[index];
+    if (transform?.transformRequest) {
+      request = transform.transformRequest(
+        request,
+        delegationContext,
+        stamp.transformationContexts[index] ?? {},
+      );
+    }
+  }
   const executor = getSubschemaExecutor(subschema, ctx.contextValue);
   return handleMaybePromise(
     () =>
       executor({
-        document: stamp.document,
-        variables,
+        document: request.document,
+        variables: request.variables,
         context: ctx.contextValue,
         rootValue: ctx.rootValue,
       }),

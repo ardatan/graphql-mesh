@@ -2,6 +2,7 @@ import { parse, print } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { buildStitchPlan } from '../../../src/backbone/index.js';
 import { stitchSchemas } from '../../../src/stitchSchemas.js';
+import { planTree } from '../planTree';
 
 describe('pubsub-adjacent mutation owner ranking', () => {
   it('keeps client-selected __typename from triggering abstract id fallback', () => {
@@ -84,7 +85,7 @@ describe('pubsub-adjacent mutation owner ranking', () => {
       }
       return undefined;
     };
-    const fetch = findFetch(plan.root);
+    const fetch = findFetch(planTree(plan));
     expect(fetch).toBeDefined();
     // Owner A can only keep __typename for this selection; injecting `id` would
     // wrongly make A tie B. B must remain the mutation owner.

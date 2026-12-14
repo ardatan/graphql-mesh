@@ -12,7 +12,8 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
 import { collectVariableDefaults } from './runIf.js';
-import { EMPTY_PARALLEL, type StitchPlan } from './types.js';
+import { emptyStitchExecutePlan } from './compileProgram.js';
+import type { StitchPlan } from './types.js';
 
 export { mergeLocalFieldHopsForTest } from './plan/local/islands.js';
 export { localFieldHopContractKey } from './plan/local/hopMetaMore.js';
@@ -43,7 +44,7 @@ export function buildStitchPlan(
     return {
       operation,
       fragments,
-      root: EMPTY_PARALLEL,
+      plan: emptyStitchExecutePlan(),
       variableDefaults: collectVariableDefaults(operation, schema),
       projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
@@ -126,7 +127,7 @@ export function buildStitchPlan(
     return {
       operation,
       fragments,
-      root: EMPTY_PARALLEL,
+      plan: emptyStitchExecutePlan(),
       variableDefaults: collectVariableDefaults(operation, schema),
       ...(projection ? { projection } : {}),
       incomplete: true,

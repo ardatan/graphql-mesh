@@ -5,6 +5,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
+import { planTree } from '../../planTree';
 
 async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,
@@ -141,7 +142,7 @@ describe('resolveTo abstract absorb preserves resultType', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(writes.length).toBeGreaterThanOrEqual(1);
     const bookWrite = writes.find((w: any) => w.parentTypeName === 'Book') ?? writes[0];
     const printed = print(bookWrite.rootField.selectionSet).replace(/\s+/g, ' ');
@@ -214,7 +215,7 @@ describe('resolveTo interface field inheritance', () => {
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const writes = walkResolveToWrites(plan.root, 'self');
+    const writes = walkResolveToWrites(planTree(plan), 'self');
     expect(writes.length).toBeGreaterThanOrEqual(1);
     expect(
       writes.some(
@@ -354,7 +355,7 @@ describe('resolveTo interface field inheritance', () => {
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const writes = walkResolveToWrites(plan.root, 'self');
+    const writes = walkResolveToWrites(planTree(plan), 'self');
     // Query.user returns concrete User; planning User.self must inherit Node.self.
     expect(writes.some((w: any) => w.parentTypeName === 'User')).toBe(true);
   });

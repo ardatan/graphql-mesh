@@ -12,6 +12,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbo
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
 
 describe('resolveTo json-result-selection', () => {
   it('packs classic keysArg alongside non-batch JSON sourceArgs', async () => {
@@ -173,7 +174,7 @@ describe('resolveTo json-result-selection', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
       const printed = JSON.stringify(hop.selectionSet ?? hop.rootField?.selectionSet);

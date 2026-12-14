@@ -20,7 +20,7 @@ import { getVariableValues, type StitchingInfo } from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
 import { readResolveToConfigForTypeField } from '../plan/resolveTo/interfaceInherit.js';
-import type { PathSegment, StitchHydrateSelection, StitchPlanNode } from '../types.js';
+import type { PathSegment, StitchHydrateSelection } from '../types.js';
 import { collectHydrateFields, fieldNodeFromHydrateSelection } from './hydrateProgram.js';
 import { resolveAbstractObjectType } from './resolveAbstractType.js';
 import { readRuntimeTypename, RUNTIME_TYPENAME, writeRuntimeTypename } from './runtimeTypename.js';
@@ -896,35 +896,6 @@ function buildNestedSubscribeInfo(
 
 type PathTrie = Map<string, PathTrie>;
 
-function collectTopContinueFlattenPaths(node: StitchPlanNode, out: PathSegment[][]): void {
-  if (node.kind === 'Fetch' || node.kind === 'Island') {
-    if (node.flattenPaths?.length) {
-      out.push(...node.flattenPaths);
-    }
-    return;
-  }
-  if (node.kind === 'BatchFetch') {
-    for (const alias of node.aliases) {
-      out.push(...alias.flattenPaths);
-    }
-    return;
-  }
-  if (node.kind === 'Parallel' || node.kind === 'Sequence') {
-    for (const child of node.nodes) {
-      collectTopContinueFlattenPaths(child, out);
-    }
-    return;
-  }
-  if (node.kind === 'Condition') {
-    if (node.ifClause) {
-      collectTopContinueFlattenPaths(node.ifClause, out);
-    }
-    if (node.elseClause) {
-      collectTopContinueFlattenPaths(node.elseClause, out);
-    }
-  }
-}
-
 function cloneWritableValue(value: unknown, declaredType: GraphQLNamedType | undefined): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
@@ -956,7 +927,7 @@ function cloneWritableValue(value: unknown, declaredType: GraphQLNamedType | und
 export function prepareEventParentsForContinue(
   data: Record<string, any>,
   responseKey: string,
-  continueNode: StitchPlanNode,
+  flattenPaths: readonly PathSegment[][],
   info: GraphQLResolveInfo,
   hydrateProgram?: readonly StitchHydrateSelection[],
 ): void {
@@ -964,8 +935,6 @@ export function prepareEventParentsForContinue(
   if (rootValue == null || typeof rootValue !== 'object') {
     return;
   }
-  const flattenPaths: PathSegment[][] = [];
-  collectTopContinueFlattenPaths(continueNode, flattenPaths);
   const trie: PathTrie = new Map();
   for (const fp of flattenPaths) {
     if (fp.length <= 1 || fp[0] !== responseKey) {

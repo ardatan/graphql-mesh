@@ -15,6 +15,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbo
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
 
 describe('producer waits and isolation remaps', () => {
   it('adds BatchFetch producer wait for pointer-suffixed parent paths in array additionalArgs', async () => {
@@ -156,7 +157,7 @@ describe('producer waits and isolation remaps', () => {
         walk(n.elseClause);
       }
     };
-    walk(plan.root);
+    walk(planTree(plan));
     const accountHop = hops.find(
       (h): h is Extract<StitchPlanNode, { kind: 'Fetch' }> =>
         h.kind === 'Fetch' && h.subschema?.name === 'Accounts',

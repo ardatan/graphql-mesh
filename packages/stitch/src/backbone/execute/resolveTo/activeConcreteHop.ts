@@ -1,12 +1,7 @@
 import { getVariableValues } from '@graphql-tools/delegate';
 import { coverageProgramCovers } from '../coverage.js';
-import { ensureVariableValue, evaluateRunIf } from '../../runIf.js';
-import type {
-  BackboneExecutionContext,
-  PathSegment,
-  StitchCoverageNode,
-  StitchPlanNode,
-} from '../../types.js';
+import { evaluateRunIf } from '../../runIf.js';
+import type { BackboneExecutionContext, PathSegment, StitchCoverageNode } from '../../types.js';
 import { ancestorsMatchTypeGuards, parentMatchesTypeGuard } from '../typeGuards.js';
 
 /** Plan flattenPaths share the same parent location as `abstractPath`. */
@@ -40,14 +35,12 @@ export function planHasActiveConcreteResolveToWrite(
   ancestors?: readonly object[],
   neededCoverage?: readonly StitchCoverageNode[],
 ): boolean {
-  const planRoot = ctx.planRoot;
-  if (!planRoot || !concreteTypeName) {
+  const concreteHops = ctx.concreteHops;
+  if (!concreteHops?.length || !concreteTypeName) {
     return false;
   }
   const variableValues = getVariableValues(ctx.variableValues);
-  const stack: StitchPlanNode[] = [planRoot];
-  while (stack.length) {
-    const n = stack.pop()!;
+  for (const n of concreteHops) {
     if (
       n.kind === 'Fetch' &&
       n.resolveToWrite?.responseKey === responseKey &&
@@ -76,19 +69,6 @@ export function planHasActiveConcreteResolveToWrite(
       coverageProgramCovers(n.delegatedCoverage, neededCoverage, variableValues)
     ) {
       return true;
-    }
-    if (n.kind === 'Parallel' || n.kind === 'Sequence') {
-      for (const c of n.nodes) {
-        stack.push(c);
-      }
-    } else if (n.kind === 'Condition') {
-      const value = ensureVariableValue(ctx.variableValues, n.condition, ctx.variableDefaults);
-      const taken = value === true ? n.ifClause : n.elseClause;
-      if (taken) {
-        stack.push(taken);
-      }
-    } else if ('continue' in n && n.continue) {
-      stack.push(n.continue);
     }
   }
   return false;

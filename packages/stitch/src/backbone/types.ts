@@ -150,12 +150,21 @@ export interface StitchContextAliasTemplate {
 
 export interface StitchDelegatedDocument {
   document: DocumentNode;
+  /**
+   * Gateway document after `prepareGatewayDocument` and before request transforms.
+   * Execute binds real argument values onto this document and runs transformRequest.
+   * Plan-time transformRequest only sees placeholder args, so value mapping cannot
+   * be baked into {@link document}.
+   */
+  sourceDocument: DocumentNode;
   fieldName: string;
   argVariables: Record<string, string>;
+  /** Argument names on {@link sourceDocument}, before request transforms rename them. */
+  sourceArgVariables: Record<string, string>;
   variableNames: string[];
   /**
-   * Per-transform request state from plan-time transformRequest.
-   * Execute passes these into transformResult and does not rebuild the document.
+   * Per-transform request state. Execute reapplies transformRequest with real
+   * argument values and passes the updated contexts into transformResult.
    */
   transformationContexts: Array<Record<string, unknown>>;
   overlappingAliases: boolean;
@@ -606,16 +615,36 @@ export interface StitchPlanSchedule {
  * runs hops in {@link topoOrder} without the per-request dataflow pump.
  * `dataflow` mode keeps the generic pump and reads the same hops and schedule.
  */
+export type StitchPlanHop =
+  | Extract<StitchPlanNode, { kind: 'Fetch' }>
+  | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
+  | Extract<StitchPlanNode, { kind: 'Island' }>;
+
 export interface StitchPlanProgram {
-  hops: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
-  >;
+  hops: StitchPlanHop[];
   schedule: StitchPlanSchedule;
   /** Kahn order over {@link hops} indices. */
   topoOrder: number[];
   mode: 'syncTopo' | 'dataflow';
+  /** Concrete `@resolveTo` hops activeConcreteHop checks without walking a tree. */
+  concreteHops: StitchPlanHop[];
+}
+
+/**
+ * Compiled execute plan. The hop tree is a build-time intermediate only.
+ * Condition plans keep both branch programs; execute picks one from the variable.
+ */
+export interface StitchExecutePlan extends StitchPlanProgram {
+  subscription?: Extract<StitchPlanNode, { kind: 'Subscription' }>;
+  /** Continue hops for {@link subscription}. Absent when the plan has no subscription. */
+  continueProgram?: StitchPlanProgram;
+  /** Flatten paths of continue hops, collected while the continue tree still exists. */
+  continueFlattenPaths: PathSegment[][];
+  branches?: {
+    condition: string;
+    ifPlan: StitchPlanProgram;
+    elsePlan: StitchPlanProgram;
+  };
 }
 
 /**
@@ -645,14 +674,12 @@ export interface StitchPlanPublish {
 export interface StitchPlan {
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
-  root: StitchPlanNode;
   /**
-   * Flat hop program for `root` when it has no Condition. `hops`, `schedule`,
-   * and `topoOrder` are built once from `root`. Sync topo and dataflow both
-   * read this structure. A Condition plan leaves it unset so execute collects
-   * the taken branch. On a subscription root, `hops` are the continue hops.
+   * Compiled execute plan. Built for every stitch plan. Sync topo and dataflow
+   * both read hops, schedule, and topo order. On a subscription, `hops` are the
+   * continue hops and `continueProgram` is the program those events run.
    */
-  program?: StitchPlanProgram;
+  plan: StitchExecutePlan;
   /**
    * Entity-reuse consumers (subschema+type hop counts and lean snapshot keys).
    * Execute uses this instead of walking the plan root on first request.
@@ -771,10 +798,10 @@ export interface BackboneExecutionContext {
    */
   entityForks?: WeakMap<Record<string, any>, Array<Record<string, any>>>;
   /**
-   * Plan root for execute-time sibling lookups (e.g. whether a concrete
-   * resolveToWrite hop will replace an abstract hop for the same responseKey).
+   * Concrete `@resolveTo` hops for the program currently executing.
+   * activeConcreteHop reads this list instead of a plan tree.
    */
-  planRoot?: StitchPlanNode;
+  concreteHops?: readonly StitchPlanHop[];
   /** Plan-time mutation root fields for publish suppression. */
   publishRootFields?: StitchPublishRootField[];
   finalizeRootFields?: StitchFinalizeRootField[];

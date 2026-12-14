@@ -1,19 +1,9 @@
 import { UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
-import {
-  buildPlanSchedule,
-  collectExecutableHops,
-  freshWaits,
-  type ScheduledHop,
-} from '../planSchedule.js';
+import { freshWaits, type ScheduledHop } from '../planSchedule.js';
 import { evaluateRunIf } from '../runIf.js';
-import type {
-  BackboneExecutionContext,
-  StitchPlanNode,
-  StitchPlanProgram,
-  StitchPlanSchedule,
-} from '../types.js';
+import type { BackboneExecutionContext, StitchPlanNode, StitchPlanProgram } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
@@ -180,21 +170,10 @@ export function runSameKeyRootFetches(
  * stay serialized so leaf merges cannot clobber each other.
  */
 export function executeDataflowPlan(
-  root: StitchPlanNode,
+  program: StitchPlanProgram,
   ctx: BackboneExecutionContext,
-  program?: StitchPlanProgram,
 ): MaybePromise<void> {
-  const cachedHops = program?.hops;
-  const cachedSchedule = program?.schedule;
-  const hops: ExecutableHop[] =
-    cachedHops != null &&
-    cachedSchedule != null &&
-    cachedHops.length === cachedSchedule.waits.length
-      ? cachedHops
-      : [];
-  if (hops.length === 0) {
-    collectExecutableHops(root, hops, ctx.variableValues ?? {}, ctx.variableDefaults);
-  }
+  const hops = program.hops;
   if (!hops.length) {
     return;
   }
@@ -203,8 +182,7 @@ export function executeDataflowPlan(
   }
 
   const n = hops.length;
-  const schedule: StitchPlanSchedule =
-    cachedSchedule && cachedSchedule.waits.length === n ? cachedSchedule : buildPlanSchedule(hops);
+  const schedule = program.schedule;
   const waits = freshWaits(schedule);
   const dependents = schedule.dependents;
 
