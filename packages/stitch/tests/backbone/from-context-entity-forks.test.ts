@@ -147,7 +147,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         }
         expect(hop.contextPathBinds?.paths.length).toBe(hop.flattenPaths?.length);
       }
-      expect(plan.hops?.length).toBe(plan.schedule?.waits.length);
+      expect(plan.program?.hops.length).toBe(plan.program?.schedule.waits.length);
       expect(plan.entityReusePlanIndex).toBeDefined();
 
       // Two response positions share one Item object in ctx.data (real fork).

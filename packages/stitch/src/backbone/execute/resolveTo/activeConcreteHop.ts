@@ -1,8 +1,12 @@
-import type { FieldNode } from 'graphql';
 import { getVariableValues } from '@graphql-tools/delegate';
-import { fieldSelectionCovers } from '../../plan/selectionCovers.js';
+import { coverageProgramCovers } from '../coverage.js';
 import { ensureVariableValue, evaluateRunIf } from '../../runIf.js';
-import type { BackboneExecutionContext, PathSegment, StitchPlanNode } from '../../types.js';
+import type {
+  BackboneExecutionContext,
+  PathSegment,
+  StitchCoverageNode,
+  StitchPlanNode,
+} from '../../types.js';
 import { ancestorsMatchTypeGuards, parentMatchesTypeGuard } from '../typeGuards.js';
 
 /** Plan flattenPaths share the same parent location as `abstractPath`. */
@@ -22,26 +26,11 @@ function resolveToWriteFlattenPathsOverlap(
 }
 
 /**
- * Selection the concrete hop actually delegates. Prefer the planned root
- * field / batch root field (honors `sourceSelectionSet`) over the client AST
- * so coverage cannot claim fields the remote request never asks for.
- */
-function delegatedCoverageSource(
-  hop: Extract<StitchPlanNode, { kind: 'Fetch' | 'BatchFetch' }>,
-): FieldNode | undefined {
-  if (hop.kind === 'Fetch') {
-    return hop.rootField ?? hop.resolveToWrite?.clientFieldNode;
-  }
-  return hop.resolveToBatch?.rootField ?? hop.resolveToBatch?.clientFieldNode;
-}
-
-/**
  * True when the plan includes an *active* resolveToWrite / resolveToBatch hop
  * for `responseKey` whose parentTypeName is exactly `concreteTypeName`, and
- * (when `abstractClientField` is provided) whose delegated selection covers the
- * abstract hop's selection. Partial-overlap guards can leave both hops in the
- * plan; suppression must not drop abstract fields the concrete hop does not
- * request.
+ * whose delegated coverage tree covers the abstract hop's needed tree.
+ * Partial-overlap guards can leave both hops in the plan; suppression must not
+ * drop abstract fields the concrete hop does not request.
  */
 export function planHasActiveConcreteResolveToWrite(
   ctx: BackboneExecutionContext,
@@ -49,7 +38,7 @@ export function planHasActiveConcreteResolveToWrite(
   responseKey: string,
   abstractFlattenPath: PathSegment[],
   ancestors?: readonly object[],
-  abstractClientField?: FieldNode,
+  neededCoverage?: readonly StitchCoverageNode[],
 ): boolean {
   const planRoot = ctx.planRoot;
   if (!planRoot || !concreteTypeName) {
@@ -68,7 +57,7 @@ export function planHasActiveConcreteResolveToWrite(
         ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
       evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
       resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath) &&
-      fieldSelectionCovers(delegatedCoverageSource(n), abstractClientField, variableValues)
+      coverageProgramCovers(n.delegatedCoverage, neededCoverage, variableValues)
     ) {
       return true;
     }
@@ -84,7 +73,7 @@ export function planHasActiveConcreteResolveToWrite(
         n.aliases.flatMap(a => a.flattenPaths),
         abstractFlattenPath,
       ) &&
-      fieldSelectionCovers(delegatedCoverageSource(n), abstractClientField, variableValues)
+      coverageProgramCovers(n.delegatedCoverage, neededCoverage, variableValues)
     ) {
       return true;
     }

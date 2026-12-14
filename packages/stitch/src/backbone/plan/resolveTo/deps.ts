@@ -58,6 +58,14 @@ export type PlanCtx = {
   /** Planning fragments for the in-flight operation. */
   fragments: Record<string, FragmentDefinitionNode>;
   /**
+   * Client operation execute and projection read. Hop planning stays on
+   * {@link operation}. Execute stamps use this when pubsub inject widened the
+   * planning document. Absent means the planning operation is also the client.
+   */
+  executeOperation?: OperationDefinitionNode;
+  /** Client fragments paired with {@link executeOperation}. */
+  executeFragments?: Record<string, FragmentDefinitionNode>;
+  /**
    * Per-plan overlay for inferred `@resolveTo` key / requiredSelectionSet deps
    * and conflict aliases. Must not mutate shared `stitchingInfo.fieldNodesByField`
    * (stitch-time @requires / merge deps stay there).
@@ -74,6 +82,16 @@ export type PlanCtx = {
     typenameAlias: string;
   };
 };
+
+/** Operation execute stamps read. Planning keeps {@link PlanCtx.operation}. */
+export function stampOperation(planCtx: PlanCtx): OperationDefinitionNode {
+  return planCtx.executeOperation ?? planCtx.operation;
+}
+
+/** Fragments execute stamps read. */
+export function stampFragments(planCtx: PlanCtx): Record<string, FragmentDefinitionNode> {
+  return planCtx.executeFragments ?? planCtx.fragments;
+}
 
 export function allocateResolveToRssAlias(
   fieldName: string,

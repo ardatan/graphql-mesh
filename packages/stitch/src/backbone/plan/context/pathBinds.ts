@@ -1,6 +1,7 @@
 import type { FragmentDefinitionNode, OperationDefinitionNode } from 'graphql';
 import { bindContextSelectionPathForFlattenPath } from '../../contextArguments.js';
 import type { PathSegment, StitchContextPathSegment, StitchPlanNode } from '../../types.js';
+import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 /** Bitmask tables stay small. Wider context hops keep the runtime bind. */
 const MAX_CONTEXT_ARGS = 8;
@@ -71,31 +72,29 @@ function stampFetchPathBinds(
  * Bind context bridge paths for every flatten path and provider depth.
  * Depth itself stays runtime because the nearest provider depends on `__typename`.
  */
-export function stampContextPathBinds(
-  root: StitchPlanNode,
-  operation: OperationDefinitionNode,
-  fragments: Record<string, FragmentDefinitionNode>,
-): StitchPlanNode {
+export function stampContextPathBinds(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  const operation = stampOperation(planCtx);
+  const fragments = stampFragments(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
-      nodes: root.nodes.map(node => stampContextPathBinds(node, operation, fragments)),
+      nodes: root.nodes.map(node => stampContextPathBinds(node, planCtx)),
     };
   }
   if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause
-        ? stampContextPathBinds(root.ifClause, operation, fragments)
+        ? stampContextPathBinds(root.ifClause, planCtx)
         : undefined,
       elseClause: root.elseClause
-        ? stampContextPathBinds(root.elseClause, operation, fragments)
+        ? stampContextPathBinds(root.elseClause, planCtx)
         : undefined,
     };
   }
   if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
-      ? { ...root, continue: stampContextPathBinds(root.continue, operation, fragments) }
+      ? { ...root, continue: stampContextPathBinds(root.continue, planCtx) }
       : root;
   }
   if (root.kind === 'Fetch') {
@@ -104,11 +103,11 @@ export function stampContextPathBinds(
         ? stampFetchPathBinds(root, operation, fragments)
         : root;
     return stamped.continue
-      ? { ...stamped, continue: stampContextPathBinds(stamped.continue, operation, fragments) }
+      ? { ...stamped, continue: stampContextPathBinds(stamped.continue, planCtx) }
       : stamped;
   }
   if (root.kind === 'BatchFetch' && root.continue) {
-    return { ...root, continue: stampContextPathBinds(root.continue, operation, fragments) };
+    return { ...root, continue: stampContextPathBinds(root.continue, planCtx) };
   }
   return root;
 }

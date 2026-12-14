@@ -1,7 +1,6 @@
 import type { FieldNode } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { compileStitchPlanProgram } from '../../compileProgram.js';
-import { buildPlanSchedule, collectExecutableHops, planHasCondition } from '../../planSchedule.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import { planAllowsInPlaceWireProjection } from '../../project/inPlaceWire.js';
 import {
@@ -14,7 +13,7 @@ import {
   orRunIf,
   stampRunIf,
 } from '../../runIf.js';
-import type { StitchPlan, StitchPlanNode, StitchPlanSchedule, StitchRunIf } from '../../types.js';
+import type { StitchPlan, StitchPlanNode, StitchRunIf } from '../../types.js';
 import { stampContextAliasTemplates } from '../context/aliasTemplate.js';
 import { stampContextFetchDocuments } from '../context/document.js';
 import { stampContextPathBinds } from '../context/pathBinds.js';
@@ -47,8 +46,10 @@ import { stampLeafKeyPrograms } from '../selection/leafKeys.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
 import { stampReusePrograms } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
+import { stampResolveToCoverage } from '../selection/resolveToCoverage.js';
 import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
 import { stampExecuteFacts } from '../stampExecuteFacts.js';
+import { stampFragments, stampOperation } from '../resolveTo/deps.js';
 import {
   assignRunIfDeep,
   collectRootFieldNodesPreservingSkipInclude,
@@ -325,45 +326,33 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
     preparePlanDocuments,
     // Final plan: flatten control-flow then coalesce overlapping local hops.
     flattenAndCoalescePlanHops,
+    // Execute stamps read the finished hop tree and the client operation.
+    // Plan-level fields below do not return a node, so they stay outside.
+    stampExecuteFacts,
+    stampContextFetchDocuments,
+    stampContextPathBinds,
+    stampContextAliasTemplates,
+    stampLeafKeyPrograms,
+    stampReusePrograms,
+    stampStitchKeyInjects,
+    stampIslandIntrospectionDocuments,
+    stampDelegatedDocuments,
+    stampHydratePrograms,
+    stampResolveToCoverage,
   );
 
-  const coalesced = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
-  // Coalesce can rewrite Island and resolveTo field nodes. Context documents
-  // use the final hop selection and the operation execute will see.
-  const withFacts = stampExecuteFacts(coalesced, planCtx);
-  const withDocuments = stampContextFetchDocuments(withFacts, planCtx.operation);
-  const withBinds = stampContextPathBinds(withDocuments, planCtx.operation, planCtx.fragments);
-  const withAliases = stampContextAliasTemplates(withBinds);
-  const withLeaves = stampLeafKeyPrograms(withAliases);
-  const withReuse = stampReusePrograms(withLeaves);
-  const withKeys = stampStitchKeyInjects(withReuse, planCtx);
-  const withIntrospection = stampIslandIntrospectionDocuments(withKeys, planCtx);
-  const withDelegates = stampDelegatedDocuments(withIntrospection, planCtx);
-  const root = stampHydratePrograms(withDelegates, planCtx);
-  let schedule: StitchPlanSchedule | undefined;
-  let program: StitchPlan['program'];
-  let hops: StitchPlan['hops'];
-  if (!planHasCondition(root)) {
-    const collected: NonNullable<StitchPlan['hops']> = [];
-    collectExecutableHops(root, collected, {});
-    if (collected.length) {
-      hops = collected;
-      schedule = buildPlanSchedule(collected);
-      program = compileStitchPlanProgram(root, schedule);
-    }
-  }
+  const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
+  const program = compileStitchPlanProgram(root);
   return {
-    operation: planCtx.operation,
-    fragments: planCtx.fragments,
+    operation: stampOperation(planCtx),
+    fragments: stampFragments(planCtx),
     root,
-    schedule,
-    hops,
     entityReusePlanIndex: buildEntityReusePlanIndex(root),
     allowsInPlaceWireProjection: planAllowsInPlaceWireProjection(root),
     publishRootFields: stampPublishRootFields(planCtx),
     finalizeRootFields: stampFinalizeRootFields(planCtx),
     program,
-    variableDefaults: collectVariableDefaults(planCtx.operation, planCtx.schema),
+    variableDefaults: collectVariableDefaults(stampOperation(planCtx), planCtx.schema),
     incomplete: planCtx.incompleteReasons.size > 0,
     incompleteReasons: planCtx.incompleteReasons,
   };

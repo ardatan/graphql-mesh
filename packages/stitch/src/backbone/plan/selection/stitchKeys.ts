@@ -1,7 +1,7 @@
 import { Kind, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import { isMarkedPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
 import type { StitchKeyInject, StitchPlanNode } from '../../types.js';
-import type { PlanCtx } from '../resolveTo/deps.js';
+import { stampFragments, type PlanCtx } from '../resolveTo/deps.js';
 
 function compileInjects(
   selectionSet: SelectionSetNode,
@@ -70,7 +70,7 @@ export function stampStitchKeyInjects(root: StitchPlanNode, planCtx: PlanCtx): S
     const stamped: StitchPlanNode = {
       ...root,
       stitchKeyInjects: selection
-        ? compileInjects(selection, planCtx.fragments, new Set())
+        ? compileInjects(selection, stampFragments(planCtx), new Set())
         : undefined,
       continue: root.continue ? stampStitchKeyInjects(root.continue, planCtx) : undefined,
     };
@@ -81,7 +81,7 @@ export function stampStitchKeyInjects(root: StitchPlanNode, planCtx: PlanCtx): S
       ...root,
       aliases: root.aliases.map(alias => ({
         ...alias,
-        stitchKeyInjects: compileInjects(alias.selectionSet, planCtx.fragments, new Set()),
+        stitchKeyInjects: compileInjects(alias.selectionSet, stampFragments(planCtx), new Set()),
       })),
       continue: root.continue ? stampStitchKeyInjects(root.continue, planCtx) : undefined,
     };

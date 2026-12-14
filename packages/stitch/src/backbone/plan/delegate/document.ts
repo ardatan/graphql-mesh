@@ -15,7 +15,7 @@ import {
 } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import type { StitchDelegatedDocument, StitchPlanNode } from '../../types.js';
-import type { PlanCtx } from '../resolveTo/deps.js';
+import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 function targetSchemaOf(subschema: Subschema) {
   return subschema.transformedSchema ?? subschema.schema;
@@ -42,17 +42,17 @@ export function compileDelegatedDocument(
   }
   const info = {
     schema: planCtx.schema,
-    fragments: planCtx.fragments,
-    operation: planCtx.operation,
+    fragments: stampFragments(planCtx),
+    operation: stampOperation(planCtx),
     variableValues: {},
     fieldNodes: [fieldNode],
     fieldName,
   } as unknown as GraphQLResolveInfo;
   const request = createRequest({
     subgraphName: subschema.name,
-    fragments: Object.values(planCtx.fragments),
+    fragments: Object.values(stampFragments(planCtx)),
     rootValue: undefined,
-    targetOperationName: planCtx.operation.name?.value,
+    targetOperationName: stampOperation(planCtx).name?.value,
     targetOperation: operation,
     targetSchema: schema,
     targetFieldName: fieldName,
@@ -152,7 +152,7 @@ function stampFetch(
       delegatedDocument: compileDelegatedDocument(
         planCtx,
         node.subschema,
-        node.resolveToWrite.operation ?? planCtx.operation.operation,
+        node.resolveToWrite.operation ?? stampOperation(planCtx).operation,
         node.rootField.name.value,
         node.rootField.selectionSet,
         node.rootField,
@@ -165,7 +165,7 @@ function stampFetch(
       delegatedDocument: compileDelegatedDocument(
         planCtx,
         node.subschema,
-        planCtx.operation.operation,
+        stampOperation(planCtx).operation,
         node.rootField.name.value,
         node.rootField.selectionSet,
         node.rootField,
@@ -209,7 +209,7 @@ export function stampDelegatedDocuments(root: StitchPlanNode, planCtx: PlanCtx):
             delegatedDocument: compileDelegatedDocument(
               planCtx,
               root.subschema,
-              batch.operation ?? planCtx.operation.operation,
+              batch.operation ?? stampOperation(planCtx).operation,
               batch.rootField.name.value,
               batch.rootField.selectionSet,
               batch.rootField,

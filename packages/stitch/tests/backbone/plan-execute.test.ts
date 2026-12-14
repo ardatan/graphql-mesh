@@ -4,10 +4,8 @@ import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import {
-  buildPlanSchedule,
   buildStitchPlan,
   coalesceFetchKey,
-  collectExecutableHops,
   executeStitchPlan,
   getBackboneExecutorBySchema,
   localFieldHopContractKey,
@@ -128,11 +126,11 @@ describe('stitching backbone', () => {
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    // Final plans flatten Sequence barriers; schedule is cached when there is
+    // Final plans flatten Sequence barriers; the program is cached when there is
     // no Condition.
     expect(plan.root.kind === 'Fetch' || plan.root.kind === 'Parallel').toBe(true);
-    expect(plan.schedule).toBeDefined();
-    expect(plan.schedule!.waits.length).toBeGreaterThan(0);
+    expect(plan.program).toBeDefined();
+    expect(plan.program!.schedule.waits.length).toBeGreaterThan(0);
   });
 
   it('executes a merged query via the backbone executor', async () => {
@@ -179,7 +177,7 @@ describe('stitching backbone', () => {
     expect(planSkip.incompleteReasons).toEqual(new Set());
     // runIf keeps the hop set fixed (no Condition) so schedule caches.
     expect(planSkip.root.kind).not.toBe('Condition');
-    expect(planSkip.schedule).toBeDefined();
+    expect(planSkip.program).toBeDefined();
     // Response projection is built once with the client operation (gated sels).
     expect(planSkip.projection).toBeDefined();
     expect(planSkip.projection!.root.selections.length).toBeGreaterThan(0);
@@ -5551,12 +5549,10 @@ describe('stitching backbone', () => {
       return n;
     };
     const root = wrapBookAuthorInCondition(basePlan.root);
-    const hops: any[] = [];
-    collectExecutableHops(root, hops, { useBookSource: false }, basePlan.variableDefaults);
     const plan = {
       ...basePlan,
       root,
-      schedule: buildPlanSchedule(hops),
+      program: undefined,
     };
     const result = (await executeStitchPlan(schema, plan, {
       document,
@@ -5571,12 +5567,10 @@ describe('stitching backbone', () => {
     // When ifClause is selected, Book still uses bookAuthor (Node suppressed).
     bookAuthorIds.length = 0;
     nodeAuthorIds.length = 0;
-    const hopsIf: any[] = [];
-    collectExecutableHops(root, hopsIf, { useBookSource: true }, basePlan.variableDefaults);
     const planIf = {
       ...basePlan,
       root,
-      schedule: buildPlanSchedule(hopsIf),
+      program: undefined,
     };
     const resultIf = (await executeStitchPlan(schema, planIf, {
       document,

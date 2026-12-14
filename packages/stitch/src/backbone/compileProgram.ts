@@ -7,12 +7,11 @@ import {
 import type { StitchPlanNode, StitchPlanProgram, StitchPlanSchedule } from './types.js';
 
 /**
- * Compile a stitch plan into a flat program when the hop set is fixed and free
- * of features that need the generic dataflow pump (Condition, Island,
- * resolveTo, fromContext, concurrent same-key root merges).
- *
- * Sync topo mode lets execute run hops in a precomputed order with no
- * per-request tree walk, wait vectors, or ready-set Maps.
+ * Compile a stitch plan into a flat program when the hop set is fixed.
+ * Condition plans stay unset so execute collects the taken branch.
+ * Sync topo mode runs hops in a precomputed order when Island, resolveTo,
+ * fromContext, and concurrent same-key root merges are absent. Other fixed
+ * hop sets keep the same hops and schedule with mode dataflow.
  */
 export function compileStitchPlanProgram(
   root: StitchPlanNode,
@@ -29,25 +28,6 @@ export function compileStitchPlanProgram(
   if (!hops.every(h => h.id != null && h.dependsOn != null)) {
     return undefined;
   }
-  for (const hop of hops) {
-    if (hop.kind === 'Island') {
-      return undefined;
-    }
-    if (hop.kind === 'Fetch') {
-      if (hop.resolveToWrite || hop.contextArguments?.length) {
-        return undefined;
-      }
-    } else if (hop.kind === 'BatchFetch') {
-      if (hop.resolveToBatch) {
-        return undefined;
-      }
-      for (const alias of hop.aliases) {
-        if (alias.contextArguments?.length) {
-          return undefined;
-        }
-      }
-    }
-  }
 
   const resolvedSchedule =
     schedule && schedule.waits.length === hops.length ? schedule : buildPlanSchedule(hops);
@@ -56,9 +36,34 @@ export function compileStitchPlanProgram(
     return undefined;
   }
 
+  let syncTopo = true;
+  for (const hop of hops) {
+    if (hop.kind === 'Island') {
+      syncTopo = false;
+      break;
+    }
+    if (hop.kind === 'Fetch') {
+      if (hop.resolveToWrite || hop.contextArguments?.length) {
+        syncTopo = false;
+        break;
+      }
+    } else if (hop.kind === 'BatchFetch') {
+      if (hop.resolveToBatch) {
+        syncTopo = false;
+        break;
+      }
+      for (const alias of hop.aliases) {
+        if (alias.contextArguments?.length) {
+          syncTopo = false;
+          break;
+        }
+      }
+    }
+  }
+
   // Concurrent same-key root Fetches need isolated merge (runSameKeyRootFetches).
   // A linear topo pass would change error/data merge semantics — stay on pump.
-  if (hasConcurrentSameKeyRoots(hops, resolvedSchedule)) {
+  if (!syncTopo || hasConcurrentSameKeyRoots(hops, resolvedSchedule)) {
     return {
       hops,
       schedule: resolvedSchedule,
