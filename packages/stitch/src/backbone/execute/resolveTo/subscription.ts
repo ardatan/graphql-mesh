@@ -28,7 +28,12 @@ import { getStitchingInfo } from '../../../getStitchingInfo.js';
 import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
-import type { BackboneExecutionContext, StitchPlanNode, StitchPlanProgram } from '../../types.js';
+import type {
+  BackboneExecutionContext,
+  PathSegment,
+  StitchPlanNode,
+  StitchPlanProgram,
+} from '../../types.js';
 import {
   hydrateEventPayload,
   isTypeResolutionError,
@@ -392,6 +397,7 @@ function applyEventAndContinue(
   fieldType: GraphQLOutputType | undefined,
   args: Record<string, any> = Object.create(null),
   program?: StitchPlanProgram,
+  continueFlattenPaths: readonly PathSegment[][] = [],
   cancel?: SubscriptionCancelHandle,
 ): MaybePromise<ExecutionResult> {
   // Resolvers that read `info.rootValue` (e.g. envelope `kind` via `result`)
@@ -487,21 +493,26 @@ function applyEventAndContinue(
                   return undefined;
                 }
                 ctx.data[node.responseKey] = hydrated;
-                if (!node.continue) {
+                if (program == null || program.hops.length === 0) {
                   return undefined;
                 }
+                ctx.concreteHops = program.concreteHops;
                 prepareEventParentsForContinue(
                   ctx.data,
                   node.responseKey,
-                  node.continue,
+                  continueFlattenPaths,
                   eventInfo,
                   node.hydrateProgram,
                 );
-                return executeDataflowPlan(node.continue, ctx, program);
+                return executeDataflowPlan(program, ctx);
               },
             );
           }
-          return node.continue ? executeDataflowPlan(node.continue, ctx, program) : undefined;
+          if (program == null || program.hops.length === 0) {
+            return undefined;
+          }
+          ctx.concreteHops = program.concreteHops;
+          return executeDataflowPlan(program, ctx);
         },
         () => {
           untrack?.();
@@ -565,6 +576,7 @@ export function executeSubscription(
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
   program?: StitchPlanProgram,
+  continueFlattenPaths: readonly PathSegment[][] = [],
 ): AsyncIterable<ExecutionResult> | ExecutionResult {
   const pubsub = getContextPubSub(ctx.contextValue);
   if (pubsub == null) {
@@ -647,7 +659,17 @@ export function executeSubscription(
     },
   };
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
-    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, args, program, cancel);
+    applyEventAndContinue(
+      node,
+      ctx,
+      info,
+      rawPayload,
+      field?.type,
+      args,
+      program,
+      continueFlattenPaths,
+      cancel,
+    );
 
   // One pull loop for filtered and unfiltered streams: events can resolve
   // after return(), filterBy may be async, and a failed hydration ends the

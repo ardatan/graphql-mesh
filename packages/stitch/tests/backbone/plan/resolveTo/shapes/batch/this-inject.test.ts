@@ -12,6 +12,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbo
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
 
 describe('resolveTo batch-this-inject', () => {
   it('B: injects nested $this.<path> { … } leaves when the client omits the object', async () => {
@@ -102,7 +103,7 @@ describe('resolveTo batch-this-inject', () => {
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
       const printed = JSON.stringify(hop.resolveToWrite?.argsFromParent ?? {});
@@ -312,7 +313,7 @@ describe('resolveTo batch-this-inject', () => {
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('BatchFetch');
     if (hop?.kind === 'BatchFetch') {
       expect(hop.resolveToBatch?.keyField).toBe('authorId');

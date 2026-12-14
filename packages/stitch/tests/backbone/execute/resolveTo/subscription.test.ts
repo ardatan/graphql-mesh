@@ -21,6 +21,7 @@ import {
 } from '../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 import { variableValuesForSubscription } from '../../../../src/variableValues';
+import { planTree } from '../../planTree';
 
 const RESOLVE_TO_TYPEDEFS = RESOLVE_TO_DIRECTIVE_SDL;
 
@@ -73,7 +74,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     const operation = doc.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildStitchPlan(schema, operation, {});
     expect(plan.incomplete).toBe(false);
-    const hop = findRootSubscription(plan.root);
+    const hop = findRootSubscription(planTree(plan));
     expect(hop?.kind).toBe('Subscription');
     expect(hop?.pubsubTopic).toBe('new_product');
     expect(hop?.responseKey).toBe('newProduct');
@@ -272,7 +273,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     // gateway-local hops.
     const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildStitchPlan(schema, operation, {});
-    const hop = findRootSubscription(plan.root) as Extract<
+    const hop = findRootSubscription(planTree(plan)) as Extract<
       StitchPlanNode,
       { kind: 'Subscription' }
     >;
@@ -1314,7 +1315,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
       const plan = buildStitchPlan(schema, operation, {});
-      expect(findRootSubscription(plan.root)).toMatchObject({
+      expect(findRootSubscription(planTree(plan))).toMatchObject({
         kind: 'Subscription',
         pubsubTopic: 'product_updated',
         filterBy: 'root.item.id === args.id',
@@ -1388,7 +1389,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         `);
         const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
         const plan = buildStitchPlan(schema, operation, {});
-        expect(findRootSubscription(plan.root)).toMatchObject({
+        expect(findRootSubscription(planTree(plan))).toMatchObject({
           kind: 'Subscription',
           pubsubTopic: 'product_updated.{$args.id}',
           selection:
@@ -1713,7 +1714,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      expect(findRootSubscription(buildStitchPlan(schema, operation, {}).root)).toBeNull();
+      expect(findRootSubscription(planTree(buildStitchPlan(schema, operation, {})))).toBeNull();
 
       const result = await getBackboneExecutorBySchema(schema)({ document, context: {} });
       assertAsyncIterable<ExecutionResult>(result);
@@ -1819,7 +1820,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      expect(findRootSubscription(buildStitchPlan(schema, operation, {}).root)).toBeNull();
+      expect(findRootSubscription(planTree(buildStitchPlan(schema, operation, {})))).toBeNull();
       const result = await getBackboneExecutorBySchema(schema)({ document, context: {} });
       assertAsyncIterable<ExecutionResult>(result);
       const iter = result[Symbol.asyncIterator]();
@@ -1854,7 +1855,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         }
       `);
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      expect(findRootSubscription(buildStitchPlan(schema, operation, {}).root)).toMatchObject({
+      expect(findRootSubscription(planTree(buildStitchPlan(schema, operation, {})))).toMatchObject({
         pubsubTopic: 't',
       });
     });
@@ -1872,7 +1873,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
       const plan = buildStitchPlan(schema, operation, {});
       expect(plan.incomplete).toBe(false);
-      expect(findRootSubscription(plan.root)).toMatchObject({ pubsubTopic: 't' });
+      expect(findRootSubscription(planTree(plan))).toMatchObject({ pubsubTopic: 't' });
       const result = await getBackboneExecutorBySchema(schema)({
         document,
         context: { pubsub: oneEvent({ id: '1' }) },

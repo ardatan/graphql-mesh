@@ -5,12 +5,13 @@ import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
-import { executeSubscription, findRootSubscription } from './execute/resolveTo/subscription.js';
+import { executeSubscription } from './execute/resolveTo/subscription.js';
 import { executeStitchPlanProgram } from './execute/runProgram.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
-import type { BackboneExecutionContext, StitchPlan } from './types.js';
+import { ensureVariableValue } from './runIf.js';
+import type { BackboneExecutionContext, StitchPlan, StitchPlanProgram } from './types.js';
 
 function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
   for (const error of errors) {
@@ -123,12 +124,11 @@ export function executeStitchPlan(
             inPlace: plan.allowsInPlaceWireProjection === true,
           }
         : undefined,
-    planRoot: plan.root,
     publishRootFields: plan.publishRootFields,
     finalizeRootFields: plan.finalizeRootFields,
   };
 
-  const subscriptionRoot = findRootSubscription(plan.root);
+  const subscriptionRoot = plan.plan.subscription;
   if (subscriptionRoot != null && plan.operation.operation === 'subscription') {
     // Subscription hop yields an AsyncIterable; status flips EXECUTING ->
     // HYDRATED per event inside executeSubscription (never left EXECUTING on
@@ -137,9 +137,13 @@ export function executeStitchPlan(
       schema,
       subscriptionRoot,
       ctx,
-      plan.root === subscriptionRoot ? plan.program : undefined,
+      plan.plan.continueProgram,
+      plan.plan.continueFlattenPaths,
     );
   }
+
+  const selected = selectExecuteProgram(plan, ctx);
+  ctx.concreteHops = selected.concreteHops;
 
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
@@ -147,10 +151,10 @@ export function executeStitchPlan(
   const runPlan = () => {
     // Flat sync-topo program skips the per-request dataflow pump when safe.
     // Both modes read the same hops, schedule, and topo order.
-    if (plan.program?.mode === 'syncTopo') {
-      return executeStitchPlanProgram(plan.program, ctx);
+    if (selected.mode === 'syncTopo') {
+      return executeStitchPlanProgram(selected, ctx);
     }
-    return executeDataflowPlan(plan.root, ctx, plan.program);
+    return executeDataflowPlan(selected, ctx);
   };
   return handleMaybePromise(
     runPlan,
@@ -166,4 +170,13 @@ export function executeStitchPlan(
       setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
     },
   );
+}
+
+function selectExecuteProgram(plan: StitchPlan, ctx: BackboneExecutionContext): StitchPlanProgram {
+  const branches = plan.plan.branches;
+  if (branches == null) {
+    return plan.plan;
+  }
+  const value = ensureVariableValue(ctx.variableValues, branches.condition, ctx.variableDefaults);
+  return value === true ? branches.ifPlan : branches.elsePlan;
 }

@@ -14,6 +14,7 @@ import {
   ValidationLevel,
 } from '@graphql-tools/stitch';
 import { assertAsyncIterable } from '../../testing/utils';
+import { planTree } from '../../../stitch/tests/backbone/planTree';
 
 function makeReviews() {
   const data = [
@@ -933,7 +934,7 @@ describe('@resolveTo result path when the source field is missing from the gatew
       if (n.nodes) return n.nodes.some(hasComplexIsland);
       return false;
     };
-    expect(hasComplexIsland(plan.root)).toBe(true);
+    expect(hasComplexIsland(planTree(plan))).toBe(true);
 
     const executor = getBackboneExecutorBySchema(stitched);
     const result = (await executor({
@@ -1110,7 +1111,7 @@ describe('@resolveTo result path when the source field is missing from the gatew
       if (n.nodes) return n.nodes.some(hasComplexIsland);
       return false;
     };
-    expect(hasComplexIsland(plan.root)).toBe(true);
+    expect(hasComplexIsland(planTree(plan))).toBe(true);
 
     const executor = getBackboneExecutorBySchema(stitched);
     const result = (await executor({

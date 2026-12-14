@@ -23,12 +23,12 @@ describe('inventory entity prefetch', () => {
       doc.definitions.filter(d => d.kind === 'FragmentDefinition').map(d => [d.name.value, d]),
     );
     const plan = buildStitchPlan(stitched, operation, fragments as any);
-    const inv = plan.program!.hops.find(
+    const inv = plan.plan!.hops.find(
       h => h.kind === 'Fetch' && h.subschema.name === 'INVENTORY',
     ) as any;
     expect(inv?.prefetchDependsOn).toEqual(['f1']);
     expect(inv?.prefetchFlattenPaths).toEqual([['topProducts']]);
-    expect(plan.program!.hops).toHaveLength(6);
+    expect(plan.plan!.hops).toHaveLength(6);
 
     const result = await normalizedExecutor({
       schema: stitched,

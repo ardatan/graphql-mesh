@@ -12,6 +12,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbo
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
 
 describe('resolveTo batch-identity', () => {
   it('keeps JSON $batch parents distinct when join key matches but other mapped fields differ', async () => {
@@ -209,7 +210,7 @@ describe('resolveTo batch-identity', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('BatchFetch');
     if (hop?.kind === 'BatchFetch') {
       const printed = JSON.stringify(
@@ -309,7 +310,7 @@ describe('resolveTo batch-identity', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('BatchFetch');
     if (hop?.kind === 'BatchFetch') {
       const printed = JSON.stringify(

@@ -12,6 +12,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbo
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
 
 describe('resolveTo interpolation-args', () => {
   it('plans and executes @resolveTo sourceArgs using {$args.*} and {$env.*}', async () => {
@@ -68,7 +69,7 @@ describe('resolveTo interpolation-args', () => {
         }
       `);
       const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-      const hop = findResolveToHop(plan.root, 'lookupItem');
+      const hop = findResolveToHop(planTree(plan), 'lookupItem');
       expect(hop?.kind).toBe('Fetch');
       if (hop?.kind === 'Fetch') {
         // Classic object form compiles to JSONSelection at plan time.
@@ -168,7 +169,7 @@ describe('resolveTo interpolation-args', () => {
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('Fetch');
     const executor = getBackboneExecutorBySchema(stitched);
     const headers = new Headers({ 'x-tenant': 'acme' });
@@ -258,7 +259,7 @@ describe('resolveTo interpolation-args', () => {
       }
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
       expect(hop.resolveToWrite?.sourceArgTemplates).toBeUndefined();

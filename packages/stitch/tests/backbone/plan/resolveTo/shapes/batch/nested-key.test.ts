@@ -12,6 +12,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbo
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
 
 describe('resolveTo batch-nested-key', () => {
   it('injects nested $batch.<path> { … } leaves for batch body args', async () => {
@@ -104,7 +105,7 @@ describe('resolveTo batch-nested-key', () => {
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'profile');
+    const hop = findResolveToHop(planTree(plan), 'profile');
     expect(hop?.kind).toBe('BatchFetch');
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });
@@ -208,7 +209,7 @@ describe('resolveTo batch-nested-key', () => {
     `);
     const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'author');
+    const hop = findResolveToHop(planTree(plan), 'author');
     expect(hop?.kind).toBe('BatchFetch');
     if (hop?.kind === 'BatchFetch') {
       expect(hop.resolveToBatch?.keyField).toBe('authorId');

@@ -11,6 +11,7 @@ import { remapRootPathsInResolveToTemplates } from '../../../../../src/backbone/
 import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
 import { exec, findResolveToHop, makeTargetSchema } from './helpers';
+import { planTree } from '../../../planTree';
 
 describe('resolveTo result-absorb', () => {
   it('keeps concrete resultSelection when absorbing overlapping interface hop', async () => {
@@ -129,7 +130,7 @@ describe('resolveTo result-absorb', () => {
       }
     `);
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author', 'Book');
+    const hop = findResolveToHop(planTree(plan), 'author', 'Book');
     expect(hop?.kind).toBe('Fetch');
     if (hop?.kind === 'Fetch') {
       expect(hop.parentTypeName).toBe('Book');

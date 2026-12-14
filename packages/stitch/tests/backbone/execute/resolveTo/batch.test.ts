@@ -21,6 +21,7 @@ import {
 import { compileDelegatedDocument } from '../../../../src/backbone/plan/delegate/document';
 import type { BackboneExecutionContext, StitchPlanNode } from '../../../../src/backbone/types';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
+import { planTree } from '../../planTree';
 
 async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,
@@ -403,7 +404,7 @@ describe('resolveTo BatchFetch', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(batches).toHaveLength(1);
     const printed = print(batches[0].resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');
     expect(printed).toMatch(/\.\.\.\s*on\s+Author/);
@@ -674,7 +675,7 @@ describe('resolveTo BatchFetch', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(batches).toHaveLength(1);
     expect(batches[0].resolveToBatch.rootField.name.value).toBe('authorsByIds');
     const printed = print(batches[0].resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');

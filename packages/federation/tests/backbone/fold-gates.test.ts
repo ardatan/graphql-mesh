@@ -15,6 +15,7 @@ import { buildStitchPlan, collectExecutableHops, type StitchPlanNode } from '@gr
 import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
 import { DESCRIPTIONS, QUERIES } from '../fixtures/planning-large/queries.js';
 import { ROUTER_QP_OPTIONS } from '../fixtures/routerQpOptions.js';
+import { planTree } from '../../../stitch/tests/backbone/planTree';
 
 /**
  * Minimal federation supergraph where inventory resolves fields on two entity
@@ -113,12 +114,12 @@ describe('backbone wave-per-subgraph fold (federation)', () => {
     const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildStitchPlan(schema, op, {});
     expect(plan.incomplete).toBe(false);
-    const { http } = countPlanHttpHops(plan.root);
+    const { http } = countPlanHttpHops(planTree(plan));
     // Known target: 2 root Fetches + ≤1 inventory wave (wave fold).
     // Without wave fold this was 2 entity Fetches (http ≥ 4).
     expect(http).toBeLessThanOrEqual(3);
     const hops: Parameters<typeof collectExecutableHops>[1] = [];
-    collectExecutableHops(plan.root, hops, {});
+    collectExecutableHops(planTree(plan), hops, {});
     const inventoryHops = hops.filter(
       h =>
         (h.kind === 'BatchFetch' &&
@@ -217,7 +218,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       if (plan.incomplete) {
         throw new Error(`${name} incomplete: ${[...plan.incompleteReasons].join('; ')}`);
       }
-      const backbone = countBackboneHttp(plan.root);
+      const backbone = countBackboneHttp(planTree(plan));
       const opName = op.name?.value ?? null;
       const hiveRouterRustQpPlan = hiveRouterRustQp.plan(
         QUERIES[name].replaceAll('__ID__', '1'),

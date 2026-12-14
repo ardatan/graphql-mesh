@@ -1,6 +1,6 @@
 import type { FieldNode } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import { compileStitchPlanProgram } from '../../compileProgram.js';
+import { compileStitchExecutePlan } from '../../compileProgram.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import { planAllowsInPlaceWireProjection } from '../../project/inPlaceWire.js';
 import {
@@ -342,16 +342,15 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
   );
 
   const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
-  const program = compileStitchPlanProgram(root);
+  const plan = compileStitchExecutePlan(root);
   return {
     operation: stampOperation(planCtx),
     fragments: stampFragments(planCtx),
-    root,
+    plan,
     entityReusePlanIndex: buildEntityReusePlanIndex(root),
     allowsInPlaceWireProjection: planAllowsInPlaceWireProjection(root),
     publishRootFields: stampPublishRootFields(planCtx),
     finalizeRootFields: stampFinalizeRootFields(planCtx),
-    program,
     variableDefaults: collectVariableDefaults(stampOperation(planCtx), planCtx.schema),
     incomplete: planCtx.incompleteReasons.size > 0,
     incompleteReasons: planCtx.incompleteReasons,

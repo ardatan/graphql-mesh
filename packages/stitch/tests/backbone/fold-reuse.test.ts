@@ -20,6 +20,7 @@ import {
 } from '../../src/backbone/representationIdentity';
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
+import { planTree } from './planTree';
 
 async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,
@@ -538,14 +539,14 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
-    walkBatches(plan.root, batches);
+    walkBatches(planTree(plan), batches);
     expect(batches.length).toBeGreaterThanOrEqual(1);
     const types = new Set(batches.flatMap(b => b.aliases.map(a => a.entityTypeName)));
     expect(types.has('Book')).toBe(true);
     expect(types.has('Magazine')).toBe(true);
     // One HTTP hop for both concrete types under products.
     expect(batches[0]!.aliases.length).toBeGreaterThanOrEqual(2);
-    expect(plan.program?.schedule).toBeDefined();
+    expect(plan.plan?.schedule).toBeDefined();
   });
 
   function createProductBookSchema(calls: { product: number; book: number }) {
@@ -660,7 +661,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     );
     expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
-    walkBatches(plan.root, batches);
+    walkBatches(planTree(plan), batches);
     const entityFetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
     const walkFetches = (n: StitchPlanNode) => {
       if (n.kind === 'Fetch' && n.entityTypeName && !n.rootField) {
@@ -669,7 +670,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         for (const c of n.nodes) walkFetches(c);
       } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue);
     };
-    walkFetches(plan.root);
+    walkFetches(planTree(plan));
     const fieldNames = (f: Extract<StitchPlanNode, { kind: 'Fetch' }>) => {
       const names = new Set<string>();
       const visit = (ss: (typeof f)['selectionSet']) => {
@@ -847,7 +848,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     );
     expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
-    walkBatches(plan.root, batches);
+    walkBatches(planTree(plan), batches);
     const entityFetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
     const walkFetches = (n: StitchPlanNode) => {
       if (n.kind === 'Fetch' && n.entityTypeName && !n.rootField) {
@@ -856,7 +857,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         for (const c of n.nodes) walkFetches(c);
       } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue);
     };
-    walkFetches(plan.root);
+    walkFetches(planTree(plan));
     const covering = entityFetches.find(
       f =>
         f.entityTypeName === 'Product' &&
@@ -939,7 +940,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
-    walkBatches(plan.root, batches);
+    walkBatches(planTree(plan), batches);
     const multi = batches.find(
       b =>
         b.aliases.some(a => a.entityTypeName === 'Book') &&
@@ -1462,7 +1463,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const batches: Array<Extract<StitchPlanNode, { kind: 'BatchFetch' }>> = [];
-    walkBatches(plan.root, batches);
+    walkBatches(planTree(plan), batches);
     const invBatch = batches.find(
       b =>
         b.aliases.some(a => a.entityTypeName === 'Book') &&
@@ -1470,7 +1471,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     );
     expect(invBatch).toBeDefined();
     // Wave fold: one inventory hop for both concretes (not 2 separate Fetches).
-    const hops = countHttpHops(plan.root);
+    const hops = countHttpHops(planTree(plan));
     // 2 root Fetches + 1 inventory BatchFetch (or covering) — not 2 entity Fetches.
     expect(hops.http).toBeLessThanOrEqual(3);
     expect(hops.batch).toBeGreaterThanOrEqual(1);
@@ -1501,7 +1502,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     }
     const entityFetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
-    collectEntityFetches(plan.root, entityFetches);
+    collectEntityFetches(planTree(plan), entityFetches);
     const inStockTypes = new Set(
       entityFetches
         .filter(f => JSON.stringify(f.selectionSet).includes('inStock'))
@@ -1647,7 +1648,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       } else if (n.kind === 'Island' && n.continue) walkFetches(n.continue, out);
     }
     const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
-    walkFetches(plan.root, fetches);
+    walkFetches(planTree(plan), fetches);
     const inStock = fetches.filter(f => JSON.stringify(f.selectionSet).includes('inStock'));
     const types = new Set(inStock.map(f => f.entityTypeName));
     expect(types.has('Book')).toBe(true);
@@ -2173,7 +2174,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         if (n.elseClause) walk(n.elseClause);
       }
     };
-    walk(plan.root);
+    walk(planTree(plan));
     // Different @include vars → distinct selectionIdentity → must not collapse
     // into one multi-path Fetch (would apply one condition to both roots).
     expect(units.length).toBeGreaterThanOrEqual(2);
@@ -2309,7 +2310,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
         if (n.elseClause) walk(n.elseClause);
       }
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(units.length).toBeGreaterThanOrEqual(2);
     const includeVars = (sel: any): Set<string> => {
       const out = new Set<string>();
