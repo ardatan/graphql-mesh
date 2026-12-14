@@ -45,7 +45,7 @@ export function planParentEntityNestedNode(
       continue;
     }
     return {
-      kind: 'FetchNode',
+      kind: 'Fetch',
       subschema: target,
       entityTypeName,
       selectionSet: ensureTypename(selectionSetOf([fieldNode])),
@@ -63,7 +63,7 @@ export function filterBridgesForRootFetch(
   gatewaySchema: GraphQLSchema,
   parentTypeName: string,
 ): SelectionNode[] {
-  if (node.kind !== 'FetchNode' || !node.rootField) {
+  if (node.kind !== 'Fetch' || !node.rootField) {
     return [];
   }
   const kept: SelectionNode[] = [];
@@ -96,7 +96,7 @@ export function injectSelectionsIntoRootFetches(
     parentTypeName: string;
   },
 ): QueryPlanBuildNode {
-  if (node.kind === 'FetchNode' && node.rootField) {
+  if (node.kind === 'Fetch' && node.rootField) {
     const toInject = filterCtx
       ? filterBridgesForRootFetch(
           node,

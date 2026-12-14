@@ -171,9 +171,9 @@ export function compileDelegatedDocument(
 }
 
 function stampFetch(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx: PlanCtx,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
   if (node.resolveToWrite && node.rootField) {
     return {
       ...node,
@@ -213,25 +213,25 @@ export function stampDelegatedDocuments(
       nodes: root.nodes.map(node => stampDelegatedDocuments(node, planCtx)),
     };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampDelegatedDocuments(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampDelegatedDocuments(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
       ? { ...root, continue: stampDelegatedDocuments(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const stamped = stampFetch(root, planCtx);
     return stamped.continue
       ? { ...stamped, continue: stampDelegatedDocuments(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'BatchFetchNode') {
+  if (root.kind === 'BatchFetch') {
     const batch = root.resolveToBatch;
     const stamped =
       batch != null

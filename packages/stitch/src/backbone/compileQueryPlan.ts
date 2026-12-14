@@ -57,16 +57,16 @@ function queryPlanFromNodes(
 
   let syncTopo = true;
   for (const node of nodes) {
-    if (node.kind === 'IslandNode') {
+    if (node.kind === 'Island') {
       syncTopo = false;
       break;
     }
-    if (node.kind === 'FetchNode') {
+    if (node.kind === 'Fetch') {
       if (node.resolveToWrite || node.contextArguments?.length) {
         syncTopo = false;
         break;
       }
-    } else if (node.kind === 'BatchFetchNode') {
+    } else if (node.kind === 'BatchFetch') {
       if (node.resolveToBatch) {
         syncTopo = false;
         break;
@@ -102,24 +102,24 @@ function queryPlanFromNodes(
 }
 
 function isConcreteResolveToNode(node: QueryPlanNode): boolean {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     return node.resolveToWrite != null;
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     return node.resolveToBatch != null;
   }
   return false;
 }
 
 function firstConditionName(node: QueryPlanBuildNode): string | undefined {
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return node.condition;
   }
   if (
-    (node.kind === 'IslandNode' ||
-      node.kind === 'FetchNode' ||
-      node.kind === 'BatchFetchNode' ||
-      node.kind === 'SubscriptionNode') &&
+    (node.kind === 'Island' ||
+      node.kind === 'Fetch' ||
+      node.kind === 'BatchFetch' ||
+      node.kind === 'Subscription') &&
     node.continue
   ) {
     return firstConditionName(node.continue);
@@ -137,8 +137,8 @@ function firstConditionName(node: QueryPlanBuildNode): string | undefined {
 
 function findSubscription(
   node: QueryPlanBuildNode,
-): Extract<QueryPlanBuildNode, { kind: 'SubscriptionNode' }> | null {
-  if (node.kind === 'SubscriptionNode') {
+): Extract<QueryPlanBuildNode, { kind: 'Subscription' }> | null {
+  if (node.kind === 'Subscription') {
     return node;
   }
   if (node.kind === 'Parallel' || node.kind === 'Sequence') {
@@ -150,7 +150,7 @@ function findSubscription(
     }
     return null;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return (
       (node.ifClause ? findSubscription(node.ifClause) : null) ??
       (node.elseClause ? findSubscription(node.elseClause) : null)
@@ -160,13 +160,13 @@ function findSubscription(
 }
 
 function collectContinueFlattenPaths(node: QueryPlanBuildNode, out: PathSegment[][]): void {
-  if (node.kind === 'FetchNode' || node.kind === 'IslandNode') {
+  if (node.kind === 'Fetch' || node.kind === 'Island') {
     if (node.flattenPaths?.length) {
       out.push(...node.flattenPaths);
     }
     return;
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     for (const alias of node.aliases) {
       out.push(...alias.flattenPaths);
     }
@@ -178,7 +178,7 @@ function collectContinueFlattenPaths(node: QueryPlanBuildNode, out: PathSegment[
     }
     return;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     if (node.ifClause) {
       collectContinueFlattenPaths(node.ifClause, out);
     }
@@ -260,7 +260,7 @@ function topologicalOrder(dependencies: QueryPlanDependencies): number[] | null 
   return order.length === n ? order : null;
 }
 
-function rootResponseKey(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string | null {
+function rootResponseKey(node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>): string | null {
   if (!node.rootField) {
     return null;
   }
@@ -277,7 +277,7 @@ function hasConcurrentSameKeyRoots(
   const byKey = new Map<string, number[]>();
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;
-    if (node.kind !== 'FetchNode') {
+    if (node.kind !== 'Fetch') {
       continue;
     }
     const key = rootResponseKey(node);

@@ -104,7 +104,7 @@ export function fieldNodeWithRunIfOccurrenceGates(
  * shared resolver call).
  */
 export function fieldNodeWithOccurrenceRunIfGates(
-  island: Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>,
+  island: Extract<QueryPlanBuildNode, { kind: 'Island' }>,
 ): FieldNode {
   return fieldNodeWithRunIfOccurrenceGates(island.fieldNode, island.runIf);
 }

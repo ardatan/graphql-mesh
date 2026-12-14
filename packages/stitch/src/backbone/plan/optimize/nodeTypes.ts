@@ -6,17 +6,17 @@ export type BatchLoc = {
   pos: number;
   /** When set, Fetch lives inside seq[pos] Parallel at this index. */
   parallelIdx?: number;
-  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+  fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
 };
 
-export type EntityFetchNode = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & {
+export type EntityFetchNode = Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & {
   entityTypeName: string;
 };
 
 export type FoldableEntityNode =
-  EntityFetchNode | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
+  EntityFetchNode | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
 
 export type ExecutableNode =
-  | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>;
+  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;

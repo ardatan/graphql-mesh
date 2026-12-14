@@ -86,14 +86,14 @@ export function assignRunIfDeep(
   node: QueryPlanBuildNode,
   runIf: StitchRunIf | undefined,
 ): QueryPlanBuildNode {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     return {
       ...node,
       runIf: andRunIf(node.runIf, runIf),
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     return {
       ...node,
       runIf: andRunIf(node.runIf, runIf),
@@ -104,20 +104,20 @@ export function assignRunIfDeep(
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'IslandNode') {
+  if (node.kind === 'Island') {
     return {
       ...node,
       runIf: andRunIf(node.runIf, runIf),
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Subscription') {
     return {
       ...node,
       continue: node.continue ? assignRunIfDeep(node.continue, runIf) : undefined,
     };
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? assignRunIfDeep(node.ifClause, runIf) : undefined,

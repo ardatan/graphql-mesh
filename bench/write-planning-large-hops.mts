@@ -81,8 +81,7 @@ function meanMs(values: number[]): number {
 }
 
 function countBackboneHttp(plan: ReturnType<typeof buildQueryPlan>): number {
-  return plan.plan.nodes.filter(node => node.kind === 'FetchNode' || node.kind === 'BatchFetchNode')
-    .length;
+  return plan.plan.nodes.filter(node => node.kind === 'Fetch' || node.kind === 'BatchFetch').length;
 }
 
 function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): number {

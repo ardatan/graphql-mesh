@@ -109,8 +109,8 @@ describe('resolveTo json-string-args', () => {
     `);
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       expect(node.resolveToWrite?.sourceArgsJsonSelection).toMatch(/id:\s*\$this\.authorId/);
       expect(node.resolveToWrite?.sourceArgTemplates).toBeUndefined();
       expect(node.resolveToWrite?.resultPath).toBe('items.0');
@@ -221,8 +221,8 @@ describe('resolveTo json-string-args', () => {
     `);
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('BatchFetchNode');
-    if (node?.kind === 'BatchFetchNode') {
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
       expect(node.resolveToBatch?.sourceArgsJsonSelection).toMatch(/\$batch\.authorId/);
       expect(node.resolveToBatch?.keyField).toBe('authorId');
       expect(node.resolveToBatch?.keysArg).toBeUndefined();

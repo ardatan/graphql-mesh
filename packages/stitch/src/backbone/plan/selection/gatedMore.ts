@@ -8,7 +8,7 @@ import { fieldNodeWithRunIfOccurrenceGates } from './gatedWrapMerge.js';
  * shared subgraph call).
  */
 export function clientFieldWithOccurrenceRunIfGates(
-  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
 ): FieldNode {
   return fieldNodeWithRunIfOccurrenceGates(fetch.resolveToWrite!.clientFieldNode, fetch.runIf);
 }
@@ -17,7 +17,7 @@ export function clientFieldWithOccurrenceRunIfGates(
  * Same occurrence-gate rewrite for BatchFetch `resolveToBatch` client fields.
  */
 export function batchClientWithOccurrenceRunIfGates(
-  batch: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
+  batch: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
 ): FieldNode {
   return fieldNodeWithRunIfOccurrenceGates(batch.resolveToBatch!.clientFieldNode, batch.runIf);
 }

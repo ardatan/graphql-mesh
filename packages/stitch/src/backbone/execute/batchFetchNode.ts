@@ -342,7 +342,7 @@ export function deepSetPath(obj: Record<string, any>, path: string, value: any):
 }
 
 export function executeBatchFetchNode(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (node.resolveToBatch) {
@@ -558,7 +558,7 @@ export function executeBatchFetchNode(
   const jobs = activeAliases.map(a =>
     executeFetchNode(
       {
-        kind: 'FetchNode',
+        kind: 'Fetch',
         subschema: node.subschema,
         entityTypeName: a.entityTypeName,
         selectionSet: a.selectionSet,

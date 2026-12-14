@@ -2,9 +2,9 @@ import { ensureVariableValue } from './runIf.js';
 import type { QueryPlanBuildNode, QueryPlanDependencies } from './types.js';
 
 export type ScheduledNode =
-  | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>;
+  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;
 
 function nodeCompletesIds(node: ScheduledNode): string[] {
   if (node.completesIds?.length) {
@@ -28,24 +28,24 @@ export function collectExecutableNodes(
   variableValues: Record<string, any>,
   variableDefaults?: Record<string, any>,
 ): void {
-  if (node.kind === 'SubscriptionNode') {
+  if (node.kind === 'Subscription') {
     // Subscribe node itself is not a dataflow ScheduledNode — continue runs per event.
     if (node.continue) {
       collectExecutableNodes(node.continue, out, variableValues, variableDefaults);
     }
     return;
   }
-  if (node.kind === 'FetchNode' || node.kind === 'BatchFetchNode' || node.kind === 'IslandNode') {
+  if (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') {
     out.push(node);
     if (
-      (node.kind === 'IslandNode' || node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') &&
+      (node.kind === 'Island' || node.kind === 'Fetch' || node.kind === 'BatchFetch') &&
       node.continue
     ) {
       collectExecutableNodes(node.continue, out, variableValues, variableDefaults);
     }
     return;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     const value = ensureVariableValue(variableValues, node.condition, variableDefaults);
     const taken = value === true ? node.ifClause : node.elseClause;
     if (taken) {
@@ -61,14 +61,14 @@ export function collectExecutableNodes(
 }
 
 export function planHasCondition(node: QueryPlanBuildNode): boolean {
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return true;
   }
   if (
-    (node.kind === 'IslandNode' ||
-      node.kind === 'FetchNode' ||
-      node.kind === 'BatchFetchNode' ||
-      node.kind === 'SubscriptionNode') &&
+    (node.kind === 'Island' ||
+      node.kind === 'Fetch' ||
+      node.kind === 'BatchFetch' ||
+      node.kind === 'Subscription') &&
     node.continue
   ) {
     return planHasCondition(node.continue);

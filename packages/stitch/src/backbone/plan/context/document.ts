@@ -38,10 +38,10 @@ function collectSelectionVariableNames(selectionSet: SelectionSetNode): Set<stri
 }
 
 function addClientVariableDefinitions(
-  document: NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['document']>,
+  document: NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['document']>,
   used: Set<string>,
   operation: OperationDefinitionNode,
-): NonNullable<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['document']> {
+): NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['document']> {
   const clientDefs = filterVariableDefinitions(operation.variableDefinitions, used);
   if (!clientDefs?.length) {
     return document;
@@ -92,9 +92,9 @@ function clientVariableNames(
  * matching the document execute used to rebuild on every request.
  */
 export function stampContextFetchDocument(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   operation: OperationDefinitionNode,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
   const typeName = node.entityTypeName;
   const contextArguments = node.contextArguments;
   if (typeName == null || contextArguments == null || contextArguments.length === 0) {
@@ -195,7 +195,7 @@ export function stampContextFetchDocuments(
       nodes: root.nodes.map(node => stampContextFetchDocuments(node, planCtx)),
     };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampContextFetchDocuments(root.ifClause, planCtx) : undefined,
@@ -204,12 +204,12 @@ export function stampContextFetchDocuments(
         : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
       ? { ...root, continue: stampContextFetchDocuments(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const stamped =
       root.contextArguments?.length && root.entityTypeName
         ? stampContextFetchDocument(root, operation)
@@ -218,7 +218,7 @@ export function stampContextFetchDocuments(
       ? { ...stamped, continue: stampContextFetchDocuments(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'BatchFetchNode' && root.continue) {
+  if (root.kind === 'BatchFetch' && root.continue) {
     return { ...root, continue: stampContextFetchDocuments(root.continue, planCtx) };
   }
   return root;

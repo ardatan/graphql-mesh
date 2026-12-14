@@ -121,7 +121,7 @@ export function planLocalFieldIsland(
         )
       : undefined;
     const island: QueryPlanBuildNode = {
-      kind: 'IslandNode',
+      kind: 'Island',
       parentTypeName,
       ...nodeTypeGuards,
       fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
@@ -336,7 +336,7 @@ export function planLocalFieldIsland(
           )
         : undefined;
       const batch: QueryPlanBuildNode = {
-        kind: 'BatchFetchNode',
+        kind: 'BatchFetch',
         subschema,
         ...nodeTypeGuards,
         aliases: [
@@ -440,7 +440,7 @@ export function planLocalFieldIsland(
       const remappedSourceArgs: Record<string, ResolveToArgValue> | undefined =
         flatTemplates && Object.keys(flatTemplates).length ? flatTemplates : undefined;
       const fetch: QueryPlanBuildNode = {
-        kind: 'FetchNode',
+        kind: 'Fetch',
         subschema,
         rootField: sourceFieldNode,
         selectionSet: sourceSelection,
@@ -492,7 +492,7 @@ export function planLocalFieldIsland(
     ? planContinueAfterLocalField(field, fieldNode, childPath, planCtx, undefined, childGuardScope)
     : undefined;
   const island: QueryPlanBuildNode = {
-    kind: 'IslandNode',
+    kind: 'Island',
     parentTypeName,
     ...nodeTypeGuards,
     fieldNode: stripOwnSkipIncludeDirectives(fieldNode),

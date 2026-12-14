@@ -205,7 +205,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     if (first.name.value === '__schema' || first.name.value === '__type') {
       const rootType = getDefinedRootType(planCtx.schema, planCtx.operation.operation);
       return {
-        kind: 'IslandNode',
+        kind: 'Island',
         parentTypeName: rootType.name,
         fieldNode: mergedCleaned,
       };

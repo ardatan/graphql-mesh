@@ -111,7 +111,7 @@ export function planMergedTypeFollowUps(
       const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
       const ensured = ensureTypename(restamped);
       parallel.push({
-        kind: 'FetchNode',
+        kind: 'Fetch',
         subschema: targetSubschema,
         entityTypeName: typeName,
         selectionSet: ensured,
@@ -548,7 +548,7 @@ export function planMergedTypeFollowUps(
       if (leftoverByTarget.size === 1) {
         const [target, fields] = leftoverEntries[0]!;
         stages.push({
-          kind: 'FetchNode',
+          kind: 'Fetch',
           subschema: target,
           entityTypeName: typeName,
           selectionSet: ensureTypename(selectionSetOf(fields)),
@@ -558,7 +558,7 @@ export function planMergedTypeFollowUps(
         stages.push({
           kind: 'Parallel',
           nodes: leftoverEntries.map(([target, fields]) => ({
-            kind: 'FetchNode' as const,
+            kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
             selectionSet: ensureTypename(selectionSetOf(fields)),
@@ -609,7 +609,7 @@ export function planMergedTypeFollowUps(
         if (byTarget.size === 1) {
           const [target, fields] = [...byTarget.entries()][0]!;
           return {
-            kind: 'FetchNode' as const,
+            kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
             selectionSet: ensureTypename(selectionSetOf(fields)),
@@ -619,7 +619,7 @@ export function planMergedTypeFollowUps(
         return {
           kind: 'Parallel' as const,
           nodes: [...byTarget.entries()].map(([target, fields]) => ({
-            kind: 'FetchNode' as const,
+            kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
             selectionSet: ensureTypename(selectionSetOf(fields)),

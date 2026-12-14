@@ -24,7 +24,7 @@ describe('inventory entity prefetch', () => {
     );
     const plan = buildQueryPlan(stitched, operation, fragments as any);
     const inv = plan.plan!.nodes.find(
-      h => h.kind === 'FetchNode' && h.subschema.name === 'INVENTORY',
+      h => h.kind === 'Fetch' && h.subschema.name === 'INVENTORY',
     ) as any;
     expect(inv?.prefetchDependsOn).toEqual(['f1']);
     expect(inv?.prefetchFlattenPaths).toEqual([['topProducts']]);

@@ -16,7 +16,7 @@ export type BatchArgGroup = {
   parentKeyIndex: number[];
 };
 
-export type ResolveToBatchNode = Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
+export type ResolveToBatchNode = Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
 
 export type ResolveToBatchRunContext = {
   node: ResolveToBatchNode;

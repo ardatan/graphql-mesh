@@ -75,7 +75,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     const plan = buildQueryPlan(schema, operation, {});
     expect(plan.incomplete).toBe(false);
     const node = findRootSubscription(planTree(plan));
-    expect(node?.kind).toBe('SubscriptionNode');
+    expect(node?.kind).toBe('Subscription');
     expect(node?.pubsubTopic).toBe('new_product');
     expect(node?.responseKey).toBe('newProduct');
   });
@@ -275,7 +275,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     const plan = buildQueryPlan(schema, operation, {});
     const node = findRootSubscription(planTree(plan)) as Extract<
       QueryPlanBuildNode,
-      { kind: 'SubscriptionNode' }
+      { kind: 'Subscription' }
     >;
     expect(node.continue).toBeUndefined();
 
@@ -1316,7 +1316,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
       const plan = buildQueryPlan(schema, operation, {});
       expect(findRootSubscription(planTree(plan))).toMatchObject({
-        kind: 'SubscriptionNode',
+        kind: 'Subscription',
         pubsubTopic: 'product_updated',
         filterBy: 'root.item.id === args.id',
         result: 'item',
@@ -1390,7 +1390,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
         const plan = buildQueryPlan(schema, operation, {});
         expect(findRootSubscription(planTree(plan))).toMatchObject({
-          kind: 'SubscriptionNode',
+          kind: 'Subscription',
           pubsubTopic: 'product_updated.{$args.id}',
           selection:
             '{ id title: name want: $args.id tenant: $context.tenant fromEnv: $env.PUBSUB_SELECTION_TEST_FLAG }',

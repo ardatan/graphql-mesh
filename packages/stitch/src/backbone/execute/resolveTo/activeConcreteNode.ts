@@ -42,7 +42,7 @@ export function planHasActiveConcreteResolveToWrite(
   const variableValues = getVariableValues(ctx.variableValues);
   for (const n of concreteNodes) {
     if (
-      n.kind === 'FetchNode' &&
+      n.kind === 'Fetch' &&
       n.resolveToWrite?.responseKey === responseKey &&
       n.parentTypeName === concreteTypeName &&
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
@@ -55,7 +55,7 @@ export function planHasActiveConcreteResolveToWrite(
       return true;
     }
     if (
-      n.kind === 'BatchFetchNode' &&
+      n.kind === 'BatchFetch' &&
       n.resolveToBatch?.responseKey === responseKey &&
       n.resolveToBatch.parentTypeName === concreteTypeName &&
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&

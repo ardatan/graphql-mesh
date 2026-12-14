@@ -44,7 +44,7 @@ export function buildEntityReusePlanIndex(root: QueryPlanBuildNode): EntityReuse
     collectTopLevelResponseKeys(selectionSet, hint.topKeys);
   };
   const visit = (node: QueryPlanBuildNode): void => {
-    if (node.kind === 'FetchNode') {
+    if (node.kind === 'Fetch') {
       if (node.entityTypeName) {
         add(node.subschema, node.entityTypeName, node.selectionSet);
         if (node.prefetchDependsOn?.length && node.prefetchFlattenPaths?.length) {
@@ -56,7 +56,7 @@ export function buildEntityReusePlanIndex(root: QueryPlanBuildNode): EntityReuse
       }
       return;
     }
-    if (node.kind === 'BatchFetchNode') {
+    if (node.kind === 'BatchFetch') {
       for (const alias of node.aliases) {
         add(node.subschema, alias.entityTypeName, alias.selectionSet);
       }
@@ -65,13 +65,13 @@ export function buildEntityReusePlanIndex(root: QueryPlanBuildNode): EntityReuse
       }
       return;
     }
-    if (node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
+    if (node.kind === 'Island' || node.kind === 'Subscription') {
       if (node.continue) {
         visit(node.continue);
       }
       return;
     }
-    if (node.kind === 'ConditionNode') {
+    if (node.kind === 'Condition') {
       if (node.ifClause) {
         visit(node.ifClause);
       }

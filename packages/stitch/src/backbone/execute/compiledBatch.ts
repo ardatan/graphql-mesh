@@ -27,7 +27,7 @@ import { mergeEntityIntoParent } from './mergeResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
-type BatchNode = Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
+type BatchNode = Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
 
 export type CompiledBatchFetch = {
   node: BatchNode;

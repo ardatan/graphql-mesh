@@ -11,7 +11,7 @@ import { applyFetchOrderUpdates, collectEntityFetchOrders } from './dependsOnMor
 import { entityTypeKey, selectionSetKey } from './fetchKeys.js';
 import { fetchFlattenPaths } from './paths.js';
 
-type EntityFetch = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+type EntityFetch = Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
 
 type FetchLoc = {
   fetch: EntityFetch;

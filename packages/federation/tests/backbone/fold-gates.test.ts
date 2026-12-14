@@ -91,8 +91,8 @@ function countPlanHttpNodes(root: QueryPlanBuildNode) {
   const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
   collectExecutableNodes(root, nodes, {});
   return {
-    http: nodes.filter(h => h.kind === 'FetchNode' || h.kind === 'BatchFetchNode').length,
-    batch: nodes.filter(h => h.kind === 'BatchFetchNode').length,
+    http: nodes.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length,
+    batch: nodes.filter(h => h.kind === 'BatchFetch').length,
   };
 }
 
@@ -126,10 +126,10 @@ describe('backbone wave-per-subgraph fold (federation)', () => {
     collectExecutableNodes(planTree(plan), nodes, {});
     const inventoryNodes = nodes.filter(
       h =>
-        (h.kind === 'BatchFetchNode' &&
+        (h.kind === 'BatchFetch' &&
           h.aliases.some(a => a.entityTypeName === 'Book') &&
           h.aliases.some(a => a.entityTypeName === 'Magazine')) ||
-        (h.kind === 'FetchNode' &&
+        (h.kind === 'Fetch' &&
           !h.rootField &&
           (h.entityTypeName === 'Book' || h.entityTypeName === 'Magazine')),
     );
@@ -178,7 +178,7 @@ const MASTER_STICKY_HTTP = {
 function countBackboneHttp(root: Parameters<typeof collectExecutableNodes>[0]) {
   const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
   collectExecutableNodes(root, nodes, {});
-  return nodes.filter(h => h.kind === 'FetchNode' || h.kind === 'BatchFetchNode').length;
+  return nodes.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length;
 }
 
 function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): number {

@@ -175,8 +175,8 @@ describe('resolveTo json-result-selection', () => {
     `);
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       const printed = JSON.stringify(node.selectionSet ?? node.rootField?.selectionSet);
       expect(printed).toMatch(/displayName/);
     }

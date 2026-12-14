@@ -93,17 +93,17 @@ export function stampReuseSelections(
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampReuseSelections(node)) };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampReuseSelections(root.ifClause) : undefined,
       elseClause: root.elseClause ? stampReuseSelections(root.elseClause) : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue ? { ...root, continue: stampReuseSelections(root.continue) } : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const stamped: QueryPlanBuildNode = {
       ...root,
       reuseSelection: compileReuseSelection(root.selectionSet),
@@ -112,7 +112,7 @@ export function stampReuseSelections(
     };
     return stamped;
   }
-  if (root.kind === 'BatchFetchNode') {
+  if (root.kind === 'BatchFetch') {
     return {
       ...root,
       aliases: root.aliases.map(alias => ({

@@ -110,7 +110,7 @@ export function planNestedRootTypeIslands(
       }
     }
     islands.push({
-      kind: 'IslandNode',
+      kind: 'Island',
       parentTypeName,
       fieldNode,
       flattenPaths: [flattenPath],
@@ -232,13 +232,11 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
   schema: GraphQLSchema,
   nodes: QueryPlanBuildNode[],
 ): QueryPlanBuildNode[] {
-  type ResolveToFetch = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & {
-    resolveToWrite: NonNullable<
-      Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>['resolveToWrite']
-    >;
+  type ResolveToFetch = Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & {
+    resolveToWrite: NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['resolveToWrite']>;
   };
   const abstracts = nodes.filter((n): n is ResolveToFetch => {
-    if (n.kind !== 'FetchNode' || !n.resolveToWrite) {
+    if (n.kind !== 'Fetch' || !n.resolveToWrite) {
       return false;
     }
     const parent = n.parentTypeName ? schema.getType(n.parentTypeName) : undefined;
@@ -251,11 +249,9 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
   for (let ci = 0; ci < out.length; ci++) {
     const concrete = out[ci]!;
     const fetchConcrete =
-      concrete.kind === 'FetchNode' && concrete.resolveToWrite?.clientFieldNode ? concrete : null;
+      concrete.kind === 'Fetch' && concrete.resolveToWrite?.clientFieldNode ? concrete : null;
     const batchConcrete =
-      concrete.kind === 'BatchFetchNode' && concrete.resolveToBatch?.clientFieldNode
-        ? concrete
-        : null;
+      concrete.kind === 'BatchFetch' && concrete.resolveToBatch?.clientFieldNode ? concrete : null;
     if (!fetchConcrete && !batchConcrete) {
       continue;
     }
@@ -293,7 +289,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
       // runtime parent can match both). Exclusive guards stay separate.
       {
         const concreteAncestorGuards =
-          absorbed.kind === 'FetchNode' || absorbed.kind === 'BatchFetchNode'
+          absorbed.kind === 'Fetch' || absorbed.kind === 'BatchFetch'
             ? absorbed.ancestorTypeGuards
             : undefined;
         const implies = ancestorTypeGuardsImpliedBy(
@@ -317,7 +313,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
       if (!abstract.resolveToWrite.clientFieldNode) {
         continue;
       }
-      if (absorbed.kind === 'FetchNode' && absorbed.resolveToWrite) {
+      if (absorbed.kind === 'Fetch' && absorbed.resolveToWrite) {
         const mergedClient = mergeFieldNodes(
           clientFieldWithOccurrenceRunIfGates(absorbed),
           clientFieldWithOccurrenceRunIfGates(abstract),
@@ -349,7 +345,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
         };
         continue;
       }
-      if (absorbed.kind === 'BatchFetchNode' && absorbed.resolveToBatch) {
+      if (absorbed.kind === 'BatchFetch' && absorbed.resolveToBatch) {
         const rtb = absorbed.resolveToBatch;
         const mergedClient = mergeFieldNodes(
           batchClientWithOccurrenceRunIfGates(absorbed),

@@ -123,17 +123,17 @@ export function stampContextAliasTemplates(
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampContextAliasTemplates(node)) };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampContextAliasTemplates(root.ifClause) : undefined,
       elseClause: root.elseClause ? stampContextAliasTemplates(root.elseClause) : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue ? { ...root, continue: stampContextAliasTemplates(root.continue) } : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const stamped =
       root.document != null && root.groupVariableNames?.length && root.contextCanAlias
         ? {
@@ -146,7 +146,7 @@ export function stampContextAliasTemplates(
       ? { ...stamped, continue: stampContextAliasTemplates(stamped.continue) }
       : stamped;
   }
-  if (root.kind === 'BatchFetchNode' && root.continue) {
+  if (root.kind === 'BatchFetch' && root.continue) {
     return { ...root, continue: stampContextAliasTemplates(root.continue) };
   }
   return root;

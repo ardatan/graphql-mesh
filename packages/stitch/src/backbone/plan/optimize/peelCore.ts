@@ -34,9 +34,9 @@ export function peelLeadingEntityFetches(
 ): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
   ) {
     return node.continue
       ? {
@@ -45,7 +45,7 @@ export function peelLeadingEntityFetches(
         }
       : node;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? peelLeadingEntityFetches(node.ifClause, planCtx) : undefined,
@@ -63,7 +63,7 @@ export function peelLeadingEntityFetches(
   }
   const children = node.nodes.map(c => peelLeadingEntityFetches(c, planCtx));
 
-  const lifted: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+  const lifted: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
   const rests: QueryPlanBuildNode[] = [];
   const kept: QueryPlanBuildNode[] = [];
   let changed = false;
@@ -73,7 +73,7 @@ export function peelLeadingEntityFetches(
       continue;
     }
     const head = child.nodes[0]!;
-    if (head.kind !== 'FetchNode' || !head.entityTypeName || head.rootField) {
+    if (head.kind !== 'Fetch' || !head.entityTypeName || head.rootField) {
       kept.push(child);
       continue;
     }
@@ -86,7 +86,7 @@ export function peelLeadingEntityFetches(
     const blocked = siblings.some(
       sib =>
         sequenceContainsFetchDependingOn(sib, head, stitchingInfo, planCtx) ||
-        (sib.kind === 'FetchNode'
+        (sib.kind === 'Fetch'
           ? fetchDependsOn(stitchingInfo, head, sib, undefined, planCtx)
           : false) ||
         collectFetchesDeep(sib).some(f =>
@@ -112,7 +112,7 @@ export function peelLeadingEntityFetches(
   for (const k of kept) {
     if (
       k.kind === 'Parallel' &&
-      k.nodes.every(n => n.kind === 'FetchNode' && Boolean(n.entityTypeName) && !n.rootField)
+      k.nodes.every(n => n.kind === 'Fetch' && Boolean(n.entityTypeName) && !n.rootField)
     ) {
       wave.push(...k.nodes);
     } else {
@@ -131,8 +131,8 @@ export function peelLeadingEntityFetches(
 
 export function collectFetchesDeep(
   node: QueryPlanBuildNode,
-): Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> {
-  const out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+): Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> {
+  const out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(node, out);
   return out;
 }
@@ -148,9 +148,9 @@ export function compressProductsIntoDeepWave(
 ): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
   ) {
     return node.continue
       ? {
@@ -159,7 +159,7 @@ export function compressProductsIntoDeepWave(
         }
       : node;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? compressProductsIntoDeepWave(node.ifClause, planCtx) : undefined,
@@ -189,7 +189,7 @@ export function compressProductsIntoDeepWave(
   for (let i = 0; i + 1 < flat.length; i++) {
     const cur = flat[i]!;
     const next = flat[i + 1]!;
-    if (cur.kind !== 'FetchNode' || !cur.entityTypeName || next.kind !== 'Parallel') {
+    if (cur.kind !== 'Fetch' || !cur.entityTypeName || next.kind !== 'Parallel') {
       continue;
     }
     // Only fold into a deep wave that already has the same entity selection
@@ -198,7 +198,7 @@ export function compressProductsIntoDeepWave(
     const curKey = `${cur.subschema.name}|${cur.entityTypeName}|${selectionSetKey(cur.selectionSet)}`;
     const hasMatch = next.nodes.some(
       n =>
-        n.kind === 'FetchNode' &&
+        n.kind === 'Fetch' &&
         !n.rootField &&
         `${n.subschema.name}|${n.entityTypeName}|${selectionSetKey(n.selectionSet)}` === curKey,
     );
@@ -218,10 +218,10 @@ export function compressProductsIntoDeepWave(
     // Merge same-type same-selection entity Fetches into multi-path (Hive
     // products wave) while keeping other Parallel children.
     const parallelNodes: QueryPlanBuildNode[] = [cur, ...next.nodes];
-    const byKey = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
+    const byKey = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
     const others: QueryPlanBuildNode[] = [];
     for (const n of parallelNodes) {
-      if (n.kind === 'FetchNode' && n.entityTypeName && !n.rootField) {
+      if (n.kind === 'Fetch' && n.entityTypeName && !n.rootField) {
         const key = `${n.subschema.name}|${n.entityTypeName}|${selectionSetKey(n.selectionSet)}`;
         let list = byKey.get(key);
         if (!list) {
@@ -305,8 +305,8 @@ export function possibleEntityTypeNames(
  */
 export function tryCoalesceOverlappingEntityFetches(
   stitchingInfo: StitchingInfo,
-  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null {
+  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null {
   if (fetches.length < 2) {
     return null;
   }
@@ -372,7 +372,7 @@ export function tryCoalesceOverlappingEntityFetches(
   }
   // Same flatten-path set (same-root Product||Book). Multi-path unions stay
   // on BatchFetch / mergeMultiPathFetches.
-  const pathKey = (f: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>) =>
+  const pathKey = (f: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>) =>
     fetchFlattenPaths(f)
       .map(p => p.join('\0'))
       .sort()
@@ -418,7 +418,7 @@ export function tryCoalesceOverlappingEntityFetches(
 
   return mergeNodeDependencyMeta(
     {
-      kind: 'FetchNode',
+      kind: 'Fetch',
       subschema: cover.f.subschema,
       entityTypeName: cover.f.entityTypeName,
       selectionSet,
@@ -509,7 +509,7 @@ export function collapseSameSubschemaEntityFetches(
       ordinary.length === 1
         ? ordinary[0]!
         : ({
-            kind: 'BatchFetchNode' as const,
+            kind: 'BatchFetch' as const,
             id: ordinaryCompletesIds[0],
             completesIds: ordinaryCompletesIds.length ? ordinaryCompletesIds : undefined,
             subschema: ordinary[0]!.subschema,
@@ -527,7 +527,7 @@ export function collapseSameSubschemaEntityFetches(
 
   const batchCompletesIds = [...new Set(collapsed.flatMap(nodeCompletesIdList))];
   return {
-    kind: 'BatchFetchNode',
+    kind: 'BatchFetch',
     id: batchCompletesIds[0],
     completesIds: batchCompletesIds.length ? batchCompletesIds : undefined,
     subschema: collapsed[0]!.subschema,

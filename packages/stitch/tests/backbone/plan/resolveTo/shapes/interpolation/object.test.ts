@@ -115,9 +115,9 @@ describe('resolveTo interpolation-object', () => {
     expect(stringPlan.incompleteReasons).toEqual(new Set());
     const objectNode = findResolveToNode(planTree(objectPlan), 'author');
     const stringNode = findResolveToNode(planTree(stringPlan), 'author');
-    expect(objectNode?.kind).toBe('FetchNode');
-    expect(stringNode?.kind).toBe('FetchNode');
-    if (objectNode?.kind === 'FetchNode' && stringNode?.kind === 'FetchNode') {
+    expect(objectNode?.kind).toBe('Fetch');
+    expect(stringNode?.kind).toBe('Fetch');
+    if (objectNode?.kind === 'Fetch' && stringNode?.kind === 'Fetch') {
       expect(objectNode.resolveToWrite?.sourceArgTemplates).toBeUndefined();
       expect(stringNode.resolveToWrite?.sourceArgTemplates).toBeUndefined();
       expect(
@@ -159,8 +159,8 @@ describe('resolveTo interpolation-object', () => {
     const document = parse('{ targets { id complexDataItem { key } } }');
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'complexDataItem');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       expect(node.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();
       expect(node.resolveToWrite?.sourceArgTemplates).toMatchObject({
         id: '{root.id}',
@@ -250,8 +250,8 @@ describe('resolveTo interpolation-object', () => {
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       expect(node.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();
       expect(node.resolveToWrite?.sourceArgTemplates).toEqual({
         label: 'id={root.authorId}',

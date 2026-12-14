@@ -51,7 +51,7 @@ export function mergeLocalFieldNodes(
   incoming: QueryPlanBuildNode,
   nodeByCompletesId?: Map<string, { dependsOn?: string[] }>,
 ): QueryPlanBuildNode {
-  if (existing.kind === 'IslandNode' && incoming.kind === 'IslandNode') {
+  if (existing.kind === 'Island' && incoming.kind === 'Island') {
     const mergedContinue =
       existing.continue && incoming.continue
         ? ({
@@ -76,8 +76,8 @@ export function mergeLocalFieldNodes(
     );
   }
   if (
-    existing.kind === 'FetchNode' &&
-    incoming.kind === 'FetchNode' &&
+    existing.kind === 'Fetch' &&
+    incoming.kind === 'Fetch' &&
     existing.resolveToWrite &&
     incoming.resolveToWrite
   ) {
@@ -124,8 +124,8 @@ export function mergeLocalFieldNodes(
     );
   }
   if (
-    existing.kind === 'BatchFetchNode' &&
-    incoming.kind === 'BatchFetchNode' &&
+    existing.kind === 'BatchFetch' &&
+    incoming.kind === 'BatchFetch' &&
     existing.resolveToBatch &&
     incoming.resolveToBatch
   ) {
@@ -227,7 +227,7 @@ export function coalesceOverlappingParallelNodes(
       nodes: node.nodes.map(child => coalesceOverlappingParallelNodes(schema, child, opts)),
     };
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause
@@ -239,10 +239,10 @@ export function coalesceOverlappingParallelNodes(
     };
   }
   if (
-    (node.kind === 'FetchNode' ||
-      node.kind === 'BatchFetchNode' ||
-      node.kind === 'IslandNode' ||
-      node.kind === 'SubscriptionNode') &&
+    (node.kind === 'Fetch' ||
+      node.kind === 'BatchFetch' ||
+      node.kind === 'Island' ||
+      node.kind === 'Subscription') &&
     node.continue
   ) {
     return {
@@ -311,11 +311,7 @@ export function mergeOverlappingLocalFieldNodes(
         }
         out[existingIdx] = next;
         // Keep index fresh so later merges see updated dependsOn/completesIds.
-        if (
-          next.kind === 'FetchNode' ||
-          next.kind === 'BatchFetchNode' ||
-          next.kind === 'IslandNode'
-        ) {
+        if (next.kind === 'Fetch' || next.kind === 'BatchFetch' || next.kind === 'Island') {
           for (const id of nodeCompletesIdList(next)) {
             nodeByCompletesId.set(id, next);
           }

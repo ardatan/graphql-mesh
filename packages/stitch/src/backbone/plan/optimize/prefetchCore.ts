@@ -7,7 +7,7 @@ import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import { collectSelectedFieldNames } from './requires.js';
 
 function entityKeyFieldNames(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx: PlanCtx,
 ): Set<string> {
   const names = new Set<string>();
@@ -26,15 +26,15 @@ function entityKeyFieldNames(
 }
 
 type PrefetchDepNode =
-  | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>;
+  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;
 
 function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): boolean {
   if (!names.size) {
     return false;
   }
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     const selected = collectSelectedFieldNames(node.selectionSet);
     for (const name of names) {
       if (selected.has(name)) {
@@ -43,7 +43,7 @@ function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): bool
     }
     return false;
   }
-  if (node.kind === 'BatchFetchNode') {
+  if (node.kind === 'BatchFetch') {
     for (const alias of node.aliases) {
       const selected = collectSelectedFieldNames(alias.selectionSet);
       for (const name of names) {
@@ -69,9 +69,9 @@ export function annotateEntityPrefetch(
   planCtx: PlanCtx,
 ): QueryPlanBuildNode {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-    | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   const byId = new Map<string, (typeof nodes)[number]>();
@@ -85,7 +85,7 @@ export function annotateEntityPrefetch(
     if (node.kind === 'Sequence' || node.kind === 'Parallel') {
       return { ...node, nodes: node.nodes.map(rewrite) };
     }
-    if (node.kind === 'ConditionNode') {
+    if (node.kind === 'Condition') {
       return {
         ...node,
         ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,
@@ -93,12 +93,12 @@ export function annotateEntityPrefetch(
       };
     }
     if (
-      (node.kind === 'FetchNode' || node.kind === 'BatchFetchNode' || node.kind === 'IslandNode') &&
+      (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') &&
       node.continue
     ) {
       return { ...node, continue: rewrite(node.continue) };
     }
-    if (node.kind !== 'FetchNode' || !node.entityTypeName || !node.flattenPaths?.length) {
+    if (node.kind !== 'Fetch' || !node.entityTypeName || !node.flattenPaths?.length) {
       return node;
     }
     if (node.rootField || node.contextArguments?.length || node.resolveToWrite) {
@@ -123,7 +123,7 @@ export function annotateEntityPrefetch(
     }
     for (const depId of node.dependsOn ?? []) {
       const src = byId.get(depId);
-      if (src?.kind === 'FetchNode' && src.rootField) {
+      if (src?.kind === 'Fetch' && src.rootField) {
         const name = src.rootField.name.value;
         if (rootPaths.some(p => p[0] === name)) {
           prefetchDeps.push(depId);

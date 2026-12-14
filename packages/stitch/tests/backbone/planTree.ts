@@ -21,7 +21,7 @@ export function planTree(plan: QueryPlan): QueryPlanBuildNode {
       }
       return;
     }
-    if (node.kind === 'ConditionNode') {
+    if (node.kind === 'Condition') {
       markContinue(node.ifClause);
       markContinue(node.elseClause);
       return;

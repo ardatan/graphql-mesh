@@ -146,7 +146,7 @@ export function selectionNavigatesMergedEntity(
  * entity boundaries). Path-relative deep entity trees must stay split.
  */
 export function selectionSafeForNestedPathMerge(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): boolean {
@@ -192,14 +192,14 @@ export function collectBatchLocs(seqs: QueryPlanBuildNode[][]): BatchLoc[] {
     const seq = seqs[si]!;
     for (let pos = 0; pos < seq.length; pos++) {
       const n = seq[pos]!;
-      if (n.kind === 'FetchNode') {
+      if (n.kind === 'Fetch') {
         if (entityTypeKey(n) || entityBatchKey(n)) {
           locs.push({ seqIdx: si, pos, fetch: n });
         }
       } else if (n.kind === 'Parallel') {
         for (let pi = 0; pi < n.nodes.length; pi++) {
           const c = n.nodes[pi]!;
-          if (c.kind === 'FetchNode' && (entityTypeKey(c) || entityBatchKey(c))) {
+          if (c.kind === 'Fetch' && (entityTypeKey(c) || entityBatchKey(c))) {
             locs.push({
               seqIdx: si,
               pos,

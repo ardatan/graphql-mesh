@@ -58,8 +58,8 @@ export function optimizeQueryPlanForTest(
  * Expands a BatchFetch into entity Fetches the same way late fold does.
  */
 export function expandBatchFetchForTest(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
-): Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> {
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
+): Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> {
   return expandFoldableToEntityFetches(node);
 }
 
@@ -69,7 +69,7 @@ export function expandBatchFetchForTest(
  */
 export function collapseSameSubschemaEntityFetchesForTest(
   stitchingInfo: StitchingInfo,
-  group: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & { entityTypeName: string }>,
+  group: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & { entityTypeName: string }>,
 ): QueryPlanBuildNode {
   return withFoldDependencyMeta(collapseSameSubschemaEntityFetches(stitchingInfo, group), group);
 }
@@ -86,9 +86,9 @@ export function optimizeQueryPlanNode(
 ): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
   ) {
     return node.continue
       ? {
@@ -97,7 +97,7 @@ export function optimizeQueryPlanNode(
         }
       : node;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? optimizeQueryPlanNode(node.ifClause, planCtx) : undefined,
@@ -110,19 +110,19 @@ export function optimizeQueryPlanNode(
 
   const kind = node.kind;
   const hasRootFetch = (n: QueryPlanBuildNode): boolean => {
-    if (n.kind === 'FetchNode') {
+    if (n.kind === 'Fetch') {
       return Boolean(n.rootField);
     }
     if (n.kind === 'Parallel' || n.kind === 'Sequence') {
       return n.nodes.some(hasRootFetch);
     }
-    if (n.kind === 'ConditionNode') {
+    if (n.kind === 'Condition') {
       return (
         (n.ifClause != null && hasRootFetch(n.ifClause)) ||
         (n.elseClause != null && hasRootFetch(n.elseClause))
       );
     }
-    if (n.kind === 'IslandNode') {
+    if (n.kind === 'Island') {
       return true;
     }
     return false;
@@ -144,10 +144,10 @@ export function optimizeQueryPlanNode(
   // for identical selections that did not union.
   const coalesced: QueryPlanBuildNode[] = [];
   if (kind === 'Parallel') {
-    const byType = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
+    const byType = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
     const nonEntity: QueryPlanBuildNode[] = [];
     for (const child of flat) {
-      if (child.kind !== 'FetchNode' || !entityTypeKey(child)) {
+      if (child.kind !== 'Fetch' || !entityTypeKey(child)) {
         nonEntity.push(child);
         continue;
       }
@@ -170,10 +170,7 @@ export function optimizeQueryPlanNode(
         // Union refused (requires / arg conflict) - still merge identical
         // selections across paths within this type when fully compatible
         // (object-identity subschema + entity + selection + gate).
-        const byCompat = new Map<
-          string,
-          Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>
-        >();
+        const byCompat = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
         for (const f of group) {
           const ck =
             fetchMergeCompatKey(f) ??
@@ -194,14 +191,11 @@ export function optimizeQueryPlanNode(
         }
       }
     }
-    const batchGroups = new Map<
-      string,
-      Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>
-    >();
+    const batchGroups = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
     const rest: QueryPlanBuildNode[] = [];
     const seenExact = new Set<string>();
     for (const child of afterUnion) {
-      if (child.kind !== 'FetchNode') {
+      if (child.kind !== 'Fetch') {
         rest.push(child);
         continue;
       }
@@ -238,7 +232,7 @@ export function optimizeQueryPlanNode(
   } else {
     const seenIslands = new Map<string, number>();
     for (const child of flat) {
-      if (child.kind === 'IslandNode') {
+      if (child.kind === 'Island') {
         const ik = `${child.parentTypeName}.${child.fieldNode.name.value}::${islandFlattenPaths(
           child,
         )
@@ -250,7 +244,7 @@ export function optimizeQueryPlanNode(
           // instead of dropping the later Island (would lose customer, etc.).
           const existing = coalesced[existingIdx] as Extract<
             QueryPlanBuildNode,
-            { kind: 'IslandNode' }
+            { kind: 'Island' }
           >;
           const mergedContinue =
             existing.continue && child.continue
@@ -277,7 +271,7 @@ export function optimizeQueryPlanNode(
         seenIslands.set(ik, coalesced.length);
       }
       const prev = coalesced[coalesced.length - 1];
-      if (child.kind === 'FetchNode' && prev?.kind === 'FetchNode') {
+      if (child.kind === 'Fetch' && prev?.kind === 'Fetch') {
         const a = coalesceFetchKey(prev);
         const b = coalesceFetchKey(child);
         if (

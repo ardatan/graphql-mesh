@@ -41,7 +41,7 @@ import {
  */
 export function collectRequiresDeps(
   stitchingInfo: StitchingInfo,
-  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): FieldNode[] {
   const compute = (): FieldNode[] => {
@@ -74,8 +74,8 @@ export function collectRequiresDeps(
  */
 export function requiresArgsCompatible(
   stitchingInfo: StitchingInfo,
-  a: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  b: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  a: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  b: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   const byName = new Map<string, string>();
@@ -99,9 +99,9 @@ export function requiresArgsCompatible(
  */
 export function tryUnionEntityFetches(
   stitchingInfo: StitchingInfo,
-  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
   planCtx?: PlanCtx,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null {
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null {
   if (fetches.length < 2) {
     return null;
   }
@@ -208,7 +208,7 @@ export function tryUnionEntityFetches(
   // expanded a BatchFetch that already carried dependencies meta.
   return mergeNodeDependencyMeta(
     {
-      kind: 'FetchNode',
+      kind: 'Fetch',
       subschema,
       entityTypeName: template.entityTypeName,
       selectionSet,
@@ -224,8 +224,8 @@ export function tryUnionEntityFetches(
  */
 export function fetchDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   fragments?: Record<string, FragmentDefinitionNode>,
   planCtx?: PlanCtx,
 ): boolean {
@@ -240,8 +240,8 @@ export function fetchDependsOn(
 
 function fetchDependsOnUncached(
   stitchingInfo: StitchingInfo,
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   fragments: Record<string, FragmentDefinitionNode> | undefined,
   planCtx: PlanCtx | undefined,
 ): boolean {
@@ -362,8 +362,8 @@ function fetchDependsOnUncached(
 
 export function contextProviderDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   const schema = planCtx?.schema;
@@ -432,13 +432,13 @@ export function contextProviderDependsOn(
  */
 export function tryAbsorbFetches(
   stitchingInfo: StitchingInfo,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
-  intervening: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  intervening: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
   planCtx: PlanCtx,
 ): {
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null;
-  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null;
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null;
+  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null;
 } | null {
   if (entityTypeKey(earlier) !== entityTypeKey(later)) {
     return null;
@@ -478,7 +478,7 @@ export function tryAbsorbFetches(
         return null;
       }
     }
-    const united: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
+    const united: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> = {
       ...earlier,
       flattenPaths: mergedPaths,
     };
@@ -513,11 +513,11 @@ export function tryAbsorbFetches(
     return null;
   }
 
-  const aCommon: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
+  const aCommon: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> = {
     ...earlier,
     flattenPaths: common,
   };
-  const bCommon: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
+  const bCommon: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> = {
     ...later,
     flattenPaths: common,
   };

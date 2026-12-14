@@ -149,7 +149,7 @@ describe('resolveTo BatchFetch', () => {
       selections: [] as const,
     };
     const baseBatch = {
-      kind: 'BatchFetchNode' as const,
+      kind: 'BatchFetch' as const,
       subschema,
       aliases: [
         {
@@ -171,14 +171,14 @@ describe('resolveTo BatchFetch', () => {
       },
     };
     const booksFetch = {
-      kind: 'FetchNode' as const,
+      kind: 'Fetch' as const,
       id: 'booksFetch',
       completesIds: ['booksFetch'],
       subschema,
       selectionSet: emptySel,
     };
     const accountFetch = {
-      kind: 'FetchNode' as const,
+      kind: 'Fetch' as const,
       id: 'accountFetch',
       completesIds: ['accountFetch'],
       subschema,
@@ -196,7 +196,7 @@ describe('resolveTo BatchFetch', () => {
       completesIds: ['f2'],
       dependsOn: ['accountFetch'],
       continue: {
-        kind: 'FetchNode' as const,
+        kind: 'Fetch' as const,
         id: 'cont',
         completesIds: ['cont'],
         dependsOn: ['f2'],
@@ -212,14 +212,14 @@ describe('resolveTo BatchFetch', () => {
       `,
     });
     const merged = mergeLocalFieldNodesForTest(schema, a, b);
-    expect(merged.kind).toBe('BatchFetchNode');
-    if (merged.kind !== 'BatchFetchNode') {
+    expect(merged.kind).toBe('BatchFetch');
+    if (merged.kind !== 'BatchFetch') {
       throw new Error('expected BatchFetch');
     }
     expect(new Set(merged.completesIds)).toEqual(new Set(['f1', 'f2']));
     expect(new Set(merged.dependsOn)).toEqual(new Set(['booksFetch', 'accountFetch']));
     // Continuation still waits on f2 — merged node must complete that id.
-    expect(merged.continue?.kind).toBe('FetchNode');
+    expect(merged.continue?.kind).toBe('Fetch');
     expect((merged.continue as any).dependsOn).toContain('f2');
     const nodes: any[] = [];
     collectExecutableNodes(
@@ -244,7 +244,7 @@ describe('resolveTo BatchFetch', () => {
       selections: [] as const,
     };
     const baseBatch = {
-      kind: 'BatchFetchNode' as const,
+      kind: 'BatchFetch' as const,
       subschema,
       aliases: [
         {
@@ -266,7 +266,7 @@ describe('resolveTo BatchFetch', () => {
       },
     };
     const x = {
-      kind: 'FetchNode' as const,
+      kind: 'Fetch' as const,
       id: 'x',
       completesIds: ['x'],
       dependsOn: ['f2'],
@@ -400,8 +400,7 @@ describe('resolveTo BatchFetch', () => {
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author')
-        batches.push(n);
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
@@ -507,8 +506,8 @@ describe('resolveTo BatchFetch', () => {
       }
     `);
     const operation = document.definitions[0] as OperationDefinitionNode;
-    const batchNode: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }> = {
-      kind: 'BatchFetchNode',
+    const batchNode: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }> = {
+      kind: 'BatchFetch',
       subschema: authorsSub,
       delegatedDocument: compileDelegatedDocument(
         {
@@ -672,8 +671,7 @@ describe('resolveTo BatchFetch', () => {
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author')
-        batches.push(n);
+      if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };

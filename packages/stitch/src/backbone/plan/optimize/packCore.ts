@@ -39,16 +39,16 @@ export function packIndependentSequenceFetches(
   let i = 0;
   while (i < nodes.length) {
     const n = nodes[i]!;
-    if (n.kind !== 'FetchNode' || n.rootField || !entityTypeKey(n)) {
+    if (n.kind !== 'Fetch' || n.rootField || !entityTypeKey(n)) {
       out.push(n);
       i++;
       continue;
     }
-    const group: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [n];
+    const group: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [n];
     let j = i + 1;
     while (j < nodes.length) {
       const m = nodes[j]!;
-      if (m.kind !== 'FetchNode' || m.rootField || !entityTypeKey(m)) {
+      if (m.kind !== 'Fetch' || m.rootField || !entityTypeKey(m)) {
         break;
       }
       const blocked = group.some(g => {
@@ -113,9 +113,9 @@ export function packIndependentWaves(
 ): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    ((node.kind === 'FetchNode' || node.kind === 'BatchFetchNode') && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    ((node.kind === 'Fetch' || node.kind === 'BatchFetch') && node.continue)
   ) {
     return node.continue
       ? {
@@ -124,7 +124,7 @@ export function packIndependentWaves(
         }
       : node;
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? packIndependentWaves(node.ifClause, planCtx) : undefined,
@@ -165,7 +165,7 @@ export function liftTrailingInventoryPastParallelJoin(
     return node;
   }
 
-  const lifted: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>> = [];
+  const lifted: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
   const rewrittenBranches: QueryPlanBuildNode[] = [];
   for (const branch of first.nodes) {
     if (branch.kind !== 'Sequence' || branch.nodes.length < 2) {
@@ -176,7 +176,7 @@ export function liftTrailingInventoryPastParallelJoin(
     // Lift trailing leaf entity nodes (e.g. inventory {inStock,shippingEstimate})
     // that sibling branches don't need - they only delay the Parallel join.
     if (
-      last.kind !== 'FetchNode' ||
+      last.kind !== 'Fetch' ||
       !last.entityTypeName ||
       last.rootField ||
       !selectionIsLeafOnly(last.selectionSet)
@@ -208,7 +208,7 @@ export function liftTrailingInventoryPastParallelJoin(
   for (let i = 0; i < nextNodes.length; i++) {
     const cand = nextNodes[i]!;
     if (
-      cand.kind === 'FetchNode' &&
+      cand.kind === 'Fetch' &&
       lifted.every(
         l =>
           entityTypeKey(l) === entityTypeKey(cand) &&
@@ -227,7 +227,7 @@ export function liftTrailingInventoryPastParallelJoin(
     // Full compat key (subschema object id, entity, selection, gate) before
     // merge — selection-only grouping would collapse Book+Magazine or same-name
     // subschema clones into one Fetch and drop the other path.
-    const byCompat = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
+    const byCompat = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
     for (const l of lifted) {
       const ck =
         fetchMergeCompatKey(l) ??
@@ -249,7 +249,7 @@ export function liftTrailingInventoryPastParallelJoin(
         const cand = nextNodes[i]!;
         // Same full compat as byCompat grouping / early merge.
         if (
-          cand.kind === 'FetchNode' &&
+          cand.kind === 'Fetch' &&
           invKey != null &&
           fetchMergeCompatKey(cand) === invKey &&
           invNode.subschema === cand.subschema
@@ -270,11 +270,11 @@ export function liftTrailingInventoryPastParallelJoin(
 
 export function sequenceContainsFetchDependingOn(
   node: QueryPlanBuildNode,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): boolean {
-  if (node.kind === 'FetchNode') {
+  if (node.kind === 'Fetch') {
     if (fetchDependsOn(stitchingInfo, earlier, node, undefined, planCtx)) {
       return true;
     }
@@ -287,7 +287,7 @@ export function sequenceContainsFetchDependingOn(
       sequenceContainsFetchDependingOn(c, earlier, stitchingInfo, planCtx),
     );
   }
-  if (node.kind === 'IslandNode' && node.continue) {
+  if (node.kind === 'Island' && node.continue) {
     return sequenceContainsFetchDependingOn(node.continue, earlier, stitchingInfo, planCtx);
   }
   return false;
@@ -374,8 +374,8 @@ export function tryCrossBatchSequences(
   for (let i = 1; i < best.length; i++) {
     batchRunIf = orRunIf(batchRunIf, best[i]!.fetch.runIf);
   }
-  const batchFetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
-    kind: 'FetchNode',
+  const batchFetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> = {
+    kind: 'Fetch',
     subschema: template.subschema,
     entityTypeName: template.entityTypeName,
     selectionSet: template.selectionSet,
@@ -498,8 +498,8 @@ export function tryBatchWithinSequence(
   }
   const dedupedPaths = [...pathMap.values()];
   const template = latest.fetch;
-  const batchFetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
-    kind: 'FetchNode',
+  const batchFetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> = {
+    kind: 'Fetch',
     subschema: template.subschema,
     entityTypeName: template.entityTypeName,
     selectionSet: template.selectionSet,
@@ -516,7 +516,7 @@ export function tryBatchWithinSequence(
       out.push(n);
       continue;
     }
-    if (n.kind === 'FetchNode') {
+    if (n.kind === 'Fetch') {
       // Entire node is a batched fetch - skip; insert batch when we hit latest.
       if (pos === latest.pos && latest.parallelIdx == null) {
         out.push(batchFetch);

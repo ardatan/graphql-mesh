@@ -70,7 +70,7 @@ describe('pubsub-adjacent mutation owner ranking', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findFetch = (n: any): any => {
       if (!n) return undefined;
-      if (n.kind === 'FetchNode' && n.rootField?.name?.value === 'update') {
+      if (n.kind === 'Fetch' && n.rootField?.name?.value === 'update') {
         return n;
       }
       if (n.continue) {

@@ -152,19 +152,19 @@ describe('producer waits and isolation remaps', () => {
       if ('nodes' in n) {
         for (const child of n.nodes) walk(child);
       }
-      if (n.kind === 'ConditionNode') {
+      if (n.kind === 'Condition') {
         walk(n.ifClause);
         walk(n.elseClause);
       }
     };
     walk(planTree(plan));
     const accountNode = nodes.find(
-      (h): h is Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> =>
-        h.kind === 'FetchNode' && h.subschema?.name === 'Accounts',
+      (h): h is Extract<QueryPlanBuildNode, { kind: 'Fetch' }> =>
+        h.kind === 'Fetch' && h.subschema?.name === 'Accounts',
     );
     const itemBatch = nodes.find(
-      (h): h is Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }> =>
-        h.kind === 'BatchFetchNode' && h.resolveToBatch?.responseKey === 'item',
+      (h): h is Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }> =>
+        h.kind === 'BatchFetch' && h.resolveToBatch?.responseKey === 'item',
     );
     expect(accountNode?.id).toBeTruthy();
     expect(itemBatch?.dependsOn).toContain(accountNode!.id);

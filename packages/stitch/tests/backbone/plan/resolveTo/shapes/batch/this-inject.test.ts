@@ -104,8 +104,8 @@ describe('resolveTo batch-this-inject', () => {
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('FetchNode');
-    if (node?.kind === 'FetchNode') {
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
       const printed = JSON.stringify(node.resolveToWrite?.argsFromParent ?? {});
       // Nested leaves must be planned; bare authorObj alone is not enough.
       expect(printed + JSON.stringify(node)).toMatch(/authorObj/);
@@ -314,8 +314,8 @@ describe('resolveTo batch-this-inject', () => {
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('BatchFetchNode');
-    if (node?.kind === 'BatchFetchNode') {
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
       expect(node.resolveToBatch?.keyField).toBe('authorId');
       expect(node.resolveToBatch?.sourceArgsJsonSelection).toMatch(/\$batch\s*\{\s*authorId/);
     }

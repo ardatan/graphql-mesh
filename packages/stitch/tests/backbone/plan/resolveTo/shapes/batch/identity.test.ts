@@ -211,8 +211,8 @@ describe('resolveTo batch-identity', () => {
     `);
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('BatchFetchNode');
-    if (node?.kind === 'BatchFetchNode') {
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
       const printed = JSON.stringify(
         node.resolveToBatch?.rootField?.selectionSet ?? node.aliases?.[0]?.selectionSet,
       );
@@ -311,8 +311,8 @@ describe('resolveTo batch-identity', () => {
     `);
     const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     const node = findResolveToNode(planTree(plan), 'author');
-    expect(node?.kind).toBe('BatchFetchNode');
-    if (node?.kind === 'BatchFetchNode') {
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
       const printed = JSON.stringify(
         node.resolveToBatch?.rootField?.selectionSet ?? node.aliases?.[0]?.selectionSet,
       );

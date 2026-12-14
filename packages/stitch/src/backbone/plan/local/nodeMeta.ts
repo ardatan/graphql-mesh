@@ -27,7 +27,7 @@ export function isUnconditionallyOmittedByDirectives(
 }
 
 export function localFieldNodeParentTypeName(node: QueryPlanBuildNode): string | undefined {
-  if (node.kind === 'IslandNode' || node.kind === 'FetchNode') {
+  if (node.kind === 'Island' || node.kind === 'Fetch') {
     return node.parentTypeName;
   }
   return undefined;

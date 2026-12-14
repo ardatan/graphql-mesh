@@ -14,7 +14,7 @@ export function assignDepsOnly(
   // path-producing nodes (nested Island under books[] waits for books Fetch).
   // Ordinals follow {@link forEachExecutableFetchOccurrence} (same order as
   // collectExecutableFetches) so fetchDepMap slots stay aligned.
-  type AnnotatedFetch = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> & {
+  type AnnotatedFetch = Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & {
     id: string;
   };
   const annotatedFetches: AnnotatedFetch[] = [];
@@ -63,7 +63,7 @@ export function assignDepsOnly(
   };
 
   const assign = (node: QueryPlanBuildNode, islandBarrier: string[]): QueryPlanBuildNode => {
-    if (node.kind === 'FetchNode') {
+    if (node.kind === 'Fetch') {
       const meta = fetchDepMap.get(counter) ?? {
         id: `f${counter}`,
         dependsOn: [] as string[],
@@ -79,7 +79,7 @@ export function assignDepsOnly(
       annotatedFetches.push(annotated as AnnotatedFetch);
       return annotated;
     }
-    if (node.kind === 'BatchFetchNode') {
+    if (node.kind === 'BatchFetch') {
       const completesIds: string[] = [];
       const dependsOn = new Set<string>(islandBarrier);
       for (let aliasIndex = 0; aliasIndex < node.aliases.length; aliasIndex++) {
@@ -133,7 +133,7 @@ export function assignDepsOnly(
           : undefined,
       };
     }
-    if (node.kind === 'IslandNode') {
+    if (node.kind === 'Island') {
       const islandId = `is${islandSeq++}`;
       const islandPaths = node.flattenPaths;
       const producers = pathProducersFor(islandPaths);
@@ -150,14 +150,14 @@ export function assignDepsOnly(
         continue: node.continue ? assign(node.continue, [...islandBarrier, islandId]) : undefined,
       };
     }
-    if (node.kind === 'SubscriptionNode') {
+    if (node.kind === 'Subscription') {
       // Subscribe itself is not a ScheduledNode; annotate continue Fetches only.
       return {
         ...node,
         continue: node.continue ? assign(node.continue, islandBarrier) : undefined,
       };
     }
-    if (node.kind === 'ConditionNode') {
+    if (node.kind === 'Condition') {
       return {
         ...node,
         ifClause: node.ifClause ? assign(node.ifClause, islandBarrier) : undefined,

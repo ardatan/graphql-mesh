@@ -247,7 +247,7 @@ export type QueryPlanBuildNode =
   | { kind: 'Sequence'; nodes: QueryPlanBuildNode[] }
   | { kind: 'Parallel'; nodes: QueryPlanBuildNode[] }
   | {
-      kind: 'FetchNode';
+      kind: 'Fetch';
       /** Stable id for dataflow execute. */
       id?: string;
       /**
@@ -432,7 +432,7 @@ export type QueryPlanBuildNode =
       continue?: QueryPlanBuildNode;
     }
   | {
-      kind: 'BatchFetchNode';
+      kind: 'BatchFetch';
       id?: string;
       /**
        * All Fetch ids collapsed into this batch - dataflow marks every id
@@ -518,7 +518,7 @@ export type QueryPlanBuildNode =
       neededCoverage?: StitchCoverageNode[];
     }
   | {
-      kind: 'IslandNode';
+      kind: 'Island';
       /** Stable id for dataflow execute. */
       id?: string;
       completesIds?: string[];
@@ -558,7 +558,7 @@ export type QueryPlanBuildNode =
        * true -> ifClause, otherwise elseClause. Evaluated at execute so the
        * plan shape stays variable-independent.
        */
-      kind: 'ConditionNode';
+      kind: 'Condition';
       condition: string;
       ifClause?: QueryPlanBuildNode;
       elseClause?: QueryPlanBuildNode;
@@ -570,7 +570,7 @@ export type QueryPlanBuildNode =
        * leaves win) and run {@link continue} (nested gateway-local nodes and
        * their follow-ups).
        */
-      kind: 'SubscriptionNode';
+      kind: 'Subscription';
       parentTypeName: string;
       fieldNode: FieldNode;
       responseKey: string;
@@ -616,9 +616,9 @@ export interface QueryPlanDependencies {
  * `dataflow` mode keeps the generic pump and reads the same nodes and dependencies.
  */
 export type QueryPlanNode =
-  | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
-  | Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>;
+  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
+  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;
 
 export interface QueryPlanNodes {
   nodes: QueryPlanNode[];
@@ -635,7 +635,7 @@ export interface QueryPlanNodes {
  * Condition plans keep both branch plans; execute picks one from the variable.
  */
 export interface QueryPlanExecution extends QueryPlanNodes {
-  subscription?: Extract<QueryPlanBuildNode, { kind: 'SubscriptionNode' }>;
+  subscription?: Extract<QueryPlanBuildNode, { kind: 'Subscription' }>;
   /** Continue nodes for {@link subscription}. Absent when the plan has no subscription. */
   continuePlan?: QueryPlanNodes;
   /** Flatten paths of continue nodes, collected while the continue tree still exists. */

@@ -13,9 +13,9 @@ function fetch(
   id: string,
   dependsOn: string[],
   rootFieldName?: string,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
   return {
-    kind: 'FetchNode',
+    kind: 'Fetch',
     id,
     dependsOn,
     subschema: { name: 'S' } as any,
@@ -80,7 +80,7 @@ describe('compileQueryPlanNodes', () => {
 
   it('keeps Island plans on dataflow', () => {
     const root: QueryPlanBuildNode = {
-      kind: 'IslandNode',
+      kind: 'Island',
       id: 'i0',
       dependsOn: [],
       parentTypeName: 'Query',
@@ -115,7 +115,7 @@ describe('compileQueryPlanNodes', () => {
       },
     };
     const node = {
-      kind: 'BatchFetchNode' as const,
+      kind: 'BatchFetch' as const,
       id: 'b0',
       dependsOn: [] as string[],
       subschema,

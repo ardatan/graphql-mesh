@@ -839,7 +839,7 @@ function preparePlanDocumentsWithOptions(
       nodes: root.nodes.map(n => preparePlanDocumentsWithOptions(n, options)),
     };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     // @skip/@include: prebuild both branches; execute only selects one.
     return {
       ...root,
@@ -849,7 +849,7 @@ function preparePlanDocumentsWithOptions(
         : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
       ? {
           ...root,
@@ -857,7 +857,7 @@ function preparePlanDocumentsWithOptions(
         }
       : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     // Always prepare nested continue (resolveToWrite / merge follow-ups) even
     // when this Fetch builds its own document — otherwise entity descendants
     // lose planned batching and fall back to runtime merge delegation.
@@ -925,7 +925,7 @@ function preparePlanDocumentsWithOptions(
       continue: preparedContinue,
     };
   }
-  if (root.kind === 'BatchFetchNode') {
+  if (root.kind === 'BatchFetch') {
     // `@resolveTo` batch nodes call a subgraph root field via resolveToBatch;
     // skip entity merge-document prep (no MergedTypeConfig for the parent).
     if (root.resolveToBatch) {

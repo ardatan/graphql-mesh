@@ -17,10 +17,10 @@ function maxProviderDepth(path: PathSegment[], parentDepths: readonly number[]):
 }
 
 function stampFetchPathBinds(
-  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
-): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> {
+): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
   const contextArguments = node.contextArguments;
   const flattenPaths = node.flattenPaths;
   if (
@@ -84,19 +84,19 @@ export function stampContextPathBinds(
       nodes: root.nodes.map(node => stampContextPathBinds(node, planCtx)),
     };
   }
-  if (root.kind === 'ConditionNode') {
+  if (root.kind === 'Condition') {
     return {
       ...root,
       ifClause: root.ifClause ? stampContextPathBinds(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause ? stampContextPathBinds(root.elseClause, planCtx) : undefined,
     };
   }
-  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
       ? { ...root, continue: stampContextPathBinds(root.continue, planCtx) }
       : root;
   }
-  if (root.kind === 'FetchNode') {
+  if (root.kind === 'Fetch') {
     const stamped =
       root.contextArguments?.length && root.entityTypeName
         ? stampFetchPathBinds(root, operation, fragments)
@@ -105,7 +105,7 @@ export function stampContextPathBinds(
       ? { ...stamped, continue: stampContextPathBinds(stamped.continue, planCtx) }
       : stamped;
   }
-  if (root.kind === 'BatchFetchNode' && root.continue) {
+  if (root.kind === 'BatchFetch' && root.continue) {
     return { ...root, continue: stampContextPathBinds(root.continue, planCtx) };
   }
   return root;

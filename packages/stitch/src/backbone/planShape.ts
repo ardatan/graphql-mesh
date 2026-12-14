@@ -25,7 +25,7 @@ export function flattenPlanControlFlow(node: QueryPlanBuildNode): QueryPlanBuild
     }
     return { kind: 'Parallel', nodes: flat };
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause ? flattenPlanControlFlow(node.ifClause) : undefined,
@@ -33,10 +33,10 @@ export function flattenPlanControlFlow(node: QueryPlanBuildNode): QueryPlanBuild
     };
   }
   if (
-    node.kind === 'IslandNode' ||
-    node.kind === 'SubscriptionNode' ||
-    (node.kind === 'FetchNode' && node.continue) ||
-    (node.kind === 'BatchFetchNode' && node.continue)
+    node.kind === 'Island' ||
+    node.kind === 'Subscription' ||
+    (node.kind === 'Fetch' && node.continue) ||
+    (node.kind === 'BatchFetch' && node.continue)
   ) {
     return {
       ...node,
@@ -54,17 +54,17 @@ export function planHasSequence(node: QueryPlanBuildNode): boolean {
   if (node.kind === 'Parallel') {
     return node.nodes.some(planHasSequence);
   }
-  if (node.kind === 'ConditionNode') {
+  if (node.kind === 'Condition') {
     return (
       (node.ifClause != null && planHasSequence(node.ifClause)) ||
       (node.elseClause != null && planHasSequence(node.elseClause))
     );
   }
   if (
-    (node.kind === 'IslandNode' ||
-      node.kind === 'FetchNode' ||
-      node.kind === 'BatchFetchNode' ||
-      node.kind === 'SubscriptionNode') &&
+    (node.kind === 'Island' ||
+      node.kind === 'Fetch' ||
+      node.kind === 'BatchFetch' ||
+      node.kind === 'Subscription') &&
     node.continue
   ) {
     return planHasSequence(node.continue);

@@ -45,14 +45,14 @@ export function skipIncludeGateFromDirectives(
  * @internal Exported for resolveToWrite merge-identity regressions.
  */
 export function localFieldNodeContractKey(node: QueryPlanBuildNode): string | null {
-  if (node.kind === 'IslandNode') {
+  if (node.kind === 'Island') {
     return `Island:${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
       node,
     )
       .map(p => p.join('\0'))
       .join('/')}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
   }
-  if (node.kind === 'FetchNode' && node.resolveToWrite) {
+  if (node.kind === 'Fetch' && node.resolveToWrite) {
     const rtw = node.resolveToWrite;
     // Include delegated root field so Book.author→bookAuthor and
     // Node.author→nodeAuthor never share a contract key (merge would keep
@@ -71,7 +71,7 @@ export function localFieldNodeContractKey(node: QueryPlanBuildNode): string | nu
       node.ancestorTypeGuards,
     )}`;
   }
-  if (node.kind === 'BatchFetchNode' && node.resolveToBatch) {
+  if (node.kind === 'BatchFetch' && node.resolveToBatch) {
     const rtb = node.resolveToBatch;
     const flatten = node.aliases.flatMap(a => a.flattenPaths);
     return `BatchRtb:${rtb.parentTypeName ?? ''}.${rtb.responseKey}:${flatten
@@ -161,7 +161,7 @@ export function indexNodesByCompletesId(
 ): Map<string, { dependsOn?: string[] }> {
   const map = new Map<string, { dependsOn?: string[] }>();
   const visit = (n: QueryPlanBuildNode) => {
-    if (n.kind === 'FetchNode' || n.kind === 'BatchFetchNode' || n.kind === 'IslandNode') {
+    if (n.kind === 'Fetch' || n.kind === 'BatchFetch' || n.kind === 'Island') {
       for (const id of nodeCompletesIdList(n)) {
         map.set(id, n);
       }
@@ -172,7 +172,7 @@ export function indexNodesByCompletesId(
       for (const c of n.nodes) {
         visit(c);
       }
-    } else if (n.kind === 'ConditionNode') {
+    } else if (n.kind === 'Condition') {
       if (n.ifClause) {
         visit(n.ifClause);
       }
