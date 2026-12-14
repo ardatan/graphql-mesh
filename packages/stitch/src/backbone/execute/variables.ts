@@ -6,14 +6,9 @@ import {
   isListType,
   isNonNullType,
   isObjectType,
-  Kind,
-  visit,
-  type DocumentNode,
   type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
-  type SelectionNode,
-  type SelectionSetNode,
   type VariableDefinitionNode,
 } from 'graphql';
 import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
@@ -58,18 +53,6 @@ export function markLocalRootLeafKey(data: Record<string, any>, responseKey: str
     });
   }
   keys.add(responseKey);
-}
-
-/** Drop @skip/@include - already evaluated at plan time. */
-
-export function collectUsedVariableNames(node: SelectionNode): Set<string> {
-  const used = new Set<string>();
-  visit(node, {
-    Variable(v) {
-      used.add(v.name.value);
-    },
-  });
-  return used;
 }
 
 export function isPlainObject(value: object): boolean {
@@ -180,95 +163,6 @@ export function remapMergeArgsToVariables(
   const out: Record<string, any> = Object.create(null);
   for (const [name, value] of Object.entries(args)) {
     out[mergeVariableName(name, reservedVariableNames)] = value;
-  }
-  return out;
-}
-
-export function filterVariableDefinitions(
-  defs: readonly VariableDefinitionNode[] | undefined,
-  used: Set<string>,
-): VariableDefinitionNode[] | undefined {
-  if (!defs?.length) {
-    return undefined;
-  }
-  const filtered = defs.filter(d => used.has(d.variable.name.value));
-  return filtered.length ? filtered : undefined;
-}
-
-/**
- * When sibling inline fragments select the same field with conflicting
- * nullability (User.id: ID! vs Admin.id: ID), rewrite with `_nullable_` /
- * `_nonNullable_` aliases - same as finalizeGatewayRequest.
- */
-
-export function addClientVariableDefinitions(
-  document: DocumentNode,
-  selectionSet: SelectionSetNode,
-  ctx: BackboneExecutionContext,
-): DocumentNode {
-  const used = new Set<string>();
-  visit(
-    { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '_' }, selectionSet },
-    {
-      Variable(v) {
-        used.add(v.name.value);
-      },
-    },
-  );
-  const clientDefs = filterVariableDefinitions(ctx.operation.variableDefinitions, used);
-  if (!clientDefs?.length) {
-    return document;
-  }
-  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
-  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
-    return document;
-  }
-  const existing = new Set((op.variableDefinitions ?? []).map(v => v.variable.name.value));
-  const extra = clientDefs.filter(d => !existing.has(d.variable.name.value));
-  if (!extra.length) {
-    return document;
-  }
-  return {
-    kind: Kind.DOCUMENT,
-    definitions: document.definitions.map(def => {
-      if (def.kind !== Kind.OPERATION_DEFINITION) {
-        return def;
-      }
-      return {
-        ...def,
-        variableDefinitions: [...(def.variableDefinitions ?? []), ...extra],
-      };
-    }),
-  };
-}
-
-export function pickClientVariables(
-  document: DocumentNode,
-  ctx: BackboneExecutionContext,
-): Record<string, unknown> {
-  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
-  const out: Record<string, unknown> = {};
-  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
-    return out;
-  }
-  const wire = ctx.wireVariableValues;
-  for (const def of op.variableDefinitions ?? []) {
-    const name = def.variable.name.value;
-    // Same raw-hop rules: only forward client-supplied names; prefer wire
-    // form (enum names / JSON) over coerced internals, with coerced fallback
-    // for non-plain runtime objects (Upload-like); keep explicit nulls.
-    if (!shouldForwardRawHopVariable(ctx, name)) {
-      continue;
-    }
-    if (
-      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      out[name] = hopVariableValue(
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-        ctx.variableValues[name],
-      );
-    }
   }
   return out;
 }

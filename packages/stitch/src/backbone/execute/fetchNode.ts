@@ -10,7 +10,6 @@ import {
 } from 'graphql';
 import type { FieldNode, GraphQLOutputType } from 'graphql';
 import {
-  delegateToSchema as delegateToSchemaImport,
   mergeFields as mergeFieldsImport,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
@@ -31,7 +30,7 @@ import {
 } from '../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { ensureVariableValue } from '../runIf.js';
-import { parentWithStitchKeysAsFields, stampStitchKeyAliases } from '../stitchKeyAlias.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
@@ -39,6 +38,7 @@ import {
   matchEntityParent as matchEntityParentImport,
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
+import { executeDelegatedDocument } from './delegateDocument.js';
 import {
   collectEntitiesAtPathWithPaths,
   collectEntitiesWithAncestorsAtPath,
@@ -46,7 +46,6 @@ import {
 } from './entitiesAtPath.js';
 import {
   markNullEntityKeys,
-  mergeKeyFieldNames,
   parentHasNullMergeKey,
   tryExecuteEntitiesBatch,
 } from './entityBatch.js';
@@ -88,9 +87,9 @@ import {
   prepareResolveToWriteValue,
   resolveToHopReturnType,
 } from './resolveTo/write.js';
+import { stampStitchKeysFromProgram } from './stitchKeyProgram.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
-  collectUsedVariableNames,
   ensureUsedVariableValues,
   isLeafOutputType,
   markLocalRootLeafKey,
@@ -104,7 +103,6 @@ const getNamedType = getNamedTypeImport;
 const isInterfaceType = isInterfaceTypeImport;
 const isObjectType = isObjectTypeImport;
 const isUnionType = isUnionTypeImport;
-const delegateToSchema = delegateToSchemaImport;
 const mergeFields = mergeFieldsImport;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const asGetArgumentValuesVariables = asGetArgumentValuesVariablesImport;
@@ -254,7 +252,7 @@ export function executeFetchNode(
         // Match Island / transform-root: apply operation-variable defaults
         // before reading client field args for `{args.*}`.
         ensureUsedVariableValues(
-          collectUsedVariableNames(clientFieldNode),
+          node.resolveToWrite?.usedVariableNames ?? node.usedVariableNames ?? [],
           ctx.variableValues,
           ctx.variableDefaults,
         );
@@ -543,17 +541,16 @@ export function executeFetchNode(
       );
       return handleMaybePromise(
         () =>
-          delegateToSchema({
-            schema: node.subschema,
-            operation: hopOperation,
-            fieldName: sourceField.name.value,
-            args,
-            selectionSet: sourceField.selectionSet,
-            context: ctx.contextValue,
-            info: infoBase as any,
-            returnType: hopReturnType,
-            skipTypeMerging: true,
-          }),
+          node.delegatedDocument != null
+            ? executeDelegatedDocument(
+                node.delegatedDocument,
+                node.subschema,
+                args,
+                ctx,
+                infoBase as any,
+                hopReturnType,
+              )
+            : Promise.reject(new Error('resolveTo hop is missing a plan-time delegated document')),
         value => writeResolveTo(parent, gatewayPaths, value, resolverData),
         err => {
           const gqlErr = errorFromFetchThrow(err, node.subschema, responseKey, sourceField);
@@ -599,7 +596,13 @@ export function executeFetchNode(
                 .filter(k => k && k !== '__typename')
             : [];
         ctx.errors.push(
-          ...locateRootFieldErrors(errors as GraphQLError[], responseKey, rootFieldNode, skipKeys),
+          ...locateRootFieldErrors(
+            errors as GraphQLError[],
+            responseKey,
+            rootFieldNode,
+            skipKeys,
+            node.rootLeafKeyProgram,
+          ),
         );
       }
       if (value !== undefined) {
@@ -628,13 +631,8 @@ export function executeFetchNode(
         } else {
           ctx.data[responseKey] = annotated;
         }
-        if (rootFieldNode.selectionSet) {
-          stampStitchKeyAliases(
-            ctx.data[responseKey],
-            rootFieldNode.selectionSet,
-            ctx.fragments,
-            ctx.schema,
-          );
+        if (node.stitchKeyInjects != null) {
+          stampStitchKeysFromProgram(ctx.data[responseKey], node.stitchKeyInjects, ctx.schema);
         }
         // Root Query results (users / topProducts) share entity IDs with later
         // nested stubs — seed reuse so overlapping `_entities` hops skip HTTP.
@@ -666,11 +664,7 @@ export function executeFetchNode(
       const hopSubschema = node.subschema;
       const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-      ensureUsedVariableValues(
-        collectUsedVariableNames(rootFieldNode),
-        ctx.variableValues,
-        ctx.variableDefaults,
-      );
+      ensureUsedVariableValues(node.variableNames ?? [], ctx.variableValues, ctx.variableDefaults);
       const args = fieldDef
         ? getArgumentValues(
             fieldDef,
@@ -692,16 +686,18 @@ export function executeFetchNode(
       } as any;
       return handleMaybePromise(
         () =>
-          delegateToSchema({
-            schema: hopSubschema,
-            operation: ctx.operation.operation,
-            fieldName: rootFieldNode.name.value,
-            args,
-            selectionSet: rootFieldNode.selectionSet,
-            context: ctx.contextValue,
-            info: info as any,
-            skipTypeMerging: true,
-          }),
+          node.delegatedDocument != null
+            ? executeDelegatedDocument(
+                node.delegatedDocument,
+                hopSubschema,
+                args,
+                ctx,
+                info as any,
+                fieldDef?.type,
+              )
+            : Promise.reject(
+                new Error('transformed root hop is missing a plan-time delegated document'),
+              ),
         value => writeRootResult(value),
         writeRootThrowFailure,
       );
@@ -817,7 +813,15 @@ export function executeFetchNode(
   if (reusePhase.tryReuse && !opts?.forceRememberReuse) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
-        !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),
+        !tryReuseEntityIntoParent(
+          ctx,
+          node.subschema,
+          node.entityTypeName!,
+          p,
+          node.selectionSet,
+          undefined,
+          node.reuseProgram,
+        ),
     );
     if (!parentsWithPaths.length) {
       return;
@@ -948,7 +952,7 @@ export function executeFetchNode(
   }
 
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
-    const keyFields = mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema));
+    const keyFields = node.mergeKeyNames ?? [];
     // Explicit null-keys from a prior hop: skip without SATISFIABILITY_ERROR.
     if (keyFields.length && parentHasNullMergeKey(primary.parent, keyFields)) {
       return;
@@ -964,6 +968,8 @@ export function executeFetchNode(
         node.selectionSet,
         primary.gatewayPath,
         mergedTypeInfo,
+        node.leafKeyProgram,
+        node.mergeKeyNames ?? [],
       )
     ) {
       return;
@@ -989,6 +995,8 @@ export function executeFetchNode(
               node.entityTypeName!,
               stitchingInfo,
               node.selectionSet,
+              node.nullEntityLeafNames,
+              node.allMergeKeyNames,
             );
           }
           return;
@@ -1003,13 +1011,22 @@ export function executeFetchNode(
               gatewayPath,
               node.selectionSet,
               typeof parentTypeName === 'string' ? parentTypeName : undefined,
+              node.leafKeyProgram,
             );
           }
           return;
         }
         const entity = resolverResult as Record<string, any>;
         for (const { parent: p } of siblings) {
-          mergeEntityIntoParent(p, entity, ctx.schema, node.subschema, ctx, node.selectionSet);
+          mergeEntityIntoParent(
+            p,
+            entity,
+            ctx.schema,
+            node.subschema,
+            ctx,
+            node.selectionSet,
+            node.stitchKeyInjects,
+          );
           if (reusePhase.remember) {
             rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
           }
@@ -1026,6 +1043,7 @@ export function executeFetchNode(
             gatewayPath,
             node.selectionSet,
             typeof parentTypeName === 'string' ? parentTypeName : undefined,
+            node.leafKeyProgram,
           );
         }
       },

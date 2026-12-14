@@ -1,4 +1,3 @@
-import { Kind } from 'graphql';
 import { UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
@@ -43,13 +42,7 @@ export function entityPathKey(hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): 
 }
 
 export function selectedEntityFields(hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): Set<string> {
-  const names = new Set<string>();
-  for (const sel of hop.selectionSet.selections) {
-    if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-      names.add(sel.name.value);
-    }
-  }
-  return names;
+  return new Set(hop.selectedFieldNames ?? []);
 }
 
 export function runOneHop(hop: ExecutableHop, ctx: BackboneExecutionContext): MaybePromise<void> {
@@ -67,14 +60,7 @@ export function runOneHop(hop: ExecutableHop, ctx: BackboneExecutionContext): Ma
 
 /** Top-level response keys selected under a root Fetch (skip __typename). */
 export function rootFetchTopFields(fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>): string[] {
-  const sels = fetch.rootField?.selectionSet?.selections ?? [];
-  const names: string[] = [];
-  for (const s of sels) {
-    if (s.kind === Kind.FIELD && s.name.value !== '__typename') {
-      names.push(s.alias?.value ?? s.name.value);
-    }
-  }
-  return names;
+  return [...(fetch.rootTopResponseKeys ?? [])];
 }
 
 /**
@@ -189,9 +175,17 @@ export function executeDataflowPlan(
   root: StitchPlanNode,
   ctx: BackboneExecutionContext,
   cachedSchedule?: StitchPlanSchedule,
+  cachedHops?: ExecutableHop[],
 ): MaybePromise<void> {
-  const hops: ExecutableHop[] = [];
-  collectExecutableHops(root, hops, ctx.variableValues ?? {}, ctx.variableDefaults);
+  const hops: ExecutableHop[] =
+    cachedHops != null &&
+    cachedSchedule != null &&
+    cachedHops.length === cachedSchedule.waits.length
+      ? cachedHops
+      : [];
+  if (hops.length === 0) {
+    collectExecutableHops(root, hops, ctx.variableValues ?? {}, ctx.variableDefaults);
+  }
   if (!hops.length) {
     return;
   }

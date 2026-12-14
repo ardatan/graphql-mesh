@@ -1,9 +1,7 @@
 import {
   getNamedType,
   isInterfaceType,
-  isNullableType,
   isObjectType,
-  Kind,
   type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -17,14 +15,13 @@ import {
 import type { Subschema } from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
-  getDefinedRootType as getDefinedRootTypeImport,
   isDangerousObjectKey as isDangerousObjectKeyImport,
   mergeDeep as mergeDeepImport,
 } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
-import { stampStitchKeyAliases } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext } from '../types.js';
+import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
+import { stampStitchKeysFromProgram } from './stitchKeyProgram.js';
 import {
   COERCED_VARIABLE_VALUES,
   LOCAL_ROOT_LEAF_KEYS,
@@ -34,7 +31,6 @@ import {
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
-const getDefinedRootType = getDefinedRootTypeImport;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
 const mergeDeep = mergeDeepImport;
 
@@ -92,7 +88,6 @@ export function stampConcreteTypename(value: any, returnType: GraphQLOutputType)
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
 export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
-  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   // Wire path: mutate the execute bag in place (no symbol preserve / spread).
   // Root-proxy still shallow-copies so ExternalObject symbols survive.
   const data: Record<string, any> = ctx.wireFinalResult
@@ -100,31 +95,20 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     : { ...ctx.data };
   let nullWhole = false;
 
-  for (const sel of ctx.operation.selectionSet.selections) {
-    if (sel.kind !== Kind.FIELD) {
-      continue;
-    }
-    const fieldName = sel.name.value;
-    if (fieldName.startsWith('__')) {
-      continue;
-    }
-    const field = rootType.getFields()[fieldName];
-    if (!field) {
-      continue;
-    }
-    const responseKey = sel.alias?.value ?? fieldName;
+  for (const field of ctx.finalizeRootFields ?? []) {
+    const responseKey = field.responseKey;
     const hasFieldError = ctx.errors.some(e => {
       const path = (e as GraphQLError).path;
       return !path?.length || path[0] === responseKey;
     });
     const missing = !(responseKey in data) || data[responseKey] === undefined;
     if (missing && hasFieldError) {
-      if (!isNullableType(field.type)) {
+      if (!field.nullable) {
         nullWhole = true;
       } else {
         data[responseKey] = null;
       }
-    } else if (data[responseKey] === null && !isNullableType(field.type)) {
+    } else if (data[responseKey] === null && !field.nullable) {
       nullWhole = true;
     }
   }
@@ -383,11 +367,12 @@ export function mergeEntityIntoParent(
   subschema: Subschema,
   ctx?: BackboneExecutionContext,
   hopSelectionSet?: SelectionSetNode,
+  stitchKeyInjects?: readonly StitchKeyInject[],
 ): void {
   const skipDeep = ctx?.wireFinalResult === true;
   mergeEntityIntoParentOne(parent, resolverResult, schema, subschema, skipDeep);
-  if (hopSelectionSet) {
-    stampStitchKeyAliases(parent, hopSelectionSet, ctx?.fragments, schema);
+  if (stitchKeyInjects != null) {
+    stampStitchKeysFromProgram(parent, stitchKeyInjects, schema);
   }
   const forksMap = ctx?.entityForks;
   if (!forksMap) {
@@ -402,8 +387,8 @@ export function mergeEntityIntoParent(
     }
     seen.add(fork);
     mergeEntityIntoParentOne(fork, resolverResult, schema, subschema, skipDeep);
-    if (hopSelectionSet) {
-      stampStitchKeyAliases(fork, hopSelectionSet, ctx?.fragments, schema);
+    if (stitchKeyInjects != null) {
+      stampStitchKeysFromProgram(fork, stitchKeyInjects, schema);
     }
     const next = forksMap.get(fork);
     if (next?.length) {

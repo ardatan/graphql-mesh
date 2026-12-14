@@ -4,12 +4,27 @@ import {
   type OperationDefinitionNode,
 } from 'graphql';
 import { getStitchingInfo } from '../getStitchingInfo.js';
+import { compileStitchPlanProgram } from './compileProgram.js';
 import { buildCompletePlan } from './plan/complete/buildCompletePlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
+import { stampContextAliasTemplates } from './plan/context/aliasTemplate.js';
+import { stampContextFetchDocuments } from './plan/context/document.js';
+import { stampContextPathBinds } from './plan/context/pathBinds.js';
+import { stampDelegatedDocuments } from './plan/delegate/document.js';
+import { stampFinalizeRootFields } from './plan/finalize/rootFields.js';
+import { stampHydratePrograms } from './plan/hydrate/program.js';
+import { stampIslandIntrospectionDocuments } from './plan/island/introspection.js';
 import { buildProjectionPlan } from './plan/projection/build.js';
+import { stampPublishRootFields } from './plan/publish/rootFields.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
+import { buildEntityReusePlanIndex } from './plan/reuse/index.js';
+import { stampLeafKeyPrograms } from './plan/selection/leafKeys.js';
+import { stampReusePrograms } from './plan/selection/reuse.js';
+import { stampStitchKeyInjects } from './plan/selection/stitchKeys.js';
+import { stampExecuteFacts } from './plan/stampExecuteFacts.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
+import { buildPlanSchedule, collectExecutableHops } from './planSchedule.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
 import { collectVariableDefaults } from './runIf.js';
 import { EMPTY_PARALLEL, type StitchPlan } from './types.js';
@@ -100,6 +115,55 @@ export function buildStitchPlan(
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
     plan.fragments = fragments;
+    // Context documents and bridge binds follow the operation execute reads.
+    // Mutation pubsub planning can inject selections into the planning operation.
+    if (planningOperation !== operation || planningFragments !== fragments) {
+      const clientPlanCtx = { ...planCtx, operation, fragments };
+      plan.root = stampHydratePrograms(
+        stampDelegatedDocuments(
+          stampIslandIntrospectionDocuments(
+            stampStitchKeyInjects(
+              stampReusePrograms(
+                stampLeafKeyPrograms(
+                  stampContextAliasTemplates(
+                    stampContextPathBinds(
+                      stampContextFetchDocuments(
+                        stampExecuteFacts(plan.root, clientPlanCtx),
+                        operation,
+                      ),
+                      operation,
+                      fragments,
+                    ),
+                  ),
+                ),
+              ),
+              clientPlanCtx,
+            ),
+            clientPlanCtx,
+          ),
+          clientPlanCtx,
+        ),
+        clientPlanCtx,
+      );
+      plan.publishRootFields = stampPublishRootFields(clientPlanCtx);
+      plan.finalizeRootFields = stampFinalizeRootFields(clientPlanCtx);
+      // Cached hops point at the pre-restamp tree. Rebuild them from the
+      // root execute will walk, including the schedule and compiled program.
+      plan.entityReusePlanIndex = buildEntityReusePlanIndex(plan.root);
+      if (plan.hops != null) {
+        const collected: NonNullable<StitchPlan['hops']> = [];
+        collectExecutableHops(plan.root, collected, {});
+        if (collected.length) {
+          plan.hops = collected;
+          plan.schedule = buildPlanSchedule(collected);
+          plan.program = compileStitchPlanProgram(plan.root, plan.schedule);
+        } else {
+          plan.hops = undefined;
+          plan.schedule = undefined;
+          plan.program = undefined;
+        }
+      }
+    }
     // Client operation projection (not the pubsub-injected planning document).
     plan.projection = buildProjectionPlan(schema, operation, fragments);
     if (preparedPublish.publish) {

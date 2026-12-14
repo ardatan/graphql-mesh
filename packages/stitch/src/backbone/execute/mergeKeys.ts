@@ -1,27 +1,4 @@
-import { Kind } from 'graphql';
-import type { SelectionSetNode } from 'graphql';
 import { parentHasStitchedMergeKeyField, readStitchedMergeKeyField } from '../stitchKeyAlias.js';
-
-const mergeKeyNamesBySelection = new WeakMap<SelectionSetNode, string[]>();
-
-/** Key field names from a merge selectionSet (`{ email }` → `['email']`). */
-export function mergeKeyFieldNames(selectionSet: SelectionSetNode | undefined): string[] {
-  if (!selectionSet) {
-    return [];
-  }
-  const cached = mergeKeyNamesBySelection.get(selectionSet);
-  if (cached != null) {
-    return cached;
-  }
-  const names: string[] = [];
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-      names.push(sel.name.value);
-    }
-  }
-  mergeKeyNamesBySelection.set(selectionSet, names);
-  return names;
-}
 
 /**
  * True when every merge-key leaf was selected onto `parent` (runtime

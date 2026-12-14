@@ -1,11 +1,12 @@
-import { GraphQLError, isNullableType, isObjectType, isTypeSubTypeOf, Kind, visit } from 'graphql';
-import type { FieldNode, GraphQLSchema, SelectionNode, SelectionSetNode } from 'graphql';
+import { GraphQLError, isNullableType } from 'graphql';
+import type { FieldNode, SelectionSetNode } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType, relocatedError } from '@graphql-tools/utils';
 import { stitchKeyFieldNameFromAlias } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, PathSegment } from '../types.js';
-import { mergeKeyFieldNames, parentHasMergeKeys } from './mergeKeys.js';
+import type { BackboneExecutionContext, PathSegment, StitchLeafKeyNode } from '../types.js';
+import { leafKeysFromProgram } from './leafKeys.js';
+import { parentHasMergeKeys } from './mergeKeys.js';
 
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 
@@ -19,10 +20,11 @@ export function locateRootFieldErrors(
   fieldNode: FieldNode,
   /** Merge-key leaves to skip when expanding whole-root errors (keep `fail`, skip `id`). */
   skipLeafKeys: readonly string[] = [],
+  leafProgram?: readonly StitchLeafKeyNode[],
 ): GraphQLError[] {
-  const leafKeys = (
-    fieldNode.selectionSet ? leafResponseKeysFromSelection(fieldNode.selectionSet) : []
-  ).filter(k => !skipLeafKeys.includes(k));
+  const leafKeys = (leafProgram != null ? leafKeysFromProgram(leafProgram) : []).filter(
+    k => !skipLeafKeys.includes(k),
+  );
   const expandWholeRootError = (gqlError: GraphQLError): GraphQLError[] => {
     // Shared-root Parallel / typeMerging: only expand onto payload leaves when
     // this hop has merge keys (`skipLeafKeys`) — e.g. throw at `[userById]` →
@@ -365,61 +367,6 @@ export function maybeAbortMutationAfterNullifiedRoot(
 }
 
 /**
- * Leaf response keys under a merge hop selection (skip __typename).
- * Walks inline fragments: coalesced covering-type Fetches wrap more-specific
- * fields in `... on Concrete { … }`, and pathless contextual rejections must
- * still expand onto those nested response keys (including aliases).
- *
- * When `runtimeTypeName` is set, typed fragments that do not apply to that
- * runtime (e.g. `... on Book` under a Movie parent) are skipped so a mixed
- * covering Fetch does not report Book-only leaves on a Movie path.
- */
-export function leafResponseKeysFromSelection(
-  selectionSet: SelectionSetNode,
-  schema?: GraphQLSchema,
-  runtimeTypeName?: string,
-): string[] {
-  const keys: string[] = [];
-  const fragmentApplies = (typeConditionName: string): boolean => {
-    if (runtimeTypeName == null) {
-      return true;
-    }
-    if (runtimeTypeName === typeConditionName) {
-      return true;
-    }
-    const runtime = schema?.getType(runtimeTypeName);
-    const condition = schema?.getType(typeConditionName);
-    return (
-      schema != null &&
-      runtime != null &&
-      condition != null &&
-      isObjectType(runtime) &&
-      isTypeSubTypeOf(schema, runtime, condition)
-    );
-  };
-  const visit = (selections: readonly SelectionNode[]) => {
-    for (const sel of selections) {
-      if (sel.kind === Kind.FIELD) {
-        if (sel.name.value !== '__typename') {
-          keys.push(sel.alias?.value ?? sel.name.value);
-        }
-        continue;
-      }
-      if (sel.kind === Kind.INLINE_FRAGMENT) {
-        if (sel.typeCondition && !fragmentApplies(sel.typeCondition.name.value)) {
-          continue;
-        }
-        visit(sel.selectionSet.selections);
-      }
-      // Named fragment spreads are not used on planned entity-hop selection
-      // sets (coalesce wraps concretes in inline fragments).
-    }
-  };
-  visit(selectionSet.selections);
-  return keys;
-}
-
-/**
  * When an entity merge returns/throws Error, stamp one GraphQLError per requested
  * leaf at `[...flattenPath, leaf]` - classic mergeFields puts the Error on each
  * response key so resolveExternalValue can surface it at the right path.
@@ -435,8 +382,10 @@ export function pushMergeFailureErrors(
   flattenPath: PathSegment[],
   selectionSet: SelectionSetNode,
   runtimeTypeName?: string,
+  leafProgram?: readonly StitchLeafKeyNode[],
 ): void {
-  const leaves = leafResponseKeysFromSelection(selectionSet, ctx.schema, runtimeTypeName);
+  const leaves =
+    leafProgram != null ? leafKeysFromProgram(leafProgram, ctx.schema, runtimeTypeName) : [];
 
   let message: string;
   let originalError: Error | undefined;
@@ -541,21 +490,17 @@ export function buildSatisfiabilityErrorMessage(args: {
   fieldName: string;
   sourceSubschema: Subschema | undefined;
   targetSubschema: Subschema;
-  keySelectionSet: SelectionSetNode | undefined;
+  keyFields: readonly string[];
 }): string {
-  const { path, parentTypeName, fieldName, sourceSubschema, targetSubschema, keySelectionSet } =
-    args;
+  const { path, parentTypeName, fieldName, sourceSubschema, targetSubschema, keyFields } = args;
   const qualifiedField = `${parentTypeName}.${fieldName}`;
   const selection = printPathAsQuerySelection(path);
   const sourceLabel = formatSubschemaLabel(sourceSubschema, 'the current subschema');
   const targetLabel = formatSubschemaLabel(targetSubschema, 'another subschema');
-  const keyFields = keySelectionSet
-    ? // print-ish: `{ email }` from the stored SelectionSetNode
-      `{ ${mergeKeyFieldNames(keySelectionSet).join(' ')} }`
-    : `{ }`;
+  const keyFieldText = keyFields.length ? `{ ${keyFields.join(' ')} }` : `{ }`;
   const reasons = [
     `- cannot find field "${qualifiedField}".`,
-    `- cannot move to ${targetLabel} using key fields ${keyFields} of "${parentTypeName}"; the key field(s) cannot be resolved from ${sourceLabel}.`,
+    `- cannot move to ${targetLabel} using key fields ${keyFieldText} of "${parentTypeName}"; the key field(s) cannot be resolved from ${sourceLabel}.`,
   ];
   return (
     `The following field cannot be satisfied by the subschemas:\n` +
@@ -578,9 +523,9 @@ export function emitSatisfiabilityIfUnresolvable(
   selectionSet: SelectionSetNode,
   flattenPath: PathSegment[],
   mergedTypeInfo: NonNullable<StitchingInfo['mergedTypes'][string]>,
+  leafProgram?: readonly StitchLeafKeyNode[],
+  keyFields: readonly string[] = [],
 ): boolean {
-  const keySelection = mergedTypeInfo.selectionSets.get(hopSubschema);
-  const keyFields = mergeKeyFieldNames(keySelection);
   if (!keyFields.length || parentHasMergeKeys(parent, keyFields)) {
     return false;
   }
@@ -588,10 +533,11 @@ export function emitSatisfiabilityIfUnresolvable(
     ((parent as any)[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined) ?? undefined;
   // Attribute to client fields only — skip injected merge-key leaves (`email`
   // for a `bio` hop) so the path is `['user','bio']` not `['user','email']`.
-  const clientLeaves = leafResponseKeysFromSelection(selectionSet).filter(
+  const allLeaves = leafProgram != null ? leafKeysFromProgram(leafProgram) : [];
+  const clientLeaves = allLeaves.filter(
     k => !keyFields.includes(k) && stitchKeyFieldNameFromAlias(k) == null,
   );
-  const targets = clientLeaves.length ? clientLeaves : leafResponseKeysFromSelection(selectionSet);
+  const targets = clientLeaves.length ? clientLeaves : allLeaves;
   for (const leaf of targets) {
     const path = [...flattenPath, leaf];
     ctx.errors.push(
@@ -602,7 +548,7 @@ export function emitSatisfiabilityIfUnresolvable(
           fieldName: leaf,
           sourceSubschema,
           targetSubschema: hopSubschema,
-          keySelectionSet: keySelection,
+          keyFields,
         }),
         {
           path,

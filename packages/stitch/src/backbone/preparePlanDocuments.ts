@@ -878,6 +878,17 @@ function preparePlanDocumentsWithOptions(
     if (!root.entityTypeName) {
       return preparedContinue !== root.continue ? { ...root, continue: preparedContinue } : root;
     }
+    // Contextual Fetches send the unfiltered selection after context-arg
+    // rewrite. That document is stamped after coalesce, once hop selection is final.
+    if (root.contextArguments?.length) {
+      return {
+        ...root,
+        document: undefined,
+        variableNames: undefined,
+        mergeVariableName: undefined,
+        continue: preparedContinue,
+      };
+    }
     const schema = targetSchema(root.subschema);
     const filtered = filterSelectionSetForSubschema(
       root.selectionSet,

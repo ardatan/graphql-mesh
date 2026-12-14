@@ -4,7 +4,6 @@ import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
   collectEntitiesWithAncestorsAtPath,
-  collectUsedVariableNames,
   deepSetPath,
   ensureUsedVariableValues,
   maybeAbortMutationAfterNullifiedRoot,
@@ -158,8 +157,7 @@ export function executeResolveToBatchFetch(
     }
     if (gatewayField) {
       ensureUsedVariableValues(
-        batch.usedVariableNames ??
-          (clientFieldNode ? [...collectUsedVariableNames(clientFieldNode)] : []),
+        batch.usedVariableNames ?? [],
         ctx.variableValues,
         ctx.variableDefaults,
       );

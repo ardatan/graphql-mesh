@@ -1,5 +1,8 @@
 export * from './Subschema.js';
 export * from './Transformer.js';
+export { checkResultAndHandleErrors } from './checkResultAndHandleErrors.js';
+export { finalizeGatewayRequest } from './finalizeGatewayRequest.js';
+export { prepareGatewayDocument } from './prepareGatewayDocument.js';
 export * from './applySchemaTransforms.js';
 export * from './createRequest.js';
 export * from './defaultMergedResolver.js';
