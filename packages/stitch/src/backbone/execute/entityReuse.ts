@@ -13,7 +13,10 @@ import {
 } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchReuseSelection } from '../types.js';
-import { copyReuseSelection, reuseSelectionSatisfiedBy } from './reuseSelection.js';
+import {
+  copyReuseSelection as copyReuseSelectionImport,
+  reuseSelectionSatisfiedBy as reuseSelectionSatisfiedByImport,
+} from './reuseSelection.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
 const getNamedType = getNamedTypeImport;
@@ -24,6 +27,8 @@ const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const getRepresentationIdentity = getRepresentationIdentityImport;
 const representationIdentity = representationIdentityImport;
 const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
+const copyReuseSelection = copyReuseSelectionImport;
+const reuseSelectionSatisfiedBy = reuseSelectionSatisfiedByImport;
 
 /** Sentinel in lean `topKeys`: fragment spread / unknown → keep full snapshot. */
 export const ENTITY_REUSE_ALL_TOP_KEYS = '*';

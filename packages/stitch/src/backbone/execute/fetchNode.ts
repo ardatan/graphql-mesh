@@ -87,7 +87,7 @@ import {
   prepareResolveToWriteValue,
   resolveToNodeReturnType,
 } from './resolveTo/write.js';
-import { stampStitchKeysFromSelection } from './stitchKeySelection.js';
+import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
   ensureUsedVariableValues,
@@ -110,6 +110,7 @@ const getDefinedRootType = getDefinedRootTypeImport;
 const getStitchingInfo = getStitchingInfoImport;
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 
 export type ExecuteFetchNodeOptions = {
   /**
