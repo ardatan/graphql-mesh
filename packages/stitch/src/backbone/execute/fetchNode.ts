@@ -219,7 +219,7 @@ export function executeFetchNode(
             responseKey,
             path,
             ancestors,
-            clientFieldNode,
+            node.neededCoverage,
           )
         ) {
           continue;

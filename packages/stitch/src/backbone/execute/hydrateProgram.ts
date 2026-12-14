@@ -2,13 +2,15 @@ import {
   isAbstractType,
   isInterfaceType,
   isObjectType,
+  Kind,
   type FieldNode,
   type GraphQLInterfaceType,
   type GraphQLObjectType,
   type GraphQLSchema,
+  type SelectionNode,
 } from 'graphql';
 import { evaluateRunIf } from '../runIf.js';
-import type { StitchHydrateSelection } from '../types.js';
+import type { StitchHydrateSelection, StitchRunIf } from '../types.js';
 
 function fragmentApplies(
   schema: GraphQLSchema,
@@ -33,19 +35,19 @@ function fragmentApplies(
   );
 }
 
-function mergeComposite(existing: FieldNode, next: FieldNode): FieldNode {
-  if (existing.selectionSet == null) {
+function mergeComposite(
+  existing: StitchHydrateSelection,
+  next: StitchHydrateSelection,
+): StitchHydrateSelection {
+  if (existing.children == null) {
     return next;
   }
-  if (next.selectionSet == null) {
+  if (next.children == null) {
     return existing;
   }
   return {
     ...existing,
-    selectionSet: {
-      ...existing.selectionSet,
-      selections: [...existing.selectionSet.selections, ...next.selectionSet.selections],
-    },
+    children: [...existing.children, ...next.children],
   };
 }
 
@@ -56,8 +58,8 @@ export function collectHydrateFields(
   variableValues: { readonly [name: string]: unknown },
   variableDefaults: { readonly [name: string]: unknown } | undefined,
   compositeOnly: boolean,
-): FieldNode[] {
-  const into = new Map<string, FieldNode>();
+): StitchHydrateSelection[] {
+  const into = new Map<string, StitchHydrateSelection>();
   const visited = new Set<string>();
   const walk = (selections: readonly StitchHydrateSelection[]): void => {
     for (const selection of selections) {
@@ -80,14 +82,82 @@ export function collectHydrateFields(
       if (compositeOnly && !selection.composite) {
         continue;
       }
-      const existing = into.get(selection.responseKey);
+      const key = selection.responseKey ?? selection.fieldName ?? '';
+      const existing = into.get(key);
       if (existing == null) {
-        into.set(selection.responseKey, selection.fieldNode);
+        into.set(key, selection);
       } else if (compositeOnly) {
-        into.set(selection.responseKey, mergeComposite(existing, selection.fieldNode));
+        into.set(key, mergeComposite(existing, selection));
       }
     }
   };
   walk(program);
   return [...into.values()];
+}
+
+function directivesFromGate(gate: StitchRunIf | undefined): FieldNode['directives'] {
+  const clauses = gate?.[0];
+  if (!clauses?.length) {
+    return undefined;
+  }
+  return clauses.map(clause => ({
+    kind: Kind.DIRECTIVE,
+    name: { kind: Kind.NAME, value: clause.equals ? 'include' : 'skip' },
+    arguments: [
+      {
+        kind: Kind.ARGUMENT,
+        name: { kind: Kind.NAME, value: 'if' },
+        value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: clause.variable } },
+      },
+    ],
+  }));
+}
+
+function selectionFromProgram(node: StitchHydrateSelection): SelectionNode | undefined {
+  if (node.kind === 'fragment') {
+    return {
+      kind: Kind.INLINE_FRAGMENT,
+      typeCondition: node.typeCondition
+        ? { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: node.typeCondition } }
+        : undefined,
+      directives: directivesFromGate(node.gate),
+      selectionSet: {
+        kind: Kind.SELECTION_SET,
+        selections: (node.children ?? [])
+          .map(selectionFromProgram)
+          .filter((sel): sel is SelectionNode => sel != null),
+      },
+    };
+  }
+  if (node.fieldName == null) {
+    return undefined;
+  }
+  const responseKey = node.responseKey ?? node.fieldName;
+  return {
+    kind: Kind.FIELD,
+    name: { kind: Kind.NAME, value: node.fieldName },
+    alias:
+      responseKey !== node.fieldName ? { kind: Kind.NAME, value: responseKey } : undefined,
+    directives: directivesFromGate(node.gate),
+    selectionSet: node.children
+      ? {
+          kind: Kind.SELECTION_SET,
+          selections: node.children
+            .map(selectionFromProgram)
+            .filter((sel): sel is SelectionNode => sel != null),
+        }
+      : undefined,
+  };
+}
+
+/** Resolve-info FieldNode built from hydrate plan fields. */
+export function fieldNodeFromHydrateSelection(selection: StitchHydrateSelection): FieldNode {
+  const node = selectionFromProgram(selection);
+  if (node?.kind === Kind.FIELD) {
+    return node;
+  }
+  return {
+    kind: Kind.FIELD,
+    name: { kind: Kind.NAME, value: selection.fieldName ?? selection.responseKey ?? '' },
+  };
 }

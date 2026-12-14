@@ -1,5 +1,6 @@
 import { Kind, type SelectionSetNode } from 'graphql';
 import type { StitchPlanNode, StitchReuseNode, StitchReuseProgram } from '../../types.js';
+import type { PlanCtx } from '../resolveTo/deps.js';
 
 function compileNodes(selectionSet: SelectionSetNode): StitchReuseNode[] {
   const nodes: StitchReuseNode[] = [];
@@ -85,9 +86,9 @@ function leafNames(selectionSet: SelectionSetNode): string[] {
   return names;
 }
 
-export function stampReusePrograms(root: StitchPlanNode): StitchPlanNode {
+export function stampReusePrograms(root: StitchPlanNode, _planCtx?: PlanCtx): StitchPlanNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
-    return { kind: root.kind, nodes: root.nodes.map(stampReusePrograms) };
+    return { kind: root.kind, nodes: root.nodes.map(node => stampReusePrograms(node)) };
   }
   if (root.kind === 'Condition') {
     return {

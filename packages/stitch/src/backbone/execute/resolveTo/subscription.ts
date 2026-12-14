@@ -28,7 +28,7 @@ import { getStitchingInfo } from '../../../getStitchingInfo.js';
 import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
 import { executeDataflowPlan, finalizeRootResult } from '../../executeStitchPlan.js';
-import type { BackboneExecutionContext, StitchPlanNode, StitchPlanSchedule } from '../../types.js';
+import type { BackboneExecutionContext, StitchPlanNode, StitchPlanProgram } from '../../types.js';
 import {
   hydrateEventPayload,
   isTypeResolutionError,
@@ -391,7 +391,7 @@ function applyEventAndContinue(
   rawPayload: unknown,
   fieldType: GraphQLOutputType | undefined,
   args: Record<string, any> = Object.create(null),
-  schedule?: StitchPlanSchedule,
+  program?: StitchPlanProgram,
   cancel?: SubscriptionCancelHandle,
 ): MaybePromise<ExecutionResult> {
   // Resolvers that read `info.rootValue` (e.g. envelope `kind` via `result`)
@@ -497,11 +497,11 @@ function applyEventAndContinue(
                   eventInfo,
                   node.hydrateProgram,
                 );
-                return executeDataflowPlan(node.continue, ctx, schedule);
+                return executeDataflowPlan(node.continue, ctx, program);
               },
             );
           }
-          return node.continue ? executeDataflowPlan(node.continue, ctx, schedule) : undefined;
+          return node.continue ? executeDataflowPlan(node.continue, ctx, program) : undefined;
         },
         () => {
           untrack?.();
@@ -564,7 +564,7 @@ export function executeSubscription(
   schema: GraphQLSchema,
   node: SubscriptionNode,
   ctx: BackboneExecutionContext,
-  schedule?: StitchPlanSchedule,
+  program?: StitchPlanProgram,
 ): AsyncIterable<ExecutionResult> | ExecutionResult {
   const pubsub = getContextPubSub(ctx.contextValue);
   if (pubsub == null) {
@@ -647,7 +647,7 @@ export function executeSubscription(
     },
   };
   const onEvent = (rawPayload: unknown): MaybePromise<ExecutionResult> =>
-    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, args, schedule, cancel);
+    applyEventAndContinue(node, ctx, info, rawPayload, field?.type, args, program, cancel);
 
   // One pull loop for filtered and unfiltered streams: events can resolve
   // after return(), filterBy may be async, and a failed hydration ends the

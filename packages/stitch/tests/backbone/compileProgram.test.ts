@@ -78,7 +78,7 @@ describe('compileStitchPlanProgram', () => {
     expect(program?.mode).toBe('dataflow');
   });
 
-  it('skips Island plans', () => {
+  it('keeps Island plans on dataflow', () => {
     const root: StitchPlanNode = {
       kind: 'Island',
       id: 'i0',
@@ -89,7 +89,9 @@ describe('compileStitchPlanProgram', () => {
         name: { kind: Kind.NAME, value: 'hello' },
       },
     };
-    expect(compileStitchPlanProgram(root)).toBeUndefined();
+    const program = compileStitchPlanProgram(root);
+    expect(program?.mode).toBe('dataflow');
+    expect(program?.hops).toHaveLength(1);
   });
 
   it('compiles mixed-type BatchFetch via tryCompileBatchFetch', () => {

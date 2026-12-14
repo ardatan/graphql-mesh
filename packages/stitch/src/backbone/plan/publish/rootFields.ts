@@ -2,19 +2,20 @@ import { isNullableType, type GraphQLObjectType, type GraphQLSchema } from 'grap
 import { getDefinedRootType } from '@graphql-tools/utils';
 import type { StitchPublishRootField } from '../../types.js';
 import { buildProjectionPlan } from '../projection/build.js';
-import type { PlanCtx } from '../resolveTo/deps.js';
+import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 /**
  * Mutation root fields publish uses to decide whether a failed non-null root
  * suppresses publication. Selection shape and fragment expansion are plan-time.
  */
 export function stampPublishRootFields(planCtx: PlanCtx): StitchPublishRootField[] {
-  if (planCtx.operation.operation !== 'mutation') {
+  const operation = stampOperation(planCtx);
+  if (operation.operation !== 'mutation') {
     return [];
   }
   const schema = planCtx.schema as GraphQLSchema;
   const rootType = getDefinedRootType(schema, 'mutation') as GraphQLObjectType;
-  const projection = buildProjectionPlan(schema, planCtx.operation, planCtx.fragments);
+  const projection = buildProjectionPlan(schema, operation, stampFragments(planCtx));
   const fields: StitchPublishRootField[] = [];
   const seen = new Set<string>();
   const walk = (selections: typeof projection.root.selections): void => {

@@ -545,7 +545,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     expect(types.has('Magazine')).toBe(true);
     // One HTTP hop for both concrete types under products.
     expect(batches[0]!.aliases.length).toBeGreaterThanOrEqual(2);
-    expect(plan.schedule).toBeDefined();
+    expect(plan.program?.schedule).toBeDefined();
   });
 
   function createProductBookSchema(calls: { product: number; book: number }) {

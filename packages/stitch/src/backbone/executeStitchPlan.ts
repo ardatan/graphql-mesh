@@ -137,7 +137,7 @@ export function executeStitchPlan(
       schema,
       subscriptionRoot,
       ctx,
-      plan.root === subscriptionRoot ? plan.schedule : undefined,
+      plan.root === subscriptionRoot ? plan.program : undefined,
     );
   }
 
@@ -146,10 +146,11 @@ export function executeStitchPlan(
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
   const runPlan = () => {
     // Flat sync-topo program skips the per-request dataflow pump when safe.
+    // Both modes read the same hops, schedule, and topo order.
     if (plan.program?.mode === 'syncTopo') {
       return executeStitchPlanProgram(plan.program, ctx);
     }
-    return executeDataflowPlan(plan.root, ctx, plan.schedule, plan.hops);
+    return executeDataflowPlan(plan.root, ctx, plan.program);
   };
   return handleMaybePromise(
     runPlan,

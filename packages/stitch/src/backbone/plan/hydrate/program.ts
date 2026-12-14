@@ -23,7 +23,7 @@ function compileSelections(
       out.push({
         kind: 'field',
         gate,
-        fieldNode: selection,
+        fieldName: selection.name.value,
         responseKey: selection.alias?.value ?? selection.name.value,
         composite: selection.selectionSet != null,
         children: selection.selectionSet
@@ -85,7 +85,10 @@ export function stampHydratePrograms(root: StitchPlanNode, planCtx: PlanCtx): St
       for (const [typeName, byField] of Object.entries(table)) {
         deps[typeName] = {};
         for (const [fieldName, fieldNodes] of Object.entries(byField)) {
-          deps[typeName]![fieldName] = compileHydrateProgram(fieldNodes, planCtx.fragments);
+          deps[typeName]![fieldName] = compileHydrateProgram(
+            fieldNodes,
+            planCtx.executeFragments ?? planCtx.fragments,
+          );
         }
       }
     }
@@ -93,7 +96,7 @@ export function stampHydratePrograms(root: StitchPlanNode, planCtx: PlanCtx): St
       ...root,
       hydrateProgram: compileHydrateProgram(
         root.fieldNode.selectionSet?.selections ?? [],
-        planCtx.fragments,
+        planCtx.executeFragments ?? planCtx.fragments,
       ),
       hydrateDepPrograms: deps,
       continue: root.continue ? stampHydratePrograms(root.continue, planCtx) : undefined,

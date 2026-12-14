@@ -8,7 +8,12 @@ import {
   type ScheduledHop,
 } from '../planSchedule.js';
 import { evaluateRunIf } from '../runIf.js';
-import type { BackboneExecutionContext, StitchPlanNode, StitchPlanSchedule } from '../types.js';
+import type {
+  BackboneExecutionContext,
+  StitchPlanNode,
+  StitchPlanProgram,
+  StitchPlanSchedule,
+} from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
@@ -166,17 +171,21 @@ export function runSameKeyRootFetches(
 /**
  * Continuous dataflow dispatch from `dependsOn` / `completesIds`.
  *
- * Uses a cached {@link StitchPlanSchedule} when the hop set matches the plan
- * (no Condition). Same-key root Fetches that become ready together still share
+ * Uses the flat plan program when the hop set matches (no Condition).
+ * Subscription continue reads that program only when the caller passes it,
+ * which is the case when the plan root is the subscription. Otherwise the
+ * continue hops are collected for this event.
+ * Same-key root Fetches that become ready together still share
  * isolated merge; overlapping same-path entity field writes in one ready flush
  * stay serialized so leaf merges cannot clobber each other.
  */
 export function executeDataflowPlan(
   root: StitchPlanNode,
   ctx: BackboneExecutionContext,
-  cachedSchedule?: StitchPlanSchedule,
-  cachedHops?: ExecutableHop[],
+  program?: StitchPlanProgram,
 ): MaybePromise<void> {
+  const cachedHops = program?.hops;
+  const cachedSchedule = program?.schedule;
   const hops: ExecutableHop[] =
     cachedHops != null &&
     cachedSchedule != null &&
@@ -194,7 +203,7 @@ export function executeDataflowPlan(
   }
 
   const n = hops.length;
-  const schedule =
+  const schedule: StitchPlanSchedule =
     cachedSchedule && cachedSchedule.waits.length === n ? cachedSchedule : buildPlanSchedule(hops);
   const waits = freshWaits(schedule);
   const dependents = schedule.dependents;

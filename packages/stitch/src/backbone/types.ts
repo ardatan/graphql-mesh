@@ -164,12 +164,29 @@ export interface StitchDelegatedDocument {
 export interface StitchHydrateSelection {
   kind: 'field' | 'fragment';
   gate?: StitchRunIf;
-  fieldNode?: FieldNode;
+  /** Schema field name. Absent on fragment nodes. */
+  fieldName?: string;
   responseKey?: string;
   composite?: boolean;
   fragName?: string;
   typeCondition?: string;
   children?: StitchHydrateSelection[];
+}
+
+/**
+ * Plan-time coverage tree. Execute compares two trees with skip/include values.
+ * Source trees omit fields that sit only under a typed inline fragment.
+ */
+export interface StitchCoverageNode {
+  kind: 'field' | 'inline' | 'spread';
+  gate?: StitchRunIf;
+  /** Literal `@skip(if: true)` / `@include(if: false)`. Checked only when values are present. */
+  omit?: boolean;
+  responseKey?: string;
+  argsSig?: string;
+  /** Source-side typed fragment: its fields do not prove coverage. */
+  typed?: boolean;
+  children?: StitchCoverageNode[];
 }
 
 export interface StitchPublishRootField {
@@ -319,6 +336,10 @@ export type StitchPlanNode =
       rootLeafKeyProgram?: StitchLeafKeyNode[];
       /** Subgraph request document for resolveTo / transformed root hops. */
       delegatedDocument?: StitchDelegatedDocument;
+      /** Delegated selection coverage tree. Execute compares it to {@link neededCoverage}. */
+      delegatedCoverage?: StitchCoverageNode[];
+      /** Client selection the concrete hop must cover before abstract suppression. */
+      neededCoverage?: StitchCoverageNode[];
       reuseProgram?: StitchReuseProgram;
       stitchKeyInjects?: StitchKeyInject[];
       selectedFieldNames?: readonly string[];
@@ -484,6 +505,8 @@ export type StitchPlanNode =
       continue?: StitchPlanNode;
       /** Subgraph request document for a resolveTo batch hop. */
       delegatedDocument?: StitchDelegatedDocument;
+      delegatedCoverage?: StitchCoverageNode[];
+      neededCoverage?: StitchCoverageNode[];
     }
   | {
       kind: 'Island';
@@ -581,7 +604,7 @@ export interface StitchPlanSchedule {
 /**
  * Flat execute program compiled once with the stitch plan. Sync topo mode
  * runs hops in {@link topoOrder} without the per-request dataflow pump.
- * `dataflow` mode keeps the generic pump (e.g. concurrent same-key roots).
+ * `dataflow` mode keeps the generic pump and reads the same hops and schedule.
  */
 export interface StitchPlanProgram {
   hops: Array<
@@ -624,21 +647,12 @@ export interface StitchPlan {
   fragments: Record<string, FragmentDefinitionNode>;
   root: StitchPlanNode;
   /**
-   * Precomputed schedule for `root` when it has no Condition. Execute rebuilds
-   * from the selected branch when Condition is present. With `runIf`-only plans
-   * the hop set is fixed and schedule is always present.
+   * Flat hop program for `root` when it has no Condition. `hops`, `schedule`,
+   * and `topoOrder` are built once from `root`. Sync topo and dataflow both
+   * read this structure. A Condition plan leaves it unset so execute collects
+   * the taken branch. On a subscription root, `hops` are the continue hops.
    */
-  schedule?: StitchPlanSchedule;
-  /**
-   * Executable hops in {@link collectExecutableHops} order when {@link schedule}
-   * is present. Dataflow skips the per-request hop collect when this matches
-   * the schedule length.
-   */
-  hops?: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
-  >;
+  program?: StitchPlanProgram;
   /**
    * Entity-reuse consumers (subschema+type hop counts and lean snapshot keys).
    * Execute uses this instead of walking the plan root on first request.
@@ -650,11 +664,6 @@ export interface StitchPlan {
       topKeys: Set<string>;
     }
   >;
-  /**
-   * Flat hop program compiled with {@link schedule} when the plan qualifies.
-   * Execute prefers sync topo over the generic dataflow pump.
-   */
-  program?: StitchPlanProgram;
   /**
    * Operation variable defaults from the document AST. Execute fills a missing
    * variable into `variableValues` on first read (Condition / runIf / hop args).

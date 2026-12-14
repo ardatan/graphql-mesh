@@ -15,6 +15,7 @@ import {
   inferMergeArgName,
 } from '../../mergeEntry.js';
 import type { StitchPlanNode } from '../../types.js';
+import { stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { filterVariableDefinitions } from '../selection/usedVariables.js';
 import {
   addContextVariableDefinitions,
@@ -183,28 +184,26 @@ export function stampContextFetchDocument(
 }
 
 /** Stamp contextual Fetch documents after hop selection is final. */
-export function stampContextFetchDocuments(
-  root: StitchPlanNode,
-  operation: OperationDefinitionNode,
-): StitchPlanNode {
+export function stampContextFetchDocuments(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+  const operation = stampOperation(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
-      nodes: root.nodes.map(node => stampContextFetchDocuments(node, operation)),
+      nodes: root.nodes.map(node => stampContextFetchDocuments(node, planCtx)),
     };
   }
   if (root.kind === 'Condition') {
     return {
       ...root,
-      ifClause: root.ifClause ? stampContextFetchDocuments(root.ifClause, operation) : undefined,
+      ifClause: root.ifClause ? stampContextFetchDocuments(root.ifClause, planCtx) : undefined,
       elseClause: root.elseClause
-        ? stampContextFetchDocuments(root.elseClause, operation)
+        ? stampContextFetchDocuments(root.elseClause, planCtx)
         : undefined,
     };
   }
   if (root.kind === 'Island' || root.kind === 'Subscription') {
     return root.continue
-      ? { ...root, continue: stampContextFetchDocuments(root.continue, operation) }
+      ? { ...root, continue: stampContextFetchDocuments(root.continue, planCtx) }
       : root;
   }
   if (root.kind === 'Fetch') {
@@ -213,11 +212,11 @@ export function stampContextFetchDocuments(
         ? stampContextFetchDocument(root, operation)
         : root;
     return stamped.continue
-      ? { ...stamped, continue: stampContextFetchDocuments(stamped.continue, operation) }
+      ? { ...stamped, continue: stampContextFetchDocuments(stamped.continue, planCtx) }
       : stamped;
   }
   if (root.kind === 'BatchFetch' && root.continue) {
-    return { ...root, continue: stampContextFetchDocuments(root.continue, operation) };
+    return { ...root, continue: stampContextFetchDocuments(root.continue, planCtx) };
   }
   return root;
 }

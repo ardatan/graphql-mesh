@@ -7,7 +7,7 @@ import {
   type OperationDefinitionNode,
 } from 'graphql';
 import type { StitchPlanNode } from '../../types.js';
-import type { PlanCtx } from '../resolveTo/deps.js';
+import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { collectUsedVariableNames } from '../selection/usedVariables.js';
 
 function stampIslandDocument(
@@ -26,7 +26,7 @@ function stampIslandDocument(
       return;
     }
     visitedFragments.add(spreadName);
-    const frag = planCtx.fragments[spreadName];
+    const frag = stampFragments(planCtx)[spreadName];
     if (!frag) {
       return;
     }
@@ -45,11 +45,11 @@ function stampIslandDocument(
       collectFragmentClosure(spread.name.value);
     },
   });
-  const variableDefinitions = (planCtx.operation.variableDefinitions ?? []).filter(def =>
+  const variableDefinitions = (stampOperation(planCtx).variableDefinitions ?? []).filter(def =>
     usedVars.has(def.variable.name.value),
   );
   const fragmentDefs = [...usedFragments]
-    .map(name => planCtx.fragments[name])
+    .map(name => stampFragments(planCtx)[name])
     .filter((fragment): fragment is FragmentDefinitionNode => fragment != null);
   const document: DocumentNode = {
     kind: Kind.DOCUMENT,
