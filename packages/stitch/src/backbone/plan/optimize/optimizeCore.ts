@@ -1,7 +1,7 @@
 import { Kind, OperationTypeNode, type GraphQLSchema } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from '../constants.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { fieldNodeWithOccurrenceRunIfGates } from '../selection/gatedWrapMerge.js';
@@ -30,10 +30,10 @@ import { mergeMultiPathFetches } from './peelMore.js';
  * Runs the same cleanup `buildQueryPlan` applies after planning.
  */
 export function optimizeQueryPlanForTest(
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   return optimizeQueryPlanNode(node, {
     schema,
     stitchingInfo,
@@ -58,8 +58,8 @@ export function optimizeQueryPlanForTest(
  * Expands a BatchFetch into entity Fetches the same way late fold does.
  */
 export function expandBatchFetchForTest(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
-): Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> {
+  node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
+): Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> {
   return expandFoldableToEntityFetches(node);
 }
 
@@ -69,8 +69,8 @@ export function expandBatchFetchForTest(
  */
 export function collapseSameSubschemaEntityFetchesForTest(
   stitchingInfo: StitchingInfo,
-  group: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & { entityTypeName: string }>,
-): QueryPlanBuildNode {
+  group: Array<Extract<PlanDraftNode, { kind: 'Fetch' }> & { entityTypeName: string }>,
+): PlanDraftNode {
   return withFoldDependencyMeta(collapseSameSubschemaEntityFetches(stitchingInfo, group), group);
 }
 
@@ -80,10 +80,7 @@ export function collapseSameSubschemaEntityFetchesForTest(
  *   fan-outs that must keep sameKey isolation)
  * - Drop exact-duplicate Fetches left by double nested planning
  */
-export function optimizeQueryPlanNode(
-  node: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function optimizeQueryPlanNode(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -109,7 +106,7 @@ export function optimizeQueryPlanNode(
   }
 
   const kind = node.kind;
-  const hasRootFetch = (n: QueryPlanBuildNode): boolean => {
+  const hasRootFetch = (n: PlanDraftNode): boolean => {
     if (n.kind === 'Fetch') {
       return Boolean(n.rootField);
     }
@@ -127,7 +124,7 @@ export function optimizeQueryPlanNode(
     }
     return false;
   };
-  const flat: QueryPlanBuildNode[] = [];
+  const flat: PlanDraftNode[] = [];
   for (const child of node.nodes.map(c => optimizeQueryPlanNode(c, planCtx))) {
     // Do not flatten Parallel groups that contain root Fetches - shared-root
     // sameKey isolation (account vs chat) requires each alias's fan-out to stay
@@ -142,10 +139,10 @@ export function optimizeQueryPlanNode(
   // Parallel: union same-subgraph entity types across paths/selections first
   // (inStock∥shippingEstimate, multi-path inventory), then multi-path merge
   // for identical selections that did not union.
-  const coalesced: QueryPlanBuildNode[] = [];
+  const coalesced: PlanDraftNode[] = [];
   if (kind === 'Parallel') {
-    const byType = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
-    const nonEntity: QueryPlanBuildNode[] = [];
+    const byType = new Map<string, Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>>();
+    const nonEntity: PlanDraftNode[] = [];
     for (const child of flat) {
       if (child.kind !== 'Fetch' || !entityTypeKey(child)) {
         nonEntity.push(child);
@@ -159,7 +156,7 @@ export function optimizeQueryPlanNode(
       }
       list.push(child);
     }
-    const afterUnion: QueryPlanBuildNode[] = [...nonEntity];
+    const afterUnion: PlanDraftNode[] = [...nonEntity];
     for (const group of byType.values()) {
       const united = tryUnionEntityFetches(stitchingInfo, group, planCtx);
       if (united) {
@@ -170,7 +167,7 @@ export function optimizeQueryPlanNode(
         // Union refused (requires / arg conflict) - still merge identical
         // selections across paths within this type when fully compatible
         // (object-identity subschema + entity + selection + gate).
-        const byCompat = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
+        const byCompat = new Map<string, Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>>();
         for (const f of group) {
           const ck =
             fetchMergeCompatKey(f) ??
@@ -191,8 +188,8 @@ export function optimizeQueryPlanNode(
         }
       }
     }
-    const batchGroups = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
-    const rest: QueryPlanBuildNode[] = [];
+    const batchGroups = new Map<string, Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>>();
+    const rest: PlanDraftNode[] = [];
     const seenExact = new Set<string>();
     for (const child of afterUnion) {
       if (child.kind !== 'Fetch') {
@@ -242,16 +239,13 @@ export function optimizeQueryPlanNode(
         if (existingIdx != null) {
           // Same local field from overlapping fragments: merge selections
           // instead of dropping the later Island (would lose customer, etc.).
-          const existing = coalesced[existingIdx] as Extract<
-            QueryPlanBuildNode,
-            { kind: 'Island' }
-          >;
+          const existing = coalesced[existingIdx] as Extract<PlanDraftNode, { kind: 'Island' }>;
           const mergedContinue =
             existing.continue && child.continue
               ? ({
                   kind: 'Parallel' as const,
                   nodes: [existing.continue, child.continue],
-                } satisfies QueryPlanBuildNode)
+                } satisfies PlanDraftNode)
               : (existing.continue ?? child.continue);
           coalesced[existingIdx] = {
             ...existing,

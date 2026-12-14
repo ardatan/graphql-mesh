@@ -6,14 +6,14 @@ import {
   type FragmentDefinitionNode,
   type OperationDefinitionNode,
 } from 'graphql';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { collectUsedVariableNames } from '../selection/usedVariables.js';
 
 function stampIslandDocument(
-  node: Extract<QueryPlanBuildNode, { kind: 'Island' }>,
+  node: Extract<PlanDraftNode, { kind: 'Island' }>,
   planCtx: PlanCtx,
-): Extract<QueryPlanBuildNode, { kind: 'Island' }> {
+): Extract<PlanDraftNode, { kind: 'Island' }> {
   const fieldName = node.fieldNode.name.value;
   if (fieldName !== '__schema' && fieldName !== '__type') {
     return node;
@@ -74,9 +74,9 @@ function stampIslandDocument(
 }
 
 export function stampIslandIntrospectionDocuments(
-  root: QueryPlanBuildNode,
+  root: PlanDraftNode,
   planCtx: PlanCtx,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,

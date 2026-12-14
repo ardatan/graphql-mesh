@@ -1,5 +1,5 @@
 import { Kind, type DirectiveNode } from 'graphql';
-import type { QueryPlanBuildNode, StitchRunIfClause } from '../../types.js';
+import type { PlanDraftNode, StitchRunIfClause } from '../../types.js';
 import { nodeCompletesIdList } from '../optimize/foldHelpers.js';
 import { islandFlattenPaths } from '../optimize/paths.js';
 import { typeGuardsKey } from '../typeGuards.js';
@@ -44,7 +44,7 @@ export function skipIncludeGateFromDirectives(
  *
  * @internal Exported for resolveToWrite merge-identity regressions.
  */
-export function localFieldNodeContractKey(node: QueryPlanBuildNode): string | null {
+export function localFieldNodeContractKey(node: PlanDraftNode): string | null {
   if (node.kind === 'Island') {
     return `Island:${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
       node,
@@ -157,10 +157,10 @@ export function localFieldNodeMergeWouldCreateDependsOnCycle(
 }
 
 export function indexNodesByCompletesId(
-  nodes: ReadonlyArray<QueryPlanBuildNode>,
+  nodes: ReadonlyArray<PlanDraftNode>,
 ): Map<string, { dependsOn?: string[] }> {
   const map = new Map<string, { dependsOn?: string[] }>();
-  const visit = (n: QueryPlanBuildNode) => {
+  const visit = (n: PlanDraftNode) => {
     if (n.kind === 'Fetch' || n.kind === 'BatchFetch' || n.kind === 'Island') {
       for (const id of nodeCompletesIdList(n)) {
         map.set(id, n);

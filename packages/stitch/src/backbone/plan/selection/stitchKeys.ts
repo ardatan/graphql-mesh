@@ -1,6 +1,6 @@
 import { Kind, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import { isMarkedPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
-import type { QueryPlanBuildNode, StitchKeyInject } from '../../types.js';
+import type { PlanDraftNode, StitchKeyInject } from '../../types.js';
 import { stampFragments, type PlanCtx } from '../resolveTo/deps.js';
 
 function compileInjects(
@@ -49,10 +49,7 @@ function compileInjects(
   return out;
 }
 
-export function stampStitchKeyInjects(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function stampStitchKeyInjects(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampStitchKeyInjects(node, planCtx)) };
   }
@@ -70,7 +67,7 @@ export function stampStitchKeyInjects(
   }
   if (root.kind === 'Fetch') {
     const selection = root.rootField?.selectionSet ?? root.selectionSet;
-    const stamped: QueryPlanBuildNode = {
+    const stamped: PlanDraftNode = {
       ...root,
       stitchKeyInjects: selection
         ? compileInjects(selection, stampFragments(planCtx), new Set())
@@ -80,7 +77,7 @@ export function stampStitchKeyInjects(
     return stamped;
   }
   if (root.kind === 'BatchFetch') {
-    const stamped: QueryPlanBuildNode = {
+    const stamped: PlanDraftNode = {
       ...root,
       aliases: root.aliases.map(alias => ({
         ...alias,

@@ -1,6 +1,6 @@
-import type { QueryPlanBuildNode } from '../types.js';
+import type { PlanDraftNode } from '../types.js';
 
-const allowsByRoot = new WeakMap<QueryPlanBuildNode, boolean>();
+const allowsByRoot = new WeakMap<PlanDraftNode, boolean>();
 
 /**
  * True when the stitch plan has no `@resolveTo` / `@fromContext` nodes and no
@@ -9,7 +9,7 @@ const allowsByRoot = new WeakMap<QueryPlanBuildNode, boolean>();
  * during wire projection would leak writes. Plain federation / merge fetch
  * plans can strip and project in place.
  */
-export function planAllowsInPlaceWireProjection(root: QueryPlanBuildNode): boolean {
+export function planAllowsInPlaceWireProjection(root: PlanDraftNode): boolean {
   const cached = allowsByRoot.get(root);
   if (cached != null) {
     return cached;
@@ -19,7 +19,7 @@ export function planAllowsInPlaceWireProjection(root: QueryPlanBuildNode): boole
   return allows;
 }
 
-function visit(node: QueryPlanBuildNode): boolean {
+function visit(node: PlanDraftNode): boolean {
   if (node.kind === 'Fetch') {
     if (node.resolveToWrite != null || (node.contextArguments?.length ?? 0) > 0) {
       return false;

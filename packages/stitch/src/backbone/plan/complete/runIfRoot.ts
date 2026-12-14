@@ -7,7 +7,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { andRunIf } from '../../runIf.js';
-import type { QueryPlanBuildNode, StitchRunIf } from '../../types.js';
+import type { PlanDraftNode, StitchRunIf } from '../../types.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
 
 /**
@@ -83,9 +83,9 @@ export function stripOwnSkipIncludeDirectives(field: FieldNode): FieldNode {
  * replacing would drop `$inner` and run the node whenever `$outer` alone is true.
  */
 export function assignRunIfDeep(
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   runIf: StitchRunIf | undefined,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   if (node.kind === 'Fetch') {
     return {
       ...node,

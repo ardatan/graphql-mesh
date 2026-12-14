@@ -6,7 +6,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { runIfKey } from '../../runIf.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { typeGuardsKey } from '../typeGuards.js';
 import { fetchFlattenPaths } from './paths.js';
 
@@ -69,9 +69,7 @@ export function clientFieldArgsIdentity(fieldNode: FieldNode | undefined): strin
  *
  * @internal Exported for resolveToWrite coalesce regressions.
  */
-export function coalesceFetchKey(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-): string | null {
+export function coalesceFetchKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
   const sub = subschemaObjectId(node.subschema as object);
   const gate = runIfKey(node.runIf);
   const paths = node.flattenPaths;
@@ -141,9 +139,7 @@ export function selectionSetKey(ss: SelectionSetNode): string {
  *
  * @internal Exported for same-name clone / Parallel optimizer regressions.
  */
-export function entityBatchKey(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-): string | null {
+export function entityBatchKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
   }
@@ -160,7 +156,7 @@ export function entityBatchKey(
  * a group.
  */
 export function fetchMergeCompatKey(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
 ): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
@@ -169,7 +165,7 @@ export function fetchMergeCompatKey(
 }
 
 /** Same subgraph entity (selection/path ignored) - candidate for field union. */
-export function entityTypeKey(node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>): string | null {
+export function entityTypeKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
   }

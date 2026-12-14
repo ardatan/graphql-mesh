@@ -14,7 +14,7 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import type { QueryPlanBuildNode, StitchDelegatedDocument } from '../../types.js';
+import type { PlanDraftNode, StitchDelegatedDocument } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 function targetSchemaOf(subschema: Subschema) {
@@ -171,9 +171,9 @@ export function compileDelegatedDocument(
 }
 
 function stampFetch(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx: PlanCtx,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   if (node.resolveToWrite && node.rootField) {
     return {
       ...node,
@@ -203,10 +203,7 @@ function stampFetch(
   return node;
 }
 
-export function stampDelegatedDocuments(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function stampDelegatedDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,

@@ -31,7 +31,7 @@ import {
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { ensureVariableValue } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
   deepSetPath,
@@ -118,10 +118,8 @@ export type ExecuteFetchNodeOptions = {
    * skip remember when `entityNodeCount` is 1.
    */
   forceRememberReuse?: boolean;
-  /** Override {@link QueryPlanBuildNode} flattenPaths (root-depth prefetch subset). */
-  flattenPathsOverride?: NonNullable<
-    Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['flattenPaths']
-  >;
+  /** Override {@link QueryPlanNode} flattenPaths (root-depth prefetch subset). */
+  flattenPathsOverride?: NonNullable<Extract<QueryPlanNode, { kind: 'Fetch' }>['flattenPaths']>;
 };
 
 /**
@@ -130,7 +128,7 @@ export type ExecuteFetchNodeOptions = {
  * nested parents (usually without a second upstream call).
  */
 export function prefetchEntityFetch(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (!node.prefetchFlattenPaths?.length || !node.entityTypeName) {
@@ -143,7 +141,7 @@ export function prefetchEntityFetch(
 }
 
 export function executeFetchNode(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
   opts?: ExecuteFetchNodeOptions,
 ): MaybePromise<void> {

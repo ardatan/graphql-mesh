@@ -6,7 +6,7 @@ import {
 } from '../../contextArguments.js';
 import { getBatchedMergeEntry, inferMergeArgName } from '../../mergeEntry.js';
 import { collectExecutableNodes } from '../../planDependencies.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS } from '../constants.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import {
@@ -57,10 +57,7 @@ export function expandFoldableToEntityFetches(node: FoldableEntityNode): EntityF
  * Split contextual BatchFetch aliases into standalone Fetch nodes and attach
  * `@context` argument templates onto nodes that need them.
  */
-export function attachContextArgumentsToPlan(
-  node: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function attachContextArgumentsToPlan(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const operation = planCtx.operation;
   const reservedVariableNames = new Set(
     (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
@@ -75,7 +72,7 @@ export function attachContextArgumentsToPlan(
 }
 
 function attachContextArgumentsToPlanRec(
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   planCtx: PlanCtx,
   variableCounter: { n: number },
   attachCtx: {
@@ -84,7 +81,7 @@ function attachContextArgumentsToPlanRec(
     fragments: typeof planCtx.fragments;
     reservedVariableNames: Set<string>;
   },
-): QueryPlanBuildNode {
+): PlanDraftNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
@@ -142,7 +139,7 @@ function attachContextArgumentsToPlanRec(
     // Use per-alias completesIds when present (same-type coalesce into batch).
     const ordinary: typeof node.aliases = [];
     const ordinaryIds: string[] = [];
-    const contextual: QueryPlanBuildNode[] = [];
+    const contextual: PlanDraftNode[] = [];
     for (let i = 0; i < node.aliases.length; i++) {
       const alias = node.aliases[i]!;
       const aliasCompletes = completesIdsForBatchAlias(node, i);
@@ -190,7 +187,7 @@ function attachContextArgumentsToPlanRec(
     if (!ordinary.length) {
       return contextual.length === 1 ? contextual[0]! : { kind: 'Parallel', nodes: contextual };
     }
-    const batchRest: QueryPlanBuildNode = {
+    const batchRest: PlanDraftNode = {
       ...node,
       aliases: ordinary,
       id: ordinaryIds[0] ?? node.id,
@@ -234,9 +231,9 @@ function attachContextArgumentsToPlanRec(
  * dependents still see every original completesId.
  */
 export function withFoldDependencyMeta(
-  collapsed: QueryPlanBuildNode,
+  collapsed: PlanDraftNode,
   group: FoldableEntityNode[],
-): QueryPlanBuildNode {
+): PlanDraftNode {
   const completesIds = [...new Set(group.flatMap(nodeCompletesIdList))];
   const dependsOn = new Set<string>();
   for (const h of group) {
@@ -302,10 +299,7 @@ export function withFoldDependencyMeta(
  *   possibles nest; else BatchFetch (including same root)
  * - disjoint concretes (Book||Magazine) -> BatchFetch
  */
-export function groupParallelBatchFetches(
-  node: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -331,7 +325,7 @@ export function groupParallelBatchFetches(
     // Consecutive independent entity Fetches can BatchFetch. Stop the run when
     // a node depends on an earlier node in the run (requires-with-argument:
     // D.comments → C.authorId → D.author must stay sequenced).
-    const out: QueryPlanBuildNode[] = [];
+    const out: PlanDraftNode[] = [];
     let i = 0;
     while (i < mapped.length) {
       if (!isEntityFetchNode(mapped[i]!)) {
@@ -385,8 +379,8 @@ export function groupParallelBatchFetches(
     list.push(f);
   }
 
-  const consumed = new Set<QueryPlanBuildNode>();
-  const next: QueryPlanBuildNode[] = [];
+  const consumed = new Set<PlanDraftNode>();
+  const next: PlanDraftNode[] = [];
 
   for (const child of children) {
     if (consumed.has(child)) {
@@ -440,15 +434,15 @@ export function groupCanTrueBatchHttp(group: FoldableEntityNode[]): boolean {
  * a unioned dependsOn only to fall back to parallel Fetches).
  */
 export function foldEntityNodesByKey(
-  root: QueryPlanBuildNode,
+  root: PlanDraftNode,
   stitchingInfo: StitchingInfo,
   groupKey: (node: FoldableEntityNode) => string,
   opts: { requireTrueBatchHttp?: boolean } = {},
-): QueryPlanBuildNode {
+): PlanDraftNode {
   const allNodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, allNodes, {});
   const foldable = allNodes.filter(isFoldableEntityNode);
@@ -476,8 +470,8 @@ export function foldEntityNodesByKey(
     }
   }
 
-  const replacement = new Map<QueryPlanBuildNode, QueryPlanBuildNode>();
-  const skip = new Set<QueryPlanBuildNode>();
+  const replacement = new Map<PlanDraftNode, PlanDraftNode>();
+  const skip = new Set<PlanDraftNode>();
   for (const group of groups.values()) {
     if (group.length < 2) {
       continue;
@@ -508,7 +502,7 @@ export function foldEntityNodesByKey(
     return root;
   }
 
-  const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode | null => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode | null => {
     if (skip.has(node)) {
       return null;
     }
@@ -535,7 +529,7 @@ export function foldEntityNodesByKey(
       };
     }
     if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-      const nodes: QueryPlanBuildNode[] = [];
+      const nodes: PlanDraftNode[] = [];
       let changed = false;
       for (const c of node.nodes) {
         const next = rewrite(c);
@@ -616,10 +610,7 @@ function nodeEligibleForCrossWaveSubgraphSink(node: FoldableEntityNode, planCtx:
  *    nodes that are not subgraph-eligible. Skips self-recursive types
  *    (many-plans Node).
  */
-export function foldSameWaveSubgraphFetches(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   const subKey = makeSubschemaKeyFn();
   const depsKey = (node: FoldableEntityNode): string =>

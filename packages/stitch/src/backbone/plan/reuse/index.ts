@@ -2,7 +2,7 @@ import { Kind, type SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { ENTITY_REUSE_ALL_TOP_KEYS, entityReuseIndexKey } from '../../execute/entityReuse.js';
 import type { EntityReusePlanIndex } from '../../execute/entityReuse.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 
 export type { EntityReusePlanHint, EntityReusePlanIndex } from '../../execute/entityReuse.js';
 
@@ -27,7 +27,7 @@ function collectTopLevelResponseKeys(selectionSet: SelectionSetNode, into: Set<s
  * and lean-snapshot only the top-level keys those nodes select.
  * Condition both branches are visited.
  */
-export function buildEntityReusePlanIndex(root: QueryPlanBuildNode): EntityReusePlanIndex {
+export function buildEntityReusePlanIndex(root: PlanDraftNode): EntityReusePlanIndex {
   const index: EntityReusePlanIndex = new Map();
   const add = (
     subschema: Subschema,
@@ -43,7 +43,7 @@ export function buildEntityReusePlanIndex(root: QueryPlanBuildNode): EntityReuse
     hint.entityNodeCount++;
     collectTopLevelResponseKeys(selectionSet, hint.topKeys);
   };
-  const visit = (node: QueryPlanBuildNode): void => {
+  const visit = (node: PlanDraftNode): void => {
     if (node.kind === 'Fetch') {
       if (node.entityTypeName) {
         add(node.subschema, node.entityTypeName, node.selectionSet);

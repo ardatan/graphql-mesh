@@ -21,7 +21,7 @@ import {
   resolveToJsonSourceArgsUsesBatch,
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../../../types.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
@@ -33,7 +33,7 @@ import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
  * parents, then write `responseKey` (optional valueKeyField / resultPath).
  */
 export function executeResolveToBatchFetch(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   const batch = node.resolveToBatch!;

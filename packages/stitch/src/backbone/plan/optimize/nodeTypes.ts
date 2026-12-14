@@ -1,4 +1,4 @@
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 
 export type BatchLoc = {
   seqIdx: number;
@@ -6,17 +6,16 @@ export type BatchLoc = {
   pos: number;
   /** When set, Fetch lives inside seq[pos] Parallel at this index. */
   parallelIdx?: number;
-  fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+  fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>;
 };
 
-export type EntityFetchNode = Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & {
+export type EntityFetchNode = Extract<PlanDraftNode, { kind: 'Fetch' }> & {
   entityTypeName: string;
 };
 
-export type FoldableEntityNode =
-  EntityFetchNode | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
+export type FoldableEntityNode = EntityFetchNode | Extract<PlanDraftNode, { kind: 'BatchFetch' }>;
 
 export type ExecutableNode =
-  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;
+  | Extract<PlanDraftNode, { kind: 'Fetch' }>
+  | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+  | Extract<PlanDraftNode, { kind: 'Island' }>;

@@ -6,7 +6,7 @@ import {
   type DirectiveNode,
   type GraphQLSchema,
 } from 'graphql';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 
 export function isUnconditionallyOmittedByDirectives(
   directives: readonly DirectiveNode[] | undefined,
@@ -26,7 +26,7 @@ export function isUnconditionallyOmittedByDirectives(
   return false;
 }
 
-export function localFieldNodeParentTypeName(node: QueryPlanBuildNode): string | undefined {
+export function localFieldNodeParentTypeName(node: PlanDraftNode): string | undefined {
   if (node.kind === 'Island' || node.kind === 'Fetch') {
     return node.parentTypeName;
   }

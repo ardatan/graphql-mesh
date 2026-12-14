@@ -243,9 +243,9 @@ export interface AncestorTypeGuard {
   types: readonly string[];
 }
 
-export type QueryPlanBuildNode =
-  | { kind: 'Sequence'; nodes: QueryPlanBuildNode[] }
-  | { kind: 'Parallel'; nodes: QueryPlanBuildNode[] }
+export type PlanDraftNode =
+  | { kind: 'Sequence'; nodes: PlanDraftNode[] }
+  | { kind: 'Parallel'; nodes: PlanDraftNode[] }
   | {
       kind: 'Fetch';
       /** Stable id for dataflow execute. */
@@ -429,7 +429,7 @@ export type QueryPlanBuildNode =
         operation?: OperationTypeNode;
       };
       /** Nested nodes after this Fetch completes (same dataflow barrier as Island). */
-      continue?: QueryPlanBuildNode;
+      continue?: PlanDraftNode;
     }
   | {
       kind: 'BatchFetch';
@@ -511,7 +511,7 @@ export type QueryPlanBuildNode =
         resultType?: string;
       };
       /** Nested nodes after this batch completes (resolveToBatch / Island parity). */
-      continue?: QueryPlanBuildNode;
+      continue?: PlanDraftNode;
       /** Subgraph request document for a resolveTo batch node. */
       delegatedDocument?: StitchDelegatedDocument;
       delegatedCoverage?: StitchCoverageNode[];
@@ -548,7 +548,7 @@ export type QueryPlanBuildNode =
        */
       resolveToTypename?: string;
       /** Federated follow-up after the local resolver returns a merge key. */
-      continue?: QueryPlanBuildNode;
+      continue?: PlanDraftNode;
       /** When set, Island runs only if every clause matches. */
       runIf?: StitchRunIf;
     }
@@ -560,8 +560,8 @@ export type QueryPlanBuildNode =
        */
       kind: 'Condition';
       condition: string;
-      ifClause?: QueryPlanBuildNode;
-      elseClause?: QueryPlanBuildNode;
+      ifClause?: PlanDraftNode;
+      elseClause?: PlanDraftNode;
     }
   | {
       /**
@@ -586,16 +586,16 @@ export type QueryPlanBuildNode =
       /** Selection execution hydrate walks with skip/include values and runtime type. */
       hydrateSelection?: StitchHydrateSelection[];
       hydrateDepSelections?: Record<string, Record<string, StitchHydrateSelection[]>>;
-      continue?: QueryPlanBuildNode;
+      continue?: PlanDraftNode;
     };
 
 /** Shared empty fragments map (incomplete plans / stub ResolveInfo). */
 export const EMPTY_FRAGMENTS: Record<string, FragmentDefinitionNode> = Object.freeze({});
 
 /** Shared empty Parallel root for incomplete / collapsed-empty plans. */
-export const EMPTY_PARALLEL: Extract<QueryPlanBuildNode, { kind: 'Parallel' }> = Object.freeze({
+export const EMPTY_PARALLEL: Extract<PlanDraftNode, { kind: 'Parallel' }> = Object.freeze({
   kind: 'Parallel',
-  nodes: Object.freeze([]) as readonly QueryPlanBuildNode[] as QueryPlanBuildNode[],
+  nodes: Object.freeze([]) as readonly PlanDraftNode[] as PlanDraftNode[],
 });
 
 /**
@@ -616,9 +616,12 @@ export interface QueryPlanDependencies {
  * `dataflow` mode keeps the generic pump and reads the same nodes and dependencies.
  */
 export type QueryPlanNode =
-  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;
+  | Extract<PlanDraftNode, { kind: 'Fetch' }>
+  | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+  | Extract<PlanDraftNode, { kind: 'Island' }>;
+
+/** Compiled subscription node kept on the execute plan. */
+export type QueryPlanSubscriptionNode = Extract<PlanDraftNode, { kind: 'Subscription' }>;
 
 export interface QueryPlanNodes {
   nodes: QueryPlanNode[];
@@ -635,7 +638,7 @@ export interface QueryPlanNodes {
  * Condition plans keep both branch plans; execute picks one from the variable.
  */
 export interface QueryPlanExecution extends QueryPlanNodes {
-  subscription?: Extract<QueryPlanBuildNode, { kind: 'Subscription' }>;
+  subscription?: QueryPlanSubscriptionNode;
   /** Continue nodes for {@link subscription}. Absent when the plan has no subscription. */
   continuePlan?: QueryPlanNodes;
   /** Flatten paths of continue nodes, collected while the continue tree still exists. */

@@ -1,7 +1,7 @@
 import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import { collectExecutableNodes } from '../../planDependencies.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { assignDepsOnly } from './annotateMore.js';
 import { fetchDependsOn } from './dependsOnCore.js';
@@ -98,14 +98,11 @@ export function selectionCovers(source: SelectionSetNode, needed: SelectionSetNo
  * Always on for queries. Adds a same-subgraph wait when a covering predecessor
  * would otherwise race the copy.
  */
-export function annotateEntityReuse(
-  root: QueryPlanBuildNode,
-  _planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function annotateEntityReuse(root: PlanDraftNode, _planCtx: PlanCtx): PlanDraftNode {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   const byId = new Map<string, (typeof nodes)[number]>();
@@ -115,7 +112,7 @@ export function annotateEntityReuse(
     }
   }
 
-  const coveringSources = (node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>): string[] => {
+  const coveringSources = (node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string[] => {
     if (!node.entityTypeName || node.rootField) {
       return [];
     }
@@ -173,7 +170,7 @@ export function annotateEntityReuse(
     return out;
   };
 
-  const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode => {
     if (node.kind === 'Fetch' && node.entityTypeName && !node.rootField) {
       const reuseFrom = coveringSources(node);
       if (!reuseFrom.length) {
@@ -230,10 +227,10 @@ export function annotateEntityReuse(
  * completed by earlier siblings (document order / shared subgraph state).
  * Islands always gate their `continue` subgraph.
  */
-export function annotateFetchDeps(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function annotateFetchDeps(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   // Mutations: Sequence siblings wait via dependsOn (document order).
   const serializeSequences = planCtx.operation.operation === 'mutation';
-  const fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
+  const fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(root, fetches);
   if (!fetches.length) {
     // Still annotate Islands when the plan is Island-only.

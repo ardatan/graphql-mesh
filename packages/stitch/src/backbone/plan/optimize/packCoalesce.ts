@@ -1,4 +1,4 @@
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import {
   memoEntityTypeKey,
   memoFetchFlattenPaths,
@@ -11,7 +11,7 @@ import { applyFetchOrderUpdates, collectEntityFetchOrders } from './dependsOnMor
 import { entityTypeKey, selectionSetKey } from './fetchKeys.js';
 import { fetchFlattenPaths } from './paths.js';
 
-type EntityFetch = Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+type EntityFetch = Extract<PlanDraftNode, { kind: 'Fetch' }>;
 
 type FetchLoc = {
   fetch: EntityFetch;
@@ -53,10 +53,7 @@ function mayAbsorb(a: FetchLoc, b: FetchLoc): boolean {
  * plan order still wins. One tree rewrite follows each successful absorb so
  * intervening depends-on sets stay the same as the previous pair walk.
  */
-export function coalesceSamePathEntityFields(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   let current = root;
   for (let iter = 0; iter < 64; iter++) {

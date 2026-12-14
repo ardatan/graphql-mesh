@@ -7,7 +7,7 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { getOriginalRootResolve } from '../rootProxyingResolvers.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import { collectEntitiesWithAncestorsAtPath } from './entitiesAtPath.js';
 import {
   errorFromIslandThrow,
@@ -22,7 +22,7 @@ import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import { ensureUsedVariableValues, isLeafOutputType, markLocalRootLeafKey } from './variables.js';
 
 export function executeIslandNode(
-  node: Extract<QueryPlanBuildNode, { kind: 'Island' }>,
+  node: Extract<QueryPlanNode, { kind: 'Island' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   const parentType = ctx.schema.getType(node.parentTypeName);

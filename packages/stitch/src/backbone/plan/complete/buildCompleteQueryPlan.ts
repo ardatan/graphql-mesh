@@ -13,7 +13,7 @@ import {
   orRunIf,
   stampRunIf,
 } from '../../runIf.js';
-import type { QueryPlan, QueryPlanBuildNode, StitchRunIf } from '../../types.js';
+import type { PlanDraftNode, QueryPlan, StitchRunIf } from '../../types.js';
 import { stampContextAliasTemplates } from '../context/aliasTemplate.js';
 import { stampContextFetchDocuments } from '../context/document.js';
 import { stampContextPathBinds } from '../context/pathBinds.js';
@@ -61,10 +61,7 @@ import {
  * set variable-independent so schedules cache and conditional entity nodes can
  * BatchFetch together.
  */
-export function wrapRootFieldWithRunIf(
-  field: FieldNode,
-  plan: QueryPlanBuildNode,
-): QueryPlanBuildNode {
+export function wrapRootFieldWithRunIf(field: FieldNode, plan: PlanDraftNode): PlanDraftNode {
   // Collect every @skip/@include (AND) — same-name gates with different
   // variables must all apply after flatten/stamp.
   const gate = skipIncludeGateFromDirectives(field.directives);
@@ -80,8 +77,8 @@ export function wrapRootFieldWithRunIf(
  */
 export function wrapRootOccurrencesWithOrRunIf(
   occurrences: FieldNode[],
-  plan: QueryPlanBuildNode,
-): QueryPlanBuildNode {
+  plan: PlanDraftNode,
+): PlanDraftNode {
   let dnf: StitchRunIf | undefined;
   let sawGate = false;
   for (const field of occurrences) {
@@ -164,7 +161,7 @@ export function mutationSlotRunIf(
  * {@link buildQueryPlan}). Does not mutate planCtx.
  */
 export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
-  const rootNodes: QueryPlanBuildNode[] = [];
+  const rootNodes: PlanDraftNode[] = [];
 
   // Group by response key so `... @include(if: $a) { increment }` +
   // `... @include(if: $b) { increment }` is one node with OR gates (queries),
@@ -196,7 +193,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     }
   }
 
-  const buildMergedRootNode = (occurrences: FieldNode[]): QueryPlanBuildNode => {
+  const buildMergedRootNode = (occurrences: FieldNode[]): PlanDraftNode => {
     const first = occurrences[0]!;
     let mergedCleaned = rootOccurrenceForMerge(first);
     for (let i = 1; i < occurrences.length; i++) {
@@ -276,7 +273,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
   // Mutations often share subgraph state (requestId counters); root fields must
   // run in document order. Queries/subscriptions can fan out in Parallel.
   const isMutation = planCtx.operation.operation === 'mutation';
-  const rootRaw: QueryPlanBuildNode =
+  const rootRaw: PlanDraftNode =
     rootNodes.length === 1
       ? rootNodes[0]!
       : {
@@ -286,7 +283,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
 
   // Post-root passes share (node, planCtx); query-only steps are conditional.
   // Matching helpers are passed by ref.
-  type PlanTransform = (node: QueryPlanBuildNode, planCtx: PlanCtx) => QueryPlanBuildNode;
+  type PlanTransform = (node: PlanDraftNode, planCtx: PlanCtx) => PlanDraftNode;
   const stages: PlanTransform[] = [
     // Flatten leftover Condition trees so both branches participate in
     // coalesce / BatchFetch with per-node runIf (dependencies stays cacheable).
@@ -344,7 +341,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     stampResolveToCoverage,
   );
 
-  const root = stages.reduce<QueryPlanBuildNode>((node, stage) => stage(node, planCtx), rootRaw);
+  const root = stages.reduce<PlanDraftNode>((node, stage) => stage(node, planCtx), rootRaw);
   const plan = compileQueryPlanExecution(root);
   return {
     operation: stampOperation(planCtx),

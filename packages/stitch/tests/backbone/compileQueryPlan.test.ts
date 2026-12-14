@@ -2,7 +2,7 @@ import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import { compileQueryPlanNodes } from '../../src/backbone/compileQueryPlan';
 import { tryCompileBatchFetch } from '../../src/backbone/execute/compiledBatch';
-import type { QueryPlanBuildNode } from '../../src/backbone/types';
+import type { PlanDraftNode } from '../../src/backbone/types';
 
 const emptySelection: SelectionSetNode = {
   kind: Kind.SELECTION_SET,
@@ -13,7 +13,7 @@ function fetch(
   id: string,
   dependsOn: string[],
   rootFieldName?: string,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   return {
     kind: 'Fetch',
     id,
@@ -33,7 +33,7 @@ function fetch(
 
 describe('compileQueryPlanNodes', () => {
   it('emits syncTopo for independent roots then a dependent node', () => {
-    const root: QueryPlanBuildNode = {
+    const root: PlanDraftNode = {
       kind: 'Sequence',
       nodes: [
         {
@@ -50,7 +50,7 @@ describe('compileQueryPlanNodes', () => {
   });
 
   it('falls back to dataflow when concurrent same-key roots exist', () => {
-    const root: QueryPlanBuildNode = {
+    const root: PlanDraftNode = {
       kind: 'Parallel',
       nodes: [fetch('f0', [], 'me'), fetch('f1', [], 'me')],
     };
@@ -79,7 +79,7 @@ describe('compileQueryPlanNodes', () => {
   });
 
   it('keeps Island plans on dataflow', () => {
-    const root: QueryPlanBuildNode = {
+    const root: PlanDraftNode = {
       kind: 'Island',
       id: 'i0',
       dependsOn: [],

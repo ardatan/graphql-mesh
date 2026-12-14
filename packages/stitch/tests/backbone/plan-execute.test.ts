@@ -10,7 +10,7 @@ import {
   executeQueryPlan,
   getBackboneExecutorBySchema,
   localFieldNodeContractKey,
-  type QueryPlanBuildNode,
+  type PlanDraftNode,
 } from '../../src/backbone/index';
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
@@ -299,10 +299,7 @@ describe('stitching backbone', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const collectIslands = (
-      n: QueryPlanBuildNode,
-      out: QueryPlanBuildNode[] = [],
-    ): QueryPlanBuildNode[] => {
+    const collectIslands = (n: PlanDraftNode, out: PlanDraftNode[] = []): PlanDraftNode[] => {
       if (n.kind === 'Island') {
         out.push(n);
         if (n.continue) {
@@ -438,10 +435,7 @@ describe('stitching backbone', () => {
     `);
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const collectIslands = (
-      n: QueryPlanBuildNode,
-      out: QueryPlanBuildNode[] = [],
-    ): QueryPlanBuildNode[] => {
+    const collectIslands = (n: PlanDraftNode, out: PlanDraftNode[] = []): PlanDraftNode[] => {
       if (n.kind === 'Island') {
         out.push(n);
         if (n.continue) {
@@ -976,10 +970,7 @@ describe('stitching backbone', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const collectIslands = (
-      n: QueryPlanBuildNode,
-      out: QueryPlanBuildNode[] = [],
-    ): QueryPlanBuildNode[] => {
+    const collectIslands = (n: PlanDraftNode, out: PlanDraftNode[] = []): PlanDraftNode[] => {
       if (n.kind === 'Island') {
         out.push(n);
         if (n.continue) {
@@ -1939,7 +1930,7 @@ describe('stitching backbone', () => {
     // Reachable after plan transforms / Parallel exact-dedup: same remote root
     // field, same responseKey + argsFromFieldArgs map, different client args
     // (executor reads values from clientFieldNode, not the map alone).
-    type FetchNode = Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    type FetchNode = Extract<PlanDraftNode, { kind: 'Fetch' }>;
     const subschema = { name: 'authors' } as any;
     const rootField: import('graphql').FieldNode = {
       kind: Kind.FIELD,
@@ -2005,7 +1996,7 @@ describe('stitching backbone', () => {
     // + argsFrom* maps while carrying different literal/context templates.
     // Merge identity must keep them apart or mergeLocalFieldNodes discards the
     // incoming template map before coalesceFetchKey can recover it.
-    type FetchNode = Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    type FetchNode = Extract<PlanDraftNode, { kind: 'Fetch' }>;
     const subschema = { name: 'items' } as any;
     const rootField: import('graphql').FieldNode = {
       kind: Kind.FIELD,
@@ -5538,7 +5529,7 @@ describe('stitching backbone', () => {
       }
     `);
     const basePlan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
-    const wrapBookAuthorInCondition = (n: QueryPlanBuildNode): QueryPlanBuildNode => {
+    const wrapBookAuthorInCondition = (n: PlanDraftNode): PlanDraftNode => {
       if (
         n.kind === 'Fetch' &&
         n.resolveToWrite?.responseKey === 'author' &&
@@ -9144,13 +9135,13 @@ describe('backbone performance smoke', () => {
   });
 });
 
-function countFetches(node: QueryPlanBuildNode): {
+function countFetches(node: PlanDraftNode): {
   root: number;
   entity: number;
   island: number;
 } {
   const acc = { root: 0, entity: 0, island: 0 };
-  const walk = (n: QueryPlanBuildNode) => {
+  const walk = (n: PlanDraftNode) => {
     if (n.kind === 'Fetch') {
       if (n.rootField) acc.root++;
       else acc.entity++;
@@ -9170,9 +9161,9 @@ function countFetches(node: QueryPlanBuildNode): {
   return acc;
 }
 
-function listFetches(node: QueryPlanBuildNode): string[] {
+function listFetches(node: PlanDraftNode): string[] {
   const out: string[] = [];
-  const walk = (n: QueryPlanBuildNode) => {
+  const walk = (n: PlanDraftNode) => {
     if (n.kind === 'Fetch') {
       const kind = n.rootField ? 'root' : 'entity';
       const sel = print(n.selectionSet).replace(/\s+/g, ' ').trim();
@@ -9406,16 +9397,13 @@ describe('backbone plan quality', () => {
     expect(plan.incompleteReasons).toEqual(new Set());
     const fetches = listFetches(planTree(plan));
     expect(fetches.some(f => f.includes('email'))).toBe(true);
-    function walkEntity(
-      n: QueryPlanBuildNode,
-      out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
-    ) {
+    function walkEntity(n: PlanDraftNode, out: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>) {
       if (n.kind === 'Fetch' && n.entityTypeName === 'User') out.push(n);
       else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkEntity(c, out);
       } else if (n.kind === 'Island' && n.continue) walkEntity(n.continue, out);
     }
-    const entity: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
+    const entity: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
     walkEntity(planTree(plan), entity);
     expect(
       entity.some(

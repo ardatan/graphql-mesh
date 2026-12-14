@@ -1,4 +1,4 @@
-import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { resolveToBatchInputPathSuffixes } from '../resolveTo/planBatch/deps.js';
 import { wireResolveToBatchArgDeps } from '../resolveTo/planBatch/wire.js';
 import { collectAnnotatedIds } from './annotateHelpers.js';
@@ -6,15 +6,15 @@ import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 
 export function assignDepsOnly(
-  root: QueryPlanBuildNode,
+  root: PlanDraftNode,
   fetchDepMap: Map<number, { id: string; dependsOn: string[] }>,
   opts: { serializeSequences: boolean },
-): QueryPlanBuildNode {
+): PlanDraftNode {
   // First pass: materialize Fetch nodes with ids so Islands can depend on
   // path-producing nodes (nested Island under books[] waits for books Fetch).
   // Ordinals follow {@link forEachExecutableFetchOccurrence} (same order as
   // collectExecutableFetches) so fetchDepMap slots stay aligned.
-  type AnnotatedFetch = Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & {
+  type AnnotatedFetch = Extract<PlanDraftNode, { kind: 'Fetch' }> & {
     id: string;
   };
   const annotatedFetches: AnnotatedFetch[] = [];
@@ -62,7 +62,7 @@ export function assignDepsOnly(
     return [...new Set(ids)];
   };
 
-  const assign = (node: QueryPlanBuildNode, islandBarrier: string[]): QueryPlanBuildNode => {
+  const assign = (node: PlanDraftNode, islandBarrier: string[]): PlanDraftNode => {
     if (node.kind === 'Fetch') {
       const meta = fetchDepMap.get(counter) ?? {
         id: `f${counter}`,
@@ -178,7 +178,7 @@ export function assignDepsOnly(
         };
       }
       // Mutation document order: each sibling waits on prior siblings' nodes.
-      const next: QueryPlanBuildNode[] = [];
+      const next: PlanDraftNode[] = [];
       let barrier = islandBarrier;
       for (const child of node.nodes) {
         const assigned = assign(child, barrier);

@@ -1,6 +1,6 @@
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { allKnownSubschemas } from '../ownership.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
@@ -8,8 +8,8 @@ import { mergeNodeDependencyMeta } from './foldHelpers.js';
 import { fetchFlattenPaths, toSeqOrSingle } from './paths.js';
 
 export function mergeMultiPathFetches(
-  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
+  fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   const paths = fetches.flatMap(fetchFlattenPaths);
   const template = fetches[0]!;
   let runIf = template.runIf;
@@ -30,8 +30,8 @@ export function mergeMultiPathFetches(
 }
 
 export function collectExecutableFetches(
-  node: QueryPlanBuildNode,
-  out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
+  node: PlanDraftNode,
+  out: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
 ): void {
   forEachExecutableFetchOccurrence(node, occ => {
     if (occ.kind === 'Fetch') {
@@ -48,10 +48,7 @@ export function collectExecutableFetches(
  * Sequence(Parallel(roots), Parallel(rests)) when heads are independent
  * root Fetches. Does not peel entity nodes (that starved overlapping work).
  */
-export function peelRootParallelHeads(
-  node: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function peelRootParallelHeads(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -85,7 +82,7 @@ export function peelRootParallelHeads(
   }
 
   const children = node.nodes.map(c => peelRootParallelHeads(c, planCtx));
-  type Peel = { head: QueryPlanBuildNode; rest: QueryPlanBuildNode | null };
+  type Peel = { head: PlanDraftNode; rest: PlanDraftNode | null };
   const peels: Array<Peel | null> = children.map(child => {
     if (child.kind === 'Sequence' && child.nodes.length > 0) {
       const head = child.nodes[0]!;
@@ -108,8 +105,8 @@ export function peelRootParallelHeads(
 
   const heads = peels.map(p => p!.head);
   // Root heads never depend on each other via requires.
-  const rests = peels.map(p => p!.rest).filter((r): r is QueryPlanBuildNode => r != null);
-  const next: QueryPlanBuildNode[] = [{ kind: 'Parallel', nodes: heads }];
+  const rests = peels.map(p => p!.rest).filter((r): r is PlanDraftNode => r != null);
+  const next: PlanDraftNode[] = [{ kind: 'Parallel', nodes: heads }];
   if (rests.length === 1) {
     next.push(rests[0]!);
   } else if (rests.length > 1) {
@@ -137,7 +134,7 @@ export function resolveEntityGraphqlType(stitchingInfo: StitchingInfo, typeName:
  * Fall back to one node-level id per alias only when counts match.
  */
 export function completesIdsForBatchAlias(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
   aliasIndex: number,
 ): string[] {
   const alias = node.aliases[aliasIndex]!;

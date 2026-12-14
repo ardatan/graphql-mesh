@@ -20,7 +20,7 @@ import { normalizeResolveToArgs } from '@graphql-mesh/json-selection';
 import { getInterpolationKeys } from '@graphql-mesh/string-interpolation';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, parseSelectionSet } from '@graphql-tools/utils';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import {
   collectResolveToArgStrings,
   evaluateResolveToArgValue,
@@ -435,7 +435,7 @@ export function rootInputSuffixesFromResolveToTemplates(
 
 /** Parent property paths needed by resolveToWrite for selection deps. */
 export function resolveToWriteNeededParentPaths(
-  write: NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['resolveToWrite']>,
+  write: NonNullable<Extract<PlanDraftNode, { kind: 'Fetch' }>['resolveToWrite']>,
 ): string[][] {
   const out: string[][] = [];
   const add = (parts: string[]) => {

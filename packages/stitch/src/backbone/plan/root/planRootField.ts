@@ -23,7 +23,7 @@ import { injectContextBridgesIntoSelections } from '../../contextArguments.js';
 import { isLocalField } from '../../localFields.js';
 import { decodePubSubPublishKeyAlias } from '../../pubsub/publish/keys.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { expandAbstractSelectionsForSubschema } from '../abstract/expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from '../abstract/expandHelpers.js';
 import { partitionSelectionsForSubschema } from '../abstract/partition.js';
@@ -72,7 +72,7 @@ import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf, TYPENAME_FIELD } from '../selection/setBasics.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
 
-export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraftNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const operation = planCtx.operation;
@@ -550,7 +550,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
     usedPartitions = [usedPartitions[0]!];
   }
 
-  const rootFetches: QueryPlanBuildNode[] = usedPartitions.map(p => {
+  const rootFetches: PlanDraftNode[] = usedPartitions.map(p => {
     if (p.leafField) {
       return {
         kind: 'Fetch' as const,
@@ -646,7 +646,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
     }
   }
 
-  const rootNode: QueryPlanBuildNode =
+  const rootNode: PlanDraftNode =
     rootFetches.length === 1 ? rootFetches[0]! : { kind: 'Parallel', nodes: rootFetches };
 
   // Fields already fetched on any root contribution.
@@ -702,7 +702,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
   // Partial root fields (animals { id name } fetched, but `... on Cat { age }`
   // still unavailable): plan nested entity nodes for the unavailable remainder
   // without re-fetching the already-covered field.
-  const partialUnavailableFollowUps: QueryPlanBuildNode[] = [];
+  const partialUnavailableFollowUps: PlanDraftNode[] = [];
   /** Nested merge-key bridges (e.g. `major { id }`) for union/abstract nodes. */
   const nestedMergeKeyBridges: SelectionNode[] = [];
   if (returnType && fieldNode.selectionSet) {
@@ -1291,7 +1291,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
     }
   }
 
-  const nestedPrereqNode = (): QueryPlanBuildNode | null => {
+  const nestedPrereqNode = (): PlanDraftNode | null => {
     if (!partialUnavailableFollowUps.length) {
       return null;
     }
@@ -1306,14 +1306,14 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
    * root -> nested prereqs -> parent follow-ups.
    */
   const sequenceRootFollowUps = (
-    rooted: QueryPlanBuildNode,
-    followUp: QueryPlanBuildNode | null,
-  ): QueryPlanBuildNode => {
+    rooted: PlanDraftNode,
+    followUp: PlanDraftNode | null,
+  ): PlanDraftNode => {
     let withKeys = rooted;
     if (nestedMergeKeyBridges.length) {
       withKeys = injectSelectionsIntoRootFetches(rooted, nestedMergeKeyBridges);
     }
-    const parts: QueryPlanBuildNode[] = [withKeys];
+    const parts: PlanDraftNode[] = [withKeys];
     const prereq = nestedPrereqNode();
     if (prereq) {
       parts.push(prereq);
@@ -1589,7 +1589,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
       return sequenceRootFollowUps(rooted, null);
     }
 
-    const concreteFollowUps: QueryPlanBuildNode[] = [];
+    const concreteFollowUps: PlanDraftNode[] = [];
     const bridgeFragments: SelectionNode[] = [];
     for (const concrete of schema.getPossibleTypes(returnType)) {
       if (!stitchingInfo.mergedTypes[concrete.name]) {
@@ -1737,7 +1737,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlan
       planCtx,
     );
     if (localIslands.length) {
-      const followUp: QueryPlanBuildNode =
+      const followUp: PlanDraftNode =
         localIslands.length === 1 ? localIslands[0]! : { kind: 'Parallel', nodes: localIslands };
       return sequenceRootFollowUps(rootNode, followUp);
     }

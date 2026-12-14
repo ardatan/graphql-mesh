@@ -11,7 +11,7 @@ import {
   mergeArgsFromKeys as mergeArgsFromKeysImport,
 } from '../mergeEntry.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import { bindMergeNodeVariables as bindMergeNodeVariablesImport } from './batchFetchNode.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
 import {
@@ -89,7 +89,7 @@ export function normalizeExecutorRejection(err: unknown): Error {
  * federation `_entities` or plain stitching `usersByIds` alike.
  */
 export function tryExecuteEntitiesBatch(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   parentsWithPaths: ParentWithGatewayPath[],
   nodeSubschema: Subschema,
   ctx: BackboneExecutionContext,

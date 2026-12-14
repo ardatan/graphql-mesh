@@ -1,5 +1,5 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import type { QueryPlanBuildNode, StitchReuseNode, StitchReuseSelection } from '../../types.js';
+import type { PlanDraftNode, StitchReuseNode, StitchReuseSelection } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 function compileNodes(selectionSet: SelectionSetNode): StitchReuseNode[] {
@@ -86,10 +86,7 @@ function leafNames(selectionSet: SelectionSetNode): string[] {
   return names;
 }
 
-export function stampReuseSelections(
-  root: QueryPlanBuildNode,
-  _planCtx?: PlanCtx,
-): QueryPlanBuildNode {
+export function stampReuseSelections(root: PlanDraftNode, _planCtx?: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampReuseSelections(node)) };
   }
@@ -104,7 +101,7 @@ export function stampReuseSelections(
     return root.continue ? { ...root, continue: stampReuseSelections(root.continue) } : root;
   }
   if (root.kind === 'Fetch') {
-    const stamped: QueryPlanBuildNode = {
+    const stamped: PlanDraftNode = {
       ...root,
       reuseSelection: compileReuseSelection(root.selectionSet),
       nullEntityLeafNames: leafNames(root.selectionSet),

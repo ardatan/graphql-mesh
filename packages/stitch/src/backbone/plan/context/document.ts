@@ -14,7 +14,7 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from '../../mergeEntry.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { filterVariableDefinitions } from '../selection/usedVariables.js';
 import {
@@ -38,10 +38,10 @@ function collectSelectionVariableNames(selectionSet: SelectionSetNode): Set<stri
 }
 
 function addClientVariableDefinitions(
-  document: NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['document']>,
+  document: NonNullable<Extract<PlanDraftNode, { kind: 'Fetch' }>['document']>,
   used: Set<string>,
   operation: OperationDefinitionNode,
-): NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['document']> {
+): NonNullable<Extract<PlanDraftNode, { kind: 'Fetch' }>['document']> {
   const clientDefs = filterVariableDefinitions(operation.variableDefinitions, used);
   if (!clientDefs?.length) {
     return document;
@@ -92,9 +92,9 @@ function clientVariableNames(
  * matching the document execute used to rebuild on every request.
  */
 export function stampContextFetchDocument(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   operation: OperationDefinitionNode,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   const typeName = node.entityTypeName;
   const contextArguments = node.contextArguments;
   if (typeName == null || contextArguments == null || contextArguments.length === 0) {
@@ -184,10 +184,7 @@ export function stampContextFetchDocument(
 }
 
 /** Stamp contextual Fetch documents after node selection is final. */
-export function stampContextFetchDocuments(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function stampContextFetchDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const operation = stampOperation(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {

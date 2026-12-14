@@ -1,5 +1,5 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import type { QueryPlanBuildNode } from '../types.js';
+import type { PlanDraftNode } from '../types.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { mergeKeyNamesFromSelection } from './selection/mergeKeys.js';
 import { collectUsedVariableNames } from './selection/usedVariables.js';
@@ -52,7 +52,7 @@ function rootTopKeys(selectionSet: SelectionSetNode | undefined): string[] {
 
 function mergeKeysFor(
   planCtx: PlanCtx,
-  subschema: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['subschema'],
+  subschema: Extract<PlanDraftNode, { kind: 'Fetch' }>['subschema'],
   entityTypeName: string | undefined,
 ): { mergeKeyNames: string[]; allMergeKeyNames: string[] } {
   if (entityTypeName == null) {
@@ -75,7 +75,7 @@ function mergeKeysFor(
  * Stamp facts execute used to recompute from node AST: used variable names,
  * leaf-only selections, and merge-key field names. Runs after coalesce.
  */
-export function stampExecuteFacts(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function stampExecuteFacts(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampExecuteFacts(node, planCtx)) };
   }

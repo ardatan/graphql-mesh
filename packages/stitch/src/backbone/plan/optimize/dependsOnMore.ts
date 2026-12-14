@@ -5,7 +5,7 @@ import {
   parseContextSelectionPath,
   pathSegmentMatchesContextKey,
 } from '../../contextArguments.js';
-import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { memoFetchFlattenPaths } from '../planCaches.js';
 import { resolveToWriteNeededParentPaths } from '../resolveTo/config.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -14,7 +14,7 @@ import { entityTypeKey } from './fetchKeys.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames, findMergeFieldConfig } from './requires.js';
 
-function flattenPathsFor(fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>, planCtx?: PlanCtx) {
+function flattenPathsFor(fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>, planCtx?: PlanCtx) {
   return planCtx
     ? memoFetchFlattenPaths(planCtx, fetch, () => fetchFlattenPaths(fetch))
     : fetchFlattenPaths(fetch);
@@ -116,8 +116,8 @@ export function collectContextNeeds(
  */
 export function nestedEntityKeyDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
@@ -196,8 +196,8 @@ export function nestedEntityKeyDependsOn(
  * Kept out of the prefix loop's same-path exclusion (avoids A↔B cycles there).
  */
 export function resolveToArgsDependsOn(
-  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   const write = later.resolveToWrite;
@@ -268,8 +268,8 @@ export function resolveToArgsDependsOn(
 
 export function entityKeyDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-  earlier: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
@@ -330,9 +330,9 @@ export function entityKeyDependsOn(
 }
 
 export function collectEntityFetchOrders(
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   locs: Array<{
-    fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>;
     order: number;
   }>,
   counter: { n: number },
@@ -370,13 +370,13 @@ export function collectEntityFetchOrders(
 }
 
 export function applyFetchOrderUpdates(
-  node: QueryPlanBuildNode,
-  updates: Map<number, Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null>,
+  node: PlanDraftNode,
+  updates: Map<number, Extract<PlanDraftNode, { kind: 'Fetch' }> | null>,
   counter: { n: number },
-): QueryPlanBuildNode | null {
+): PlanDraftNode | null {
   if (node.kind === 'Fetch') {
     const my = counter.n++;
-    let next: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null = node;
+    let next: Extract<PlanDraftNode, { kind: 'Fetch' }> | null = node;
     if (updates.has(my)) {
       next = updates.get(my) ?? null;
     }
@@ -416,7 +416,7 @@ export function applyFetchOrderUpdates(
   if (node.kind !== 'Sequence' && node.kind !== 'Parallel') {
     return node;
   }
-  const next: QueryPlanBuildNode[] = [];
+  const next: PlanDraftNode[] = [];
   for (const child of node.nodes) {
     const mapped = applyFetchOrderUpdates(child, updates, counter);
     if (mapped) {
