@@ -1,6 +1,6 @@
 import { Kind, type FieldNode, type SelectionSetNode } from 'graphql';
 import { stripOwnSkipIncludeDirectives } from '../complete/runIfRoot.js';
-import { isUnconditionallyOmittedByDirectives } from '../local/hopMeta.js';
+import { isUnconditionallyOmittedByDirectives } from '../local/nodeMeta.js';
 import { selectionSetOf } from './setBasics.js';
 
 /** Literal `@skip(if: true)` / `@include(if: false)` - never plan this field. */

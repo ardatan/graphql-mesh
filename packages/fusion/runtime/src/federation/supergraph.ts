@@ -64,7 +64,7 @@ export function isSubgraphDeferEnabled(
  * Merge gateway `additionalTypeDefs` that carry `@resolveTo` onto the stitch
  * typeDefs and ensure the `@resolveTo` directive definition is present.
  *
- * All `@resolveTo` hops - including `pubsubTopic` subscriptions - are planned
+ * All `@resolveTo` nodes - including `pubsubTopic` subscriptions - are planned
  * first-class by the stitch backbone from directive extensions. Do not
  * synthesize classic additionalResolvers from `@resolveTo` here.
  */

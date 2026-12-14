@@ -128,7 +128,7 @@ export function validateResolveToConfig(
     isResolveToJsonSourceArgs(resolveTo.sourceArgs) &&
     resolveToJsonSourceArgsUsesBatch(resolveTo.sourceArgs);
   const isLegacyBatch = hasKeysArg && hasKeyField;
-  const isBatchHop = isLegacyBatch || sourceArgsJsonBatch;
+  const isBatchNode = isLegacyBatch || sourceArgsJsonBatch;
 
   if (
     sourceArgsJsonBatch &&
@@ -151,7 +151,7 @@ export function validateResolveToConfig(
       );
     }
   }
-  if (hasValueKeyField && !isBatchHop) {
+  if (hasValueKeyField && !isBatchNode) {
     errors.push(
       `@resolveTo on ${locationLabel} specifies valueKeyField without a batch @resolveTo configuration`,
     );
@@ -181,12 +181,12 @@ export function validateResolveToConfig(
     );
   }
   if (
-    isBatchHop &&
+    isBatchNode &&
     resolveTo.resultSelection &&
     resolveToJsonSourceArgsUsesThis(resolveTo.resultSelection)
   ) {
     errors.push(
-      `@resolveTo on ${locationLabel} uses $this in resultSelection on a batch hop; $this is only available on non-batch Fetch hops`,
+      `@resolveTo on ${locationLabel} uses $this in resultSelection on a batch node; $this is only available on non-batch Fetch nodes`,
     );
   }
   return errors;

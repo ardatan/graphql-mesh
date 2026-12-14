@@ -691,7 +691,7 @@ describe('shareable partial-union nested union condition', () => {
 
 /**
  * requiredSelectionSet deps under a shareable partial-union path must keep
- * exclusive member fields (OnlyA.tag) for the dependent hop even when the
+ * exclusive member fields (OnlyA.tag) for the dependent node even when the
  * client also selects that exclusive field (client still intersection-null).
  */
 describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
@@ -913,14 +913,14 @@ describe('shareable partial-union requiredSelectionSet exclusive dep', () => {
 
   it('keeps OnlyA.tag for author dep when client also requests exclusive tag', async () => {
     // Client selects Tagged.tag (exclusive OnlyA must stay intersection-null)
-    // while Parent.author requiredSelectionSet still needs OnlyA.tag for the hop.
+    // while Parent.author requiredSelectionSet still needs OnlyA.tag for the node.
     const { data, authorsSeen, joined } = await runClientAndAuthor('action-first');
     expect(data).toEqual({
       parent: {
         id: '1',
         // Exclusive OnlyA on the shareable path: client still intersection-null
         action: { tag: null },
-        // Dep must still read OnlyA.tag ("7") for the author hop
+        // Dep must still read OnlyA.tag ("7") for the author node
         author: { id: '7', name: 'A7' },
       },
     });

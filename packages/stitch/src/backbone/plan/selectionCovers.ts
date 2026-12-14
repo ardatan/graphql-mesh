@@ -1,7 +1,7 @@
 import type { FieldNode, SelectionSetNode } from 'graphql';
 import type { VariableValues } from '@graphql-tools/utils';
-import { coverageProgramCovers } from '../execute/coverage.js';
-import { compileCoverageProgram } from './selection/coverage.js';
+import { coverageSelectionCovers } from '../execute/coverage.js';
+import { compileCoverageSelection } from './selection/coverage.js';
 
 /**
  * True when `source` covers every field `needed` asks for.
@@ -18,9 +18,9 @@ export function selectionSetCovers(
   if (source == null) {
     return false;
   }
-  return coverageProgramCovers(
-    compileCoverageProgram(source, true),
-    compileCoverageProgram(needed, false),
+  return coverageSelectionCovers(
+    compileCoverageSelection(source, true),
+    compileCoverageSelection(needed, false),
     variableValues,
   );
 }

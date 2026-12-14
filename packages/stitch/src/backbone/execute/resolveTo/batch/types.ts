@@ -1,5 +1,5 @@
 import type { FieldNode, GraphQLNamedType, OperationTypeNode } from 'graphql';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
+import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../../types.js';
 
 export type ResolveToBatchParent = {
   parent: Record<string, any>;
@@ -16,7 +16,7 @@ export type BatchArgGroup = {
   parentKeyIndex: number[];
 };
 
-export type ResolveToBatchNode = Extract<StitchPlanNode, { kind: 'BatchFetch' }>;
+export type ResolveToBatchNode = Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
 
 export type ResolveToBatchRunContext = {
   node: ResolveToBatchNode;

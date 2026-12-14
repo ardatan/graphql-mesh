@@ -483,7 +483,7 @@ export function createFederationTransform(config: FederationTransformConfig): Su
               !!fieldConfig.args?.[effectiveKeyArg] &&
               isListType(getNullableType(fieldConfig.args[effectiveKeyArg].type));
             // Multi-arg entry fields (multi-field keys, @requires extras) need Mesh
-            // `@merge` / argsExpr — `@lookup` hop synthesis only maps one keyArg today.
+            // `@merge` / argsExpr — `@lookup` node synthesis only maps one keyArg today.
             const multiArg = argNames.length > 1;
             // Fed draft: `@lookup` must be Query-reachable — non-Query resolveReference
             // stays on Mesh `@merge`.

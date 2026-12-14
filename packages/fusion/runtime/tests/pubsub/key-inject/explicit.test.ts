@@ -64,7 +64,7 @@ describe('gateway @pubsubPublish key inject: explicit selection and interface', 
       unifiedGraph,
       getUnifiedGraphSDL: () => supergraphSdl,
       onSubgraphExecute(_name, execReq) {
-        // Return source fields only under the aliases the hop document selects.
+        // Return source fields only under the aliases the node document selects.
         const printed = print(execReq.document);
         const createProduct: Record<string, unknown> = {};
         for (const m of printed.matchAll(/([_A-Za-z]\w*)\s*:\s*id\b/g)) {

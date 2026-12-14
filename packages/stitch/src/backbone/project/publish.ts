@@ -19,7 +19,7 @@ const collectProjectionFields = collectProjectionFieldsImport;
  * executor projections already store wire values, so this returns `result.data`
  * unchanged when no {@link LOCAL_ROOT_LEAF_KEYS} remain.
  */
-export function completedDataForStitchPlanPublish(
+export function completedDataForQueryPlanPublish(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,

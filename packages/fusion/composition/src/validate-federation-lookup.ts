@@ -295,7 +295,7 @@ function validateLookupArgument(opts: {
   }
 
   const keyPath = resolveLookupKeyField(arg.name, isApps);
-  // OneOf / alternate maps (`{ id } | { name }`) are not supported by Mesh hop
+  // OneOf / alternate maps (`{ id } | { name }`) are not supported by Mesh node
   // synthesis yet — reject rather than silently accepting incomplete coverage.
   if (keyPath.includes('{') || keyPath.includes('|')) {
     errors.push(

@@ -10,7 +10,7 @@ import {
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import {
-  buildStitchPlan,
+  buildQueryPlan,
   fieldConfigsWithContextArguments,
   getBackboneExecutorBySchema,
   injectContextBridgesIntoSelections,
@@ -252,7 +252,7 @@ describe('Federation @context / @fromContext', () => {
     expect(rootResolve?.name).toBe('backboneRootProxyingResolver');
   });
 
-  it('plans a context-bearing entity hop with parentDepth rewrite', () => {
+  it('plans a context-bearing entity node with parentDepth rewrite', () => {
     const schema = createGateway();
     const document = parse(/* GraphQL */ `
       {
@@ -264,14 +264,14 @@ describe('Federation @context / @fromContext', () => {
       }
     `);
     const operation = document.definitions[0] as import('graphql').OperationDefinitionNode;
-    const plan = buildStitchPlan(schema, operation, {}, undefined);
+    const plan = buildQueryPlan(schema, operation, {}, undefined);
     expect(plan.incomplete).toBe(false);
     let found = false;
     const walk = (node: any) => {
       if (!node) {
         return;
       }
-      if (node.kind === 'Fetch' && node.contextArguments?.length) {
+      if (node.kind === 'FetchNode' && node.contextArguments?.length) {
         found = true;
         expect(node.contextArguments[0].parentDepth).toBe(1);
         expect(node.contextArguments[0].argName).toBe('code');
@@ -1058,7 +1058,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     const entities = entityRequests(bag);
     expect(entities.length).toBeGreaterThanOrEqual(1);
     // parentDepth should be 2 (Transaction -> Wrapper -> User)
-    const plan = buildStitchPlan(
+    const plan = buildQueryPlan(
       (await import('../src/supergraph')).getStitchedSchemaFromSupergraphSdl({
         supergraphSdl: WRAPPER_SUPERGRAPH,
         onSubschemaConfig(s) {
@@ -1071,7 +1071,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
     );
     let depth: number | undefined;
     const walk = (n: any) => {
-      if (n?.kind === 'Fetch' && n.contextArguments?.[0]) {
+      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]) {
         depth = n.contextArguments[0].parentDepth;
       }
       for (const c of n?.nodes ?? []) walk(c);
@@ -1176,11 +1176,11 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
         wrapper { transactions { amount } }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     let sawProviders = false;
     let coalescedFetch: any;
     const walk = (n: any) => {
-      if (n?.kind === 'Fetch' && n.contextArguments?.[0]?.providerTypeNames?.length) {
+      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]?.providerTypeNames?.length) {
         sawProviders = true;
         expect(n.contextArguments[0].providerTypeNames).toContain('User');
         const paths = (n.flattenPaths ?? []) as string[][];
@@ -1254,10 +1254,10 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
         );
       },
     });
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     let coalescedFetch: any;
     const walk = (n: any) => {
-      if (n?.kind === 'Fetch' && n.contextArguments?.[0]?.providerTypeNames?.length) {
+      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]?.providerTypeNames?.length) {
         const paths = (n.flattenPaths ?? []) as string[][];
         if (paths.length >= 4) {
           coalescedFetch = n;
@@ -1352,7 +1352,7 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
         ],
       },
     });
-    // Root hop must request the bridge alias so context still reads USD/EUR.
+    // Root node must request the bridge alias so context still reads USD/EUR.
     const rootReq = bag.find(r => !r.query.includes('_entities'));
     expect(rootReq?.query).toMatch(/__mesh_ctx_currency\s*:\s*currency/);
     const payload = JSON.stringify(entityRequests(bag));
@@ -1808,11 +1808,11 @@ describe('fromContext gateway-parity (adapted from gateway#2703)', () => {
       }
     }`);
     // Both context arguments must share one Fetch (provider-scoped allocation
-    // on a single hop). Separate Fetches would not exercise the occurrence map.
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    // on a single node). Separate Fetches would not exercise the occurrence map.
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const contextualFetches: any[] = [];
     const walk = (n: any) => {
-      if (n?.kind === 'Fetch' && n.contextArguments?.length) {
+      if (n?.kind === 'FetchNode' && n.contextArguments?.length) {
         contextualFetches.push(n);
       }
       for (const c of n?.nodes ?? []) walk(c);
@@ -2323,7 +2323,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     const { stitchSchemas } = await import('@graphql-tools/stitch');
     // User.preferences { isoCode } is the context selection. Sibling paths
     // …/preferences and …/isoCode both select `isoCode`; with flat neededKeys
-    // each looked like the other's provider → schedule cycle.
+    // each looked like the other's provider → dependencies cycle.
     const subgraph = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Preference {
@@ -2430,8 +2430,8 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
         }
       }
     }`);
-    // Must plan without "Stitch plan schedule has a cycle".
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    // Must plan without "Stitch plan dependencies has a cycle".
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
     const executor = getBackboneExecutorBySchema(schema);
     const result = (await executor({ document })) as ExecutionResult;
@@ -2558,7 +2558,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
         }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
 
     type FetchNode = {
@@ -2572,7 +2572,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     const fetches: FetchNode[] = [];
     const walk = (n: any) => {
       if (!n || typeof n !== 'object') return;
-      if (n.kind === 'Fetch') fetches.push(n);
+      if (n.kind === 'FetchNode') fetches.push(n);
       if (Array.isArray(n.nodes)) n.nodes.forEach(walk);
       if (Array.isArray(n.aliases)) n.aliases.forEach(walk);
       if (n.continue) walk(n.continue);
@@ -2609,7 +2609,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     for (const dep of prefsLabel!.dependsOn ?? []) {
       expect(localeIds.has(dep)).toBe(false);
     }
-    // Both contextual hops depend on the root User fetch (declared provider path),
+    // Both contextual nodes depend on the root User fetch (declared provider path),
     // not on each other's Order.* namesake selections.
     expect(localeLabel!.dependsOn ?? []).toContain('f0');
     expect(prefsLabel!.dependsOn ?? []).toContain('f0');
@@ -2677,7 +2677,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     const { stitchSchemas } = await import('@graphql-tools/stitch');
     // Flatten path uses response key `people` (alias of users). Without the
     // operation in typeNamesAlongFlattenPath, Query.people is missing and the
-    // User provider is not found — Locale can schedule before preferences.
+    // User provider is not found — Locale can dependencies before preferences.
     // Preference.isoCode lives on a second subgraph so it is a real separate Fetch.
     const accounts = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -2788,7 +2788,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
         }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
 
     type FetchNode = {
@@ -2802,7 +2802,7 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
     const fetches: FetchNode[] = [];
     const walk = (n: any) => {
       if (!n || typeof n !== 'object') return;
-      if (n.kind === 'Fetch') fetches.push(n);
+      if (n.kind === 'FetchNode') fetches.push(n);
       if (Array.isArray(n.nodes)) n.nodes.forEach(walk);
       if (Array.isArray(n.aliases)) n.aliases.forEach(walk);
       if (n.continue) walk(n.continue);
@@ -3325,7 +3325,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
       },
     });
     // Plan must target parentDepth 1 (B), not 2 (A).
-    const plan = buildStitchPlan(
+    const plan = buildQueryPlan(
       schema,
       parse(`{ a { b { c { prop } } } }`).definitions[0] as any,
       {},
@@ -3333,7 +3333,7 @@ describe('Apollo GraphOS use-contexts doc scenarios', () => {
     );
     let depth: number | undefined;
     const walk = (n: any) => {
-      if (n?.kind === 'Fetch' && n.contextArguments?.[0]) {
+      if (n?.kind === 'FetchNode' && n.contextArguments?.[0]) {
         depth = n.contextArguments[0].parentDepth;
       }
       for (const c of n?.nodes ?? []) walk(c);
@@ -4540,7 +4540,7 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
   it('ordinary BatchFetch beside contextual Fetch keeps completion ids', async () => {
     // Two subgraphs so Book/Magazine need entity Fetches. Dual-root coalesce +
     // Magazine batch beside contextual Item. (Per-alias multi-id re-expand is
-    // covered by packages/stitch/tests/backbone/batch-fetch-schedule-meta.test.ts.)
+    // covered by packages/stitch/tests/backbone/batch-fetch-dependency-meta.test.ts.)
     const { makeExecutableSchema } = await import('@graphql-tools/schema');
     const { stitchSchemas } = await import('@graphql-tools/stitch');
     const shelves = makeExecutableSchema({
@@ -4686,34 +4686,34 @@ describe('fromContext CodeRabbit regressions (tip 64b92aa batch)', () => {
         item { label }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const hops: any[] = [];
+    const nodes: any[] = [];
     const walk = (n: any) => {
-      if (n?.kind === 'Fetch' || n?.kind === 'BatchFetch') {
-        hops.push(n);
+      if (n?.kind === 'FetchNode' || n?.kind === 'BatchFetchNode') {
+        nodes.push(n);
       }
       for (const c of n?.nodes ?? []) walk(c);
       if (n?.continue) walk(n.continue);
     };
     walk(planTree(plan));
-    expect(hops.length).toBeGreaterThan(0);
-    for (const h of hops) {
+    expect(nodes.length).toBeGreaterThan(0);
+    for (const h of nodes) {
       expect(typeof h.id).toBe('string');
       expect(h.id.length).toBeGreaterThan(0);
     }
 
     // Require a real ordinary BatchFetch (Book+Magazine) beside contextual Item —
     // not a flat Parallel coincidence of unrelated root Fetches.
-    const ordinary = hops.find(
+    const ordinary = nodes.find(
       (h: any) =>
-        h.kind === 'BatchFetch' &&
+        h.kind === 'BatchFetchNode' &&
         h.aliases?.some((a: any) => a.entityTypeName === 'Book') &&
         h.aliases?.some((a: any) => a.entityTypeName === 'Magazine'),
     );
-    const contextual = hops.find(
-      (h: any) => h.kind === 'Fetch' && h.entityTypeName === 'Item' && h.contextArguments?.length,
+    const contextual = nodes.find(
+      (h: any) => h.kind === 'FetchNode' && h.entityTypeName === 'Item' && h.contextArguments?.length,
     );
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();

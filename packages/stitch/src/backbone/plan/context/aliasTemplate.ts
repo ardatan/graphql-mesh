@@ -7,7 +7,7 @@ import {
   type OperationDefinitionNode,
   type VariableDefinitionNode,
 } from 'graphql';
-import type { StitchContextAliasTemplate, StitchPlanNode } from '../../types.js';
+import type { StitchContextAliasTemplate, QueryPlanBuildNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 interface AliasRewriteSite {
@@ -116,21 +116,21 @@ export function compileContextAliasTemplate(
   };
 }
 
-export function stampContextAliasTemplates(root: StitchPlanNode, _planCtx?: PlanCtx): StitchPlanNode {
+export function stampContextAliasTemplates(root: QueryPlanBuildNode, _planCtx?: PlanCtx): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampContextAliasTemplates(node)) };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
       ifClause: root.ifClause ? stampContextAliasTemplates(root.ifClause) : undefined,
       elseClause: root.elseClause ? stampContextAliasTemplates(root.elseClause) : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
     return root.continue ? { ...root, continue: stampContextAliasTemplates(root.continue) } : root;
   }
-  if (root.kind === 'Fetch') {
+  if (root.kind === 'FetchNode') {
     const stamped =
       root.document != null && root.groupVariableNames?.length && root.contextCanAlias
         ? {
@@ -143,7 +143,7 @@ export function stampContextAliasTemplates(root: StitchPlanNode, _planCtx?: Plan
       ? { ...stamped, continue: stampContextAliasTemplates(stamped.continue) }
       : stamped;
   }
-  if (root.kind === 'BatchFetch' && root.continue) {
+  if (root.kind === 'BatchFetchNode' && root.continue) {
     return { ...root, continue: stampContextAliasTemplates(root.continue) };
   }
   return root;

@@ -1228,7 +1228,7 @@ describe('@provides only fetches client-requested fields', () => {
 
   it('does not treat Book-conditioned @provides title as covered on Magazine', async () => {
     // Shared provided set must stay unconditional-only — `... on Book { title }`
-    // must not suppress the owner hop for Magazine.title.
+    // must not suppress the owner node for Magazine.title.
     const owner = buildSubgraphSchema([
       {
         typeDefs: parse(/* GraphQL */ `
@@ -1343,8 +1343,8 @@ describe('@provides only fetches client-requested fields', () => {
   });
 
   // Direct Media.publisher under abstract parent: type-conditioned @provides on
-  // Book/Magazine must still cover publisher leaves (no owner hop).
-  it('covers Media.publisher from Book/Magazine-conditioned @provides without owner hop', async () => {
+  // Book/Magazine must still cover publisher leaves (no owner node).
+  it('covers Media.publisher from Book/Magazine-conditioned @provides without owner node', async () => {
     const owner = buildSubgraphSchema([
       {
         typeDefs: parse(/* GraphQL */ `
@@ -1653,7 +1653,7 @@ describe('@provides only fetches client-requested fields', () => {
         c => c.subgraph === 'provider' && c.query.includes('publisher') && c.query.includes('name'),
       ),
     ).toBe(true);
-    // Owner hop (if any) must fetch keys only — never Publisher.name.
+    // Owner node (if any) must fetch keys only — never Publisher.name.
     for (const c of subgraphCalls.filter(x => x.subgraph === 'owner')) {
       expect(c.query).not.toMatch(/\bname\b/);
     }

@@ -3,9 +3,9 @@ import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import {
-  buildStitchPlan,
+  buildQueryPlan,
   getBackboneExecutorBySchema,
-  type StitchPlanNode,
+  type QueryPlanBuildNode,
 } from '../../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
 
@@ -16,36 +16,36 @@ export async function exec(
   return (await executor(request)) as ExecutionResult;
 }
 
-export function findResolveToHop(
-  node: StitchPlanNode | undefined,
+export function findResolveToNode(
+  node: QueryPlanBuildNode | undefined,
   responseKey: string,
   parentTypeName?: string,
-): StitchPlanNode | null {
+): QueryPlanBuildNode | null {
   if (!node) return null;
-  if (node.kind === 'Fetch' && node.resolveToWrite?.responseKey === responseKey) {
+  if (node.kind === 'FetchNode' && node.resolveToWrite?.responseKey === responseKey) {
     if (!parentTypeName || node.parentTypeName === parentTypeName) {
       return node;
     }
   }
-  if (node.kind === 'BatchFetch' && node.resolveToBatch?.responseKey === responseKey) {
+  if (node.kind === 'BatchFetchNode' && node.resolveToBatch?.responseKey === responseKey) {
     if (!parentTypeName || node.resolveToBatch.parentTypeName === parentTypeName) {
       return node;
     }
   }
   if ('continue' in node && node.continue) {
-    const found = findResolveToHop(node.continue, responseKey, parentTypeName);
+    const found = findResolveToNode(node.continue, responseKey, parentTypeName);
     if (found) return found;
   }
   if ('nodes' in node) {
     for (const child of node.nodes) {
-      const found = findResolveToHop(child, responseKey, parentTypeName);
+      const found = findResolveToNode(child, responseKey, parentTypeName);
       if (found) return found;
     }
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return (
-      findResolveToHop(node.ifClause, responseKey, parentTypeName) ??
-      findResolveToHop(node.elseClause, responseKey, parentTypeName)
+      findResolveToNode(node.ifClause, responseKey, parentTypeName) ??
+      findResolveToNode(node.elseClause, responseKey, parentTypeName)
     );
   }
   return null;

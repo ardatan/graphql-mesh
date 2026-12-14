@@ -1,6 +1,6 @@
 import type { FieldNode } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import { compileStitchExecutePlan } from '../../compileProgram.js';
+import { compileQueryPlanExecution } from '../../compileQueryPlan.js';
 import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import { planAllowsInPlaceWireProjection } from '../../project/inPlaceWire.js';
 import {
@@ -13,16 +13,16 @@ import {
   orRunIf,
   stampRunIf,
 } from '../../runIf.js';
-import type { StitchPlan, StitchPlanNode, StitchRunIf } from '../../types.js';
+import type { QueryPlan, QueryPlanBuildNode, StitchRunIf } from '../../types.js';
 import { stampContextAliasTemplates } from '../context/aliasTemplate.js';
 import { stampContextFetchDocuments } from '../context/document.js';
 import { stampContextPathBinds } from '../context/pathBinds.js';
 import { stampDelegatedDocuments } from '../delegate/document.js';
 import { stampFinalizeRootFields } from '../finalize/rootFields.js';
-import { stampHydratePrograms } from '../hydrate/program.js';
+import { stampHydrateSelections } from '../hydrate/selection.js';
 import { stampIslandIntrospectionDocuments } from '../island/introspection.js';
-import { flattenAndCoalescePlanHops } from '../local/coalesce.js';
-import { skipIncludeGateFromDirectives } from '../local/hopMetaMore.js';
+import { flattenAndCoalescePlanNodes } from '../local/coalesce.js';
+import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import {
@@ -30,7 +30,7 @@ import {
   foldSameWaveSubgraphFetches,
   groupParallelBatchFetches,
 } from '../optimize/foldCore.js';
-import { optimizeStitchPlanNode } from '../optimize/optimizeCore.js';
+import { optimizeQueryPlanNode } from '../optimize/optimizeCore.js';
 import { coalesceSamePathEntityFields, packIndependentWaves } from '../optimize/packCore.js';
 import { compressProductsIntoDeepWave, peelLeadingEntityFetches } from '../optimize/peelCore.js';
 import { peelRootParallelHeads } from '../optimize/peelMore.js';
@@ -42,9 +42,9 @@ import { buildEntityReusePlanIndex } from '../reuse/index.js';
 import { planRootField } from '../root/planRootField.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { rootOccurrenceForMerge } from '../selection/gatedWrapMerge.js';
-import { stampLeafKeyPrograms } from '../selection/leafKeys.js';
+import { stampLeafKeySelections } from '../selection/leafKeys.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
-import { stampReusePrograms } from '../selection/reuse.js';
+import { stampReuseSelections } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
 import { stampResolveToCoverage } from '../selection/resolveToCoverage.js';
 import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
@@ -57,11 +57,11 @@ import {
 } from './runIfRoot.js';
 
 /**
- * Stamp root-field `@skip`/`@include` as `runIf` on every hop. Keeps the hop
- * set variable-independent so schedules cache and conditional entity hops can
+ * Stamp root-field `@skip`/`@include` as `runIf` on every node. Keeps the node
+ * set variable-independent so schedules cache and conditional entity nodes can
  * BatchFetch together.
  */
-export function wrapRootFieldWithRunIf(field: FieldNode, plan: StitchPlanNode): StitchPlanNode {
+export function wrapRootFieldWithRunIf(field: FieldNode, plan: QueryPlanBuildNode): QueryPlanBuildNode {
   // Collect every @skip/@include (AND) — same-name gates with different
   // variables must all apply after flatten/stamp.
   const gate = skipIncludeGateFromDirectives(field.directives);
@@ -73,12 +73,12 @@ export function wrapRootFieldWithRunIf(field: FieldNode, plan: StitchPlanNode): 
 
 /**
  * Same response-key root occurrences (`increment` under `$a` and `$b`) must
- * become one hop with OR of their gates — GraphQL collects them as one field.
+ * become one node with OR of their gates — GraphQL collects them as one field.
  */
 export function wrapRootOccurrencesWithOrRunIf(
   occurrences: FieldNode[],
-  plan: StitchPlanNode,
-): StitchPlanNode {
+  plan: QueryPlanBuildNode,
+): QueryPlanBuildNode {
   let dnf: StitchRunIf | undefined;
   let sawGate = false;
   for (const field of occurrences) {
@@ -158,13 +158,13 @@ export function mutationSlotRunIf(
 
 /**
  * Finish a stitch plan from a fully populated {@link PlanCtx} (filled once in
- * {@link buildStitchPlan}). Does not mutate planCtx.
+ * {@link buildQueryPlan}). Does not mutate planCtx.
  */
-export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
-  const rootNodes: StitchPlanNode[] = [];
+export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
+  const rootNodes: QueryPlanBuildNode[] = [];
 
   // Group by response key so `... @include(if: $a) { increment }` +
-  // `... @include(if: $b) { increment }` is one hop with OR gates (queries),
+  // `... @include(if: $b) { increment }` is one node with OR gates (queries),
   // or CollectFields-ordered mutation slots (first *active* occurrence).
   const rootFields: FieldNode[] = [];
   for (const fieldNode of collectRootFieldNodesPreservingSkipInclude(
@@ -193,7 +193,7 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
     }
   }
 
-  const buildMergedRootNode = (occurrences: FieldNode[]): StitchPlanNode => {
+  const buildMergedRootNode = (occurrences: FieldNode[]): QueryPlanBuildNode => {
     const first = occurrences[0]!;
     let mergedCleaned = rootOccurrenceForMerge(first);
     for (let i = 1; i < occurrences.length; i++) {
@@ -202,7 +202,7 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
     if (first.name.value === '__schema' || first.name.value === '__type') {
       const rootType = getDefinedRootType(planCtx.schema, planCtx.operation.operation);
       return {
-        kind: 'Island',
+        kind: 'IslandNode',
         parentTypeName: rootType.name,
         fieldNode: mergedCleaned,
       };
@@ -244,7 +244,7 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
       const already = scheduledCount.get(key) ?? 0;
       const earlier = allOccs.slice(0, already);
       // First slot: OR(contiguous). Later slots: contiguous ∧ ¬earlier so the
-      // hop runs at the first *active* document position (CollectFields order).
+      // node runs at the first *active* document position (CollectFields order).
       planMergedRoot(key, allOccs, mutationSlotRunIf(contiguous, earlier));
       scheduledCount.set(key, already + contiguous.length);
       i = j + 1;
@@ -273,7 +273,7 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
   // Mutations often share subgraph state (requestId counters); root fields must
   // run in document order. Queries/subscriptions can fan out in Parallel.
   const isMutation = planCtx.operation.operation === 'mutation';
-  const rootRaw: StitchPlanNode =
+  const rootRaw: QueryPlanBuildNode =
     rootNodes.length === 1
       ? rootNodes[0]!
       : {
@@ -283,15 +283,15 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
 
   // Post-root passes share (node, planCtx); query-only steps are conditional.
   // Matching helpers are passed by ref.
-  type PlanTransform = (node: StitchPlanNode, planCtx: PlanCtx) => StitchPlanNode;
+  type PlanTransform = (node: QueryPlanBuildNode, planCtx: PlanCtx) => QueryPlanBuildNode;
   const stages: PlanTransform[] = [
     // Flatten leftover Condition trees so both branches participate in
-    // coalesce / BatchFetch with per-hop runIf (schedule stays cacheable).
+    // coalesce / BatchFetch with per-node runIf (dependencies stays cacheable).
     flattenConditionsToRunIf,
-    optimizeStitchPlanNode,
+    optimizeQueryPlanNode,
     coalesceSamePathEntityFields,
     // Second optimize pass feeds pack (same as the previous nested call).
-    optimizeStitchPlanNode,
+    optimizeQueryPlanNode,
     packIndependentWaves,
   ];
   if (!isMutation) {
@@ -315,34 +315,34 @@ export function buildCompletePlan(planCtx: PlanCtx): StitchPlan {
   }
   stages.push(
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn
-    // after fold; drop back-edges so the schedule stays a DAG.
+    // after fold; drop back-edges so the dependencies stays a DAG.
     stripDependsOnCycles,
-    // After fold: leaf entity hops with mixed root+nested paths may prefetch
+    // After fold: leaf entity nodes with mixed root+nested paths may prefetch
     // HTTP once root producers complete (reuse seeds nested wiring later).
     annotateEntityPrefetch,
-    // Stamp Federation `@fromContext` rewrites onto entity hops before docs.
+    // Stamp Federation `@fromContext` rewrites onto entity nodes before docs.
     attachContextArgumentsToPlan,
-    // Prebuild hop documents at plan time (queries + mutations).
+    // Prebuild node documents at plan time (queries + mutations).
     preparePlanDocuments,
-    // Final plan: flatten control-flow then coalesce overlapping local hops.
-    flattenAndCoalescePlanHops,
-    // Execute stamps read the finished hop tree and the client operation.
+    // Final plan: flatten control-flow then coalesce overlapping local nodes.
+    flattenAndCoalescePlanNodes,
+    // Execute stamps read the finished node tree and the client operation.
     // Plan-level fields below do not return a node, so they stay outside.
     stampExecuteFacts,
     stampContextFetchDocuments,
     stampContextPathBinds,
     stampContextAliasTemplates,
-    stampLeafKeyPrograms,
-    stampReusePrograms,
+    stampLeafKeySelections,
+    stampReuseSelections,
     stampStitchKeyInjects,
     stampIslandIntrospectionDocuments,
     stampDelegatedDocuments,
-    stampHydratePrograms,
+    stampHydrateSelections,
     stampResolveToCoverage,
   );
 
-  const root = stages.reduce<StitchPlanNode>((node, stage) => stage(node, planCtx), rootRaw);
-  const plan = compileStitchExecutePlan(root);
+  const root = stages.reduce<QueryPlanBuildNode>((node, stage) => stage(node, planCtx), rootRaw);
+  const plan = compileQueryPlanExecution(root);
   return {
     operation: stampOperation(planCtx),
     fragments: stampFragments(planCtx),

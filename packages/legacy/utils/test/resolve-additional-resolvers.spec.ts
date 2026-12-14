@@ -8,7 +8,7 @@ import type { SubschemaConfig } from '@graphql-tools/delegate';
 import { execute, subscribe } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import {
-  buildStitchPlan,
+  buildQueryPlan,
   getBackboneExecutorBySchema,
   stitchSchemas,
   ValidationLevel,
@@ -925,11 +925,11 @@ describe('@resolveTo result path when the source field is missing from the gatew
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const hasComplexIsland = (n: any): boolean => {
       if (!n) return false;
-      if (n.kind === 'Island' && n.fieldNode?.name?.value === 'complexDataItem') return true;
+      if (n.kind === 'IslandNode' && n.fieldNode?.name?.value === 'complexDataItem') return true;
       if (n.continue && hasComplexIsland(n.continue)) return true;
       if (n.nodes) return n.nodes.some(hasComplexIsland);
       return false;
@@ -1102,11 +1102,11 @@ describe('@resolveTo result path when the source field is missing from the gatew
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const hasComplexIsland = (n: any): boolean => {
       if (!n) return false;
-      if (n.kind === 'Island' && n.fieldNode?.name?.value === 'complexDataItem') return true;
+      if (n.kind === 'IslandNode' && n.fieldNode?.name?.value === 'complexDataItem') return true;
       if (n.continue && hasComplexIsland(n.continue)) return true;
       if (n.nodes) return n.nodes.some(hasComplexIsland);
       return false;

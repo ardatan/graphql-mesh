@@ -3,7 +3,7 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -11,7 +11,7 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 import { planTree } from '../../../../planTree';
 
 describe('resolveTo interpolation-object', () => {
@@ -109,22 +109,22 @@ describe('resolveTo interpolation-object', () => {
         }
       }
     `);
-    const objectPlan = buildStitchPlan(objectSchema, document.definitions[0] as any, {}, undefined);
-    const stringPlan = buildStitchPlan(stringSchema, document.definitions[0] as any, {}, undefined);
+    const objectPlan = buildQueryPlan(objectSchema, document.definitions[0] as any, {}, undefined);
+    const stringPlan = buildQueryPlan(stringSchema, document.definitions[0] as any, {}, undefined);
     expect(objectPlan.incompleteReasons).toEqual(new Set());
     expect(stringPlan.incompleteReasons).toEqual(new Set());
-    const objectHop = findResolveToHop(planTree(objectPlan), 'author');
-    const stringHop = findResolveToHop(planTree(stringPlan), 'author');
-    expect(objectHop?.kind).toBe('Fetch');
-    expect(stringHop?.kind).toBe('Fetch');
-    if (objectHop?.kind === 'Fetch' && stringHop?.kind === 'Fetch') {
-      expect(objectHop.resolveToWrite?.sourceArgTemplates).toBeUndefined();
-      expect(stringHop.resolveToWrite?.sourceArgTemplates).toBeUndefined();
+    const objectNode = findResolveToNode(planTree(objectPlan), 'author');
+    const stringNode = findResolveToNode(planTree(stringPlan), 'author');
+    expect(objectNode?.kind).toBe('FetchNode');
+    expect(stringNode?.kind).toBe('FetchNode');
+    if (objectNode?.kind === 'FetchNode' && stringNode?.kind === 'FetchNode') {
+      expect(objectNode.resolveToWrite?.sourceArgTemplates).toBeUndefined();
+      expect(stringNode.resolveToWrite?.sourceArgTemplates).toBeUndefined();
       expect(
-        objectHop.resolveToWrite?.sourceArgsJsonSelection?.replace(/\s+/g, ' ').trim(),
-      ).toEqual(stringHop.resolveToWrite?.sourceArgsJsonSelection?.replace(/\s+/g, ' ').trim());
-      expect(objectHop.resolveToWrite?.argsFromParent).toEqual(
-        stringHop.resolveToWrite?.argsFromParent,
+        objectNode.resolveToWrite?.sourceArgsJsonSelection?.replace(/\s+/g, ' ').trim(),
+      ).toEqual(stringNode.resolveToWrite?.sourceArgsJsonSelection?.replace(/\s+/g, ' ').trim());
+      expect(objectNode.resolveToWrite?.argsFromParent).toEqual(
+        stringNode.resolveToWrite?.argsFromParent,
       );
     }
     const objectRes = await exec(getBackboneExecutorBySchema(objectSchema), {
@@ -157,12 +157,12 @@ describe('resolveTo interpolation-object', () => {
       },
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
-    expect(hop?.kind).toBe('Fetch');
-    if (hop?.kind === 'Fetch') {
-      expect(hop.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();
-      expect(hop.resolveToWrite?.sourceArgTemplates).toMatchObject({
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'complexDataItem');
+    expect(node?.kind).toBe('FetchNode');
+    if (node?.kind === 'FetchNode') {
+      expect(node.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();
+      expect(node.resolveToWrite?.sourceArgTemplates).toMatchObject({
         id: '{root.id}',
         active: true,
         cursor: 'static',
@@ -247,13 +247,13 @@ describe('resolveTo interpolation-object', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'author');
-    expect(hop?.kind).toBe('Fetch');
-    if (hop?.kind === 'Fetch') {
-      expect(hop.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();
-      expect(hop.resolveToWrite?.sourceArgTemplates).toEqual({
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('FetchNode');
+    if (node?.kind === 'FetchNode') {
+      expect(node.resolveToWrite?.sourceArgsJsonSelection).toBeUndefined();
+      expect(node.resolveToWrite?.sourceArgTemplates).toEqual({
         label: 'id={root.authorId}',
       });
     }

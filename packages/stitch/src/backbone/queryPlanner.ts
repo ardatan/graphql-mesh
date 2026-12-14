@@ -4,7 +4,7 @@ import {
   type OperationDefinitionNode,
 } from 'graphql';
 import { getStitchingInfo } from '../getStitchingInfo.js';
-import { buildCompletePlan } from './plan/complete/buildCompletePlan.js';
+import { buildCompleteQueryPlan } from './plan/complete/buildCompleteQueryPlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
 import { buildProjectionPlan } from './plan/projection/build.js';
@@ -12,15 +12,15 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
 import { collectVariableDefaults } from './runIf.js';
-import { emptyStitchExecutePlan } from './compileProgram.js';
-import type { StitchPlan } from './types.js';
+import { emptyQueryPlanExecution } from './compileQueryPlan.js';
+import type { QueryPlan } from './types.js';
 
-export { mergeLocalFieldHopsForTest } from './plan/local/islands.js';
-export { localFieldHopContractKey } from './plan/local/hopMetaMore.js';
+export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';
+export { localFieldNodeContractKey } from './plan/local/nodeMetaMore.js';
 export {
   collapseSameSubschemaEntityFetchesForTest,
   expandBatchFetchForTest,
-  optimizeStitchPlanForTest,
+  optimizeQueryPlanForTest,
 } from './plan/optimize/optimizeCore.js';
 export { coalesceFetchKey, entityBatchKey } from './plan/optimize/fetchKeys.js';
 export { fieldNodeKey } from './plan/selection/fieldNodeKey.js';
@@ -29,22 +29,22 @@ export { stampSkipIncludeOntoFields } from './plan/selection/skipIncludeStamp.js
 /**
  * Build a stitch plan for one operation. Caller extracts `operation` /
  * `fragments` from the document. Variable-independent: root `@skip`/`@include`
- * become hop `runIf` gates (with plan-time vars forced so every selection stays
+ * become node `runIf` gates (with plan-time vars forced so every selection stays
  * present). Progressive override uses `activeLabels` only.
  */
-export function buildStitchPlan(
+export function buildQueryPlan(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
   activeLabels?: Iterable<string> | null,
-): StitchPlan {
+): QueryPlan {
   const stitchingInfo = getStitchingInfo(schema);
 
   if (!stitchingInfo) {
     return {
       operation,
       fragments,
-      plan: emptyStitchExecutePlan(),
+      plan: emptyQueryPlanExecution(),
       variableDefaults: collectVariableDefaults(operation, schema),
       projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
@@ -56,7 +56,7 @@ export function buildStitchPlan(
   wireNestedPlanners();
 
   // Mutation `@pubsubPublish`: collect plan descriptors + inject entity keys
-  // into the planning operation (hop documents). Client request doc stays as is.
+  // into the planning operation (node documents). Client request doc stays as is.
   const preparedPublish = prepareMutationPubSubPublishPlan(schema, operation, fragments);
   const planningOperation = preparedPublish.planningOperation;
   const planningFragments = preparedPublish.planningFragments;
@@ -65,7 +65,7 @@ export function buildStitchPlan(
   // other subscription roots still fall back to schema execute in the executor.
 
   // Abstract / interface / union selections are planned (inline fragments on
-  // root + entity hops on concrete members). Do not mark incomplete solely for
+  // root + entity nodes on concrete members). Do not mark incomplete solely for
   // abstracts - Cast/Flatten gaps must fail at execute so we fix plan quality.
 
   // Diagnostic bag stays outside try so catch can still return it.
@@ -98,10 +98,10 @@ export function buildStitchPlan(
           }
         : {}),
     };
-    // Execute stamps already read the client operation. The flat program is
+    // Execute stamps already read the client operation. The flat execution is
     // compiled once from that stamped root, including pubsub-injected plans.
-    const plan = buildCompletePlan(planCtx);
-    // Hop Fetches already carry injected selections. Keep the client operation
+    const plan = buildCompleteQueryPlan(planCtx);
+    // Node Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
     plan.fragments = fragments;
@@ -127,7 +127,7 @@ export function buildStitchPlan(
     return {
       operation,
       fragments,
-      plan: emptyStitchExecutePlan(),
+      plan: emptyQueryPlanExecution(),
       variableDefaults: collectVariableDefaults(operation, schema),
       ...(projection ? { projection } : {}),
       incomplete: true,

@@ -2,11 +2,11 @@ import { graphql, GraphQLScalarType, Kind, parse, versionInfo } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
-import { hopVariableValue } from '../../src/backbone/execute/hopVariableValue.js';
+import { nodeVariableValue } from '../../src/backbone/execute/nodeVariableValue.js';
 import {
   buildDualVariableBags,
   WIRE_VARIABLE_VALUES,
-} from '../../src/backbone/executeStitchPlan.js';
+} from '../../src/backbone/executeQueryPlan.js';
 import { getBackboneExecutorBySchema } from '../../src/backbone/index.js';
 import { wireValuesFromCoerced } from '../../src/backbone/rootProxyingResolvers.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
@@ -296,7 +296,7 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
 
   it('GQL16 serialize-back keeps parseable wire for raw Fetch (not "7")', async () => {
     const AsymInput = asymInputScalar();
-    let seenHop: unknown;
+    let seenNode: unknown;
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         scalar AsymInput
@@ -308,7 +308,7 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
         AsymInput,
         Query: {
           echo: (_: unknown, { x }: { x: unknown }) => {
-            seenHop = x;
+            seenNode = x;
             return `got:${x}`;
           },
         },
@@ -329,7 +329,7 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
       }
     `);
     const operation = document.definitions[0] as any;
-    // GQL16 path: serialize-back must not attach unparseable `"7"` for hops.
+    // GQL16 path: serialize-back must not attach unparseable `"7"` for nodes.
     const wire = wireValuesFromCoerced(schema, operation, { x: 7 });
     expect(wire.x).toBe(7);
 
@@ -342,7 +342,7 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
     } as any)) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ echo: 'got:7' });
-    expect(seenHop).toBe(7);
+    expect(seenNode).toBe(7);
   });
 
   it('GQL16 per-field wire keeps enum names when Mix also has asymmetric scalar', async () => {
@@ -434,7 +434,7 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
   });
 
   it('local Island parseValue once across execute + projection handoff', async () => {
-    // buildDualVariableBags runs once in executeStitchPlan; executor projection
+    // buildDualVariableBags runs once in executeQueryPlan; executor projection
     // reuses COERCED_VARIABLE_VALUES (no second build / parseValue).
     let parseCount = 0;
     const Counted = new GraphQLScalarType({
@@ -566,7 +566,7 @@ describe('backbone dual-bag: asymmetric input scalar', () => {
   });
 });
 
-describe('raw hop variable wire vs coerced (Upload-like)', () => {
+describe('raw node variable wire vs coerced (Upload-like)', () => {
   /** Minimal graphql-upload Upload stand-in: class instance with `.promise`. */
   class UploadLike {
     promise: Promise<{ filename: string }>;
@@ -593,24 +593,24 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
     });
   }
 
-  it('hopVariableValue keeps JSON/enum wire and falls back for non-plain objects', () => {
-    expect(hopVariableValue('RED', 1)).toBe('RED');
-    expect(hopVariableValue('2020-01-01', new Date('2020-01-01'))).toBe('2020-01-01');
-    expect(hopVariableValue({ a: 1 }, { a: 1 })).toEqual({ a: 1 });
-    expect(hopVariableValue([1, 2], [1, 2])).toEqual([1, 2]);
-    expect(hopVariableValue(null, 'x')).toBeNull();
-    expect(hopVariableValue(undefined, 'coerced')).toBe('coerced');
+  it('nodeVariableValue keeps JSON/enum wire and falls back for non-plain objects', () => {
+    expect(nodeVariableValue('RED', 1)).toBe('RED');
+    expect(nodeVariableValue('2020-01-01', new Date('2020-01-01'))).toBe('2020-01-01');
+    expect(nodeVariableValue({ a: 1 }, { a: 1 })).toEqual({ a: 1 });
+    expect(nodeVariableValue([1, 2], [1, 2])).toEqual([1, 2]);
+    expect(nodeVariableValue(null, 'x')).toBeNull();
+    expect(nodeVariableValue(undefined, 'coerced')).toBe('coerced');
 
     const upload = new UploadLike('a.txt');
     const coerced = upload.promise;
-    expect(hopVariableValue(upload, coerced)).toBe(coerced);
-    expect(hopVariableValue(Promise.resolve(1), 1)).toBe(1);
+    expect(nodeVariableValue(upload, coerced)).toBe(coerced);
+    expect(nodeVariableValue(Promise.resolve(1), 1)).toBe(1);
   });
 
   it('raw Fetch prefers coerced when GQL17-style wire is Upload-like', async () => {
     const upload = new UploadLike('doc.txt');
     const coercedFile = upload.promise;
-    let seenHopFile: unknown;
+    let seenNodeFile: unknown;
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         scalar Upload
@@ -630,7 +630,7 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
         {
           schema: remote,
           executor: (async (req: ExecutionRequest) => {
-            seenHopFile = req.variables?.file;
+            seenNodeFile = req.variables?.file;
             return { data: { read: 'ok' } };
           }) as any,
         },
@@ -653,12 +653,12 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
     } as any)) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ read: 'ok' });
-    expect(seenHopFile).toBe(coercedFile);
-    expect(seenHopFile).not.toBe(upload);
+    expect(seenNodeFile).toBe(coercedFile);
+    expect(seenNodeFile).not.toBe(upload);
   });
 
   it('raw Fetch still prefers Date string / enum name wire over coerced', async () => {
-    let seenHop: { when?: unknown; color?: unknown } | undefined;
+    let seenNode: { when?: unknown; color?: unknown } | undefined;
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         scalar Date
@@ -700,7 +700,7 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
         {
           schema: remote,
           executor: (async (req: ExecutionRequest) => {
-            seenHop = {
+            seenNode = {
               when: req.variables?.when,
               color: req.variables?.color,
             };
@@ -725,16 +725,16 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
     } as any)) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ echo: 'ok' });
-    expect(seenHop).toEqual({ when: '2020-01-02', color: 'RED' });
+    expect(seenNode).toEqual({ when: '2020-01-02', color: 'RED' });
   });
 
-  it('GraphQL 17 gateway root proxy forwards coerced Upload to the hop', async () => {
+  it('GraphQL 17 gateway root proxy forwards coerced Upload to the node', async () => {
     if (versionInfo.major < 17) {
       return;
     }
     const upload = new UploadLike('via-graphql.txt');
     const Upload = uploadScalar();
-    let seenHopFile: unknown;
+    let seenNodeFile: unknown;
     const remote = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         scalar Upload
@@ -754,7 +754,7 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
         {
           schema: remote,
           executor: (async (req: ExecutionRequest) => {
-            seenHopFile = req.variables?.file;
+            seenNodeFile = req.variables?.file;
             return { data: { read: 'ok' } };
           }) as any,
         },
@@ -777,7 +777,7 @@ describe('raw hop variable wire vs coerced (Upload-like)', () => {
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ read: 'ok' });
     // Coerced parseValue Promise, not the raw Upload wrapper from sources.
-    expect(seenHopFile).toBe(upload.promise);
-    expect(seenHopFile).not.toBe(upload);
+    expect(seenNodeFile).toBe(upload.promise);
+    expect(seenNodeFile).not.toBe(upload);
   });
 });

@@ -3,7 +3,7 @@ import type { FieldNode, FragmentDefinitionNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { selectionHasContextArguments } from '../../contextArguments.js';
 import { orRunIf } from '../../runIf.js';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
 import {
   memoFetchDependsOn,
   memoFetchFlattenPaths,
@@ -21,7 +21,7 @@ import {
   resolveToArgsDependsOn,
 } from './dependsOnMore.js';
 import { entityTypeKey, fieldArgsKey, selectionSetKey } from './fetchKeys.js';
-import { mergeHopScheduleMeta } from './foldHelpers.js';
+import { mergeNodeDependencyMeta } from './foldHelpers.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual, pathsHaveNesting } from './paths.js';
 import {
   collectSelectedFieldNames,
@@ -41,7 +41,7 @@ import {
  */
 export function collectRequiresDeps(
   stitchingInfo: StitchingInfo,
-  fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   planCtx?: PlanCtx,
 ): FieldNode[] {
   const compute = (): FieldNode[] => {
@@ -74,8 +74,8 @@ export function collectRequiresDeps(
  */
 export function requiresArgsCompatible(
   stitchingInfo: StitchingInfo,
-  a: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  b: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  a: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  b: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   planCtx?: PlanCtx,
 ): boolean {
   const byName = new Map<string, string>();
@@ -99,9 +99,9 @@ export function requiresArgsCompatible(
  */
 export function tryUnionEntityFetches(
   stitchingInfo: StitchingInfo,
-  fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
   planCtx?: PlanCtx,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> | null {
+): Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null {
   if (fetches.length < 2) {
     return null;
   }
@@ -118,7 +118,7 @@ export function tryUnionEntityFetches(
     return null;
   }
   // Do not union different field sets across different flatten paths when any
-  // side has @requires - that would schedule shippingEstimate on deep paths
+  // side has @requires - that would dependencies shippingEstimate on deep paths
   // before PRODUCTS weight is available (Hive keeps those waves separate).
   const pathKeys = new Set(
     fetches.map(f =>
@@ -130,7 +130,7 @@ export function tryUnionEntityFetches(
   );
   const requiresCounts = fetches.map(f => collectRequiresDeps(stitchingInfo, f, planCtx).length);
   const fetchesWithRequires = requiresCounts.filter(n => n > 0).length;
-  // At most one hop in the union may carry @requires fields. This allows
+  // At most one node in the union may carry @requires fields. This allows
   // inStock (no requires) ∪ shippingEstimate, but keeps requires-circular /
   // requires-with-argument sibling computed fields in separate Fetches.
   if (fetchesWithRequires > 1) {
@@ -204,11 +204,11 @@ export function tryUnionEntityFetches(
   for (let i = 1; i < fetches.length; i++) {
     runIf = orRunIf(runIf, fetches[i]!.runIf);
   }
-  // Preserve every source hop's completion IDs / dependsOn — callers may have
-  // expanded a BatchFetch that already carried schedule meta.
-  return mergeHopScheduleMeta(
+  // Preserve every source node's completion IDs / dependsOn — callers may have
+  // expanded a BatchFetch that already carried dependencies meta.
+  return mergeNodeDependencyMeta(
     {
-      kind: 'Fetch',
+      kind: 'FetchNode',
       subschema,
       entityTypeName: template.entityTypeName,
       selectionSet,
@@ -224,8 +224,8 @@ export function tryUnionEntityFetches(
  */
 export function fetchDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   fragments?: Record<string, FragmentDefinitionNode>,
   planCtx?: PlanCtx,
 ): boolean {
@@ -240,8 +240,8 @@ export function fetchDependsOn(
 
 function fetchDependsOnUncached(
   stitchingInfo: StitchingInfo,
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   fragments: Record<string, FragmentDefinitionNode> | undefined,
   planCtx: PlanCtx | undefined,
 ): boolean {
@@ -293,7 +293,7 @@ function fetchDependsOnUncached(
     return true;
   }
   // `@resolveTo` argsFromParent: earlier same-path Fetch must enrich parent
-  // fields (authorId) before the resolveToWrite hop reads them.
+  // fields (authorId) before the resolveToWrite node reads them.
   if (resolveToArgsDependsOn(later, earlier, planCtx)) {
     return true;
   }
@@ -302,7 +302,7 @@ function fetchDependsOnUncached(
   if (nestedEntityKeyDependsOn(stitchingInfo, later, earlier, planCtx)) {
     return true;
   }
-  // `@fromContext`: earlier hop must produce the provider selection.
+  // `@fromContext`: earlier node must produce the provider selection.
   if (contextProviderDependsOn(stitchingInfo, later, earlier, planCtx)) {
     return true;
   }
@@ -362,8 +362,8 @@ function fetchDependsOnUncached(
 
 export function contextProviderDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   planCtx?: PlanCtx,
 ): boolean {
   const schema = planCtx?.schema;
@@ -426,19 +426,19 @@ export function contextProviderDependsOn(
 
 /**
  * Absorb overlapping same-subgraph entity fields across two Fetches without
- * sinking a @requires hop earlier than its providers. Non-requires fields
- * (inStock) join the requires-bearing hop (shippingEstimate) at that hop's
+ * sinking a @requires node earlier than its providers. Non-requires fields
+ * (inStock) join the requires-bearing node (shippingEstimate) at that node's
  * existing position - matching Hive's single inventory selection.
  */
 export function tryAbsorbFetches(
   stitchingInfo: StitchingInfo,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  intervening: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  intervening: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
   planCtx: PlanCtx,
 ): {
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }> | null;
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }> | null;
+  earlier: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null;
+  later: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> | null;
 } | null {
   if (entityTypeKey(earlier) !== entityTypeKey(later)) {
     return null;
@@ -478,7 +478,7 @@ export function tryAbsorbFetches(
         return null;
       }
     }
-    const united: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
+    const united: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
       ...earlier,
       flattenPaths: mergedPaths,
     };
@@ -488,7 +488,7 @@ export function tryAbsorbFetches(
     const midNeedsEarlier = intervening.some(mid =>
       fetchDependsOn(stitchingInfo, mid, earlier, undefined, planCtx),
     );
-    // Prefer dropping the hop that is safe to absorb without breaking
+    // Prefer dropping the node that is safe to absorb without breaking
     // provider->requires ordering around intervening fetches.
     if (laterNeedsMid && !midNeedsEarlier) {
       return {
@@ -513,11 +513,11 @@ export function tryAbsorbFetches(
     return null;
   }
 
-  const aCommon: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
+  const aCommon: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
     ...earlier,
     flattenPaths: common,
   };
-  const bCommon: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
+  const bCommon: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
     ...later,
     flattenPaths: common,
   };
@@ -530,12 +530,12 @@ export function tryAbsorbFetches(
   const bReq = collectRequiresDeps(stitchingInfo, later, planCtx).length > 0;
 
   // Only later carries @requires: merge into later so requires stay after any
-  // providers sitting between the two hops (deep PRODUCTS before inventory).
+  // providers sitting between the two nodes (deep PRODUCTS before inventory).
   if (bReq && !aReq) {
     if (!aFullyInCommon || !bFullyInCommon) {
       return null;
     }
-    // Do not drop `earlier` if a hop between still needs it (requires-circular:
+    // Do not drop `earlier` if a node between still needs it (requires-circular:
     // Post.author must stay before Author.yearsOfExperience before byNovice).
     for (const mid of intervening) {
       if (fetchDependsOn(stitchingInfo, mid, earlier, undefined, planCtx)) {

@@ -61,7 +61,7 @@ export function findMergeFieldConfig(
   return direct;
 }
 
-/** True when any selected field on this entity hop needs `@fromContext`. */
+/** True when any selected field on this entity node needs `@fromContext`. */
 export function selectionHasContextArguments(
   stitchingInfo: StitchingInfo,
   subschema: Subschema,
@@ -423,7 +423,7 @@ export function providerOccurrenceAllocKey(
 
 /**
  * Build context rewrites for every `@fromContext` field in an entity selection
- * at `flattenPath`. Returns undefined when the hop has no contextual args.
+ * at `flattenPath`. Returns undefined when the node has no contextual args.
  */
 export function buildContextArgumentsForFetch(
   schema: GraphQLSchema,
@@ -1170,12 +1170,12 @@ function conditionalDirectiveKey(sel: FieldNode | SelectionNode): string {
 /**
  * Inject context-selection bridges onto the nearest `@context` provider
  * ancestor inside a client selection tree. Contextual fields themselves stay
- * in the tree so the planner can defer them to entity hops.
+ * in the tree so the planner can defer them to entity nodes.
  *
  * Example: `users { transactions { amount } }` where `amount` reads
  * `$userContext { currency }` becomes
  * `users { currency transactions { amount } }` so the root Fetch carries
- * the context value before the entity hop for `amount`.
+ * the context value before the entity node for `amount`.
  */
 export function injectContextBridgesIntoSelections(
   schema: GraphQLSchema,

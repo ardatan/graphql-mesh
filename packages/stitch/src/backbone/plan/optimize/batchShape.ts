@@ -9,10 +9,10 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { entityBatchKey, entityTypeKey } from './fetchKeys.js';
-import type { BatchLoc } from './hopTypes.js';
+import type { BatchLoc } from './nodeTypes.js';
 
 export function selectionIsLeafOnly(ss: SelectionSetNode): boolean {
   for (const sel of ss.selections) {
@@ -146,7 +146,7 @@ export function selectionNavigatesMergedEntity(
  * entity boundaries). Path-relative deep entity trees must stay split.
  */
 export function selectionSafeForNestedPathMerge(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): boolean {
@@ -186,20 +186,20 @@ export function entityTypeIsSelfRecursive(
   return false;
 }
 
-export function collectBatchLocs(seqs: StitchPlanNode[][]): BatchLoc[] {
+export function collectBatchLocs(seqs: QueryPlanBuildNode[][]): BatchLoc[] {
   const locs: BatchLoc[] = [];
   for (let si = 0; si < seqs.length; si++) {
     const seq = seqs[si]!;
     for (let pos = 0; pos < seq.length; pos++) {
       const n = seq[pos]!;
-      if (n.kind === 'Fetch') {
+      if (n.kind === 'FetchNode') {
         if (entityTypeKey(n) || entityBatchKey(n)) {
           locs.push({ seqIdx: si, pos, fetch: n });
         }
       } else if (n.kind === 'Parallel') {
         for (let pi = 0; pi < n.nodes.length; pi++) {
           const c = n.nodes[pi]!;
-          if (c.kind === 'Fetch' && (entityTypeKey(c) || entityBatchKey(c))) {
+          if (c.kind === 'FetchNode' && (entityTypeKey(c) || entityBatchKey(c))) {
             locs.push({
               seqIdx: si,
               pos,
@@ -216,9 +216,9 @@ export function collectBatchLocs(seqs: StitchPlanNode[][]): BatchLoc[] {
 
 /** Remove a batched Fetch from its sequence, returning { prefix, suffix }. */
 export function splitSeqAroundLoc(
-  seq: StitchPlanNode[],
+  seq: QueryPlanBuildNode[],
   loc: BatchLoc,
-): { prefix: StitchPlanNode[]; suffix: StitchPlanNode[] } {
+): { prefix: QueryPlanBuildNode[]; suffix: QueryPlanBuildNode[] } {
   const pos = loc.pos;
   if (loc.parallelIdx == null) {
     return {

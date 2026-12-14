@@ -132,7 +132,7 @@ describe('filter fields', () => {
   });
 
   // Hiding `_hidden` with `FilterRootFields` used to skip `selectionSet: '{ userId }'`
-  // after the first hop. `userById { posts { user { id } } }` must still request
+  // after the first node. `userById { posts { user { id } } }` must still request
   // `userId` from the posts list so the nested `user` resolver can delegate.
   it('still resolves nested fields when a transform filters a root field', async () => {
     const users = makeExecutableSchema({

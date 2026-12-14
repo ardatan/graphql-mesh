@@ -1,9 +1,9 @@
 import { Kind, type DirectiveNode } from 'graphql';
-import type { StitchPlanNode, StitchRunIfClause } from '../../types.js';
-import { hopCompletesIdList } from '../optimize/foldHelpers.js';
+import type { QueryPlanBuildNode, StitchRunIfClause } from '../../types.js';
+import { nodeCompletesIdList } from '../optimize/foldHelpers.js';
 import { islandFlattenPaths } from '../optimize/paths.js';
 import { typeGuardsKey } from '../typeGuards.js';
-import { isUnconditionallyOmittedByDirectives } from './hopMeta.js';
+import { isUnconditionallyOmittedByDirectives } from './nodeMeta.js';
 
 /**
  * `@skip`/`@include` clauses from fragment/field directives → Island `runIf`.
@@ -32,27 +32,27 @@ export function skipIncludeGateFromDirectives(
 }
 
 /**
- * Contract key for overlapping local hops (no parent type). Compatible
+ * Contract key for overlapping local nodes (no parent type). Compatible
  * Island / resolveToWrite Fetches that can share a runtime parent are merged
  * so execute does not overwrite and drop subfields (`Node.author` +
  * `Book.author`). Incompatible parent types under the same contract stay
  * separate (see `parentTypeNamesCanShareRuntimeParent`).
  *
  * Includes `sourceArgTemplates` so different literal/context templates do not
- * collapse via `mergeLocalFieldHops` (coalesceFetchKey runs later and cannot
+ * collapse via `mergeLocalFieldNodes` (coalesceFetchKey runs later and cannot
  * recover a discarded template map).
  *
  * @internal Exported for resolveToWrite merge-identity regressions.
  */
-export function localFieldHopContractKey(node: StitchPlanNode): string | null {
-  if (node.kind === 'Island') {
+export function localFieldNodeContractKey(node: QueryPlanBuildNode): string | null {
+  if (node.kind === 'IslandNode') {
     return `Island:${node.fieldNode.alias?.value ?? node.fieldNode.name.value}:${islandFlattenPaths(
       node,
     )
       .map(p => p.join('\0'))
       .join('/')}${typeGuardsKey(node.parentTypeGuard, node.ancestorTypeGuards)}`;
   }
-  if (node.kind === 'Fetch' && node.resolveToWrite) {
+  if (node.kind === 'FetchNode' && node.resolveToWrite) {
     const rtw = node.resolveToWrite;
     // Include delegated root field so Book.author→bookAuthor and
     // Node.author→nodeAuthor never share a contract key (merge would keep
@@ -71,7 +71,7 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
       node.ancestorTypeGuards,
     )}`;
   }
-  if (node.kind === 'BatchFetch' && node.resolveToBatch) {
+  if (node.kind === 'BatchFetchNode' && node.resolveToBatch) {
     const rtb = node.resolveToBatch;
     const flatten = node.aliases.flatMap(a => a.flattenPaths);
     return `BatchRtb:${rtb.parentTypeName ?? ''}.${rtb.responseKey}:${flatten
@@ -89,23 +89,23 @@ export function localFieldHopContractKey(node: StitchPlanNode): string | null {
 
 /**
  * True when coalescing `a`+`b` would create a dependsOn cycle using the
- * *original* schedules (before mergeLocalFieldHopScheduleMeta strips self
- * completesIds). Includes transitive waits through hops outside the pair.
+ * *original* schedules (before mergeLocalFieldNodeDependencyMeta strips self
+ * completesIds). Includes transitive waits through nodes outside the pair.
  */
-export function localFieldHopMergeWouldCreateDependsOnCycle(
+export function localFieldNodeMergeWouldCreateDependsOnCycle(
   a: { id?: string; completesIds?: string[]; dependsOn?: string[] },
   b: { id?: string; completesIds?: string[]; dependsOn?: string[] },
-  hopByCompletesId?: Map<string, { dependsOn?: string[] }>,
+  nodeByCompletesId?: Map<string, { dependsOn?: string[] }>,
 ): boolean {
-  const aIds = hopCompletesIdList(a);
-  const bIds = hopCompletesIdList(b);
+  const aIds = nodeCompletesIdList(a);
+  const bIds = nodeCompletesIdList(b);
   const groupIds = new Set([...aIds, ...bIds]);
   if (!groupIds.size) {
     return false;
   }
   const aDeps = a.dependsOn ?? [];
   const bDeps = b.dependsOn ?? [];
-  // Direct: either hop waits on the other's completion id.
+  // Direct: either node waits on the other's completion id.
   for (const d of aDeps) {
     if (bIds.includes(d)) {
       return true;
@@ -116,7 +116,7 @@ export function localFieldHopMergeWouldCreateDependsOnCycle(
       return true;
     }
   }
-  if (!hopByCompletesId?.size) {
+  if (!nodeByCompletesId?.size) {
     return false;
   }
   // Transitive: outside wait → … → group member (A→X→B when merging A+B).
@@ -145,24 +145,24 @@ export function localFieldHopMergeWouldCreateDependsOnCycle(
       continue;
     }
     seen.add(id);
-    const hop = hopByCompletesId.get(id);
-    if (!hop) {
+    const node = nodeByCompletesId.get(id);
+    if (!node) {
       continue;
     }
-    for (const d of hop.dependsOn ?? []) {
+    for (const d of node.dependsOn ?? []) {
       stack.push(d);
     }
   }
   return false;
 }
 
-export function indexHopsByCompletesId(
-  hops: ReadonlyArray<StitchPlanNode>,
+export function indexNodesByCompletesId(
+  nodes: ReadonlyArray<QueryPlanBuildNode>,
 ): Map<string, { dependsOn?: string[] }> {
   const map = new Map<string, { dependsOn?: string[] }>();
-  const visit = (n: StitchPlanNode) => {
-    if (n.kind === 'Fetch' || n.kind === 'BatchFetch' || n.kind === 'Island') {
-      for (const id of hopCompletesIdList(n)) {
+  const visit = (n: QueryPlanBuildNode) => {
+    if (n.kind === 'FetchNode' || n.kind === 'BatchFetchNode' || n.kind === 'IslandNode') {
+      for (const id of nodeCompletesIdList(n)) {
         map.set(id, n);
       }
       if (n.continue) {
@@ -172,7 +172,7 @@ export function indexHopsByCompletesId(
       for (const c of n.nodes) {
         visit(c);
       }
-    } else if (n.kind === 'Condition') {
+    } else if (n.kind === 'ConditionNode') {
       if (n.ifClause) {
         visit(n.ifClause);
       }
@@ -181,7 +181,7 @@ export function indexHopsByCompletesId(
       }
     }
   };
-  for (const h of hops) {
+  for (const h of nodes) {
     visit(h);
   }
   return map;

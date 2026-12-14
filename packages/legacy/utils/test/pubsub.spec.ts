@@ -68,7 +68,7 @@ describe('pubsub directive execution', () => {
     await iter.return?.();
   });
 
-  it('does not install classic subscribe for @pubsubOperation (planned hop owns it)', () => {
+  it('does not install classic subscribe for @pubsubOperation (planned node owns it)', () => {
     const schema = buildSchema(/* GraphQL */ `
       directive @link(url: String!, import: [String]) repeatable on SCHEMA
       directive @pubsubOperation(

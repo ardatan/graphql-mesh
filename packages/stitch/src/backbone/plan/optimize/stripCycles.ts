@@ -1,40 +1,40 @@
-import { collectExecutableHops } from '../../planSchedule.js';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import { collectExecutableNodes } from '../../planDependencies.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
-import { hopCompletesIdList, hopFlattenPaths } from './foldHelpers.js';
-import type { ExecutableHop, FoldableEntityHop } from './hopTypes.js';
+import { nodeCompletesIdList, nodeFlattenPaths } from './foldHelpers.js';
+import type { ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { pathIsPrefix, pathsEqual } from './paths.js';
 
 /**
- * Remove dependsOn edges that make the hop graph cyclic.
- * Among a cycle, drop edges where an earlier hop waits on a later hop
+ * Remove dependsOn edges that make the node graph cyclic.
+ * Among a cycle, drop edges where an earlier node waits on a later node
  * (annotate order); keep later→earlier so providers still gate consumers.
  * Prefer keeping key path-parent waits (exact parent flatten path, not also
  * at the consumer path) so strip does not strand nested leaves (many-plans f4).
  */
-export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): StitchPlanNode {
-  const hops: ExecutableHop[] = [];
-  collectExecutableHops(root, hops, {});
-  if (hops.length < 2) {
+export function stripDependsOnCycles(root: QueryPlanBuildNode, _planCtx: PlanCtx): QueryPlanBuildNode {
+  const nodes: ExecutableNode[] = [];
+  collectExecutableNodes(root, nodes, {});
+  if (nodes.length < 2) {
     return root;
   }
   const idOwner = new Map<string, number>();
-  for (let i = 0; i < hops.length; i++) {
-    for (const id of hopCompletesIdList(hops[i]! as FoldableEntityHop)) {
+  for (let i = 0; i < nodes.length; i++) {
+    for (const id of nodeCompletesIdList(nodes[i]! as FoldableEntityNode)) {
       if (!idOwner.has(id)) {
         idOwner.set(id, i);
       }
     }
-    const hid = hops[i]!.id;
+    const hid = nodes[i]!.id;
     if (hid && !idOwner.has(hid)) {
       idOwner.set(hid, i);
     }
   }
 
   // Mutable adjacency: i waits on j.
-  const preds: number[][] = hops.map(() => []);
-  for (let i = 0; i < hops.length; i++) {
-    const deps = hops[i]!.dependsOn ?? [];
+  const preds: number[][] = nodes.map(() => []);
+  for (let i = 0; i < nodes.length; i++) {
+    const deps = nodes[i]!.dependsOn ?? [];
     const seen = new Set<number>();
     for (const d of deps) {
       const j = idOwner.get(d);
@@ -46,12 +46,12 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
     }
   }
 
-  const dropForHop = new Map<number, Set<number>>();
+  const dropForNode = new Map<number, Set<number>>();
   const markDrop = (from: number, to: number) => {
-    let set = dropForHop.get(from);
+    let set = dropForNode.get(from);
     if (!set) {
       set = new Set();
-      dropForHop.set(from, set);
+      dropForNode.set(from, set);
     }
     set.add(to);
     preds[from] = preds[from]!.filter(j => j !== to);
@@ -69,7 +69,7 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
 
   const maxPathLen = (idx: number): number => {
     let m = 0;
-    for (const path of hopFlattenPaths(hops[idx]!)) {
+    for (const path of nodeFlattenPaths(nodes[idx]!)) {
       if (path.length > m) {
         m = path.length;
       }
@@ -79,13 +79,13 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
 
   /**
    * Pred owns the exact immediate parent flatten path of some consumer path
-   * and does not also fetch at that consumer path. Multi-path hops include
+   * and does not also fetch at that consumer path. Multi-path nodes include
    * shallow ancestors that must not count as key producers for peers —
    * otherwise A↔B both look like immediate parents.
    */
   const isKeyParentEdge = (i: number, j: number): boolean => {
-    const consumerPaths = hopFlattenPaths(hops[i]!);
-    const predPaths = hopFlattenPaths(hops[j]!);
+    const consumerPaths = nodeFlattenPaths(nodes[i]!);
+    const predPaths = nodeFlattenPaths(nodes[j]!);
     if (!consumerPaths.length || !predPaths.length) {
       return false;
     }
@@ -116,8 +116,8 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
       // cannot strand the sole producer of a nested leaf (many-plans f4).
       return true;
     }
-    const consumerPaths = hopFlattenPaths(hops[i]!);
-    const predPaths = hopFlattenPaths(hops[j]!);
+    const consumerPaths = nodeFlattenPaths(nodes[i]!);
+    const predPaths = nodeFlattenPaths(nodes[j]!);
     if (!consumerPaths.length || !predPaths.length) {
       return false;
     }
@@ -131,7 +131,7 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
         if (k === j) {
           continue;
         }
-        if (bestPrefixLen(hopFlattenPaths(hops[k]!), cp) >= predBest) {
+        if (bestPrefixLen(nodeFlattenPaths(nodes[k]!), cp) >= predBest) {
           other = true;
           break;
         }
@@ -144,7 +144,7 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
   };
 
   const stuckOf = (): number[] => {
-    const n = hops.length;
+    const n = nodes.length;
     const waits = preds.map(p => p.length);
     const dependents: number[][] = Array.from({ length: n }, () => []);
     for (let i = 0; i < n; i++) {
@@ -183,13 +183,13 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
   };
 
   /**
-   * Cyclic SCC membership of the wait graph (hop → scc id). Downstream hops
+   * Cyclic SCC membership of the wait graph (node → scc id). Downstream nodes
    * that merely wait on a cycle (but are not in one) must keep their waits —
    * fallback edge drops only break real cycles, and only within the same SCC
    * (never cross-component waits between two separate cycles).
    */
-  const hopCyclicScc = (): Map<number, number> => {
-    const n = hops.length;
+  const nodeCyclicScc = (): Map<number, number> => {
+    const n = nodes.length;
     const index = new Array<number>(n).fill(-1);
     const lowlink = new Array<number>(n).fill(0);
     const onStack = new Array<boolean>(n).fill(false);
@@ -238,7 +238,7 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
 
   // Break mutual waits toward deeper consumers / non-key-parent directions
   // before the iterative SCC strip so peer key parents stay intact.
-  for (let i = 0; i < hops.length; i++) {
+  for (let i = 0; i < nodes.length; i++) {
     for (const j of [...preds[i]!]) {
       if (j <= i || !preds[j]!.includes(i)) {
         continue;
@@ -269,14 +269,14 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
   // earlier→later edge at a time (never a key / last path-parent),
   // then any non-protected edge, then reverse parent→child, and only then
   // a protected path-parent.
-  for (let guard = 0; guard < hops.length * hops.length; guard++) {
+  for (let guard = 0; guard < nodes.length * nodes.length; guard++) {
     const stuck = stuckOf();
     if (!stuck.length) {
       break;
     }
     // Only break waits whose endpoints share the same cyclic SCC — preserve
-    // waits from non-cycle hops and cross-component waits between cycles.
-    const sccOf = hopCyclicScc();
+    // waits from non-cycle nodes and cross-component waits between cycles.
+    const sccOf = nodeCyclicScc();
     const stuckCycle = stuck.filter(i => sccOf.has(i));
     if (!stuckCycle.length) {
       break;
@@ -290,10 +290,10 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
     // 1) Drop one reuseFrom edge inside the stuck cycle (annotation-added waits),
     //    unless it is a protected path-parent for a consumer path.
     reuseOuter: for (const i of stuckCycle) {
-      const hop = hops[i]!;
+      const node = nodes[i]!;
       const reuse =
-        hop.kind === 'Fetch' || hop.kind === 'BatchFetch'
-          ? new Set(('reuseFrom' in hop && hop.reuseFrom) || [])
+        node.kind === 'FetchNode' || node.kind === 'BatchFetchNode'
+          ? new Set(('reuseFrom' in node && node.reuseFrom) || [])
           : new Set<string>();
       if (!reuse.size) {
         continue;
@@ -302,8 +302,8 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
         if (!sameScc(i, j) || isLastPathParentEdge(i, j)) {
           continue;
         }
-        const pred = hops[j]!;
-        const predIds = hopCompletesIdList(pred as FoldableEntityHop);
+        const pred = nodes[j]!;
+        const predIds = nodeCompletesIdList(pred as FoldableEntityNode);
         const predId = pred.id;
         const isReuse = (predId != null && reuse.has(predId)) || predIds.some(id => reuse.has(id));
         if (isReuse) {
@@ -357,7 +357,7 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
       const keyParentCount = (i: number, path: PathSegment[]): number => {
         let n = 0;
         for (const j of preds[i]!) {
-          const predPaths = hopFlattenPaths(hops[j]!);
+          const predPaths = nodeFlattenPaths(nodes[j]!);
           const parent = path.slice(0, -1);
           if (
             predPaths.some(pp => pathsEqual(pp, parent)) &&
@@ -370,8 +370,8 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
       };
       /** Safe to drop i→j when every path that used j as key-parent still has another. */
       const canDropKeyParentEdge = (i: number, j: number): boolean => {
-        const consumerPaths = hopFlattenPaths(hops[i]!);
-        const predPaths = hopFlattenPaths(hops[j]!);
+        const consumerPaths = nodeFlattenPaths(nodes[i]!);
+        const predPaths = nodeFlattenPaths(nodes[j]!);
         let safeToDrop = true;
         let touched = false;
         for (const cp of consumerPaths) {
@@ -399,12 +399,12 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
         }
       }
       /**
-       * True when another stuck hop has exactly one flatten path that this hop
+       * True when another stuck node has exactly one flatten path that this node
        * also fetches. Dropping key-parents from the multi-path peer lets it
        * race and clobber the single-path leaf (f112 vs f79 at n0.n4.n3 → f4).
        */
-      const sharesPathWithSinglePathHop = (i: number): boolean => {
-        const paths = hopFlattenPaths(hops[i]!);
+      const sharesPathWithSinglePathNode = (i: number): boolean => {
+        const paths = nodeFlattenPaths(nodes[i]!);
         if (paths.length < 2) {
           return false;
         }
@@ -412,7 +412,7 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
           if (s === i) {
             continue;
           }
-          const sp = hopFlattenPaths(hops[s]!);
+          const sp = nodeFlattenPaths(nodes[s]!);
           if (sp.length !== 1) {
             continue;
           }
@@ -424,12 +424,12 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
         return false;
       };
       // Never drop a key-parent wait onto a single-path pred (f79 at
-      // n0.n4.n3). Child multi-path hops (f114 at n0.n4.n3.n2) must keep that
+      // n0.n4.n3). Child multi-path nodes (f114 at n0.n4.n3.n2) must keep that
       // gate or they race and strand nested leaves (f4).
-      const predIsSinglePath = (j: number): boolean => hopFlattenPaths(hops[j]!).length === 1;
+      const predIsSinglePath = (j: number): boolean => nodeFlattenPaths(nodes[j]!).length === 1;
       if (!removed) {
         outer5b: for (const i of stuckCycle) {
-          if (hopFlattenPaths(hops[i]!).length < 2 || sharesPathWithSinglePathHop(i)) {
+          if (nodeFlattenPaths(nodes[i]!).length < 2 || sharesPathWithSinglePathNode(i)) {
             continue;
           }
           for (const j of preds[i]!) {
@@ -456,11 +456,11 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
           let bestPaths = -1;
           let bestDepth = Infinity;
           for (const i of stuckCycle) {
-            const pathCount = hopFlattenPaths(hops[i]!).length;
+            const pathCount = nodeFlattenPaths(nodes[i]!).length;
             if (pathCount < 2) {
               continue;
             }
-            if (requireNoSinglePathShare && sharesPathWithSinglePathHop(i)) {
+            if (requireNoSinglePathShare && sharesPathWithSinglePathNode(i)) {
               continue;
             }
             for (const j of preds[i]!) {
@@ -513,15 +513,15 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
     }
   }
 
-  if (!dropForHop.size) {
+  if (!dropForNode.size) {
     return root;
   }
 
-  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
-    if (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') {
-      const idx = hops.indexOf(node as (typeof hops)[number]);
-      const removePreds = idx >= 0 ? dropForHop.get(idx) : undefined;
-      let next: StitchPlanNode = node;
+  const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
+    if (node.kind === 'FetchNode' || node.kind === 'BatchFetchNode' || node.kind === 'IslandNode') {
+      const idx = nodes.indexOf(node as (typeof nodes)[number]);
+      const removePreds = idx >= 0 ? dropForNode.get(idx) : undefined;
+      let next: QueryPlanBuildNode = node;
       if (removePreds?.size && node.dependsOn?.length) {
         const filtered = node.dependsOn.filter(d => {
           const j = idOwner.get(d);
@@ -532,17 +532,17 @@ export function stripDependsOnCycles(root: StitchPlanNode, _planCtx: PlanCtx): S
         }
       }
       if (
-        (next.kind === 'Island' || next.kind === 'Fetch' || next.kind === 'BatchFetch') &&
+        (next.kind === 'IslandNode' || next.kind === 'FetchNode' || next.kind === 'BatchFetchNode') &&
         next.continue
       ) {
         return { ...next, continue: rewrite(next.continue) };
       }
       return next;
     }
-    if (node.kind === 'Subscription') {
+    if (node.kind === 'SubscriptionNode') {
       return node.continue ? { ...node, continue: rewrite(node.continue) } : node;
     }
-    if (node.kind === 'Condition') {
+    if (node.kind === 'ConditionNode') {
       return {
         ...node,
         ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,

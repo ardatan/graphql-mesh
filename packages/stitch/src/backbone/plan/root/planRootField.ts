@@ -23,7 +23,7 @@ import { injectContextBridgesIntoSelections } from '../../contextArguments.js';
 import { isLocalField } from '../../localFields.js';
 import { decodePubSubPublishKeyAlias } from '../../pubsub/publish/keys.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import { expandAbstractSelectionsForSubschema } from '../abstract/expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from '../abstract/expandHelpers.js';
 import { partitionSelectionsForSubschema } from '../abstract/partition.js';
@@ -31,7 +31,7 @@ import { expandFieldDependencies, mergeKeySelectionsForType } from '../depsExpan
 import { selectionSetFromFieldNodes } from '../depsExpandMore.js';
 import { planMergedTypeFollowUps } from '../entity/followUps.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
-import { injectSelectionsIntoRootFetches, planParentEntityNestedHop } from '../filterInjectMore.js';
+import { injectSelectionsIntoRootFetches, planParentEntityNestedNode } from '../filterInjectMore.js';
 import { planContinueAfterSubscription } from '../local/continue.js';
 import { isolateSubscriptionResolveToDeps } from '../local/continueHelpers.js';
 import { planLocalFieldIsland } from '../local/island.js';
@@ -69,7 +69,7 @@ import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf, TYPENAME_FIELD } from '../selection/setBasics.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
 
-export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPlanNode {
+export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): QueryPlanBuildNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const operation = planCtx.operation;
@@ -82,17 +82,17 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
   // Meta-field: Island writes the root type name (pure `{ __typename }` included).
   if (fieldName === '__typename') {
     return {
-      kind: 'Island',
+      kind: 'IslandNode',
       parentTypeName: rootType.name,
       fieldNode,
     };
   }
 
-  // Subscription `@resolveTo(pubsubTopic:)` / `@pubsubOperation` → first-class Subscription hop.
+  // Subscription `@resolveTo(pubsubTopic:)` / `@pubsubOperation` → first-class Subscription node.
   if (operation.operation === 'subscription') {
     const field = rootType.getFields()[fieldName];
     // A user-supplied `subscribe` resolver on the same field wins: the field
-    // stays on the classic path (executor falls back when no hop is planned).
+    // stays on the classic path (executor falls back when no node is planned).
     const topicConfig = stitchingInfo.userSubscribeFields?.has(`${rootType.name}.${fieldName}`)
       ? undefined
       : readPubSubTopicConfig(field);
@@ -123,7 +123,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
           })
         : undefined;
       return {
-        kind: 'Subscription',
+        kind: 'SubscriptionNode',
         parentTypeName: rootType.name,
         fieldNode,
         responseKey,
@@ -172,7 +172,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
   if (!owners.length) {
     planCtx.incompleteReasons.add(`No subschema owns root field ${fieldName}`);
     return {
-      kind: 'Island',
+      kind: 'IslandNode',
       parentTypeName: rootType.name,
       fieldNode,
     };
@@ -475,7 +475,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
           };
         }
         // Same as partitionSelectionsForSubschema: keep all-unavailable nested
-        // selections so abstract merge hops (union Major, etc.) still plan.
+        // selections so abstract merge nodes (union Major, etc.) still plan.
         if (nested.unavailable.length) {
           unavailable.push({
             ...sel,
@@ -484,7 +484,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
         }
       }
       // Own the root even when only concrete fragments were requested: fetch
-      // interface __typename + merge keys so entity hops can run. Only when
+      // interface __typename + merge keys so entity nodes can run. Only when
       // available is empty or inject-only — a client-selected `__typename`
       // must still block this fallback so mutation-owner ranking is unchanged.
       if (
@@ -547,10 +547,10 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
     usedPartitions = [usedPartitions[0]!];
   }
 
-  const rootFetches: StitchPlanNode[] = usedPartitions.map(p => {
+  const rootFetches: QueryPlanBuildNode[] = usedPartitions.map(p => {
     if (p.leafField) {
       return {
-        kind: 'Fetch' as const,
+        kind: 'FetchNode' as const,
         subschema: p.owner,
         rootField: { ...fieldNode, selectionSet: undefined },
         selectionSet: selectionSetOf([]),
@@ -566,7 +566,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
         ? ensureTypename(selectionSetOf(p.available))
         : selectionSetOf(p.available);
     return {
-      kind: 'Fetch' as const,
+      kind: 'FetchNode' as const,
       subschema: p.owner,
       rootField: {
         ...fieldNode,
@@ -579,7 +579,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
   if (!rootFetches.length) {
     planCtx.incompleteReasons.add(`No subschema could satisfy root field ${fieldName}`);
     return {
-      kind: 'Island',
+      kind: 'IslandNode',
       parentTypeName: rootType.name,
       fieldNode,
     };
@@ -590,7 +590,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
   // Parallel fetches (`A: ... on Account { id }` + `B: ... on Chat { id }`) are
   // not a valid path - corrupted-supergraph-node-id expects plan failure.
   // Only when multiple root owners contribute: a single owner can finish via
-  // entity hops (override-type-interface createdAt, @interfaceObject).
+  // entity nodes (override-type-interface createdAt, @interfaceObject).
   if (
     returnType &&
     isAbstractType(returnType) &&
@@ -635,7 +635,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
           `No paths found for selection item: ${fieldName} (unresolvable interface field ${bareName})`,
         );
         return {
-          kind: 'Island',
+          kind: 'IslandNode',
           parentTypeName: rootType.name,
           fieldNode,
         };
@@ -643,12 +643,12 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
     }
   }
 
-  const rootNode: StitchPlanNode =
+  const rootNode: QueryPlanBuildNode =
     rootFetches.length === 1 ? rootFetches[0]! : { kind: 'Parallel', nodes: rootFetches };
 
   // Fields already fetched on any root contribution.
   // Unconditional fields (shared) vs type-conditioned (`... on Book { title }`)
-  // stay separate - Book.title must not suppress Movie.title hops.
+  // stay separate - Book.title must not suppress Movie.title nodes.
   const coveredNames = new Set<string>();
   const coveredByType = new Map<string, Set<string>>();
   const markCovered = (fieldName: string, typeCond?: string | null) => {
@@ -671,7 +671,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
       return true;
     }
     // Abstract parent (Media.publisher): covered under any concrete arm
-    // (`... on Book { publisher }`) counts — avoid re-planning owner hops for
+    // (`... on Book { publisher }`) counts — avoid re-planning owner nodes for
     // @provides leaves already on the root fetch.
     if (typeName) {
       const t = schema.getType(typeName);
@@ -697,10 +697,10 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
   const primary = usedPartitions[0]!.owner;
 
   // Partial root fields (animals { id name } fetched, but `... on Cat { age }`
-  // still unavailable): plan nested entity hops for the unavailable remainder
+  // still unavailable): plan nested entity nodes for the unavailable remainder
   // without re-fetching the already-covered field.
-  const partialUnavailableFollowUps: StitchPlanNode[] = [];
-  /** Nested merge-key bridges (e.g. `major { id }`) for union/abstract hops. */
+  const partialUnavailableFollowUps: QueryPlanBuildNode[] = [];
+  /** Nested merge-key bridges (e.g. `major { id }`) for union/abstract nodes. */
   const nestedMergeKeyBridges: SelectionNode[] = [];
   if (returnType && fieldNode.selectionSet) {
     for (const p of usedPartitions) {
@@ -708,7 +708,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
         p.available.filter(s => s.kind === Kind.FIELD).map(s => (s as FieldNode).name.value),
       );
       // Also collect field names covered under concrete fragments
-      // (`... on Book { animals }`) so partial hops still attach.
+      // (`... on Book { animals }`) so partial nodes still attach.
       for (const a of p.available) {
         if (a.kind === Kind.INLINE_FRAGMENT) {
           for (const nested of a.selectionSet.selections) {
@@ -721,13 +721,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
       for (const sel of p.unavailable ?? []) {
         // Concrete-expanded remainders: `... on Book { animals { ... on Cat { age } } }`
         // Skip fields another root partition already covered (B @provides title
-        // must not spawn a punished C hop from A's unavailable Book.title).
+        // must not spawn a punished C node from A's unavailable Book.title).
         if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition) {
           const concreteName = sel.typeCondition.name.value;
           const concreteMerged = stitchingInfo.mergedTypes[concreteName];
           // Shareable union members may appear in mergedTypes without entity
           // merge targets (GetUsersSuccess). Only real entity types take the
-          // remnant-fields path; others still need nested User.posts hops.
+          // remnant-fields path; others still need nested User.posts nodes.
           const isEntityMerged =
             concreteMerged?.targetSubschemas != null && concreteMerged.targetSubschemas.size > 0;
           if (!isEntityMerged) {
@@ -802,7 +802,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
           // Stamp parent fragment @skip/@include onto remnant fields — the
           // inner selection is bare `{ name }` while the gate lives on
           // `... on Product @include(if: $a)`. Without this, absorb collapses
-          // `$a`/`$b` hops that only differ by the spread directive.
+          // `$a`/`$b` nodes that only differ by the spread directive.
           const remnantFields: FieldNode[] = [];
           const rootProvidesSS = stitchingInfo.mergedTypes[
             rootType.name
@@ -819,7 +819,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
               continue;
             }
             // Nested leaves covered by root @provides (Media.publisher.name) or
-            // already on available must not re-fetch via owner Book hop.
+            // already on available must not re-fetch via owner Book node.
             // Recurse so deep remnants survive under a covered composite name.
             const availableForArm = availableSelectionsForConcrete(p.available, concreteName);
             if (!isFieldCovered(fn.name.value, concreteName)) {
@@ -857,7 +857,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
             continue;
           }
           // Prefer the partition that already fetched the parent field
-          // (B @provides animals) as the entity source - hopping from A
+          // (B @provides animals) as the entity source - nodeping from A
           // overwrites animals with null under PUNISH_FOR_POOR_PLANS.
           let sourceOwner = p.owner;
           let bestScore = -1;
@@ -931,7 +931,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
         }
         const nestedResponseKey = sel.alias?.value ?? sel.name.value;
         if (isAbstractType(namedReturn)) {
-          // @interfaceObject parent (Media on C): hop on the interface type
+          // @interfaceObject parent (Media on C): node on the interface type
           // first - concrete Video has no edge from C, but Media -> A does.
           const absMerged = stitchingInfo.mergedTypes[namedReturn.name];
           if (absMerged?.targetSubschemas != null && absMerged.targetSubschemas.size > 0) {
@@ -1037,8 +1037,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
             }
           }
         } else if (isObjectType(namedReturn) && stitchingInfo.mergedTypes[namedReturn.name]) {
-          // Nested object remainder. Prefer a parent-entity hop (Hive QP:
-          // Book ← author { name }), not a hop onto a non-merged child type.
+          // Nested object remainder. Prefer a parent-entity node (Hive QP:
+          // Book ← author { name }), not a node onto a non-merged child type.
           // Strip leaves already fetched under this field on available / @provides.
           // Recurse into composites so deep remnants survive (typeMerging
           // chirps.author.email; optimizations viewer…source.author.name).
@@ -1076,15 +1076,15 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
           if (!nestedFields.some(f => f.name.value !== '__typename')) {
             continue;
           }
-          const parentHop = planMergedTypeFollowUps(
+          const parentNode = planMergedTypeFollowUps(
             namedReturn.name,
             p.owner,
             nestedFields,
             [rootKey, nestedResponseKey],
             planCtx,
           );
-          if (parentHop) {
-            partialUnavailableFollowUps.push(parentHop);
+          if (parentNode) {
+            partialUnavailableFollowUps.push(parentNode);
             continue;
           }
           // parent-entity-call: Category.details is only reachable via Product
@@ -1096,7 +1096,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
             stitchingInfo.mergedTypes[returnTypeName] &&
             sel.kind === Kind.FIELD
           ) {
-            const enclosingHop = planParentEntityNestedHop(
+            const enclosingNode = planParentEntityNestedNode(
               stitchingInfo,
               returnTypeName,
               p.owner,
@@ -1104,8 +1104,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
               [rootKey],
               fragments,
             );
-            if (enclosingHop) {
-              partialUnavailableFollowUps.push(enclosingHop);
+            if (enclosingNode) {
+              partialUnavailableFollowUps.push(enclosingNode);
               continue;
             }
           }
@@ -1170,7 +1170,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
 
       // @provides leaves kept in `available` but absent from the subgraph SDL
       // (Book.price under samePriceProduct @provides): still plan the unique
-      // owner hop so execute can fill if provides re-injection is skipped.
+      // owner node so execute can fill if provides re-injection is skipped.
       const rootKey = fieldNode.alias?.value ?? fieldNode.name.value;
       const providesFollowUpFields = (sels: readonly SelectionNode[]): FieldNode[] => {
         const out: FieldNode[] = [];
@@ -1213,7 +1213,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
           if (isObjectType(namedReturn) && stitchingInfo.mergedTypes[namedReturn.name]) {
             // Nested leaves covered by this root field's @provides (e.g.
             // Query.media `... on Book { publisher { name } }`) are already on
-            // the providing hop — do not schedule an owner fill hop for them.
+            // the providing node — do not dependencies an owner fill node for them.
             const rootProvidesSS = stitchingInfo.mergedTypes[
               rootType.name
             ]?.providedSelectionsByField?.get(p.owner)?.[fieldName];
@@ -1288,7 +1288,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
     }
   }
 
-  const nestedPrereqNode = (): StitchPlanNode | null => {
+  const nestedPrereqNode = (): QueryPlanBuildNode | null => {
     if (!partialUnavailableFollowUps.length) {
       return null;
     }
@@ -1298,19 +1298,19 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
   };
 
   /**
-   * Hive QP orders key-providing nested hops (Product.pid via LINK) before
-   * parent-entity hops that need those keys (ProductList -> LIST). Sequence:
+   * Hive QP orders key-providing nested nodes (Product.pid via LINK) before
+   * parent-entity nodes that need those keys (ProductList -> LIST). Sequence:
    * root -> nested prereqs -> parent follow-ups.
    */
   const sequenceRootFollowUps = (
-    rooted: StitchPlanNode,
-    followUp: StitchPlanNode | null,
-  ): StitchPlanNode => {
+    rooted: QueryPlanBuildNode,
+    followUp: QueryPlanBuildNode | null,
+  ): QueryPlanBuildNode => {
     let withKeys = rooted;
     if (nestedMergeKeyBridges.length) {
       withKeys = injectSelectionsIntoRootFetches(rooted, nestedMergeKeyBridges);
     }
-    const parts: StitchPlanNode[] = [withKeys];
+    const parts: QueryPlanBuildNode[] = [withKeys];
     const prereq = nestedPrereqNode();
     if (prereq) {
       parts.push(prereq);
@@ -1322,7 +1322,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
   };
 
   // Interface/union returns:
-  // - @interfaceObject (NodeWithName): plan entity hops on the interface type
+  // - @interfaceObject (NodeWithName): plan entity nodes on the interface type
   //   when it has targetSubschemas; concrete fields go as `... on User { age }`.
   // - Product-style interfaces with empty targets: fan out per concrete type.
   if (
@@ -1336,10 +1336,10 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
       absMerged?.targetSubschemas != null && absMerged.targetSubschemas.size > 0;
 
     // Unions with merge entry points (e.g. Major @merge) need the same
-    // abstract-type hop as interface-objects: plan on the union itself and
+    // abstract-type node as interface-objects: plan on the union itself and
     // pass `... on Member` fragments as extraSelections. Concrete-only fan-out
     // fails when members like MajorSuccess have no targetSubschemas from the
-    // stub source (StubMajor), while Major.delegationPlanBuilder still hops.
+    // stub source (StubMajor), while Major.delegationPlanBuilder still nodes.
     if (interfaceHasTargets && (isInterfaceType(returnType) || isUnionType(returnType))) {
       const interfaceFields: FieldNode[] = [];
       const concreteFragments: SelectionNode[] = [];
@@ -1520,7 +1520,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
         concreteFragments,
       );
 
-      // Interface-object roots often already own every selected field; still hop
+      // Interface-object roots often already own every selected field; still node
       // to a concrete-implementer subgraph so `... on Admin` can discriminate.
       if (
         !child &&
@@ -1535,7 +1535,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
         );
         if (concreteOwner) {
           child = {
-            kind: 'Fetch',
+            kind: 'FetchNode',
             subschema: concreteOwner,
             entityTypeName: returnType.name,
             selectionSet: ensureTypename(selectionSetOf([])),
@@ -1558,7 +1558,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
         );
         if (concreteOwner) {
           child = {
-            kind: 'Fetch',
+            kind: 'FetchNode',
             subschema: concreteOwner,
             entityTypeName: returnType.name,
             selectionSet: ensureTypename(selectionSetOf([])),
@@ -1586,7 +1586,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
       return sequenceRootFollowUps(rooted, null);
     }
 
-    const concreteFollowUps: StitchPlanNode[] = [];
+    const concreteFollowUps: QueryPlanBuildNode[] = [];
     const bridgeFragments: SelectionNode[] = [];
     for (const concrete of schema.getPossibleTypes(returnType)) {
       if (!stitchingInfo.mergedTypes[concrete.name]) {
@@ -1668,7 +1668,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
     // `data { __typename }` but requirer needs `data { foo ... on Bar { … } }`).
     // Duplicate field names are fine - execute/collectFields merges them.
     // Nested key fields not owned by the root subgraph (Product.pid on
-    // PRODUCTS) are stripped - Hive fetches them via an earlier entity hop.
+    // PRODUCTS) are stripped - Hive fetches them via an earlier entity node.
     let rooted = rootNode;
     const withDeps = expandFieldDependencies(planCtx, returnTypeName, followUpFieldNodes);
     const bridges = withDeps.filter(
@@ -1734,7 +1734,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): StitchPla
       planCtx,
     );
     if (localIslands.length) {
-      const followUp: StitchPlanNode =
+      const followUp: QueryPlanBuildNode =
         localIslands.length === 1 ? localIslands[0]! : { kind: 'Parallel', nodes: localIslands };
       return sequenceRootFollowUps(rootNode, followUp);
     }

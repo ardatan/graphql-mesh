@@ -29,13 +29,13 @@ import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
-import { WIRE_VARIABLE_VALUES } from './executeStitchPlan.js';
+import { WIRE_VARIABLE_VALUES } from './executeQueryPlan.js';
 import { executor } from './executor.js';
 import { EMPTY_FRAGMENTS } from './types.js';
 
 /**
  * GQL16 has no `sources[].value` — serialize coerced runtime values back to
- * wire/input form (enum names, etc.) for raw subgraph hops.
+ * wire/input form (enum names, etc.) for raw subgraph nodes.
  *
  * Walks lists / input objects **per field** so a failed asymmetric-scalar
  * round-trip does not fall back the whole variable (which would leak coerced
@@ -183,7 +183,7 @@ function fieldErrorsForKey(
     return [];
   }
   const matched = errors.filter(error => !error.path?.length || error.path[0] === responseKey);
-  // Nested hops can report the same path twice; AggregateError would join
+  // Nested nodes can report the same path twice; AggregateError would join
   // messages and drop extensions (nested errors suite).
   const seen = new Set<string>();
   const deduped: GraphQLError[] = [];
@@ -462,7 +462,7 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
 
         // Share one plan across sibling roots. Never fall through to classic
         // proxying while a plan is in flight - that re-delegates e.g.
-        // topProducts and schedules a duplicate inventory mergeFields hop.
+        // topProducts and schedules a duplicate inventory mergeFields node.
         // Root Islands call getOriginalRootResolve() so they do not hit this.
         if (cacheKey) {
           const cached = planResultByExecution.get(cacheKey);
@@ -479,10 +479,10 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         if (!pending) {
           // GraphQL 17: info.variableValues is `{ coerced, sources }` - unwrap
           // coerced for Island/local; attach wire from sources[].value for raw
-          // hops (enum names, JSON). Upload-like non-plain wire falls back to
-          // coerced at hop bind time. GQL16: serialize coerced back to wire.
+          // nodes (enum names, JSON). Upload-like non-plain wire falls back to
+          // coerced at node bind time. GQL16: serialize coerced back to wire.
           // Track `sources` keys so coerced defaults are not treated as
-          // client-supplied on raw hops.
+          // client-supplied on raw nodes.
           const coercedVars = getCoercedVariableValues(info.variableValues) ?? {};
           const request: ExecutionRequest = {
             document: memoizedRootProxyDocument(info.operation, info.fragments ?? EMPTY_FRAGMENTS),
@@ -527,7 +527,7 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
             }
             (request as any)[WIRE_VARIABLE_VALUES] = wire;
           } else {
-            // GQL16 flat map: no sources — serialize coerced → wire for raw hops.
+            // GQL16 flat map: no sources — serialize coerced → wire for raw nodes.
             (request as any)[WIRE_VARIABLE_VALUES] = wireValuesFromCoerced(
               info.schema,
               info.operation,

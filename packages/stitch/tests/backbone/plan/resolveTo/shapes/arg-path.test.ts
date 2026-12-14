@@ -2,7 +2,7 @@ import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -10,7 +10,7 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from './helpers';
+import { exec, findResolveToNode, makeTargetSchema } from './helpers';
 import { planTree } from '../../../planTree';
 
 describe('parseResolveToArgPath', () => {
@@ -64,10 +64,10 @@ describe('bracketed source arg names', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
-    expect(hop?.kind).toBe('Fetch');
+    const node = findResolveToNode(planTree(plan), 'complexDataItem');
+    expect(node?.kind).toBe('FetchNode');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -100,10 +100,10 @@ describe('bracketed source arg names', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
-    expect(hop?.kind).toBe('BatchFetch');
+    const node = findResolveToNode(planTree(plan), 'complexDataItem');
+    expect(node?.kind).toBe('BatchFetchNode');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -124,7 +124,7 @@ describe('bracketed source arg names', () => {
       },
     });
     const document = parse('{ targets { complexDataItem { key } } }');
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(
       new Set([expect.stringContaining('invalid argument path "ids[0" in sourceArgs')]),
     );
@@ -156,12 +156,12 @@ describe("quoted-bracket args['x'] keys", () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
-    expect(hop?.kind).toBe('Fetch');
-    if (hop?.kind === 'Fetch') {
-      expect(hop.resolveToWrite?.argsFromFieldArgs).toEqual({
+    const node = findResolveToNode(planTree(plan), 'complexDataItem');
+    expect(node?.kind).toBe('FetchNode');
+    if (node?.kind === 'FetchNode') {
+      expect(node.resolveToWrite?.argsFromFieldArgs).toEqual({
         id: 'x',
         cursor: 'y',
         tags: 'filter.id',
@@ -200,10 +200,10 @@ describe("quoted-bracket args['x'] keys", () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
-    expect(hop?.kind).toBe('BatchFetch');
+    const node = findResolveToNode(planTree(plan), 'complexDataItem');
+    expect(node?.kind).toBe('BatchFetchNode');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -241,10 +241,10 @@ describe('array, number, boolean, and null leaf values', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
-    expect(hop?.kind).toBe('Fetch');
+    const node = findResolveToNode(planTree(plan), 'complexDataItem');
+    expect(node?.kind).toBe('FetchNode');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -282,10 +282,10 @@ describe('array, number, boolean, and null leaf values', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'complexDataItem');
-    expect(hop?.kind).toBe('BatchFetch');
+    const node = findResolveToNode(planTree(plan), 'complexDataItem');
+    expect(node?.kind).toBe('BatchFetchNode');
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();

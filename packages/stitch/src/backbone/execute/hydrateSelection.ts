@@ -52,7 +52,7 @@ function mergeComposite(
 }
 
 export function collectHydrateFields(
-  program: readonly StitchHydrateSelection[],
+  execution: readonly StitchHydrateSelection[],
   concreteType: GraphQLObjectType | GraphQLInterfaceType,
   schema: GraphQLSchema,
   variableValues: { readonly [name: string]: unknown },
@@ -91,7 +91,7 @@ export function collectHydrateFields(
       }
     }
   };
-  walk(program);
+  walk(execution);
   return [...into.values()];
 }
 
@@ -113,7 +113,7 @@ function directivesFromGate(gate: StitchRunIf | undefined): FieldNode['directive
   }));
 }
 
-function selectionFromProgram(node: StitchHydrateSelection): SelectionNode | undefined {
+function selectionFromSelection(node: StitchHydrateSelection): SelectionNode | undefined {
   if (node.kind === 'fragment') {
     return {
       kind: Kind.INLINE_FRAGMENT,
@@ -124,7 +124,7 @@ function selectionFromProgram(node: StitchHydrateSelection): SelectionNode | und
       selectionSet: {
         kind: Kind.SELECTION_SET,
         selections: (node.children ?? [])
-          .map(selectionFromProgram)
+          .map(selectionFromSelection)
           .filter((sel): sel is SelectionNode => sel != null),
       },
     };
@@ -143,7 +143,7 @@ function selectionFromProgram(node: StitchHydrateSelection): SelectionNode | und
       ? {
           kind: Kind.SELECTION_SET,
           selections: node.children
-            .map(selectionFromProgram)
+            .map(selectionFromSelection)
             .filter((sel): sel is SelectionNode => sel != null),
         }
       : undefined,
@@ -152,7 +152,7 @@ function selectionFromProgram(node: StitchHydrateSelection): SelectionNode | und
 
 /** Resolve-info FieldNode built from hydrate plan fields. */
 export function fieldNodeFromHydrateSelection(selection: StitchHydrateSelection): FieldNode {
-  const node = selectionFromProgram(selection);
+  const node = selectionFromSelection(selection);
   if (node?.kind === Kind.FIELD) {
     return node;
   }

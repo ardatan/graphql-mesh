@@ -12,7 +12,7 @@ import {
   type OperationDefinitionNode,
 } from 'graphql';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
-import type { StitchPlanPublish, StitchPlanPublishField } from '../../types.js';
+import type { QueryPlanPublish, QueryPlanPublishField } from '../../types.js';
 import {
   buildPubSubEntityResolutionMap,
   buildPubSubPublishKeyHints,
@@ -40,7 +40,7 @@ export type StitchPublishResultArgs = {
    * When absent, publishers fall back to {@link data}.
    */
   rawData?: Record<string, unknown>;
-  publish: StitchPlanPublish;
+  publish: QueryPlanPublish;
   requestDocument: DocumentNode;
   operationName?: string | null;
   context: unknown;
@@ -89,8 +89,8 @@ function collectPublishFieldsForOperation(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
-): StitchPlanPublishField[] {
-  const fields: StitchPlanPublishField[] = [];
+): QueryPlanPublishField[] {
+  const fields: QueryPlanPublishField[] = [];
   const responsePath: string[] = [];
   const visitingFrags = new Set<string>();
   // Same fragment at the same response path expands once (diamond fan-in).
@@ -181,11 +181,11 @@ function collectPublishFieldsForOperation(
 }
 
 export type PrepareMutationPubSubPublishPlanResult = {
-  /** Operation used for hop planning (may include injected key selections). */
+  /** Operation used for node planning (may include injected key selections). */
   planningOperation: OperationDefinitionNode;
   /** Fragments after optional document inject. */
   planningFragments: Record<string, FragmentDefinitionNode>;
-  publish?: StitchPlanPublish;
+  publish?: QueryPlanPublish;
 };
 
 /**
@@ -241,7 +241,7 @@ export function prepareMutationPubSubPublishPlan(
     planningFragments = nextFrags;
   }
 
-  const publish: StitchPlanPublish = {
+  const publish: QueryPlanPublish = {
     fields: publishFields,
     keyAliasPrefix: inject.keyAliasPrefix,
     typenameAlias: inject.typenameAlias,

@@ -1,4 +1,4 @@
-import type { PathSegment, StitchPlanNode } from '../../../types.js';
+import type { PathSegment, QueryPlanBuildNode } from '../../../types.js';
 import type { ResolveToArgValue } from '../arg/index.js';
 import {
   rootInputSuffixesFromResolveToTemplates,
@@ -7,7 +7,7 @@ import {
 import { parentPathsFromJsonSelection } from '../jsonSelection/index.js';
 import { resolveToBatchInputPathSuffixes } from './deps.js';
 
-function fetchFlattenPaths(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): PathSegment[][] {
+function fetchFlattenPaths(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): PathSegment[][] {
   if (!node.flattenPaths?.length) {
     return [];
   }
@@ -29,14 +29,14 @@ function pathIsPrefix(shorter: PathSegment[], longer: PathSegment[]): boolean {
 }
 
 /**
- * After ids are assigned, make resolveToBatch hops wait on sibling hops that
+ * After ids are assigned, make resolveToBatch nodes wait on sibling nodes that
  * write `{root.*}` / keyField inputs (including other resolveTo BatchFetches).
  */
-export function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
+export function wireResolveToBatchArgDeps(root: QueryPlanBuildNode): QueryPlanBuildNode {
   type WriteProducer = { id: string; paths: PathSegment[][] };
   const writes: WriteProducer[] = [];
-  const collectWrites = (node: StitchPlanNode): void => {
-    if (node.kind === 'Fetch' && node.id) {
+  const collectWrites = (node: QueryPlanBuildNode): void => {
+    if (node.kind === 'FetchNode' && node.id) {
       if (node.resolveToWrite?.responseKey) {
         writes.push({
           id: node.id,
@@ -52,27 +52,27 @@ export function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode 
         }
       }
     }
-    if (node.kind === 'BatchFetch' && node.resolveToBatch && node.id) {
+    if (node.kind === 'BatchFetchNode' && node.resolveToBatch && node.id) {
       const rk = node.resolveToBatch.responseKey;
       writes.push({
         id: node.id,
         paths: node.aliases.flatMap(a => a.flattenPaths.map(fp => [...fp, rk])),
       });
     }
-    if (node.kind === 'Island' && node.id) {
+    if (node.kind === 'IslandNode' && node.id) {
       const rk = node.fieldNode.alias?.value ?? node.fieldNode.name.value;
       const paths = node.flattenPaths?.length ? node.flattenPaths.map(fp => [...fp, rk]) : [[rk]];
       writes.push({ id: node.id, paths });
     }
     if (
-      (node.kind === 'Fetch' ||
-        node.kind === 'BatchFetch' ||
-        node.kind === 'Island' ||
-        node.kind === 'Subscription') &&
+      (node.kind === 'FetchNode' ||
+        node.kind === 'BatchFetchNode' ||
+        node.kind === 'IslandNode' ||
+        node.kind === 'SubscriptionNode') &&
       node.continue
     ) {
       collectWrites(node.continue);
-    } else if (node.kind === 'Condition') {
+    } else if (node.kind === 'ConditionNode') {
       if (node.ifClause) {
         collectWrites(node.ifClause);
       }
@@ -127,8 +127,8 @@ export function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode 
     }
   };
 
-  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
-    if (node.kind === 'BatchFetch' && node.resolveToBatch) {
+  const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
+    if (node.kind === 'BatchFetchNode' && node.resolveToBatch) {
       const batch = node.resolveToBatch;
       const dependsOn = new Set(node.dependsOn ?? []);
       const inputSuffixes = resolveToBatchInputPathSuffixes(batch);
@@ -147,7 +147,7 @@ export function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode 
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'Fetch' && node.resolveToWrite) {
+    if (node.kind === 'FetchNode' && node.resolveToWrite) {
       // Nested resolveToWrite that reads `{root.account.num}` must wait on the
       // BatchFetch/Fetch that writes gateway response key `account` (not only
       // sibling BatchFetch consumers).
@@ -176,13 +176,13 @@ export function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode 
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'Fetch' || node.kind === 'Island' || node.kind === 'Subscription') {
+    if (node.kind === 'FetchNode' || node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'Condition') {
+    if (node.kind === 'ConditionNode') {
       return {
         ...node,
         ifClause: node.ifClause ? rewrite(node.ifClause) : undefined,

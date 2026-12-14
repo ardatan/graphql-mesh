@@ -28,7 +28,7 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
-import type { StitchBatchAlias, StitchPlanNode } from './types.js';
+import type { StitchBatchAlias, QueryPlanBuildNode } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -505,7 +505,7 @@ export function filterSelectionSetForSubschema(
       }
       if (!field) {
         // Field absent on this subgraph - still pull key deps (authorId for
-        // Book.author; Book.sku → id) so nested entity hops can resolve.
+        // Book.author; Book.sku → id) so nested entity nodes can resolve.
         // fieldNodesByField is keyed by concrete types; under an abstract
         // parent (Product.sku) also consult each possible concrete.
         const pushDeps = (deps: readonly FieldNode[] | undefined) => {
@@ -815,7 +815,7 @@ export interface PreparePlanDocumentsOptions {
  * Original selectionSets stay intact for Transformer fallback on nested/abstract.
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
-export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function preparePlanDocuments(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
   return preparePlanDocumentsWithOptions(root, {
     operation: planCtx.operation,
     fragments: planCtx.fragments,
@@ -826,9 +826,9 @@ export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): St
 }
 
 function preparePlanDocumentsWithOptions(
-  root: StitchPlanNode,
+  root: QueryPlanBuildNode,
   options: PreparePlanDocumentsOptions,
-): StitchPlanNode {
+): QueryPlanBuildNode {
   const { operation, fragments, fieldNodesByField, stitchingInfo, gatewaySchema } = options;
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
@@ -836,7 +836,7 @@ function preparePlanDocumentsWithOptions(
       nodes: root.nodes.map(n => preparePlanDocumentsWithOptions(n, options)),
     };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     // @skip/@include: prebuild both branches; execute only selects one.
     return {
       ...root,
@@ -846,7 +846,7 @@ function preparePlanDocumentsWithOptions(
         : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
     return root.continue
       ? {
           ...root,
@@ -854,7 +854,7 @@ function preparePlanDocumentsWithOptions(
         }
       : root;
   }
-  if (root.kind === 'Fetch') {
+  if (root.kind === 'FetchNode') {
     // Always prepare nested continue (resolveToWrite / merge follow-ups) even
     // when this Fetch builds its own document — otherwise entity descendants
     // lose planned batching and fall back to runtime merge delegation.
@@ -879,7 +879,7 @@ function preparePlanDocumentsWithOptions(
       return preparedContinue !== root.continue ? { ...root, continue: preparedContinue } : root;
     }
     // Contextual Fetches send the unfiltered selection after context-arg
-    // rewrite. That document is stamped after coalesce, once hop selection is final.
+    // rewrite. That document is stamped after coalesce, once node selection is final.
     if (root.contextArguments?.length) {
       return {
         ...root,
@@ -922,8 +922,8 @@ function preparePlanDocumentsWithOptions(
       continue: preparedContinue,
     };
   }
-  if (root.kind === 'BatchFetch') {
-    // `@resolveTo` batch hops call a subgraph root field via resolveToBatch;
+  if (root.kind === 'BatchFetchNode') {
+    // `@resolveTo` batch nodes call a subgraph root field via resolveToBatch;
     // skip entity merge-document prep (no MergedTypeConfig for the parent).
     if (root.resolveToBatch) {
       return root.continue

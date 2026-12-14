@@ -21,7 +21,7 @@ import {
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
-import { stampStitchKeysFromProgram } from './stitchKeyProgram.js';
+import { stampStitchKeysFromSelection } from './stitchKeySelection.js';
 import {
   COERCED_VARIABLE_VALUES,
   LOCAL_ROOT_LEAF_KEYS,
@@ -65,7 +65,7 @@ export function stampSubschema(
 
 /**
  * Concrete root/list payloads omit planner-injected `__typename` in the outbound
- * query; stamp the known object type so later entity hops can match parents.
+ * query; stamp the known object type so later entity nodes can match parents.
  */
 export function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void {
   const named = getNamedType(returnType);
@@ -195,7 +195,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
 
 /**
  * Deep-annotate a Fetch payload once so nested objects carry
- * OBJECT_SUBSCHEMA_SYMBOL for later entity hops. `seen` breaks cycles
+ * OBJECT_SUBSCHEMA_SYMBOL for later entity nodes. `seen` breaks cycles
  * (shared/cow nodes after harvest or merge) — many-plans Node trees
  * otherwise blow the stack in annotateValue.
  */
@@ -283,7 +283,7 @@ export function mergeShareableArrays(existing: any[], incoming: any[]): any[] {
       continue;
     }
     // Exclusive union members (OnlyA ↔ OnlyB): keep first-writer. Do not apply
-    // this to entity hops — interfaceObject returns the interface name while the
+    // this to entity nodes — interfaceObject returns the interface name while the
     // parent may already carry a concrete __typename (Store vs Location).
     if (
       left != null &&
@@ -353,9 +353,9 @@ export function mergeEntityValues(existing: any, incoming: any): any {
 /**
  * Light entity merge - Hive `mergeFlattenEntities`:
  * `Object.assign(target, mergeDeep([target, entity]))` for nested payloads;
- * leaf-only hops skip mergeDeep and assign fields directly.
+ * leaf-only nodes skip mergeDeep and assign fields directly.
  *
- * When `ctx.entityForks` lists forks of `parent` (contextual hops), the same
+ * When `ctx.entityForks` lists forks of `parent` (contextual nodes), the same
  * resolver payload is merged into every reachable fork — including chains
  * (`bag0 → bag1 → bag2`) so a delayed ordinary Fetch that captured `bag0`
  * still updates the live clone.
@@ -366,13 +366,13 @@ export function mergeEntityIntoParent(
   schema: GraphQLSchema,
   subschema: Subschema,
   ctx?: BackboneExecutionContext,
-  hopSelectionSet?: SelectionSetNode,
+  nodeSelectionSet?: SelectionSetNode,
   stitchKeyInjects?: readonly StitchKeyInject[],
 ): void {
   const skipDeep = ctx?.wireFinalResult === true;
   mergeEntityIntoParentOne(parent, resolverResult, schema, subschema, skipDeep);
   if (stitchKeyInjects != null) {
-    stampStitchKeysFromProgram(parent, stitchKeyInjects, schema);
+    stampStitchKeysFromSelection(parent, stitchKeyInjects, schema);
   }
   const forksMap = ctx?.entityForks;
   if (!forksMap) {
@@ -388,7 +388,7 @@ export function mergeEntityIntoParent(
     seen.add(fork);
     mergeEntityIntoParentOne(fork, resolverResult, schema, subschema, skipDeep);
     if (stitchKeyInjects != null) {
-      stampStitchKeysFromProgram(fork, stitchKeyInjects, schema);
+      stampStitchKeysFromSelection(fork, stitchKeyInjects, schema);
     }
     const next = forksMap.get(fork);
     if (next?.length) {
@@ -438,7 +438,7 @@ export function mergeEntityIntoParentOne(
     schema,
   );
   stampSubschema(parent, subschema, undefined, skipDeep);
-  // Annotate fresh nested objects from the hop so later entity hops can find
+  // Annotate fresh nested objects from the node so later entity nodes can find
   // OBJECT_SUBSCHEMA_SYMBOL on children (root-proxy / full project only).
   if (skipDeep) {
     return;

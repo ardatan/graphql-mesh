@@ -3,7 +3,7 @@ import { getDirectiveExtensions } from '@graphql-tools/utils';
 import type { ResolveToPlanConfig } from './config.js';
 
 /**
- * Read the pubsub topic transport config for a Subscription hop from
+ * Read the pubsub topic transport config for a Subscription node from
  * `@resolveTo(pubsubTopic:)` (gateway-level, does not require the Fetch source
  * trio `sourceName` / `sourceTypeName` / `sourceFieldName`) or, when absent,
  * from the subgraph-level `@pubsubOperation(pubsubTopic:)`.

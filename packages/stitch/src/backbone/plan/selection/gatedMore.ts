@@ -1,5 +1,5 @@
 import type { FieldNode } from 'graphql';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import { fieldNodeWithRunIfOccurrenceGates } from './gatedWrapMerge.js';
 
 /**
@@ -8,7 +8,7 @@ import { fieldNodeWithRunIfOccurrenceGates } from './gatedWrapMerge.js';
  * shared subgraph call).
  */
 export function clientFieldWithOccurrenceRunIfGates(
-  fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
 ): FieldNode {
   return fieldNodeWithRunIfOccurrenceGates(fetch.resolveToWrite!.clientFieldNode, fetch.runIf);
 }
@@ -17,7 +17,7 @@ export function clientFieldWithOccurrenceRunIfGates(
  * Same occurrence-gate rewrite for BatchFetch `resolveToBatch` client fields.
  */
 export function batchClientWithOccurrenceRunIfGates(
-  batch: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+  batch: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>,
 ): FieldNode {
   return fieldNodeWithRunIfOccurrenceGates(batch.resolveToBatch!.clientFieldNode, batch.runIf);
 }

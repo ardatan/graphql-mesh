@@ -19,7 +19,7 @@ import type {
   PathSegment,
   StitchContextArgument,
   StitchLeafKeyNode,
-  StitchPlanNode,
+  QueryPlanBuildNode,
 } from '../types.js';
 import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
 import { fillContextAliasedDocument } from './contextAlias.js';
@@ -32,16 +32,16 @@ import {
 } from './entityReuse.js';
 import { isGraphQLErrorLike } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
-import { hopVariableValue } from './hopVariableValue.js';
-import { leafKeysFromProgram } from './leafKeys.js';
+import { nodeVariableValue } from './nodeVariableValue.js';
+import { leafKeysFromSelection } from './leafKeys.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
-import { remapMergeArgsToVariables, shouldForwardRawHopVariable } from './variables.js';
+import { remapMergeArgsToVariables, shouldForwardRawNodeVariable } from './variables.js';
 
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
 /**
- * Federation `@fromContext` entity hop: group entities by distinct context
+ * Federation `@fromContext` entity node: group entities by distinct context
  * value tuples. Nullable context args alias `_entities_N` into one request;
  * non-null args keep one request per group (serial path).
  */
@@ -70,7 +70,7 @@ export interface ContextAliasedDocument {
 }
 
 function bindContextClientVariables(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   ctx: BackboneExecutionContext,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -80,14 +80,14 @@ function bindContextClientVariables(
   }
   const wire = ctx.wireVariableValues;
   for (const name of names) {
-    if (!shouldForwardRawHopVariable(ctx, name)) {
+    if (!shouldForwardRawNodeVariable(ctx, name)) {
       continue;
     }
     if (
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
       ctx.variableValues[name] !== undefined
     ) {
-      out[name] = hopVariableValue(
+      out[name] = nodeVariableValue(
         wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
         ctx.variableValues[name],
       );
@@ -97,7 +97,7 @@ function bindContextClientVariables(
 }
 
 function boundContextSelectionPaths(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
   pathIndex: number,
   path: PathSegment[],
   depths: readonly number[],
@@ -152,13 +152,13 @@ function boundContextSelectionPaths(
 }
 
 export function tryExecuteEntitiesBatchWithContext(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  hopSubschema: Subschema,
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+  nodeSubschema: Subschema,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> | undefined {
   const typeName = node.entityTypeName!;
   const contextArguments = node.contextArguments!;
-  const entry = getBatchedMergeEntry(hopSubschema, typeName);
+  const entry = getBatchedMergeEntry(nodeSubschema, typeName);
   if (!entry) {
     // Contextual Fetch without a batched merge entry must not complete
     // silently — dependents would run without entity hydration. Surface an
@@ -180,7 +180,7 @@ export function tryExecuteEntitiesBatchWithContext(
             contextVars: {},
           },
           node.selectionSet,
-          node.leafKeyProgram,
+          node.leafKeySelection,
         );
       }
     }
@@ -245,17 +245,17 @@ export function tryExecuteEntitiesBatchWithContext(
         ancestors = ancestors.slice();
       }
       seenContextByEntity.set(entity, groupKey);
-      // Reuse only when a prior hop stored this representation under the same
+      // Reuse only when a prior node stored this representation under the same
       // context identity (rep-only keys must not satisfy contextual fields).
       if (
         tryReuseEntityIntoParent(
           ctx,
-          hopSubschema,
+          nodeSubschema,
           typeName,
           entity,
           node.selectionSet,
           groupKey,
-          node.reuseProgram,
+          node.reuseSelection,
         )
       ) {
         continue;
@@ -290,7 +290,7 @@ export function tryExecuteEntitiesBatchWithContext(
     list.push(item);
   }
 
-  const schema = (hopSubschema.transformedSchema ?? hopSubschema.schema) as GraphQLSchema;
+  const schema = (nodeSubschema.transformedSchema ?? nodeSubschema.schema) as GraphQLSchema;
   const document = node.document;
   const resolvedMergeVar = node.mergeVariableName;
   const reservedVariableNames = node.reservedVariableNames;
@@ -300,9 +300,9 @@ export function tryExecuteEntitiesBatchWithContext(
   // Aliased multi-group requests can share the batching executor. Singleton
   // merge fields take the separate-request path and must not be DataLoader-
   // merged: one non-null failure would null sibling groups via splitResult.
-  const batchedExecutor = getSubschemaExecutor(hopSubschema, ctx.contextValue);
+  const batchedExecutor = getSubschemaExecutor(nodeSubschema, ctx.contextValue);
   const isolatedExecutor: Executor =
-    hopSubschema.executor ?? createDefaultExecutor(hopSubschema.schema);
+    nodeSubschema.executor ?? createDefaultExecutor(nodeSubschema.schema);
 
   const prepared: ContextGroupPrep[] = [];
   for (const group of groups.values()) {
@@ -407,7 +407,7 @@ export function tryExecuteEntitiesBatchWithContext(
     if (!Array.isArray(entities)) {
       if (entities instanceof Error) {
         for (const item of prep.items) {
-          pushContextEntityError(ctx, entities, item, node.selectionSet, node.leafKeyProgram);
+          pushContextEntityError(ctx, entities, item, node.selectionSet, node.leafKeySelection);
         }
         return;
       }
@@ -435,7 +435,7 @@ export function tryExecuteEntitiesBatchWithContext(
           entityResult,
           prep.items[i]!,
           node.selectionSet,
-          node.leafKeyProgram,
+          node.leafKeySelection,
         );
         continue;
       }
@@ -472,7 +472,7 @@ export function tryExecuteEntitiesBatchWithContext(
       if (prep.parentKeyIndex[i]! < 0) {
         continue;
       }
-      pushContextEntityError(ctx, error, prep.items[i]!, node.selectionSet, node.leafKeyProgram);
+      pushContextEntityError(ctx, error, prep.items[i]!, node.selectionSet, node.leafKeySelection);
     }
     return null;
   };
@@ -490,7 +490,7 @@ export function tryExecuteEntitiesBatchWithContext(
       prepared.forEach((prep, groupIndex) => {
         const groupVars: Record<string, unknown> = {
           ...remapMergeArgsToVariables(
-            mergeArgsFromKeys(entry, prep.keys, hopSubschema.schema),
+            mergeArgsFromKeys(entry, prep.keys, nodeSubschema.schema),
             reservedVariableNames,
           ),
           ...prep.contextVars,
@@ -511,10 +511,10 @@ export function tryExecuteEntitiesBatchWithContext(
             document: aliased.document,
             variables,
             context: ctx.contextValue,
-            rootValue: hopSubschema.rootValue ?? ctx.rootValue,
+            rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
-            subgraphName: hopSubschema.name,
+            subgraphName: nodeSubschema.name,
           } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           const counts = prepared.map(p => p.keys.length);
@@ -531,7 +531,7 @@ export function tryExecuteEntitiesBatchWithContext(
               true,
               mergeReturnsList,
               node.selectionSet,
-              node.leafKeyProgram,
+              node.leafKeySelection,
             );
           }
           // When valuesFromResults is present, pass each group's full aliased
@@ -578,7 +578,7 @@ export function tryExecuteEntitiesBatchWithContext(
     const variables: Record<string, unknown> = {
       ...bindContextClientVariables(node, ctx),
       ...remapMergeArgsToVariables(
-        mergeArgsFromKeys(entry, prep.keys, hopSubschema.schema),
+        mergeArgsFromKeys(entry, prep.keys, nodeSubschema.schema),
         reservedVariableNames,
       ),
       ...prep.contextVars,
@@ -590,10 +590,10 @@ export function tryExecuteEntitiesBatchWithContext(
             document,
             variables,
             context: ctx.contextValue,
-            rootValue: hopSubschema.rootValue ?? ctx.rootValue,
+            rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
-            subgraphName: hopSubschema.name,
+            subgraphName: nodeSubschema.name,
           } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
@@ -604,7 +604,7 @@ export function tryExecuteEntitiesBatchWithContext(
               false,
               mergeReturnsList,
               node.selectionSet,
-              node.leafKeyProgram,
+              node.leafKeySelection,
             );
           }
           mergeGroupResult(prep, result.data?.[mergeFieldName]);
@@ -679,12 +679,12 @@ export function pushContextEntityError(
   entityResult: Error,
   item: ContextLocatedEntity,
   selectionSet?: SelectionSetNode,
-  leafProgram?: readonly StitchLeafKeyNode[],
+  leafSelection?: readonly StitchLeafKeyNode[],
 ): void {
   const runtimeTypeName =
     typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
   const leaves =
-    leafProgram != null ? leafKeysFromProgram(leafProgram, ctx.schema, runtimeTypeName) : [];
+    leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
   const expandOntoLeaves = (error: GraphQLError) => {
     if (leaves.length) {
       for (const leaf of leaves) {
@@ -730,7 +730,7 @@ export function pushMappedContextBatchErrors(
   concatenated: boolean,
   mergeReturnsList: boolean,
   selectionSet?: SelectionSetNode,
-  leafProgram?: readonly StitchLeafKeyNode[],
+  leafSelection?: readonly StitchLeafKeyNode[],
 ): void {
   const relocateToParents = (
     error: GraphQLError,
@@ -749,7 +749,7 @@ export function pushMappedContextBatchErrors(
       const runtimeTypeName =
         typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
       const leaves =
-        leafProgram != null ? leafKeysFromProgram(leafProgram, ctx.schema, runtimeTypeName) : [];
+        leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
       if (leaves.length) {
         for (const leaf of leaves) {
           ctx.errors.push(relocatedError(error, [...item.gatewayPath, leaf]));

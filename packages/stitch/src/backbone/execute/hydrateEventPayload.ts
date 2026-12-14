@@ -21,7 +21,7 @@ import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/p
 import { resolveLocalFieldResult } from '../../resolveLocalFieldResult.js';
 import { readResolveToConfigForTypeField } from '../plan/resolveTo/interfaceInherit.js';
 import type { PathSegment, StitchHydrateSelection } from '../types.js';
-import { collectHydrateFields, fieldNodeFromHydrateSelection } from './hydrateProgram.js';
+import { collectHydrateFields, fieldNodeFromHydrateSelection } from './hydrateSelection.js';
 import { resolveAbstractObjectType } from './resolveAbstractType.js';
 import { readRuntimeTypename, RUNTIME_TYPENAME, writeRuntimeTypename } from './runtimeTypename.js';
 
@@ -39,7 +39,7 @@ function pathKeys(path: { prev?: any; key: string | number } | undefined): Array
 
 /**
  * Private marker for stamp / abstract-type failures. Must not use
- * `extensions.code`: hop errors may already carry public codes such as
+ * `extensions.code`: node errors may already carry public codes such as
  * `UPSTREAM_UNAVAILABLE` and must stay on the terminal path.
  */
 const TYPE_RESOLUTION_MARKER = Symbol.for('graphql-tools.stitch.typeResolutionError');
@@ -256,7 +256,7 @@ export type StampEventTypenameOptions = {
  * nested lists) without mutating publisher-owned objects. Concrete fields stamp
  * their declared type when `stampConcrete` is enabled; abstract fields consult
  * schema `resolveType` / `isTypeOf` so typeless events work across hydration,
- * guarded hops, and projection.
+ * guarded nodes, and projection.
  */
 export function stampEventTypename(
   payload: unknown,
@@ -396,8 +396,8 @@ export function hydrateEventPayload(
   stitchingInfo: StitchingInfo,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
   opts?: HydrateEventPayloadOptions,
-  hydrateProgram?: readonly StitchHydrateSelection[],
-  hydrateDepPrograms?: Record<string, Record<string, StitchHydrateSelection[]>>,
+  hydrateSelection?: readonly StitchHydrateSelection[],
+  hydrateDepSelections?: Record<string, Record<string, StitchHydrateSelection[]>>,
 ): MaybePromise<unknown> {
   const returnType = getNamedType(info.returnType);
   const shouldMerge =
@@ -453,8 +453,8 @@ export function hydrateEventPayload(
                 stitchingInfo,
                 fieldNodesByField,
                 opts,
-                hydrateProgram,
-                hydrateDepPrograms,
+                hydrateSelection,
+                hydrateDepSelections,
               ),
             ok => ok,
             err => {
@@ -476,8 +476,8 @@ function hydrateNestedSelections(
   stitchingInfo: StitchingInfo,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
   opts?: HydrateEventPayloadOptions,
-  hydrateProgram?: readonly StitchHydrateSelection[],
-  hydrateDepPrograms?: Record<string, Record<string, StitchHydrateSelection[]>>,
+  hydrateSelection?: readonly StitchHydrateSelection[],
+  hydrateDepSelections?: Record<string, Record<string, StitchHydrateSelection[]>>,
 ): MaybePromise<unknown> {
   if (value == null || typeof value !== 'object') {
     return value;
@@ -518,8 +518,8 @@ function hydrateNestedSelections(
                 stitchingInfo,
                 fieldNodesByField,
                 opts,
-                hydrateProgram,
-                hydrateDepPrograms,
+                hydrateSelection,
+                hydrateDepSelections,
               ),
             );
           } catch (error) {
@@ -574,9 +574,9 @@ function hydrateNestedSelections(
   }
   const objectValue = value as Record<string, unknown>;
   const compositeMap = new Map<string, StitchHydrateSelection>();
-  if (hydrateProgram != null) {
+  if (hydrateSelection != null) {
     for (const selection of collectHydrateFields(
-      hydrateProgram,
+      hydrateSelection,
       concreteType,
       info.schema,
       (info.variableValues ?? {}) as Record<string, unknown>,
@@ -597,9 +597,9 @@ function hydrateNestedSelections(
       stitchingInfo.fieldNodesByField?.[concreteType.name];
     if (fieldDeps != null) {
       const selectedFields =
-        hydrateProgram != null
+        hydrateSelection != null
           ? collectHydrateFields(
-              hydrateProgram,
+              hydrateSelection,
               concreteType,
               info.schema,
               (info.variableValues ?? {}) as Record<string, unknown>,
@@ -614,10 +614,10 @@ function hydrateNestedSelections(
         }
         const deps = fieldDeps[fieldName];
         if (deps?.length) {
-          const depProgram = hydrateDepPrograms?.[concreteType.name]?.[fieldName];
-          if (depProgram != null) {
+          const depSelection = hydrateDepSelections?.[concreteType.name]?.[fieldName];
+          if (depSelection != null) {
             for (const selection of collectHydrateFields(
-              depProgram,
+              depSelection,
               concreteType,
               info.schema,
               (info.variableValues ?? {}) as Record<string, unknown>,
@@ -653,7 +653,7 @@ function hydrateNestedSelections(
   for (const selection of selections) {
     const fieldName = selection.fieldName ?? '';
     const field = fields[fieldName];
-    // Skip fields planned as first-class `@resolveTo` hops (including when the
+    // Skip fields planned as first-class `@resolveTo` nodes (including when the
     // directive lives only on an implemented interface field).
     if (field == null || readResolveToConfigForTypeField(concreteType, fieldName) != null) {
       continue;
@@ -695,10 +695,10 @@ function hydrateNestedSelections(
               stitchingInfo,
               fieldNodesByField,
               opts,
-              hydrateProgram == null
+              hydrateSelection == null
                 ? undefined
-                : hydrateProgramChildren(hydrateProgram, selection),
-              hydrateDepPrograms,
+                : hydrateSelectionChildren(hydrateSelection, selection),
+              hydrateDepSelections,
             ),
           hydrated => {
             if (hydrated !== objectValue[payloadKey]) {
@@ -707,7 +707,7 @@ function hydrateNestedSelections(
           },
           err => {
             // Absorb nested type-resolution failures at the nearest nullable
-            // field. Hop / source-read failures keep their rejection so the
+            // field. Node / source-read failures keep their rejection so the
             // subscription can terminate.
             if (!isTypeResolutionError(err)) {
               throw err;
@@ -742,9 +742,9 @@ function hydrateNestedSelections(
       if (shadowedAliasKeys.length) {
         hydratedSlots ??= new Map();
         const allFields =
-          hydrateProgram != null
+          hydrateSelection != null
             ? collectHydrateFields(
-                hydrateProgram,
+                hydrateSelection,
                 concreteType,
                 info.schema,
                 (info.variableValues ?? {}) as Record<string, unknown>,
@@ -850,11 +850,11 @@ function fragmentApplies(
  * Composite field selections (response key deduped, sub-selections merged)
  * that apply to the event's concrete type, flattening fragments.
  */
-function hydrateProgramChildren(
-  program: readonly StitchHydrateSelection[],
+function hydrateSelectionChildren(
+  execution: readonly StitchHydrateSelection[],
   wanted: StitchHydrateSelection,
 ): StitchHydrateSelection[] | undefined {
-  for (const selection of program) {
+  for (const selection of execution) {
     if (
       selection.kind === 'field' &&
       selection.responseKey === wanted.responseKey &&
@@ -863,7 +863,7 @@ function hydrateProgramChildren(
       return selection.children;
     }
     if (selection.children) {
-      const nested = hydrateProgramChildren(selection.children, wanted);
+      const nested = hydrateSelectionChildren(selection.children, wanted);
       if (nested != null) {
         return nested;
       }
@@ -920,7 +920,7 @@ function cloneWritableValue(value: unknown, declaredType: GraphQLNamedType | und
 
 /**
  * Prepare event payload parents along paths targeted by `Subscription.continue`
- * hops: ensure nested objects/arrays are event-owned writable clones (never
+ * nodes: ensure nested objects/arrays are event-owned writable clones (never
  * mutating frozen or shared publisher payloads) and materialize aliased parent
  * keys from schema field names without colliding with sibling selections.
  */
@@ -929,7 +929,7 @@ export function prepareEventParentsForContinue(
   responseKey: string,
   flattenPaths: readonly PathSegment[][],
   info: GraphQLResolveInfo,
-  hydrateProgram?: readonly StitchHydrateSelection[],
+  hydrateSelection?: readonly StitchHydrateSelection[],
 ): void {
   const rootValue = data[responseKey];
   if (rootValue == null || typeof rootValue !== 'object') {
@@ -959,13 +959,13 @@ export function prepareEventParentsForContinue(
     value: unknown,
     declaredType: GraphQLNamedType | undefined,
     needed: PathTrie,
-    program: readonly StitchHydrateSelection[] | undefined = hydrateProgram,
+    execution: readonly StitchHydrateSelection[] | undefined = hydrateSelection,
   ): unknown => {
     if (value == null || typeof value !== 'object') {
       return value;
     }
     if (Array.isArray(value)) {
-      return value.map(item => walk(item, declaredType, needed, program));
+      return value.map(item => walk(item, declaredType, needed, execution));
     }
     if (!needed.size) {
       return cloneWritableValue(value, declaredType);
@@ -981,10 +981,10 @@ export function prepareEventParentsForContinue(
       defineDataProperty(owned, '__typename', concreteType.name);
     }
     const compositeFields =
-      program == null
+      execution == null
         ? []
         : collectHydrateFields(
-            program,
+            execution,
             concreteType,
             info.schema,
             (info.variableValues ?? {}) as Record<string, unknown>,
@@ -996,10 +996,10 @@ export function prepareEventParentsForContinue(
       byResponseKey.set(selection.responseKey ?? selection.fieldName ?? '', selection);
     }
     const allFields =
-      program == null
+      execution == null
         ? []
         : collectHydrateFields(
-            program,
+            execution,
             concreteType,
             info.schema,
             (info.variableValues ?? {}) as Record<string, unknown>,
@@ -1059,9 +1059,9 @@ export function prepareEventParentsForContinue(
               sourceVal,
               childNamedType,
               grandChildren,
-              program == null || childNode == null
+              execution == null || childNode == null
                 ? undefined
-                : hydrateProgramChildren(program, childNode),
+                : hydrateSelectionChildren(execution, childNode),
             )
           : cloneWritableValue(sourceVal, childNamedType),
       );

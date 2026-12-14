@@ -4,9 +4,9 @@ import {
   errorFromFetchThrow,
   errorPathSuffixUnder,
   isLeafOutputType,
-} from '../../../executeStitchPlan.js';
+} from '../../../executeQueryPlan.js';
 import { isResolveToDottedResultSelection } from '../../../plan/resolveTo/jsonSelection/index.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../../types.js';
+import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../../types.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
@@ -20,7 +20,7 @@ import type { ResolveToBatchParent } from './types.js';
 
 export type MapResolveToBatchResultsArgs = {
   raw: any;
-  node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>;
+  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
   ctx: BackboneExecutionContext;
   parentsWithPaths: ResolveToBatchParent[];
   parentIndices: number[];

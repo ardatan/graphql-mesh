@@ -2,7 +2,7 @@ import { parse, print } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 import { planTree } from '../../planTree';
 
@@ -123,7 +123,7 @@ describe('resolveTo requiredSelectionSet', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -141,7 +141,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
     );
     expect(libraryFetch).toBeTruthy();
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
@@ -150,7 +150,7 @@ describe('resolveTo requiredSelectionSet', () => {
 
     const authorBatch = findBy(
       planTree(plan),
-      n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
+      n => n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch.resolveToBatch.keyField).toBe('__mesh_rss_profile.id');
 
@@ -287,7 +287,7 @@ describe('resolveTo requiredSelectionSet', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -305,7 +305,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
     );
     expect(libraryFetch).toBeTruthy();
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
@@ -318,7 +318,7 @@ describe('resolveTo requiredSelectionSet', () => {
 
     const authorBatch = findBy(
       planTree(plan),
-      n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
+      n => n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch.resolveToBatch.keyField).toBe('__mesh_rss_profile.id');
 
@@ -469,7 +469,7 @@ describe('resolveTo requiredSelectionSet', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -487,7 +487,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
     );
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
     expect(printed).toMatch(/@include\(if:\s*\$a\)/);
@@ -749,7 +749,7 @@ describe('resolveTo requiredSelectionSet', () => {
       `,
       { noLocation: true },
     );
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -767,7 +767,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
     );
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
     expect(printed).toMatch(/@include\(if:\s*\$a\)[\s\S]*\bid\b[\s\S]*\blang\b/);
@@ -897,7 +897,7 @@ describe('resolveTo requiredSelectionSet', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -915,7 +915,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
     );
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
     expect(printed).toMatch(/@include\(if:\s*\$a\)/);
@@ -1050,7 +1050,7 @@ describe('resolveTo requiredSelectionSet', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -1068,7 +1068,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const libraryFetch = findBy(
       planTree(plan),
-      n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
+      n => n.kind === 'FetchNode' && n.rootField?.name?.value === 'library',
     );
     expect(libraryFetch).toBeTruthy();
     const printed = print(libraryFetch.selectionSet ?? libraryFetch.rootField?.selectionSet);
@@ -1077,7 +1077,7 @@ describe('resolveTo requiredSelectionSet', () => {
 
     const authorBatch = findBy(
       planTree(plan),
-      n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
+      n => n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch.resolveToBatch.keyField).toBe('__mesh_rss_profile.id');
 
@@ -1167,7 +1167,7 @@ describe('resolveTo requiredSelectionSet', () => {
     const stitchingInfo = (schema.extensions as any).stitchingInfo;
     const before = JSON.stringify(stitchingInfo.fieldNodesByField?.Book?.author ?? null);
 
-    buildStitchPlan(
+    buildQueryPlan(
       schema,
       parse(`{ books { author { id } } }`).definitions[0] as any,
       {},
@@ -1177,7 +1177,7 @@ describe('resolveTo requiredSelectionSet', () => {
     expect(afterAuthorPlan).toBe(before);
 
     // Later plan that does not select author must not inherit Book.author → authorId.
-    const viewerPlan = buildStitchPlan(
+    const viewerPlan = buildQueryPlan(
       schema,
       parse(`{ viewer { id } }`).definitions[0] as any,
       {},
@@ -1280,7 +1280,7 @@ describe('resolveTo requiredSelectionSet', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -1298,7 +1298,7 @@ describe('resolveTo requiredSelectionSet', () => {
     };
     const authorFetch = findBy(
       planTree(plan),
-      n => n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author',
+      n => n.kind === 'FetchNode' && n.resolveToWrite?.responseKey === 'author',
     );
     expect(authorFetch.resolveToWrite.sourceArgsJsonSelection).toMatch(
       /\$this\.__mesh_rss_profile\.id/,
@@ -1324,7 +1324,7 @@ describe('resolveTo requiredSelectionSet', () => {
   it('keeps every owner child when isolating a shared profile dependency', async () => {
     // author needs profile { id }, editor needs profile { editorId } with the
     // same args. Isolating against client profile(lang:"en") must alias a
-    // merged __mesh_rss_profile that still carries editorId for the editor hop.
+    // merged __mesh_rss_profile that still carries editorId for the editor node.
     const authorsSeen: Array<{ ids: string[] }> = [];
     const editorsSeen: Array<{ ids: string[] }> = [];
     const people = makeExecutableSchema({

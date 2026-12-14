@@ -1,16 +1,16 @@
 export { executor, getBackboneExecutorBySchema } from './executor.js';
 export { defaultMergedResolver } from './defaultMergedResolver.js';
 export {
-  buildStitchPlan,
+  buildQueryPlan,
   coalesceFetchKey,
   collapseSameSubschemaEntityFetchesForTest,
   entityBatchKey,
   expandBatchFetchForTest,
-  localFieldHopContractKey,
-  mergeLocalFieldHopsForTest,
-  optimizeStitchPlanForTest,
-} from './buildStitchPlan.js';
-export { executeStitchPlan } from './executeStitchPlan.js';
+  localFieldNodeContractKey,
+  mergeLocalFieldNodesForTest,
+  optimizeQueryPlanForTest,
+} from './queryPlanner.js';
+export { executeQueryPlan } from './executeQueryPlan.js';
 export {
   bindContextSelectionPathForFlattenPath,
   contextProviderParentDepth,
@@ -24,21 +24,21 @@ export {
   typeNamesAlongFlattenPath,
 } from './contextArguments.js';
 export { isLocalField } from './localFields.js';
-export { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
+export { completedDataForQueryPlanPublish, projectDataToOperation } from './projectResult.js';
 export { installRootProxyingResolvers, getOriginalRootResolve } from './rootProxyingResolvers.js';
 export { BackboneStatus, getBackboneStatus, setBackboneStatus } from './backboneStatus.js';
 export {
-  type StitchPlan,
-  type StitchPlanNode,
-  type StitchPlanPublish,
-  type StitchPlanPublishField,
-  type StitchPlanSchedule,
+  type QueryPlan,
+  type QueryPlanBuildNode,
+  type QueryPlanPublish,
+  type QueryPlanPublishField,
+  type QueryPlanDependencies,
   type StitchRunIf,
   type StitchRunIfClause,
   type StitchContextArgument,
   type StitchContextPathSegment,
 } from './types.js';
-export { buildPlanSchedule, collectExecutableHops, planHasCondition } from './planSchedule.js';
+export { buildQueryPlanDependencies, collectExecutableNodes, planHasCondition } from './planDependencies.js';
 export { flattenPlanControlFlow } from './planShape.js';
 export { evaluateRunIf, flattenConditionsToRunIf, orRunIf } from './runIf.js';
 export {
@@ -59,9 +59,9 @@ export {
 } from './pubsub/publish/keys.js';
 export { stripInjectedPubSubKeys } from './pubsub/strip/injectedKeys.js';
 export {
-  flushStitchPlanPublish,
+  flushQueryPlanPublish,
   mutationRootWouldNullWhole,
-  runStitchPlanPublish,
+  runQueryPlanPublish,
 } from './pubsub/publish/run.js';
 export {
   getStitchPublishResult,

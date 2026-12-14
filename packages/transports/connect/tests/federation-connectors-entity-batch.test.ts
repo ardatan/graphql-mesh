@@ -126,7 +126,7 @@ describe('Federation Connectors entity $batch', () => {
   });
 
   it('batches type-level $batch.queryParams into one HTTP and rematches by key', async () => {
-    // Real gateway hop: one `_entities` with N representations (not N separate
+    // Real gateway request: one `_entities` with N representations (not N separate
     // `_entities` HTTP calls). entitiesResolver maps each rep to resolveReference;
     // `$batch` DataLoader coalesces those loads in the same tick into one HTTP.
     const urls: string[] = [];

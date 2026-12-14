@@ -2,10 +2,10 @@ import { Kind, parse, type SelectionSetNode } from 'graphql';
 import { createDefaultExecutor, OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
-import { compileStitchPlanProgram } from '../../src/backbone/compileProgram.js';
-import { executeDataflowPlan } from '../../src/backbone/executeStitchPlan.js';
-import { buildStitchPlan } from '../../src/backbone/index.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../src/backbone/types.js';
+import { compileQueryPlanNodes } from '../../src/backbone/compileQueryPlan.js';
+import { executeDataflowPlan } from '../../src/backbone/executeQueryPlan.js';
+import { buildQueryPlan } from '../../src/backbone/index.js';
+import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../src/backbone/types.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 import { planTree } from './planTree';
 
@@ -16,27 +16,27 @@ import { planTree } from './planTree';
  * `forkEntityAtGatewayPath` is exercised regardless of unwrap behavior.
  */
 
-function collectEntityHops(
-  node: StitchPlanNode,
-  out: Array<Extract<StitchPlanNode, { kind: 'Fetch' | 'BatchFetch' }>> = [],
-): Array<Extract<StitchPlanNode, { kind: 'Fetch' | 'BatchFetch' }>> {
-  if (node.kind === 'Fetch' && node.entityTypeName) {
+function collectEntityNodes(
+  node: QueryPlanBuildNode,
+  out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' | 'BatchFetchNode' }>> = [],
+): Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' | 'BatchFetchNode' }>> {
+  if (node.kind === 'FetchNode' && node.entityTypeName) {
     out.push(node);
-  } else if (node.kind === 'BatchFetch') {
+  } else if (node.kind === 'BatchFetchNode') {
     out.push(node);
   } else if (node.kind === 'Parallel' || node.kind === 'Sequence') {
     for (const child of node.nodes) {
-      collectEntityHops(child, out);
+      collectEntityNodes(child, out);
     }
-  } else if (node.kind === 'Condition') {
+  } else if (node.kind === 'ConditionNode') {
     if (node.ifClause) {
-      collectEntityHops(node.ifClause, out);
+      collectEntityNodes(node.ifClause, out);
     }
     if (node.elseClause) {
-      collectEntityHops(node.elseClause, out);
+      collectEntityNodes(node.elseClause, out);
     }
-  } else if (node.kind === 'Island' && node.continue) {
-    collectEntityHops(node.continue, out);
+  } else if (node.kind === 'IslandNode' && node.continue) {
+    collectEntityNodes(node.continue, out);
   }
   return out;
 }
@@ -131,32 +131,32 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
           item { label }
         }
       }`);
-      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
       expect(plan.incompleteReasons).toEqual(new Set());
-      const contextHops = collectEntityHops(planTree(plan)).filter(
-        hop => hop.kind === 'Fetch' && hop.contextArguments?.length,
+      const contextNodes = collectEntityNodes(planTree(plan)).filter(
+        node => node.kind === 'FetchNode' && node.contextArguments?.length,
       );
-      expect(contextHops.length).toBeGreaterThan(0);
-      for (const hop of contextHops) {
-        if (hop.kind !== 'Fetch') {
+      expect(contextNodes.length).toBeGreaterThan(0);
+      for (const node of contextNodes) {
+        if (node.kind !== 'FetchNode') {
           continue;
         }
-        expect(hop.document).toBeDefined();
-        expect(JSON.stringify(hop.document)).toContain(hop.contextArguments![0]!.variableName);
-        for (const name of hop.variableNames ?? []) {
+        expect(node.document).toBeDefined();
+        expect(JSON.stringify(node.document)).toContain(node.contextArguments![0]!.variableName);
+        for (const name of node.variableNames ?? []) {
           expect(name.startsWith('__context_')).toBe(false);
-          expect(name).not.toBe(hop.mergeVariableName);
+          expect(name).not.toBe(node.mergeVariableName);
         }
-        expect(hop.contextPathBinds?.paths.length).toBe(hop.flattenPaths?.length);
+        expect(node.contextPathBinds?.paths.length).toBe(node.flattenPaths?.length);
       }
-      expect(plan.plan?.hops.length).toBe(plan.plan?.schedule.waits.length);
+      expect(plan.plan?.nodes.length).toBe(plan.plan?.dependencies.waits.length);
       expect(plan.entityReusePlanIndex).toBeDefined();
 
       // Two response positions share one Item object in ctx.data (real fork).
       const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
       const bagsSubschema = (planTree(plan) as any).subschema
         ? (planTree(plan) as any).subschema
-        : collectEntityHops(planTree(plan))[0]!.subschema;
+        : collectEntityNodes(planTree(plan))[0]!.subschema;
       sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = bagsSubschema;
 
       const ctx: BackboneExecutionContext = {
@@ -188,19 +188,19 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       };
       expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
-      const entityHops = collectEntityHops(planTree(plan));
-      expect(entityHops.some(h => h.kind === 'Fetch' && h.contextArguments?.length)).toBe(true);
-      const isolatedRoot: StitchPlanNode = {
+      const entityNodes = collectEntityNodes(planTree(plan));
+      expect(entityNodes.some(h => h.kind === 'FetchNode' && h.contextArguments?.length)).toBe(true);
+      const isolatedRoot: QueryPlanBuildNode = {
         kind: 'Parallel',
-        nodes: entityHops.map((hop, i) => ({
-          ...hop,
+        nodes: entityNodes.map((node, i) => ({
+          ...node,
           id: `fork-${i}`,
           dependsOn: [],
           completesIds: [`fork-${i}`],
         })),
       };
 
-      await awaitPlan(executeDataflowPlan(compileStitchPlanProgram(isolatedRoot), ctx));
+      await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(isolatedRoot), ctx));
 
       expect(ctx.errors).toEqual([]);
       // Fork must have split the shared identity.
@@ -320,23 +320,23 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         item { title label }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
     const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
-    const entityHops = collectEntityHops(planTree(plan));
-    const labelHop = entityHops.find(
-      h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    const titleHop = entityHops.find(
+    const entityNodes = collectEntityNodes(planTree(plan));
+    const labelNode = entityNodes.find(
+      h => h.kind === 'FetchNode' && h.contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    const titleNode = entityNodes.find(
       h =>
-        h.kind === 'Fetch' &&
+        h.kind === 'FetchNode' &&
         h.entityTypeName === 'Item' &&
-        !(h as Extract<StitchPlanNode, { kind: 'Fetch' }>).contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    expect(labelHop).toBeDefined();
-    expect(titleHop).toBeDefined();
-    sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelHop.subschema;
+        !(h as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>).contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    expect(labelNode).toBeDefined();
+    expect(titleNode).toBeDefined();
+    sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelNode.subschema;
 
     const ctx: BackboneExecutionContext = {
       schema,
@@ -359,10 +359,10 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
 
     // Parallel starts nodes in array order. Put ordinary first so it collects
     // the shared parent before contextual prep forks.
-    const orderedHops = [titleHop, ...entityHops.filter(h => h !== titleHop)];
+    const orderedNodes = [titleNode, ...entityNodes.filter(h => h !== titleNode)];
 
-    const titleBase = titleHop.subschema.executor!;
-    titleHop.subschema.executor = (async req => {
+    const titleBase = titleNode.subschema.executor!;
+    titleNode.subschema.executor = (async req => {
       ordinaryStarted = true;
       // Collected before fork: both positions still point at sharedItem.
       ordinarySawSharedParent =
@@ -372,24 +372,24 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       return titleBase(req);
     }) as typeof titleBase;
 
-    const labelBase = labelHop.subschema.executor!;
-    labelHop.subschema.executor = (async req => {
+    const labelBase = labelNode.subschema.executor!;
+    labelNode.subschema.executor = (async req => {
       await contextualGate;
       expect(ordinaryStarted).toBe(true);
       return labelBase(req);
     }) as typeof labelBase;
 
-    const isolatedRoot: StitchPlanNode = {
+    const isolatedRoot: QueryPlanBuildNode = {
       kind: 'Parallel',
-      nodes: orderedHops.map((hop, i) => ({
-        ...hop,
+      nodes: orderedNodes.map((node, i) => ({
+        ...node,
         id: `fork-${i}`,
         dependsOn: [],
         completesIds: [`fork-${i}`],
       })),
     };
 
-    await awaitPlan(executeDataflowPlan(compileStitchPlanProgram(isolatedRoot), ctx));
+    await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(isolatedRoot), ctx));
 
     expect(ordinaryStarted).toBe(true);
     expect(ordinarySawSharedParent).toBe(true);
@@ -488,7 +488,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
   });
 
   it('delayed ordinary ancestor Fetch still reaches COW-cloned Bags', async () => {
-    // Contextual Item fork COWs each Bag ancestor. Force the ordinary Bag hop
+    // Contextual Item fork COWs each Bag ancestor. Force the ordinary Bag node
     // to collect pre-clone Bags first; its delayed merge must still reach the
     // live cloned ancestors via entityForks.
     let releaseContextual!: () => void;
@@ -606,16 +606,16 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         item { label }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
     const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
-    const entityHops = collectEntityHops(planTree(plan));
-    const labelHop = entityHops.find(
-      h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    expect(labelHop).toBeDefined();
-    sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelHop.subschema;
+    const entityNodes = collectEntityNodes(planTree(plan));
+    const labelNode = entityNodes.find(
+      h => h.kind === 'FetchNode' && h.contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    expect(labelNode).toBeDefined();
+    sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelNode.subschema;
 
     const bag1: Record<string, any> = {
       __typename: 'Bag',
@@ -629,15 +629,15 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       currency: 'GBP',
       item: sharedItem,
     };
-    const bagHop = entityHops.find(
+    const bagNode = entityNodes.find(
       h =>
-        h.kind === 'Fetch' &&
+        h.kind === 'FetchNode' &&
         h.entityTypeName === 'Bag' &&
-        !(h as Extract<StitchPlanNode, { kind: 'Fetch' }>).contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    expect(bagHop).toBeDefined();
-    bag1[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
-    bag2[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
+        !(h as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>).contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    expect(bagNode).toBeDefined();
+    bag1[OBJECT_SUBSCHEMA_SYMBOL as any] = bagNode.subschema;
+    bag2[OBJECT_SUBSCHEMA_SYMBOL as any] = bagNode.subschema;
 
     const ctx: BackboneExecutionContext = {
       schema,
@@ -653,12 +653,12 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
-    // Parallel starts nodes in array order. Put the ordinary Bag hop first so
+    // Parallel starts nodes in array order. Put the ordinary Bag node first so
     // it collects pre-clone Bags before contextual Item prep COWs ancestors.
-    const orderedHops = [bagHop, ...entityHops.filter(h => h !== bagHop)];
+    const orderedNodes = [bagNode, ...entityNodes.filter(h => h !== bagNode)];
 
-    const bagBase = bagHop.subschema.executor!;
-    bagHop.subschema.executor = (async req => {
+    const bagBase = bagNode.subschema.executor!;
+    bagNode.subschema.executor = (async req => {
       ordinaryStarted = true;
       ordinarySawOriginalBags = ctx.data.bags[0] === bag1 && ctx.data.bags[1] === bag2;
       releaseContextual();
@@ -666,24 +666,24 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       return bagBase(req);
     }) as typeof bagBase;
 
-    const labelBase = labelHop.subschema.executor!;
-    labelHop.subschema.executor = (async req => {
+    const labelBase = labelNode.subschema.executor!;
+    labelNode.subschema.executor = (async req => {
       await contextualGate;
       expect(ordinaryStarted).toBe(true);
       return labelBase(req);
     }) as typeof labelBase;
 
-    const isolatedRoot: StitchPlanNode = {
+    const isolatedRoot: QueryPlanBuildNode = {
       kind: 'Parallel',
-      nodes: orderedHops.map((hop, i) => ({
-        ...hop,
+      nodes: orderedNodes.map((node, i) => ({
+        ...node,
         id: `anc-${i}`,
         dependsOn: [],
         completesIds: [`anc-${i}`],
       })),
     };
 
-    await awaitPlan(executeDataflowPlan(compileStitchPlanProgram(isolatedRoot), ctx));
+    await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(isolatedRoot), ctx));
 
     expect(ordinaryStarted).toBe(true);
     expect(ordinarySawOriginalBags).toBe(true);
@@ -845,23 +845,23 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
     const sharedItem: Record<string, any> = { __typename: 'Item', id: 'i1' };
-    const entityHops = collectEntityHops(planTree(plan));
-    const labelHop = entityHops.find(
-      h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    const bagHop = entityHops.find(
+    const entityNodes = collectEntityNodes(planTree(plan));
+    const labelNode = entityNodes.find(
+      h => h.kind === 'FetchNode' && h.contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    const bagNode = entityNodes.find(
       h =>
-        h.kind === 'Fetch' &&
+        h.kind === 'FetchNode' &&
         h.entityTypeName === 'Bag' &&
-        !(h as Extract<StitchPlanNode, { kind: 'Fetch' }>).contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    expect(labelHop).toBeDefined();
-    expect(bagHop).toBeDefined();
-    sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelHop.subschema;
+        !(h as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>).contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    expect(labelNode).toBeDefined();
+    expect(bagNode).toBeDefined();
+    sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelNode.subschema;
 
     const midGbp: Record<string, any> = {
       __typename: 'Mid',
@@ -881,7 +881,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       mid: midGbp,
       deep: { __typename: 'Deep', mid: midEur },
     };
-    bag0[OBJECT_SUBSCHEMA_SYMBOL as any] = bagHop.subschema;
+    bag0[OBJECT_SUBSCHEMA_SYMBOL as any] = bagNode.subschema;
 
     const ctx: BackboneExecutionContext = {
       schema,
@@ -896,10 +896,10 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       entityByRepHash: new Map(),
     };
 
-    const orderedHops = [bagHop, ...entityHops.filter(h => h !== bagHop)];
+    const orderedNodes = [bagNode, ...entityNodes.filter(h => h !== bagNode)];
 
-    const bagBase = bagHop.subschema.executor!;
-    bagHop.subschema.executor = (async req => {
+    const bagBase = bagNode.subschema.executor!;
+    bagNode.subschema.executor = (async req => {
       ordinaryStarted = true;
       capturedBag0 = ctx.data.bags[0];
       expect(capturedBag0).toBe(bag0);
@@ -908,24 +908,24 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       return bagBase(req);
     }) as typeof bagBase;
 
-    const labelBase = labelHop.subschema.executor!;
-    labelHop.subschema.executor = (async req => {
+    const labelBase = labelNode.subschema.executor!;
+    labelNode.subschema.executor = (async req => {
       await contextualGate;
       expect(ordinaryStarted).toBe(true);
       return labelBase(req);
     }) as typeof labelBase;
 
-    const isolatedRoot: StitchPlanNode = {
+    const isolatedRoot: QueryPlanBuildNode = {
       kind: 'Parallel',
-      nodes: orderedHops.map((hop, i) => ({
-        ...hop,
+      nodes: orderedNodes.map((node, i) => ({
+        ...node,
         id: `chain-${i}`,
         dependsOn: [],
         completesIds: [`chain-${i}`],
       })),
     };
 
-    await awaitPlan(executeDataflowPlan(compileStitchPlanProgram(isolatedRoot), ctx));
+    await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(isolatedRoot), ctx));
 
     expect(ordinaryStarted).toBe(true);
     expect(capturedBag0).toBe(bag0);
@@ -1108,14 +1108,14 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         item { tag: label }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const entityHops = collectEntityHops(planTree(plan));
-    const labelHop = entityHops.find(
-      h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    expect(labelHop).toBeDefined();
+    const entityNodes = collectEntityNodes(planTree(plan));
+    const labelNode = entityNodes.find(
+      h => h.kind === 'FetchNode' && h.contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    expect(labelNode).toBeDefined();
 
     // Simulate coalesce wrapping the aliased contextual field in an inline fragment.
     const wrappedSelection: SelectionSetNode = {
@@ -1127,12 +1127,12 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
             kind: Kind.NAMED_TYPE,
             name: { kind: Kind.NAME, value: 'Item' },
           },
-          selectionSet: labelHop.selectionSet,
+          selectionSet: labelNode.selectionSet,
         },
       ],
     };
-    const hop: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
-      ...labelHop,
+    const node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
+      ...labelNode,
       id: 'frag-leaf',
       dependsOn: [],
       completesIds: ['frag-leaf'],
@@ -1140,7 +1140,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     };
 
     const item: Record<string, any> = { __typename: 'Item', id: 'i1' };
-    item[OBJECT_SUBSCHEMA_SYMBOL as any] = hop.subschema;
+    item[OBJECT_SUBSCHEMA_SYMBOL as any] = node.subschema;
     const bag: Record<string, any> = {
       __typename: 'Bag',
       id: 'b1',
@@ -1148,8 +1148,8 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       item,
     };
 
-    const base = hop.subschema.executor!;
-    hop.subschema.executor = (async () => {
+    const base = node.subschema.executor!;
+    node.subschema.executor = (async () => {
       releaseReject();
       throw new Error('connection reset');
     }) as typeof base;
@@ -1167,7 +1167,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       entityByRepHash: new Map(),
     };
 
-    await awaitPlan(executeDataflowPlan(compileStitchPlanProgram(hop), ctx));
+    await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(node), ctx));
     await rejectGate;
 
     const paths = ctx.errors.map(e => (e as { path?: ReadonlyArray<string | number> }).path);
@@ -1252,14 +1252,14 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         movie { movieTag: movieLabel }
       }
     }`);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const entityHops = collectEntityHops(planTree(plan));
-    const labelHop = entityHops.find(
-      h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<StitchPlanNode, { kind: 'Fetch' }>;
-    expect(labelHop).toBeDefined();
+    const entityNodes = collectEntityNodes(planTree(plan));
+    const labelNode = entityNodes.find(
+      h => h.kind === 'FetchNode' && h.contextArguments?.length,
+    ) as Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>;
+    expect(labelNode).toBeDefined();
 
     // Covering-type coalesce: Book + Movie sibling fragments on one selection.
     const coveringSelection: SelectionSetNode = {
@@ -1288,12 +1288,12 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
             kind: Kind.NAMED_TYPE,
             name: { kind: Kind.NAME, value: 'Movie' },
           },
-          selectionSet: labelHop.selectionSet,
+          selectionSet: labelNode.selectionSet,
         },
       ],
     };
-    const hop: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
-      ...labelHop,
+    const node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }> = {
+      ...labelNode,
       id: 'mixed-leaf',
       dependsOn: [],
       completesIds: ['mixed-leaf'],
@@ -1301,7 +1301,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     };
 
     const movie: Record<string, any> = { __typename: 'Movie', id: 'm1' };
-    movie[OBJECT_SUBSCHEMA_SYMBOL as any] = hop.subschema;
+    movie[OBJECT_SUBSCHEMA_SYMBOL as any] = node.subschema;
     const shelf: Record<string, any> = {
       __typename: 'Shelf',
       id: 's1',
@@ -1309,8 +1309,8 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       movie,
     };
 
-    const base = hop.subschema.executor!;
-    hop.subschema.executor = (async () => {
+    const base = node.subschema.executor!;
+    node.subschema.executor = (async () => {
       releaseReject();
       throw new Error('connection reset');
     }) as typeof base;
@@ -1328,7 +1328,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       entityByRepHash: new Map(),
     };
 
-    await awaitPlan(executeDataflowPlan(compileStitchPlanProgram(hop), ctx));
+    await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(node), ctx));
     await rejectGate;
 
     const paths = ctx.errors.map(e => (e as { path?: ReadonlyArray<string | number> }).path);

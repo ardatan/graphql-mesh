@@ -1,8 +1,8 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import type { StitchLeafKeyNode, StitchPlanNode } from '../../types.js';
+import type { StitchLeafKeyNode, QueryPlanBuildNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
-export function compileLeafKeyProgram(selectionSet: SelectionSetNode): StitchLeafKeyNode[] {
+export function compileLeafKeySelection(selectionSet: SelectionSetNode): StitchLeafKeyNode[] {
   const nodes: StitchLeafKeyNode[] = [];
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
@@ -14,46 +14,46 @@ export function compileLeafKeyProgram(selectionSet: SelectionSetNode): StitchLea
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       nodes.push({
         typeCondition: sel.typeCondition?.name.value,
-        children: compileLeafKeyProgram(sel.selectionSet),
+        children: compileLeafKeySelection(sel.selectionSet),
       });
     }
   }
   return nodes;
 }
 
-export function stampLeafKeyPrograms(root: StitchPlanNode, _planCtx?: PlanCtx): StitchPlanNode {
+export function stampLeafKeySelections(root: QueryPlanBuildNode, _planCtx?: PlanCtx): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
-    return { kind: root.kind, nodes: root.nodes.map(node => stampLeafKeyPrograms(node)) };
+    return { kind: root.kind, nodes: root.nodes.map(node => stampLeafKeySelections(node)) };
   }
-  if (root.kind === 'Condition') {
+  if (root.kind === 'ConditionNode') {
     return {
       ...root,
-      ifClause: root.ifClause ? stampLeafKeyPrograms(root.ifClause) : undefined,
-      elseClause: root.elseClause ? stampLeafKeyPrograms(root.elseClause) : undefined,
+      ifClause: root.ifClause ? stampLeafKeySelections(root.ifClause) : undefined,
+      elseClause: root.elseClause ? stampLeafKeySelections(root.elseClause) : undefined,
     };
   }
-  if (root.kind === 'Island' || root.kind === 'Subscription') {
-    return root.continue ? { ...root, continue: stampLeafKeyPrograms(root.continue) } : root;
+  if (root.kind === 'IslandNode' || root.kind === 'SubscriptionNode') {
+    return root.continue ? { ...root, continue: stampLeafKeySelections(root.continue) } : root;
   }
-  if (root.kind === 'Fetch') {
-    const stamped: StitchPlanNode = {
+  if (root.kind === 'FetchNode') {
+    const stamped: QueryPlanBuildNode = {
       ...root,
-      leafKeyProgram: compileLeafKeyProgram(root.selectionSet),
-      rootLeafKeyProgram: root.rootField?.selectionSet
-        ? compileLeafKeyProgram(root.rootField.selectionSet)
-        : root.rootLeafKeyProgram,
-      continue: root.continue ? stampLeafKeyPrograms(root.continue) : undefined,
+      leafKeySelection: compileLeafKeySelection(root.selectionSet),
+      rootLeafKeySelection: root.rootField?.selectionSet
+        ? compileLeafKeySelection(root.rootField.selectionSet)
+        : root.rootLeafKeySelection,
+      continue: root.continue ? stampLeafKeySelections(root.continue) : undefined,
     };
     return stamped;
   }
-  if (root.kind === 'BatchFetch') {
+  if (root.kind === 'BatchFetchNode') {
     return {
       ...root,
       aliases: root.aliases.map(alias => ({
         ...alias,
-        leafKeyProgram: compileLeafKeyProgram(alias.selectionSet),
+        leafKeySelection: compileLeafKeySelection(alias.selectionSet),
       })),
-      continue: root.continue ? stampLeafKeyPrograms(root.continue) : undefined,
+      continue: root.continue ? stampLeafKeySelections(root.continue) : undefined,
     };
   }
   return root;

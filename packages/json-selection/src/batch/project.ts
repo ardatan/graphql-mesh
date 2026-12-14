@@ -1,6 +1,6 @@
 /**
  * When `$batch` is a list of parent / entity objects, `$batch.field` collects that
- * field from each item (Connectors entity batch + `@resolveTo` batch hops).
+ * field from each item (Connectors entity batch + `@resolveTo` batch nodes).
  * Nested paths (`$batch.organization.id`) keep projecting per representation.
  * `JSON.stringify($batch)` should go through `materializeBatchProxies` (HTTP body
  * path) so own `length` / `toJSON` fields do not collapse the serialized list.

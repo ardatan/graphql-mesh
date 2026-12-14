@@ -9,7 +9,7 @@ import type {
 import { leftOverByDelegationPlan } from '@graphql-tools/delegate';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { isLocalField } from '../../localFields.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { QueryPlanBuildNode } from '../../types.js';
 import { shallowMergedNestedSelections } from '../entityBoundary.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
 import { nestedPlanners } from '../nestedPlanners.js';
@@ -33,12 +33,12 @@ export function planMergedTypeFollowUps(
   extraSelections: readonly SelectionNode[] = [],
   opts?: {
     /**
-     * Skip nested gateway-local hops here when the caller plans them from
+     * Skip nested gateway-local nodes here when the caller plans them from
      * original selections (preserving fragment type conditions).
      */
     omitLocalFields?: boolean;
   },
-): StitchPlanNode | null {
+): QueryPlanBuildNode | null {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -48,8 +48,8 @@ export function planMergedTypeFollowUps(
     return null;
   }
   // Collapse overlapping-fragment FieldNodes (bookings { id } + bookings
-  // { customer }) before Islands / entity hops so selections are not lost when
-  // optimizeStitchPlanNode would otherwise keep only the first Island.
+  // { customer }) before Islands / entity nodes so selections are not lost when
+  // optimizeQueryPlanNode would otherwise keep only the first Island.
   fieldNodes = mergeFieldNodesByResponseKey(fieldNodes);
 
   // delegationPlanBuilder / getFieldsNotInSubschema use collectSubFields, which
@@ -91,14 +91,14 @@ export function planMergedTypeFollowUps(
     planCtx.context,
     overrideInfo,
   );
-  const stages: StitchPlanNode[] = [];
+  const stages: QueryPlanBuildNode[] = [];
   for (const delegationMap of delegationMaps) {
-    const parallel: StitchPlanNode[] = [];
+    const parallel: QueryPlanBuildNode[] = [];
     for (const [targetSubschema, selectionSet] of delegationMap) {
       // Shallow nested merged/computed selections: a computed `next { value
-      // next { id } }` hop must not ask the owning subgraph to resolve nested
+      // next { id } }` node must not ask the owning subgraph to resolve nested
       // `value` (other subgraph) or nested `next` (needs its own value dep).
-      // Those are planned as separate entity hops by appendNestedForFields.
+      // Those are planned as separate entity nodes by appendNestedForFields.
       const shallowed = shallowMergedNestedSelections(
         selectionSet,
         targetSubschema,
@@ -111,7 +111,7 @@ export function planMergedTypeFollowUps(
       const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
       const ensured = ensureTypename(restamped);
       parallel.push({
-        kind: 'Fetch',
+        kind: 'FetchNode',
         subschema: targetSubschema,
         entityTypeName: typeName,
         selectionSet: ensured,
@@ -149,8 +149,8 @@ export function planMergedTypeFollowUps(
   // without re-planning fields already covered.
   const plannedNestedKeys = new Set<string>();
   const plannedAbstractConcreteFields = new Map<string, Set<string>>();
-  const nestedKey = (hopType: string, path: Array<string | number>): string =>
-    `${hopType}::${path.join('\0')}`;
+  const nestedKey = (nodeType: string, path: Array<string | number>): string =>
+    `${nodeType}::${path.join('\0')}`;
   const unplannedAbstractFields = (key: string, fields: readonly FieldNode[]): FieldNode[] => {
     const prev = plannedAbstractConcreteFields.get(key);
     const meaningful = fields.filter(f => f.name.value !== '__typename');
@@ -172,7 +172,7 @@ export function planMergedTypeFollowUps(
     }
   };
 
-  // Leaf fields a producer hop already returns under a nested merged path
+  // Leaf fields a producer node already returns under a nested merged path
   // (same-subgraph `parent { name slug }`, or `@provides` externals such as
   // Review.author.displayName). Later nested planning must not re-fetch them.
   const servedByProducer = new Map<string, Set<string>>();
@@ -201,7 +201,7 @@ export function planMergedTypeFollowUps(
       }
       // Computed / @requires / @fromContext leaves are stripped from the
       // producer selection by entityBoundary. They are fetchable in principle
-      // once a resolvable key exists, but this hop did not return them.
+      // once a resolvable key exists, but this node did not return them.
       const mergeField = producedBy.merge?.[childTypeName]?.fields?.[f.name.value];
       if (
         mergeField?.computed === true ||
@@ -233,7 +233,7 @@ export function planMergedTypeFollowUps(
       if (fieldNode.name.value === '__typename') {
         continue;
       }
-      // Gateway-local (@resolveTo / additionalResolvers) before entity hops.
+      // Gateway-local (@resolveTo / additionalResolvers) before entity nodes.
       if (isLocalField(stitchingInfo.localFields, typeName, fieldNode.name.value)) {
         if (!opts?.omitLocalFields) {
           stages.push(
@@ -271,11 +271,11 @@ export function planMergedTypeFollowUps(
         pushUnique(s);
       }
 
-      // Nested abstract (Review.product -> Product): fan out Book/Magazine hops.
-      // Unions/interfaces with their own merge entry points (Major @merge): hop
+      // Nested abstract (Review.product -> Product): fan out Book/Magazine nodes.
+      // Unions/interfaces with their own merge entry points (Major @merge): node
       // on the abstract type and pass `... on Member` as extraSelections —
       // concrete-only fan-out fails when members lack targetSubschemas from the
-      // stub source (StubMajor) while the union's delegationPlanBuilder hops.
+      // stub source (StubMajor) while the union's delegationPlanBuilder nodes.
       if (isAbstractType(namedReturn) && fieldNode.selectionSet) {
         const absMerged = stitchingInfo.mergedTypes[namedReturn.name];
         const absHasTargets =
@@ -334,7 +334,7 @@ export function planMergedTypeFollowUps(
             }
           }
           if (!plannedNestedKeys.has(absKey)) {
-            let childPlan: StitchPlanNode | null = null;
+            let childPlan: QueryPlanBuildNode | null = null;
             for (const candidate of sourcesToTry) {
               childPlan = planMergedTypeFollowUps(
                 namedReturn.name,
@@ -359,7 +359,7 @@ export function planMergedTypeFollowUps(
           }
         }
 
-        const nestedFollowUps: StitchPlanNode[] = [];
+        const nestedFollowUps: QueryPlanBuildNode[] = [];
         for (const concrete of schema.getPossibleTypes(namedReturn)) {
           if (!stitchingInfo.mergedTypes[concrete.name]) {
             continue;
@@ -376,7 +376,7 @@ export function planMergedTypeFollowUps(
           if (!toPlan.length) {
             continue;
           }
-          let childPlan: StitchPlanNode | null = null;
+          let childPlan: QueryPlanBuildNode | null = null;
           for (const candidate of sourcesToTry) {
             childPlan = planMergedTypeFollowUps(
               concrete.name,
@@ -427,7 +427,7 @@ export function planMergedTypeFollowUps(
         continue;
       }
       // The subgraph that uniquely owns `fieldNode` already returned its nested
-      // leaves in its own hop (delegation-map target, or the source hop in the
+      // leaves in its own node (delegation-map target, or the source node in the
       // client-field pass). Shareable parents (many-plans Node.n0) stay planned
       // because their resolving subgraph is a planner choice.
       const producer =
@@ -459,7 +459,7 @@ export function planMergedTypeFollowUps(
       if (!remainingNested.some(f => f.name.value !== '__typename')) {
         continue;
       }
-      let childPlan: StitchPlanNode | null = null;
+      let childPlan: QueryPlanBuildNode | null = null;
       for (const candidate of sourcesToTry) {
         childPlan = planMergedTypeFollowUps(
           childTypeName,
@@ -483,7 +483,7 @@ export function planMergedTypeFollowUps(
 
   // Nested merges for fields fetched in requires-dep stages (e.g. Comment.authorId
   // after Post fetches `_comments: comments { authorId }`) - must run before the
-  // leftover client-field hop that depends on those keys.
+  // leftover client-field node that depends on those keys.
   for (const delegationMap of delegationMaps) {
     for (const [target, selectionSet] of delegationMap) {
       appendNestedForFields(flattenToFieldNodes(selectionSet.selections, fragments), target);
@@ -548,7 +548,7 @@ export function planMergedTypeFollowUps(
       if (leftoverByTarget.size === 1) {
         const [target, fields] = leftoverEntries[0]!;
         stages.push({
-          kind: 'Fetch',
+          kind: 'FetchNode',
           subschema: target,
           entityTypeName: typeName,
           selectionSet: ensureTypename(selectionSetOf(fields)),
@@ -558,7 +558,7 @@ export function planMergedTypeFollowUps(
         stages.push({
           kind: 'Parallel',
           nodes: leftoverEntries.map(([target, fields]) => ({
-            kind: 'Fetch' as const,
+            kind: 'FetchNode' as const,
             subschema: target,
             entityTypeName: typeName,
             selectionSet: ensureTypename(selectionSetOf(fields)),
@@ -595,7 +595,7 @@ export function planMergedTypeFollowUps(
         }
         orderedBatches.push(batch);
       }
-      const batchNodes: StitchPlanNode[] = orderedBatches.map(batch => {
+      const batchNodes: QueryPlanBuildNode[] = orderedBatches.map(batch => {
         const byTarget = new Map<Subschema, FieldNode[]>();
         for (const f of batch) {
           const target = ownerOf.get(f.name.value)!;
@@ -609,7 +609,7 @@ export function planMergedTypeFollowUps(
         if (byTarget.size === 1) {
           const [target, fields] = [...byTarget.entries()][0]!;
           return {
-            kind: 'Fetch' as const,
+            kind: 'FetchNode' as const,
             subschema: target,
             entityTypeName: typeName,
             selectionSet: ensureTypename(selectionSetOf(fields)),
@@ -619,7 +619,7 @@ export function planMergedTypeFollowUps(
         return {
           kind: 'Parallel' as const,
           nodes: [...byTarget.entries()].map(([target, fields]) => ({
-            kind: 'Fetch' as const,
+            kind: 'FetchNode' as const,
             subschema: target,
             entityTypeName: typeName,
             selectionSet: ensureTypename(selectionSetOf(fields)),

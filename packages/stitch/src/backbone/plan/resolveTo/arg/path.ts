@@ -8,7 +8,7 @@ export type ResolveToArgMap = { [key: string]: ResolveToArgValue };
 
 /**
  * Resolver-data namespaces the Mesh string interpolator evaluates for
- * first-class `@resolveTo` hops.
+ * first-class `@resolveTo` nodes.
  */
 export const RESOLVE_TO_INTERPOLATION_ROOTS = new Set([
   'root',

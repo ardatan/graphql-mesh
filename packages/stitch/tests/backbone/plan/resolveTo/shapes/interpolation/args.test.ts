@@ -3,7 +3,7 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -11,7 +11,7 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 import { planTree } from '../../../../planTree';
 
 describe('resolveTo interpolation-args', () => {
@@ -68,14 +68,14 @@ describe('resolveTo interpolation-args', () => {
           }
         }
       `);
-      const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-      const hop = findResolveToHop(planTree(plan), 'lookupItem');
-      expect(hop?.kind).toBe('Fetch');
-      if (hop?.kind === 'Fetch') {
+      const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
+      const node = findResolveToNode(planTree(plan), 'lookupItem');
+      expect(node?.kind).toBe('FetchNode');
+      if (node?.kind === 'FetchNode') {
         // Classic object form compiles to JSONSelection at plan time.
-        expect(hop.resolveToWrite?.sourceArgTemplates).toBeUndefined();
-        expect(hop.resolveToWrite?.sourceArgsJsonSelection).toMatch(/\$args\.itemId/);
-        expect(hop.resolveToWrite?.sourceArgsJsonSelection).toMatch(
+        expect(node.resolveToWrite?.sourceArgTemplates).toBeUndefined();
+        expect(node.resolveToWrite?.sourceArgsJsonSelection).toMatch(/\$args\.itemId/);
+        expect(node.resolveToWrite?.sourceArgsJsonSelection).toMatch(
           /\$env\.MESH_TEST_RESOLVETO_REGION/,
         );
       }
@@ -167,10 +167,10 @@ describe('resolveTo interpolation-args', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(planTree(plan), 'author');
-    expect(hop?.kind).toBe('Fetch');
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('FetchNode');
     const executor = getBackboneExecutorBySchema(stitched);
     const headers = new Headers({ 'x-tenant': 'acme' });
     const res = await exec(executor, {
@@ -258,13 +258,13 @@ describe('resolveTo interpolation-args', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(planTree(plan), 'author');
-    expect(hop?.kind).toBe('Fetch');
-    if (hop?.kind === 'Fetch') {
-      expect(hop.resolveToWrite?.sourceArgTemplates).toBeUndefined();
-      expect(hop.resolveToWrite?.sourceArgsJsonSelection).toMatch(/\$this\.authorId/);
-      expect(hop.resolveToWrite?.argsFromParent).toEqual({ id: 'authorId' });
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('FetchNode');
+    if (node?.kind === 'FetchNode') {
+      expect(node.resolveToWrite?.sourceArgTemplates).toBeUndefined();
+      expect(node.resolveToWrite?.sourceArgsJsonSelection).toMatch(/\$this\.authorId/);
+      expect(node.resolveToWrite?.argsFromParent).toEqual({ id: 'authorId' });
     }
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, {

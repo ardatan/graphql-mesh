@@ -16,14 +16,14 @@ import {
   type Executor,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
-import { buildStitchPlan } from './buildStitchPlan.js';
+import { buildQueryPlan } from './queryPlanner.js';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
-import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
-import { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
-import { flushStitchPlanPublish } from './pubsub/publish/run.js';
+import { COERCED_VARIABLE_VALUES, executeQueryPlan } from './executeQueryPlan.js';
+import { completedDataForQueryPlanPublish, projectDataToOperation } from './projectResult.js';
+import { flushQueryPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
-import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
+import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type QueryPlan } from './types.js';
 
 /**
  * Pure schema introspection only (`__schema` / `__type` / `__typename` roots)
@@ -120,13 +120,13 @@ function documentHasDeferOrStreamUncached(
 const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
 
 /** schema → document → Map keyed by `${operationName}::${sortedLabels}`. */
-const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, StitchPlan>>>();
+const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, QueryPlan>>>();
 
 function getCachedPlan(
   schema: GraphQLSchema,
   request: ExecutionRequest,
   operation: OperationDefinitionNode,
-): StitchPlan {
+): QueryPlan {
   const operationName = request.operationName ?? '';
   const activeLabels = request.context?.[OVERRIDE_LABELS_CONTEXT_KEY];
   const sortedLabels = activeLabels ? JSON.stringify([...activeLabels].sort()) : '';
@@ -147,7 +147,7 @@ function getCachedPlan(
     return cached;
   }
   const fragments = getFragmentsFromDocument(request.document);
-  const plan = buildStitchPlan(schema, operation, fragments, activeLabels);
+  const plan = buildQueryPlan(schema, operation, fragments, activeLabels);
   cache.set(key, plan);
   return plan;
 }
@@ -187,7 +187,7 @@ export function executor(
   const plan = getCachedPlan(schema, request, operation);
 
   // Classic subscription path (user-supplied additionalResolvers subscriptions)
-  // when the plan has no first-class Subscription hop.
+  // when the plan has no first-class Subscription node.
   if (
     operation.operation === 'subscription' &&
     (plan.plan.subscription == null || plan.incomplete)
@@ -211,9 +211,9 @@ export function executor(
   }
 
   return handleMaybePromise(
-    // executeStitchPlan shallow-copies variables into its own live map — pass
+    // executeQueryPlan shallow-copies variables into its own live map — pass
     // the request through; no executor-level wrapper/copy.
-    () => executeStitchPlan(schema, plan, request),
+    () => executeQueryPlan(schema, plan, request),
     (result: ExecutionResult | AsyncIterable<ExecutionResult>) => {
       if (isAsyncIterable(result)) {
         // Subscription: project each event before yielding (1:1; filterBy skip
@@ -260,7 +260,7 @@ export function executor(
       // Reuse execute's coerced bag (handoff) — never call buildDualVariableBags
       // again. Coerce-failure also hands off an empty bag so valid scalars are
       // not parseValue'd a second time. Missing handoff → raw request vars
-      // (no second coerce); executeStitchPlan always attaches the Symbol.
+      // (no second coerce); executeQueryPlan always attaches the Symbol.
       const handoff = (result as any)[COERCED_VARIABLE_VALUES] as Record<string, any> | undefined;
       if (handoff != null) {
         delete (result as any)[COERCED_VARIABLE_VALUES];
@@ -294,7 +294,7 @@ export function executor(
       // Publish after projection so rejected non-null scalars never reach the
       // broker. Root-proxy keeps raw local leaves on `result` for graphql-js;
       // flush sees a completed/serialized copy so subscribers match the client.
-      const publishData = completedDataForStitchPlanPublish(
+      const publishData = completedDataForQueryPlanPublish(
         schema,
         operation,
         plan.fragments,
@@ -304,7 +304,7 @@ export function executor(
       );
       const publishResult = publishData === result.data ? result : { ...result, data: publishData };
       return handleMaybePromise(
-        () => flushStitchPlanPublish(request.context, publishResult),
+        () => flushQueryPlanPublish(request.context, publishResult),
         () => result,
         () => result,
       );

@@ -116,7 +116,7 @@ function pushListEntities(
 
 /**
  * Path-retaining walk with one mutable path stack. Segments are pushed/popped
- * so intermediate hops do not allocate `[...path, seg]` arrays.
+ * so intermediate nodes do not allocate `[...path, seg]` arrays.
  */
 function collectWithMutablePath(
   value: any,

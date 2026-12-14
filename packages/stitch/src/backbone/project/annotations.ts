@@ -20,7 +20,7 @@ export function isPlainObject(value: object): boolean {
   return proto === Object.prototype || proto === null;
 }
 
-/** Keep ExternalObject annotations across projection (aliases / entity hops). */
+/** Keep ExternalObject annotations across projection (aliases / entity nodes). */
 export function copyExternalObjectAnnotations(from: object, to: Record<string, any>): void {
   const src = from as any;
   if (hasOwnAnnotation(from, OBJECT_SUBSCHEMA_SYMBOL)) {

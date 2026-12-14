@@ -10,7 +10,7 @@ function emptySources(): Record<string, unknown> {
 }
 
 /**
- * `info.variableValues` / `getArgumentValues` input for a subscription hop.
+ * `info.variableValues` / `getArgumentValues` input for a subscription node.
  * GraphQL 16: the flat coerced map. GraphQL 17: the `{ coerced, sources }`
  * envelope. `sources` (signatures + supplied values) come from the request's
  * own variable coercion when known; otherwise from a fresh coercion of the

@@ -1,18 +1,18 @@
-import type { StitchPlanNode } from '../../types.js';
-import { hopCompletesIdList } from '../optimize/foldHelpers.js';
+import type { QueryPlanBuildNode } from '../../types.js';
+import { nodeCompletesIdList } from '../optimize/foldHelpers.js';
 
 /**
  * Union `id` / `completesIds` / external `dependsOn` from overlapping local
- * hops. Continuations that waited on either original id must still resolve
+ * nodes. Continuations that waited on either original id must still resolve
  * after post-flatten coalesce.
  */
-export function mergeLocalFieldHopScheduleMeta<
+export function mergeLocalFieldNodeDependencyMeta<
   T extends { id?: string; completesIds?: string[]; dependsOn?: string[] },
 >(
-  hop: T,
+  node: T,
   sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
 ): T {
-  const completesIds = [...new Set(sources.flatMap(hopCompletesIdList))];
+  const completesIds = [...new Set(sources.flatMap(nodeCompletesIdList))];
   const dependsOn = new Set<string>();
   for (const h of sources) {
     for (const d of h.dependsOn ?? []) {
@@ -26,13 +26,13 @@ export function mergeLocalFieldHopScheduleMeta<
     s => !!s.id || !!s.completesIds?.length || !!s.dependsOn?.length,
   );
   return {
-    ...hop,
-    id: hop.id ?? completesIds[0],
-    completesIds: completesIds.length ? completesIds : hop.completesIds,
-    dependsOn: hadSchedule ? [...dependsOn] : hop.dependsOn,
+    ...node,
+    id: node.id ?? completesIds[0],
+    completesIds: completesIds.length ? completesIds : node.completesIds,
+    dependsOn: hadSchedule ? [...dependsOn] : node.dependsOn,
   };
 }
 
-export function hopHasAssignedScheduleIds(node: StitchPlanNode): boolean {
+export function nodeHasAssignedDependencyIds(node: QueryPlanBuildNode): boolean {
   return !!(('completesIds' in node && node.completesIds?.length) || ('id' in node && node.id));
 }

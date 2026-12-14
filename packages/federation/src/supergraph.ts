@@ -1407,7 +1407,7 @@ export function getStitchingOptionsFromSupergraphSdl(
           const existing = fieldsConfig[fieldName] ?? {};
           fieldsConfig[fieldName] = {
             ...existing,
-            // Force a separate entity hop after the ancestor context is fetched.
+            // Force a separate entity node after the ancestor context is fetched.
             computed: existing.computed ?? true,
             contextArguments,
           };

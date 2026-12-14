@@ -6,12 +6,12 @@ import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription } from './execute/resolveTo/subscription.js';
-import { executeStitchPlanProgram } from './execute/runProgram.js';
+import { executeQueryPlanSelection } from './execute/runQueryPlan.js';
 import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
-import { runStitchPlanPublish } from './pubsub/publish/run.js';
+import { runQueryPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
-import type { BackboneExecutionContext, StitchPlan, StitchPlanProgram } from './types.js';
+import type { BackboneExecutionContext, QueryPlan, QueryPlanNodes } from './types.js';
 
 function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
   for (const error of errors) {
@@ -53,14 +53,14 @@ export { parentMatchesIslandType } from './execute/islandNode.js';
 export { deepSetPath } from './execute/batchFetchNode.js';
 export { buildDualVariableBags } from './execute/variables.js';
 
-export function executeStitchPlan(
+export function executeQueryPlan(
   schema: GraphQLSchema,
-  plan: StitchPlan,
+  plan: QueryPlan,
   request: ExecutionRequest,
 ): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
-  // Live coerced map for Island / local getArgumentValues; wire bag for raw hops.
+  // Live coerced map for Island / local getArgumentValues; wire bag for raw nodes.
   // Defaults / Yoga `undefined` ghosts are still handled on first read via
-  // `ensureVariableValue` (Condition / runIf / hop binds / Island args).
+  // `ensureVariableValue` (Condition / runIf / node binds / Island args).
   const bags = buildDualVariableBags(schema, plan.operation, request);
   if (bags.ok === false) {
     // Request error: omit `data` so GraphQL over HTTP can return 4xx.
@@ -109,9 +109,9 @@ export function executeStitchPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    // Always allocate: hash reuse keeps entity hop request counts stable on
+    // Always allocate: hash reuse keeps entity node request counts stable on
     // both wire and root-proxy paths (presence short-circuit alone is not
-    // enough when a later hop needs leaves from an earlier rep fetch).
+    // enough when a later node needs leaves from an earlier rep fetch).
     entityByRepHash: new Map(),
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
@@ -130,29 +130,29 @@ export function executeStitchPlan(
 
   const subscriptionRoot = plan.plan.subscription;
   if (subscriptionRoot != null && plan.operation.operation === 'subscription') {
-    // Subscription hop yields an AsyncIterable; status flips EXECUTING ->
+    // Subscription node yields an AsyncIterable; status flips EXECUTING ->
     // HYDRATED per event inside executeSubscription (never left EXECUTING on
     // the caller's context when the stream ends before the first event).
     return executeSubscription(
       schema,
       subscriptionRoot,
       ctx,
-      plan.plan.continueProgram,
+      plan.plan.continuePlan,
       plan.plan.continueFlattenPaths,
     );
   }
 
-  const selected = selectExecuteProgram(plan, ctx);
-  ctx.concreteHops = selected.concreteHops;
+  const selected = selectQueryPlanExecution(plan, ctx);
+  ctx.concreteNodes = selected.concreteNodes;
 
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
   const runPlan = () => {
-    // Flat sync-topo program skips the per-request dataflow pump when safe.
-    // Both modes read the same hops, schedule, and topo order.
+    // Flat sync-topo execution skips the per-request dataflow pump when safe.
+    // Both modes read the same nodes, dependencies, and topo order.
     if (selected.mode === 'syncTopo') {
-      return executeStitchPlanProgram(selected, ctx);
+      return executeQueryPlanSelection(selected, ctx);
     }
     return executeDataflowPlan(selected, ctx);
   };
@@ -160,7 +160,7 @@ export function executeStitchPlan(
     runPlan,
     () =>
       handleMaybePromise(
-        () => runStitchPlanPublish(plan, ctx, request),
+        () => runQueryPlanPublish(plan, ctx, request),
         () => finalizeRootResult(ctx),
       ),
     undefined,
@@ -172,7 +172,7 @@ export function executeStitchPlan(
   );
 }
 
-function selectExecuteProgram(plan: StitchPlan, ctx: BackboneExecutionContext): StitchPlanProgram {
+function selectQueryPlanExecution(plan: QueryPlan, ctx: BackboneExecutionContext): QueryPlanNodes {
   const branches = plan.plan.branches;
   if (branches == null) {
     return plan.plan;

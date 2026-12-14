@@ -188,7 +188,7 @@ export function getFieldsNotInSubschema(
       const mergeField = subschema.merge?.[gatewayType.name]?.fields?.[fieldName];
       const isComputedField = !!mergeField?.computed;
       const hasContextArguments = (mergeField?.contextArguments?.length ?? 0) > 0;
-      // Computed / `@fromContext` fields must re-enter via an entity hop even when
+      // Computed / `@fromContext` fields must re-enter via an entity node even when
       // the field exists on this subgraph (deps may already be present as keys).
       if (isComputedField || hasContextArguments) {
         fieldsNotInSchema.add(subFieldNode);

@@ -1,11 +1,11 @@
 import type { FieldNode, GraphQLSchema } from 'graphql';
 import { flattenPlanControlFlow } from '../../planShape.js';
 import { orRunIf } from '../../runIf.js';
-import type { StitchPlanNode } from '../../types.js';
-import { hopCompletesIdList } from '../optimize/foldHelpers.js';
+import type { QueryPlanBuildNode } from '../../types.js';
+import { nodeCompletesIdList } from '../optimize/foldHelpers.js';
 import {
   resolveToBatchSourceSelection,
-  resolveToHopSourceSchema,
+  resolveToNodeSourceSchema,
   resolveToSourceSelection,
 } from '../resolveTo/config.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -16,45 +16,45 @@ import {
 import { fieldNodeWithOccurrenceRunIfGates } from '../selection/gatedWrapMerge.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
 import {
-  localFieldHopParentTypeName,
+  localFieldNodeParentTypeName,
   parentTypeNamesCanShareRuntimeParent,
   preferParentTypeName,
-} from './hopMeta.js';
+} from './nodeMeta.js';
 import {
-  indexHopsByCompletesId,
-  localFieldHopContractKey,
-  localFieldHopMergeWouldCreateDependsOnCycle,
-} from './hopMetaMore.js';
-import { hopHasAssignedScheduleIds, mergeLocalFieldHopScheduleMeta } from './mergeHopsMeta.js';
+  indexNodesByCompletesId,
+  localFieldNodeContractKey,
+  localFieldNodeMergeWouldCreateDependsOnCycle,
+} from './nodeMetaMore.js';
+import { nodeHasAssignedDependencyIds, mergeLocalFieldNodeDependencyMeta } from './mergeNodesMeta.js';
 
 /**
- * @internal Exported for post-flatten coalesce schedule-meta regressions.
+ * @internal Exported for post-flatten coalesce dependencies-meta regressions.
  */
-export function mergeLocalFieldHopsForTest(
+export function mergeLocalFieldNodesForTest(
   schema: GraphQLSchema,
-  existing: StitchPlanNode,
-  incoming: StitchPlanNode,
-  siblingHops?: ReadonlyArray<StitchPlanNode>,
-): StitchPlanNode {
-  const hopByCompletesId = siblingHops?.length ? indexHopsByCompletesId(siblingHops) : undefined;
-  return mergeLocalFieldHops(schema, existing, incoming, hopByCompletesId);
+  existing: QueryPlanBuildNode,
+  incoming: QueryPlanBuildNode,
+  siblingNodes?: ReadonlyArray<QueryPlanBuildNode>,
+): QueryPlanBuildNode {
+  const nodeByCompletesId = siblingNodes?.length ? indexNodesByCompletesId(siblingNodes) : undefined;
+  return mergeLocalFieldNodes(schema, existing, incoming, nodeByCompletesId);
 }
 
-export function mergeLocalFieldHops(
+export function mergeLocalFieldNodes(
   schema: GraphQLSchema,
-  existing: StitchPlanNode,
-  incoming: StitchPlanNode,
-  hopByCompletesId?: Map<string, { dependsOn?: string[] }>,
-): StitchPlanNode {
-  if (existing.kind === 'Island' && incoming.kind === 'Island') {
+  existing: QueryPlanBuildNode,
+  incoming: QueryPlanBuildNode,
+  nodeByCompletesId?: Map<string, { dependsOn?: string[] }>,
+): QueryPlanBuildNode {
+  if (existing.kind === 'IslandNode' && incoming.kind === 'IslandNode') {
     const mergedContinue =
       existing.continue && incoming.continue
         ? ({
             kind: 'Parallel' as const,
             nodes: [existing.continue, incoming.continue],
-          } satisfies StitchPlanNode)
+          } satisfies QueryPlanBuildNode)
         : (existing.continue ?? incoming.continue);
-    return mergeLocalFieldHopScheduleMeta(
+    return mergeLocalFieldNodeDependencyMeta(
       {
         ...existing,
         parentTypeName:
@@ -71,8 +71,8 @@ export function mergeLocalFieldHops(
     );
   }
   if (
-    existing.kind === 'Fetch' &&
-    incoming.kind === 'Fetch' &&
+    existing.kind === 'FetchNode' &&
+    incoming.kind === 'FetchNode' &&
     existing.resolveToWrite &&
     incoming.resolveToWrite
   ) {
@@ -95,9 +95,9 @@ export function mergeLocalFieldHops(
         ? ({
             kind: 'Parallel' as const,
             nodes: [existing.continue, incoming.continue],
-          } satisfies StitchPlanNode)
+          } satisfies QueryPlanBuildNode)
         : (existing.continue ?? incoming.continue);
-    return mergeLocalFieldHopScheduleMeta(
+    return mergeLocalFieldNodeDependencyMeta(
       {
         ...existing,
         parentTypeName:
@@ -119,14 +119,14 @@ export function mergeLocalFieldHops(
     );
   }
   if (
-    existing.kind === 'BatchFetch' &&
-    incoming.kind === 'BatchFetch' &&
+    existing.kind === 'BatchFetchNode' &&
+    incoming.kind === 'BatchFetchNode' &&
     existing.resolveToBatch &&
     incoming.resolveToBatch
   ) {
-    // Check original schedules before mergeLocalFieldHopScheduleMeta strips
+    // Check original schedules before mergeLocalFieldNodeDependencyMeta strips
     // self completesIds from dependsOn (which would hide A↔B and A→X→B cycles).
-    if (localFieldHopMergeWouldCreateDependsOnCycle(existing, incoming, hopByCompletesId)) {
+    if (localFieldNodeMergeWouldCreateDependsOnCycle(existing, incoming, nodeByCompletesId)) {
       return existing;
     }
     const mergedClient = mergeFieldNodes(
@@ -149,7 +149,7 @@ export function mergeLocalFieldHops(
             rtb.valueKeyField,
             {
               schema,
-              sourceSchema: resolveToHopSourceSchema(
+              sourceSchema: resolveToNodeSourceSchema(
                 existing.subschema,
                 rtb.sourceTypeName,
                 rtb.rootField.name.value,
@@ -168,13 +168,13 @@ export function mergeLocalFieldHops(
         ? ({
             kind: 'Parallel' as const,
             nodes: [existing.continue, incoming.continue],
-          } satisfies StitchPlanNode)
+          } satisfies QueryPlanBuildNode)
         : (existing.continue ?? incoming.continue);
     const rootField: FieldNode = {
       ...rtb.rootField,
       selectionSet: sourceSelection.selections.length ? sourceSelection : undefined,
     };
-    const merged = mergeLocalFieldHopScheduleMeta(
+    const merged = mergeLocalFieldNodeDependencyMeta(
       {
         ...existing,
         aliases: existing.aliases.map((alias, i) =>
@@ -201,17 +201,17 @@ export function mergeLocalFieldHops(
 }
 
 /** Recursively coalesce Parallel siblings that share a local-field contract. */
-export function coalesceOverlappingParallelHops(
+export function coalesceOverlappingParallelNodes(
   schema: GraphQLSchema,
-  node: StitchPlanNode,
+  node: QueryPlanBuildNode,
   opts?: { preserveMutationSlots?: boolean },
-): StitchPlanNode {
+): QueryPlanBuildNode {
   if (node.kind === 'Parallel') {
     return {
       kind: 'Parallel',
-      nodes: mergeOverlappingLocalFieldHops(
+      nodes: mergeOverlappingLocalFieldNodes(
         schema,
-        node.nodes.map(child => coalesceOverlappingParallelHops(schema, child, opts)),
+        node.nodes.map(child => coalesceOverlappingParallelNodes(schema, child, opts)),
         opts,
       ),
     };
@@ -219,30 +219,30 @@ export function coalesceOverlappingParallelHops(
   if (node.kind === 'Sequence') {
     return {
       kind: 'Sequence',
-      nodes: node.nodes.map(child => coalesceOverlappingParallelHops(schema, child, opts)),
+      nodes: node.nodes.map(child => coalesceOverlappingParallelNodes(schema, child, opts)),
     };
   }
-  if (node.kind === 'Condition') {
+  if (node.kind === 'ConditionNode') {
     return {
       ...node,
       ifClause: node.ifClause
-        ? coalesceOverlappingParallelHops(schema, node.ifClause, opts)
+        ? coalesceOverlappingParallelNodes(schema, node.ifClause, opts)
         : undefined,
       elseClause: node.elseClause
-        ? coalesceOverlappingParallelHops(schema, node.elseClause, opts)
+        ? coalesceOverlappingParallelNodes(schema, node.elseClause, opts)
         : undefined,
     };
   }
   if (
-    (node.kind === 'Fetch' ||
-      node.kind === 'BatchFetch' ||
-      node.kind === 'Island' ||
-      node.kind === 'Subscription') &&
+    (node.kind === 'FetchNode' ||
+      node.kind === 'BatchFetchNode' ||
+      node.kind === 'IslandNode' ||
+      node.kind === 'SubscriptionNode') &&
     node.continue
   ) {
     return {
       ...node,
-      continue: coalesceOverlappingParallelHops(schema, node.continue, opts),
+      continue: coalesceOverlappingParallelNodes(schema, node.continue, opts),
     };
   }
   return node;
@@ -250,28 +250,28 @@ export function coalesceOverlappingParallelHops(
 
 /**
  * Final PlanTransform: flatten control-flow then coalesce overlapping local
- * hops. Mutations keep post-deps slots separate (document-order gates vs middle).
+ * nodes. Mutations keep post-deps slots separate (document-order gates vs middle).
  */
-export function flattenAndCoalescePlanHops(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
-  return coalesceOverlappingParallelHops(planCtx.schema, flattenPlanControlFlow(node), {
+export function flattenAndCoalescePlanNodes(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+  return coalesceOverlappingParallelNodes(planCtx.schema, flattenPlanControlFlow(node), {
     preserveMutationSlots: planCtx.operation.operation === 'mutation',
   });
 }
 
-export function mergeOverlappingLocalFieldHops(
+export function mergeOverlappingLocalFieldNodes(
   schema: GraphQLSchema,
-  nodes: StitchPlanNode[],
+  nodes: QueryPlanBuildNode[],
   opts?: { preserveMutationSlots?: boolean },
-): StitchPlanNode[] {
+): QueryPlanBuildNode[] {
   if (nodes.length < 2) {
     return nodes;
   }
   // Full sibling graph for transitive BatchFetch coalesce cycle checks.
-  const hopByCompletesId = indexHopsByCompletesId(nodes);
-  const out: StitchPlanNode[] = [];
+  const nodeByCompletesId = indexNodesByCompletesId(nodes);
+  const out: QueryPlanBuildNode[] = [];
   const indicesByKey = new Map<string, number[]>();
   for (const node of nodes) {
-    const key = localFieldHopContractKey(node);
+    const key = localFieldNodeContractKey(node);
     if (!key) {
       out.push(node);
       continue;
@@ -284,28 +284,28 @@ export function mergeOverlappingLocalFieldHops(
       // gates can reorder relative to intervening fields (change/middle/change).
       if (
         opts?.preserveMutationSlots &&
-        hopHasAssignedScheduleIds(existing) &&
-        hopHasAssignedScheduleIds(node)
+        nodeHasAssignedDependencyIds(existing) &&
+        nodeHasAssignedDependencyIds(node)
       ) {
         continue;
       }
       if (
         parentTypeNamesCanShareRuntimeParent(
           schema,
-          localFieldHopParentTypeName(existing),
-          localFieldHopParentTypeName(node),
+          localFieldNodeParentTypeName(existing),
+          localFieldNodeParentTypeName(node),
         )
       ) {
-        const next = mergeLocalFieldHops(schema, existing, node, hopByCompletesId);
+        const next = mergeLocalFieldNodes(schema, existing, node, nodeByCompletesId);
         // Cycle-guarded BatchFetch merge can refuse; keep both slots.
-        if (next === existing && hopHasAssignedScheduleIds(node)) {
+        if (next === existing && nodeHasAssignedDependencyIds(node)) {
           continue;
         }
         out[existingIdx] = next;
         // Keep index fresh so later merges see updated dependsOn/completesIds.
-        if (next.kind === 'Fetch' || next.kind === 'BatchFetch' || next.kind === 'Island') {
-          for (const id of hopCompletesIdList(next)) {
-            hopByCompletesId.set(id, next);
+        if (next.kind === 'FetchNode' || next.kind === 'BatchFetchNode' || next.kind === 'IslandNode') {
+          for (const id of nodeCompletesIdList(next)) {
+            nodeByCompletesId.set(id, next);
           }
         }
         merged = true;

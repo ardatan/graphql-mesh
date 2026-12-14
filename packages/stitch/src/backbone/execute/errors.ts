@@ -5,7 +5,7 @@ import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType, relocatedError } from '@graphql-tools/utils';
 import { stitchKeyFieldNameFromAlias } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, StitchLeafKeyNode } from '../types.js';
-import { leafKeysFromProgram } from './leafKeys.js';
+import { leafKeysFromSelection } from './leafKeys.js';
 import { parentHasMergeKeys } from './mergeKeys.js';
 
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
@@ -20,14 +20,14 @@ export function locateRootFieldErrors(
   fieldNode: FieldNode,
   /** Merge-key leaves to skip when expanding whole-root errors (keep `fail`, skip `id`). */
   skipLeafKeys: readonly string[] = [],
-  leafProgram?: readonly StitchLeafKeyNode[],
+  leafSelection?: readonly StitchLeafKeyNode[],
 ): GraphQLError[] {
-  const leafKeys = (leafProgram != null ? leafKeysFromProgram(leafProgram) : []).filter(
+  const leafKeys = (leafSelection != null ? leafKeysFromSelection(leafSelection) : []).filter(
     k => !skipLeafKeys.includes(k),
   );
   const expandWholeRootError = (gqlError: GraphQLError): GraphQLError[] => {
     // Shared-root Parallel / typeMerging: only expand onto payload leaves when
-    // this hop has merge keys (`skipLeafKeys`) — e.g. throw at `[userById]` →
+    // this node has merge keys (`skipLeafKeys`) — e.g. throw at `[userById]` →
     // `['userById','fail']`, not `['userById','id']`. Plain root fetches
     // (OpenAPI/connect) keep a single error at `[responseKey]`.
     if (
@@ -341,7 +341,7 @@ export function errorFromFetchThrow(
 }
 
 /**
- * Mutation serial parity: after a root completed as null, skip later hops when
+ * Mutation serial parity: after a root completed as null, skip later nodes when
  * the root field is non-null (Fetch + root Island). Includes completed null
  * without downstream errors (nullable subgraph field under NonNull gateway).
  * Missing keys (root not written yet) must not abort.
@@ -362,7 +362,7 @@ export function maybeAbortMutationAfterNullifiedRoot(
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const fieldDef = rootType.getFields()[fieldName];
   if (fieldDef && !isNullableType(fieldDef.type)) {
-    ctx.abortRemainingHops = true;
+    ctx.abortRemainingNodes = true;
   }
 }
 
@@ -382,10 +382,10 @@ export function pushMergeFailureErrors(
   flattenPath: PathSegment[],
   selectionSet: SelectionSetNode,
   runtimeTypeName?: string,
-  leafProgram?: readonly StitchLeafKeyNode[],
+  leafSelection?: readonly StitchLeafKeyNode[],
 ): void {
   const leaves =
-    leafProgram != null ? leafKeysFromProgram(leafProgram, ctx.schema, runtimeTypeName) : [];
+    leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
 
   let message: string;
   let originalError: Error | undefined;
@@ -439,7 +439,7 @@ export function pushMergeFailureErrors(
     }
     return;
   }
-  // No applicable leaves after runtime filtering (e.g. StubMajor under a hop
+  // No applicable leaves after runtime filtering (e.g. StubMajor under a node
   // that only selected other union members). Stamp on the entity path itself -
   // do not append flattenPath[-1], which would duplicate the last segment into
   // an invalid path like ['student', 'major', 'major'].
@@ -512,18 +512,18 @@ export function buildSatisfiabilityErrorMessage(args: {
 }
 
 /**
- * Unresolvable leftover merge: emit SATISFIABILITY_ERROR per leaf and skip the hop.
+ * Unresolvable leftover merge: emit SATISFIABILITY_ERROR per leaf and skip the node.
  * Returns true when the parent cannot satisfy the target's merge keys.
  */
 export function emitSatisfiabilityIfUnresolvable(
   ctx: BackboneExecutionContext,
   parent: Record<string, any>,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
   selectionSet: SelectionSetNode,
   flattenPath: PathSegment[],
   mergedTypeInfo: NonNullable<StitchingInfo['mergedTypes'][string]>,
-  leafProgram?: readonly StitchLeafKeyNode[],
+  leafSelection?: readonly StitchLeafKeyNode[],
   keyFields: readonly string[] = [],
 ): boolean {
   if (!keyFields.length || parentHasMergeKeys(parent, keyFields)) {
@@ -532,8 +532,8 @@ export function emitSatisfiabilityIfUnresolvable(
   const sourceSubschema =
     ((parent as any)[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined) ?? undefined;
   // Attribute to client fields only — skip injected merge-key leaves (`email`
-  // for a `bio` hop) so the path is `['user','bio']` not `['user','email']`.
-  const allLeaves = leafProgram != null ? leafKeysFromProgram(leafProgram) : [];
+  // for a `bio` node) so the path is `['user','bio']` not `['user','email']`.
+  const allLeaves = leafSelection != null ? leafKeysFromSelection(leafSelection) : [];
   const clientLeaves = allLeaves.filter(
     k => !keyFields.includes(k) && stitchKeyFieldNameFromAlias(k) == null,
   );
@@ -547,7 +547,7 @@ export function emitSatisfiabilityIfUnresolvable(
           parentTypeName: entityTypeName,
           fieldName: leaf,
           sourceSubschema,
-          targetSubschema: hopSubschema,
+          targetSubschema: nodeSubschema,
           keyFields,
         }),
         {
