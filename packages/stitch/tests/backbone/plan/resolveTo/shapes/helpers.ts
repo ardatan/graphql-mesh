@@ -5,7 +5,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import {
   buildQueryPlan,
   getBackboneExecutorBySchema,
-  type QueryPlanBuildNode,
+  type PlanDraftNode,
 } from '../../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
 
@@ -17,10 +17,10 @@ export async function exec(
 }
 
 export function findResolveToNode(
-  node: QueryPlanBuildNode | undefined,
+  node: PlanDraftNode | undefined,
   responseKey: string,
   parentTypeName?: string,
-): QueryPlanBuildNode | null {
+): PlanDraftNode | null {
   if (!node) return null;
   if (node.kind === 'Fetch' && node.resolveToWrite?.responseKey === responseKey) {
     if (!parentTypeName || node.parentTypeName === parentTypeName) {

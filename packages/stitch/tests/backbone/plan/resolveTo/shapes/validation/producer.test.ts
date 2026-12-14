@@ -5,7 +5,7 @@ import { extractResolveToResultFromSelection } from '../../../../../../src/backb
 import {
   buildQueryPlan,
   getBackboneExecutorBySchema,
-  type QueryPlanBuildNode,
+  type PlanDraftNode,
 } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
@@ -144,8 +144,8 @@ describe('producer waits and isolation remaps', () => {
     `);
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const nodes: QueryPlanBuildNode[] = [];
-    const walk = (n: QueryPlanBuildNode | undefined) => {
+    const nodes: PlanDraftNode[] = [];
+    const walk = (n: PlanDraftNode | undefined) => {
       if (!n) return;
       nodes.push(n);
       if ('continue' in n && n.continue) walk(n.continue);
@@ -159,11 +159,11 @@ describe('producer waits and isolation remaps', () => {
     };
     walk(planTree(plan));
     const accountNode = nodes.find(
-      (h): h is Extract<QueryPlanBuildNode, { kind: 'Fetch' }> =>
+      (h): h is Extract<PlanDraftNode, { kind: 'Fetch' }> =>
         h.kind === 'Fetch' && h.subschema?.name === 'Accounts',
     );
     const itemBatch = nodes.find(
-      (h): h is Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }> =>
+      (h): h is Extract<PlanDraftNode, { kind: 'BatchFetch' }> =>
         h.kind === 'BatchFetch' && h.resolveToBatch?.responseKey === 'item',
     );
     expect(accountNode?.id).toBeTruthy();

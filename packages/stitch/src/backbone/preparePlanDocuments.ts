@@ -28,7 +28,7 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
-import type { QueryPlanBuildNode, StitchBatchAlias } from './types.js';
+import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -815,10 +815,7 @@ export interface PreparePlanDocumentsOptions {
  * Original selectionSets stay intact for Transformer fallback on nested/abstract.
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
-export function preparePlanDocuments(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function preparePlanDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   return preparePlanDocumentsWithOptions(root, {
     operation: planCtx.operation,
     fragments: planCtx.fragments,
@@ -829,9 +826,9 @@ export function preparePlanDocuments(
 }
 
 function preparePlanDocumentsWithOptions(
-  root: QueryPlanBuildNode,
+  root: PlanDraftNode,
   options: PreparePlanDocumentsOptions,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   const { operation, fragments, fieldNodesByField, stitchingInfo, gatewaySchema } = options;
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {

@@ -5,7 +5,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { compileQueryPlanNodes } from '../../src/backbone/compileQueryPlan.js';
 import { executeDataflowPlan } from '../../src/backbone/executeQueryPlan.js';
 import { buildQueryPlan } from '../../src/backbone/index.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../src/backbone/types.js';
+import type { BackboneExecutionContext, PlanDraftNode } from '../../src/backbone/types.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 import { planTree } from './planTree';
 
@@ -17,9 +17,9 @@ import { planTree } from './planTree';
  */
 
 function collectEntityNodes(
-  node: QueryPlanBuildNode,
-  out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' | 'BatchFetch' }>> = [],
-): Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' | 'BatchFetch' }>> {
+  node: PlanDraftNode,
+  out: Array<Extract<PlanDraftNode, { kind: 'Fetch' | 'BatchFetch' }>> = [],
+): Array<Extract<PlanDraftNode, { kind: 'Fetch' | 'BatchFetch' }>> {
   if (node.kind === 'Fetch' && node.entityTypeName) {
     out.push(node);
   } else if (node.kind === 'BatchFetch') {
@@ -190,7 +190,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
 
       const entityNodes = collectEntityNodes(planTree(plan));
       expect(entityNodes.some(h => h.kind === 'Fetch' && h.contextArguments?.length)).toBe(true);
-      const isolatedRoot: QueryPlanBuildNode = {
+      const isolatedRoot: PlanDraftNode = {
         kind: 'Parallel',
         nodes: entityNodes.map((node, i) => ({
           ...node,
@@ -327,13 +327,13 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const entityNodes = collectEntityNodes(planTree(plan));
     const labelNode = entityNodes.find(
       h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     const titleNode = entityNodes.find(
       h =>
         h.kind === 'Fetch' &&
         h.entityTypeName === 'Item' &&
-        !(h as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>).contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+        !(h as Extract<PlanDraftNode, { kind: 'Fetch' }>).contextArguments?.length,
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     expect(labelNode).toBeDefined();
     expect(titleNode).toBeDefined();
     sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelNode.subschema;
@@ -379,7 +379,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       return labelBase(req);
     }) as typeof labelBase;
 
-    const isolatedRoot: QueryPlanBuildNode = {
+    const isolatedRoot: PlanDraftNode = {
       kind: 'Parallel',
       nodes: orderedNodes.map((node, i) => ({
         ...node,
@@ -613,7 +613,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const entityNodes = collectEntityNodes(planTree(plan));
     const labelNode = entityNodes.find(
       h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     expect(labelNode).toBeDefined();
     sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelNode.subschema;
 
@@ -633,8 +633,8 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       h =>
         h.kind === 'Fetch' &&
         h.entityTypeName === 'Bag' &&
-        !(h as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>).contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+        !(h as Extract<PlanDraftNode, { kind: 'Fetch' }>).contextArguments?.length,
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     expect(bagNode).toBeDefined();
     bag1[OBJECT_SUBSCHEMA_SYMBOL as any] = bagNode.subschema;
     bag2[OBJECT_SUBSCHEMA_SYMBOL as any] = bagNode.subschema;
@@ -673,7 +673,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       return labelBase(req);
     }) as typeof labelBase;
 
-    const isolatedRoot: QueryPlanBuildNode = {
+    const isolatedRoot: PlanDraftNode = {
       kind: 'Parallel',
       nodes: orderedNodes.map((node, i) => ({
         ...node,
@@ -852,13 +852,13 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const entityNodes = collectEntityNodes(planTree(plan));
     const labelNode = entityNodes.find(
       h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     const bagNode = entityNodes.find(
       h =>
         h.kind === 'Fetch' &&
         h.entityTypeName === 'Bag' &&
-        !(h as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>).contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+        !(h as Extract<PlanDraftNode, { kind: 'Fetch' }>).contextArguments?.length,
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     expect(labelNode).toBeDefined();
     expect(bagNode).toBeDefined();
     sharedItem[OBJECT_SUBSCHEMA_SYMBOL as any] = labelNode.subschema;
@@ -915,7 +915,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       return labelBase(req);
     }) as typeof labelBase;
 
-    const isolatedRoot: QueryPlanBuildNode = {
+    const isolatedRoot: PlanDraftNode = {
       kind: 'Parallel',
       nodes: orderedNodes.map((node, i) => ({
         ...node,
@@ -1114,7 +1114,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const entityNodes = collectEntityNodes(planTree(plan));
     const labelNode = entityNodes.find(
       h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     expect(labelNode).toBeDefined();
 
     // Simulate coalesce wrapping the aliased contextual field in an inline fragment.
@@ -1131,7 +1131,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         },
       ],
     };
-    const node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> = {
+    const node: Extract<PlanDraftNode, { kind: 'Fetch' }> = {
       ...labelNode,
       id: 'frag-leaf',
       dependsOn: [],
@@ -1258,7 +1258,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const entityNodes = collectEntityNodes(planTree(plan));
     const labelNode = entityNodes.find(
       h => h.kind === 'Fetch' && h.contextArguments?.length,
-    ) as Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+    ) as Extract<PlanDraftNode, { kind: 'Fetch' }>;
     expect(labelNode).toBeDefined();
 
     // Covering-type coalesce: Book + Movie sibling fragments on one selection.
@@ -1292,7 +1292,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         },
       ],
     };
-    const node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }> = {
+    const node: Extract<PlanDraftNode, { kind: 'Fetch' }> = {
       ...labelNode,
       id: 'mixed-leaf',
       dependsOn: [],

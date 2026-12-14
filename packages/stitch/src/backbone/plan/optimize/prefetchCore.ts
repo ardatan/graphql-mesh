@@ -1,13 +1,13 @@
 import { Kind } from 'graphql';
 import { collectExecutableNodes } from '../../planDependencies.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { selectionIsLeafOnly } from './batchShape.js';
 import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import { collectSelectedFieldNames } from './requires.js';
 
 function entityKeyFieldNames(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx: PlanCtx,
 ): Set<string> {
   const names = new Set<string>();
@@ -26,9 +26,9 @@ function entityKeyFieldNames(
 }
 
 type PrefetchDepNode =
-  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;
+  | Extract<PlanDraftNode, { kind: 'Fetch' }>
+  | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+  | Extract<PlanDraftNode, { kind: 'Island' }>;
 
 function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): boolean {
   if (!names.size) {
@@ -64,14 +64,11 @@ function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): bool
  *
  * Node count is unchanged (prefetch is not a scheduled node).
  */
-export function annotateEntityPrefetch(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   const byId = new Map<string, (typeof nodes)[number]>();
@@ -81,7 +78,7 @@ export function annotateEntityPrefetch(
     }
   }
 
-  const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode => {
     if (node.kind === 'Sequence' || node.kind === 'Parallel') {
       return { ...node, nodes: node.nodes.map(rewrite) };
     }

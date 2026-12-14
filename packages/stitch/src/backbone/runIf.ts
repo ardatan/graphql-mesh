@@ -8,7 +8,7 @@ import {
 } from 'graphql';
 import {
   EMPTY_PARALLEL,
-  type QueryPlanBuildNode,
+  type PlanDraftNode,
   type StitchRunIf,
   type StitchRunIfClause,
 } from './types.js';
@@ -320,10 +320,7 @@ export function evaluateRunIf(
  * Stamp additional `runIf` clauses (AND) onto every executable node under `node`.
  * BatchFetch aliases inherit the same clauses (per-alias gates for batching).
  */
-export function stampRunIf(
-  node: QueryPlanBuildNode,
-  extra: StitchRunIfClause[],
-): QueryPlanBuildNode {
+export function stampRunIf(node: PlanDraftNode, extra: StitchRunIfClause[]): PlanDraftNode {
   if (!extra.length) {
     return node;
   }
@@ -380,12 +377,12 @@ export function stampRunIf(
  * node set (dependencies is variable-independent; off nodes no-op at execute).
  */
 export function flattenConditionsToRunIf(
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   // Optional so one-arg callers and PlanTransform (node, planCtx) both typecheck.
   _planCtx?: unknown,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   if (node.kind === 'Condition') {
-    const parts: QueryPlanBuildNode[] = [];
+    const parts: PlanDraftNode[] = [];
     if (node.ifClause) {
       parts.push(
         stampRunIf(flattenConditionsToRunIf(node.ifClause), [

@@ -2,7 +2,7 @@ import { isInterfaceType, isObjectType, isUnionType, Kind } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { selectionHasContextArguments } from '../../contextArguments.js';
 import { orRunIf } from '../../runIf.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { allKnownSubschemas } from '../ownership.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectRequiresDeps, fetchDependsOn, tryUnionEntityFetches } from './dependsOnCore.js';
@@ -28,10 +28,7 @@ import { unionSelectionSets } from './requiresMore.js';
  * not depend on any sibling. Pulls reviews@users into the same wave as
  * inventory∥reviews@TP (Hive wave 2).
  */
-export function peelLeadingEntityFetches(
-  node: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function peelLeadingEntityFetches(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -63,9 +60,9 @@ export function peelLeadingEntityFetches(
   }
   const children = node.nodes.map(c => peelLeadingEntityFetches(c, planCtx));
 
-  const lifted: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
-  const rests: QueryPlanBuildNode[] = [];
-  const kept: QueryPlanBuildNode[] = [];
+  const lifted: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
+  const rests: PlanDraftNode[] = [];
+  const kept: PlanDraftNode[] = [];
   let changed = false;
   for (const child of children) {
     if (child.kind !== 'Sequence' || child.nodes.length < 2) {
@@ -108,7 +105,7 @@ export function peelLeadingEntityFetches(
   // (products@users must not race its reviews@users provider).
   // Unwrap Parallel-of-Fetches siblings so reviews@TP sits next to
   // reviews@users for BatchFetch - without flattening arbitrary nests.
-  const wave: QueryPlanBuildNode[] = [...lifted];
+  const wave: PlanDraftNode[] = [...lifted];
   for (const k of kept) {
     if (
       k.kind === 'Parallel' &&
@@ -130,9 +127,9 @@ export function peelLeadingEntityFetches(
 }
 
 export function collectFetchesDeep(
-  node: QueryPlanBuildNode,
-): Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> {
-  const out: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>> = [];
+  node: PlanDraftNode,
+): Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> {
+  const out: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(node, out);
   return out;
 }
@@ -142,10 +139,7 @@ export function collectFetchesDeep(
  * -> Sequence(…, Parallel(products@users, accounts, products_deep), …)
  * when products@users is independent of the Parallel children.
  */
-export function compressProductsIntoDeepWave(
-  node: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function compressProductsIntoDeepWave(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -178,7 +172,7 @@ export function compressProductsIntoDeepWave(
     return node;
   }
   const nodes = node.nodes.map(c => compressProductsIntoDeepWave(c, planCtx));
-  const flat: QueryPlanBuildNode[] = [];
+  const flat: PlanDraftNode[] = [];
   for (const n of nodes) {
     if (n.kind === 'Sequence') {
       flat.push(...n.nodes);
@@ -217,9 +211,9 @@ export function compressProductsIntoDeepWave(
     }
     // Merge same-type same-selection entity Fetches into multi-path (Hive
     // products wave) while keeping other Parallel children.
-    const parallelNodes: QueryPlanBuildNode[] = [cur, ...next.nodes];
-    const byKey = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>>();
-    const others: QueryPlanBuildNode[] = [];
+    const parallelNodes: PlanDraftNode[] = [cur, ...next.nodes];
+    const byKey = new Map<string, Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>>();
+    const others: PlanDraftNode[] = [];
     for (const n of parallelNodes) {
       if (n.kind === 'Fetch' && n.entityTypeName && !n.rootField) {
         const key = `${n.subschema.name}|${n.entityTypeName}|${selectionSetKey(n.selectionSet)}`;
@@ -233,7 +227,7 @@ export function compressProductsIntoDeepWave(
         others.push(n);
       }
     }
-    const mergedParallel: QueryPlanBuildNode[] = [...others];
+    const mergedParallel: PlanDraftNode[] = [...others];
     for (const group of byKey.values()) {
       mergedParallel.push(group.length > 1 ? mergeMultiPathFetches(group) : group[0]!);
     }
@@ -305,8 +299,8 @@ export function possibleEntityTypeNames(
  */
 export function tryCoalesceOverlappingEntityFetches(
   stitchingInfo: StitchingInfo,
-  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> | null {
+  fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> | null {
   if (fetches.length < 2) {
     return null;
   }
@@ -372,7 +366,7 @@ export function tryCoalesceOverlappingEntityFetches(
   }
   // Same flatten-path set (same-root Product||Book). Multi-path unions stay
   // on BatchFetch / mergeMultiPathFetches.
-  const pathKey = (f: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>) =>
+  const pathKey = (f: Extract<PlanDraftNode, { kind: 'Fetch' }>) =>
     fetchFlattenPaths(f)
       .map(p => p.join('\0'))
       .sort()
@@ -436,7 +430,7 @@ export function tryCoalesceOverlappingEntityFetches(
 export function collapseSameSubschemaEntityFetches(
   stitchingInfo: StitchingInfo,
   group: EntityFetchNode[],
-): QueryPlanBuildNode {
+): PlanDraftNode {
   if (group.length === 0) {
     throw new Error('collapseSameSubschemaEntityFetches: empty group');
   }
@@ -518,7 +512,7 @@ export function collapseSameSubschemaEntityFetches(
               (acc: ReturnType<typeof orRunIf>, g) => orRunIf(acc, g.runIf),
               ordinary[0]!.runIf as ReturnType<typeof orRunIf>,
             ),
-          } satisfies QueryPlanBuildNode);
+          } satisfies PlanDraftNode);
     return {
       kind: 'Parallel',
       nodes: [batchOrdinary, ...contextual],

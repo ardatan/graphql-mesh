@@ -3,7 +3,7 @@ import type { FieldNode, FragmentDefinitionNode, GraphQLSchema, SelectionNode } 
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { isLocalField } from '../../localFields.js';
 import { stampRunIf } from '../../runIf.js';
-import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { nestedPlanners } from '../nestedPlanners.js';
 import {
   resolveToBatchSourceSelection,
@@ -40,7 +40,7 @@ export function planNestedRootTypeIslands(
   fieldNodes: readonly FieldNode[],
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-): QueryPlanBuildNode[] {
+): PlanDraftNode[] {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -54,7 +54,7 @@ export function planNestedRootTypeIslands(
   if (parentType !== queryType && parentType !== mutationType) {
     return [];
   }
-  const islands: QueryPlanBuildNode[] = [];
+  const islands: PlanDraftNode[] = [];
   for (const fieldNode of mergeFieldNodesByResponseKey(fieldNodes)) {
     if (fieldNode.name.value === '__typename') {
       continue;
@@ -62,7 +62,7 @@ export function planNestedRootTypeIslands(
     if (!parentType.getFields()[fieldNode.name.value]) {
       continue;
     }
-    let continuePlan: QueryPlanBuildNode | undefined;
+    let continuePlan: PlanDraftNode | undefined;
     if (fieldNode.selectionSet) {
       const field = parentType.getFields()[fieldNode.name.value]!;
       const returnType = getNamedType(field.type);
@@ -142,13 +142,13 @@ export function planLocalFieldIslandsFromSelections(
   planCtx: PlanCtx,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalNodeGuardScope,
-): QueryPlanBuildNode[] {
+): PlanDraftNode[] {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
   const variableValues = planCtx.planVars;
   const fieldNodes: FieldNode[] = [];
-  const islands: QueryPlanBuildNode[] = [];
+  const islands: PlanDraftNode[] = [];
   const effectiveScope: LocalNodeGuardScope = guardScope ?? { declaredTypeName: parentTypeName };
   for (const selection of selections) {
     if (selection.kind === Kind.FIELD) {
@@ -230,10 +230,10 @@ export function planLocalFieldIslandsFromSelections(
  */
 export function unionAbstractResolveToSelectionsOntoConcrete(
   schema: GraphQLSchema,
-  nodes: QueryPlanBuildNode[],
-): QueryPlanBuildNode[] {
-  type ResolveToFetch = Extract<QueryPlanBuildNode, { kind: 'Fetch' }> & {
-    resolveToWrite: NonNullable<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>['resolveToWrite']>;
+  nodes: PlanDraftNode[],
+): PlanDraftNode[] {
+  type ResolveToFetch = Extract<PlanDraftNode, { kind: 'Fetch' }> & {
+    resolveToWrite: NonNullable<Extract<PlanDraftNode, { kind: 'Fetch' }>['resolveToWrite']>;
   };
   const abstracts = nodes.filter((n): n is ResolveToFetch => {
     if (n.kind !== 'Fetch' || !n.resolveToWrite) {
@@ -265,7 +265,7 @@ export function unionAbstractResolveToSelectionsOntoConcrete(
     if (!concreteType || !isObjectType(concreteType)) {
       continue;
     }
-    let absorbed: QueryPlanBuildNode = concrete;
+    let absorbed: PlanDraftNode = concrete;
     for (const abstract of abstracts) {
       if (fetchConcrete && abstract === fetchConcrete) {
         continue;
@@ -413,12 +413,12 @@ export function planLocalFieldIslands(
   planCtx: PlanCtx,
   opts?: { recurseIntoMergedTypes?: boolean },
   guardScope?: LocalNodeGuardScope,
-): QueryPlanBuildNode[] {
+): PlanDraftNode[] {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
   const variableValues = planCtx.planVars;
-  const islands: QueryPlanBuildNode[] = [];
+  const islands: PlanDraftNode[] = [];
   const parentType = schema.getType(parentTypeName);
   // Overlapping fragments yield multiple FieldNodes for the same response key;
   // merge before emitting Islands so delegateToSchema sees the full selection.
@@ -481,7 +481,7 @@ export function planLocalFieldIslands(
       flattenPath.length,
       namedReturn.name,
     );
-    const applyFieldGate = (nodes: QueryPlanBuildNode[]) =>
+    const applyFieldGate = (nodes: PlanDraftNode[]) =>
       fieldGate.clauses.length ? nodes.map(n => stampRunIf(n, fieldGate.clauses)) : nodes;
     // Preserve fragment type conditions (abstract returns) so concrete
     // gateway-local fields under `... on Concrete` are still planned.
@@ -506,7 +506,7 @@ export function planLocalFieldIslands(
     // all merged depths on the event payload, so recurse through merged types.
     if (stitchingInfo.mergedTypes[namedReturn.name] && !opts?.recurseIntoMergedTypes) {
       const nestedFieldNodes = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
-      const nestedNodes: QueryPlanBuildNode[] = [];
+      const nestedNodes: PlanDraftNode[] = [];
       for (const nested of nestedFieldNodes) {
         if (nested.name.value === '__typename') {
           continue;

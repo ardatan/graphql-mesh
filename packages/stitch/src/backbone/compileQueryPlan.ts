@@ -6,7 +6,7 @@ import {
 } from './planDependencies.js';
 import type {
   PathSegment,
-  QueryPlanBuildNode,
+  PlanDraftNode,
   QueryPlanDependencies,
   QueryPlanExecution,
   QueryPlanNode,
@@ -25,7 +25,7 @@ const EMPTY_DEPENDENCIES: QueryPlanDependencies = { waits: [], dependents: [] };
  * keep the same nodes and dependencies with mode dataflow.
  */
 export function compileQueryPlanNodes(
-  root: QueryPlanBuildNode,
+  root: PlanDraftNode,
   dependencies?: QueryPlanDependencies,
   variableValues: Record<string, unknown> = {},
 ): QueryPlanNodes {
@@ -111,7 +111,7 @@ function isConcreteResolveToNode(node: QueryPlanNode): boolean {
   return false;
 }
 
-function firstConditionName(node: QueryPlanBuildNode): string | undefined {
+function firstConditionName(node: PlanDraftNode): string | undefined {
   if (node.kind === 'Condition') {
     return node.condition;
   }
@@ -136,8 +136,8 @@ function firstConditionName(node: QueryPlanBuildNode): string | undefined {
 }
 
 function findSubscription(
-  node: QueryPlanBuildNode,
-): Extract<QueryPlanBuildNode, { kind: 'Subscription' }> | null {
+  node: PlanDraftNode,
+): Extract<PlanDraftNode, { kind: 'Subscription' }> | null {
   if (node.kind === 'Subscription') {
     return node;
   }
@@ -159,7 +159,7 @@ function findSubscription(
   return null;
 }
 
-function collectContinueFlattenPaths(node: QueryPlanBuildNode, out: PathSegment[][]): void {
+function collectContinueFlattenPaths(node: PlanDraftNode, out: PathSegment[][]): void {
   if (node.kind === 'Fetch' || node.kind === 'Island') {
     if (node.flattenPaths?.length) {
       out.push(...node.flattenPaths);
@@ -192,7 +192,7 @@ function collectContinueFlattenPaths(node: QueryPlanBuildNode, out: PathSegment[
  * Compile the build-time node tree into the execute plan.
  * The tree is not stored on the result.
  */
-export function compileQueryPlanExecution(root: QueryPlanBuildNode): QueryPlanExecution {
+export function compileQueryPlanExecution(root: PlanDraftNode): QueryPlanExecution {
   const subscription = findSubscription(root) ?? undefined;
   const continueFlattenPaths: PathSegment[][] = [];
   if (subscription?.continue) {
@@ -260,7 +260,7 @@ function topologicalOrder(dependencies: QueryPlanDependencies): number[] | null 
   return order.length === n ? order : null;
 }
 
-function rootResponseKey(node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>): string | null {
+function rootResponseKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
   if (!node.rootField) {
     return null;
   }

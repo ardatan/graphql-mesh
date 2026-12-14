@@ -1,14 +1,14 @@
 import type { Subschema } from '@graphql-tools/delegate';
 import { collectExecutableNodes } from '../../planDependencies.js';
-import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { EntityFetchNode, ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { fetchFlattenPaths, islandFlattenPaths } from './paths.js';
 
-export function isEntityFetchNode(n: QueryPlanBuildNode): n is EntityFetchNode {
+export function isEntityFetchNode(n: PlanDraftNode): n is EntityFetchNode {
   return n.kind === 'Fetch' && Boolean(n.entityTypeName) && !n.rootField;
 }
 
-export function isFoldableEntityNode(n: QueryPlanBuildNode): n is FoldableEntityNode {
+export function isFoldableEntityNode(n: PlanDraftNode): n is FoldableEntityNode {
   // `@resolveTo` BatchFetch (resolveToBatch) is not an entity merge node.
   return isEntityFetchNode(n) || (n.kind === 'BatchFetch' && !n.resolveToBatch);
 }
@@ -36,7 +36,7 @@ export function makeSubschemaKeyFn(): (s: Subschema) => string {
 export function batchAliasFromEntityNode(
   g: EntityFetchNode,
   index: number,
-): Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>['aliases'][number] {
+): Extract<PlanDraftNode, { kind: 'BatchFetch' }>['aliases'][number] {
   const completesIds = nodeCompletesIdList(g);
   return {
     alias: `_e${index}`,
@@ -62,9 +62,9 @@ export function nodeCompletesIdList(node: { id?: string; completesIds?: string[]
  * Parallel(ordinary, contextual) children can lack an `id`.
  */
 export function mergeNodeDependencyMeta(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   const completesIds = [...new Set(sources.flatMap(nodeCompletesIdList))];
   const dependsOn = new Set<string>();
   for (const h of sources) {
@@ -110,14 +110,14 @@ export function earliestNodeWave(
   return w;
 }
 
-export function buildCompletesWaveMap(root: QueryPlanBuildNode): {
+export function buildCompletesWaveMap(root: PlanDraftNode): {
   waves: Map<string, number>;
   cyclic: boolean;
 } {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   const byId = new Map<string, (typeof nodes)[number]>();
@@ -155,11 +155,11 @@ export function buildCompletesWaveMap(root: QueryPlanBuildNode): {
   return { waves: memo, cyclic };
 }
 
-export function countFoldableEntityNodes(root: QueryPlanBuildNode): number {
+export function countFoldableEntityNodes(root: PlanDraftNode): number {
   const nodes: Array<
-    | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-    | Extract<QueryPlanBuildNode, { kind: 'Island' }>
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
   collectExecutableNodes(root, nodes, {});
   return nodes.filter(isFoldableEntityNode).length;

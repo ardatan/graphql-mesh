@@ -17,7 +17,7 @@ import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
-  QueryPlanBuildNode,
+  QueryPlanNode,
   StitchContextArgument,
   StitchLeafKeyNode,
 } from '../types.js';
@@ -70,7 +70,7 @@ export interface ContextAliasedDocument {
 }
 
 function bindContextClientVariables(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -97,7 +97,7 @@ function bindContextClientVariables(
 }
 
 function boundContextSelectionPaths(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   pathIndex: number,
   path: PathSegment[],
   depths: readonly number[],
@@ -152,7 +152,7 @@ function boundContextSelectionPaths(
 }
 
 export function tryExecuteEntitiesBatchWithContext(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   nodeSubschema: Subschema,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> | undefined {

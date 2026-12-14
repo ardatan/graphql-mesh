@@ -1,10 +1,10 @@
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { compileFieldCoverage } from './coverage.js';
 
 function stampFetch(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   if (node.resolveToWrite == null) {
     return node;
   }
@@ -17,8 +17,8 @@ function stampFetch(
 }
 
 function stampBatch(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
-): Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }> {
+  node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
+): Extract<PlanDraftNode, { kind: 'BatchFetch' }> {
   if (node.resolveToBatch == null) {
     return node;
   }
@@ -31,10 +31,7 @@ function stampBatch(
 }
 
 /** Stamp resolveTo coverage trees after node selections are final. */
-export function stampResolveToCoverage(
-  root: QueryPlanBuildNode,
-  _planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function stampResolveToCoverage(root: PlanDraftNode, _planCtx: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,

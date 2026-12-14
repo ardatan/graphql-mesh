@@ -3,7 +3,7 @@ import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { freshWaits, type ScheduledNode } from '../planDependencies.js';
 import { evaluateRunIf } from '../runIf.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode, QueryPlanNodes } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode, QueryPlanNodes } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
@@ -17,9 +17,7 @@ export { allMaybePromises, awaitMaybePromises, getSubschemaExecutor } from './ex
 
 type ExecutableNode = ScheduledNode;
 
-export function rootResponseKey(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-): string | null {
+export function rootResponseKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
   if (!node.rootField) {
     return null;
   }
@@ -31,16 +29,14 @@ export function rootResponseKey(
   return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 
-export function entityPathKey(node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>): string | null {
+export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
   if (!node.entityTypeName) {
     return null;
   }
   return JSON.stringify(node.flattenPaths ?? null);
 }
 
-export function selectedEntityFields(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-): Set<string> {
+export function selectedEntityFields(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): Set<string> {
   return new Set(node.selectedFieldNames ?? []);
 }
 
@@ -61,9 +57,7 @@ export function runOneNode(
 }
 
 /** Top-level response keys selected under a root Fetch (skip __typename). */
-export function rootFetchTopFields(
-  fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
-): string[] {
+export function rootFetchTopFields(fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>): string[] {
   return [...(fetch.rootTopResponseKeys ?? [])];
 }
 
@@ -73,7 +67,7 @@ export function rootFetchTopFields(
  * another sibling already filled do not count as holes.
  */
 export function failedFetchExplainsHole(
-  fetch: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   merged: any,
 ): boolean {
   if (merged == null) {
@@ -102,7 +96,7 @@ export function failedFetchExplainsHole(
  * already filled the selection (@provides / union probes).
  */
 export function runSameKeyRootFetches(
-  fetches: Array<Extract<QueryPlanBuildNode, { kind: 'Fetch' }>>,
+  fetches: Array<Extract<QueryPlanNode, { kind: 'Fetch' }>>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   // Grouped shared-root path bypasses executeNode's runIf check; filter here.
@@ -309,7 +303,7 @@ export function executeDataflowPlan(
           string,
           Array<{
             index: number;
-            node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+            node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
           }>
         >();
         const rest: Array<{ index: number; node: ExecutableNode }> = [];
@@ -349,7 +343,7 @@ export function executeDataflowPlan(
           string,
           Array<{
             index: number;
-            node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>;
+            node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
           }>
         >();
         const nonEntity: Array<{ index: number; node: ExecutableNode }> = [];

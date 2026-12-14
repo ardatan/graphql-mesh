@@ -6,7 +6,7 @@ import {
   type GraphQLObjectType,
   type GraphQLSchema,
 } from 'graphql';
-import type { AncestorTypeGuard, QueryPlanBuildNode } from '../types.js';
+import type { AncestorTypeGuard, PlanDraftNode } from '../types.js';
 
 /**
  * Explicit fragment type-condition scope threaded through nested local-node
@@ -337,9 +337,9 @@ function mergeAncestorTypeGuards(
  * produced for a merged return type.
  */
 export function stampAncestorTypeGuardsOnLocalNodes(
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   guards: readonly AncestorTypeGuard[] | undefined,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   if (!guards?.length) {
     return node;
   }

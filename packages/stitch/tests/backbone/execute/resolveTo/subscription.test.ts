@@ -12,16 +12,11 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { BackboneStatus, getBackboneStatus } from '../../../../src/backbone/backboneStatus';
-import { findRootSubscription } from '../../../../src/backbone/execute/resolveTo/subscription';
 import { executeQueryPlan } from '../../../../src/backbone/executeQueryPlan';
-import {
-  buildQueryPlan,
-  getBackboneExecutorBySchema,
-  type QueryPlanBuildNode,
-} from '../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 import { variableValuesForSubscription } from '../../../../src/variableValues';
-import { planTree } from '../../planTree';
+import { findRootSubscription, planTree } from '../../planTree';
 
 const RESOLVE_TO_TYPEDEFS = RESOLVE_TO_DIRECTIVE_SDL;
 
@@ -273,10 +268,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
     // gateway-local nodes.
     const operation = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildQueryPlan(schema, operation, {});
-    const node = findRootSubscription(planTree(plan)) as Extract<
-      QueryPlanBuildNode,
-      { kind: 'Subscription' }
-    >;
+    const node = findRootSubscription(planTree(plan));
     expect(node.continue).toBeUndefined();
 
     const result = await executor({ document, context: { pubsub } });

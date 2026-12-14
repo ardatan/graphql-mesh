@@ -1,5 +1,5 @@
 import { collectExecutableNodes } from '../../planDependencies.js';
-import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { nodeCompletesIdList, nodeFlattenPaths } from './foldHelpers.js';
 import type { ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
@@ -12,10 +12,7 @@ import { pathIsPrefix, pathsEqual } from './paths.js';
  * Prefer keeping key path-parent waits (exact parent flatten path, not also
  * at the consumer path) so strip does not strand nested leaves (many-plans f4).
  */
-export function stripDependsOnCycles(
-  root: QueryPlanBuildNode,
-  _planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function stripDependsOnCycles(root: PlanDraftNode, _planCtx: PlanCtx): PlanDraftNode {
   const nodes: ExecutableNode[] = [];
   collectExecutableNodes(root, nodes, {});
   if (nodes.length < 2) {
@@ -520,11 +517,11 @@ export function stripDependsOnCycles(
     return root;
   }
 
-  const rewrite = (node: QueryPlanBuildNode): QueryPlanBuildNode => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode => {
     if (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') {
       const idx = nodes.indexOf(node as (typeof nodes)[number]);
       const removePreds = idx >= 0 ? dropForNode.get(idx) : undefined;
-      let next: QueryPlanBuildNode = node;
+      let next: PlanDraftNode = node;
       if (removePreds?.size && node.dependsOn?.length) {
         const filtered = node.dependsOn.filter(d => {
           const j = idOwner.get(d);

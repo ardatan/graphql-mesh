@@ -2,7 +2,7 @@ import { getNamedType, isInterfaceType, isObjectType, Kind, OperationTypeNode } 
 import type { ArgumentNode, FieldNode, FragmentDefinitionNode, GraphQLSchema } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { stampRunIf } from '../../runIf.js';
-import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { stripOwnSkipIncludeDirectives } from '../complete/runIfRoot.js';
 import { islandFlattenPaths } from '../optimize/paths.js';
 import {
@@ -51,7 +51,7 @@ export function planLocalFieldIsland(
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
   guardScope?: LocalNodeGuardScope,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -120,7 +120,7 @@ export function planLocalFieldIsland(
           childGuardScope,
         )
       : undefined;
-    const island: QueryPlanBuildNode = {
+    const island: PlanDraftNode = {
       kind: 'Island',
       parentTypeName,
       ...nodeTypeGuards,
@@ -335,7 +335,7 @@ export function planLocalFieldIsland(
             childGuardScope,
           )
         : undefined;
-      const batch: QueryPlanBuildNode = {
+      const batch: PlanDraftNode = {
         kind: 'BatchFetch',
         subschema,
         ...nodeTypeGuards,
@@ -439,7 +439,7 @@ export function planLocalFieldIsland(
       // still derives join paths from the remapped `{root.*}` strings.
       const remappedSourceArgs: Record<string, ResolveToArgValue> | undefined =
         flatTemplates && Object.keys(flatTemplates).length ? flatTemplates : undefined;
-      const fetch: QueryPlanBuildNode = {
+      const fetch: PlanDraftNode = {
         kind: 'Fetch',
         subschema,
         rootField: sourceFieldNode,
@@ -491,7 +491,7 @@ export function planLocalFieldIsland(
   const continuePlan = field
     ? planContinueAfterLocalField(field, fieldNode, childPath, planCtx, undefined, childGuardScope)
     : undefined;
-  const island: QueryPlanBuildNode = {
+  const island: PlanDraftNode = {
     kind: 'Island',
     parentTypeName,
     ...nodeTypeGuards,

@@ -6,7 +6,7 @@ import {
   isLeafOutputType,
 } from '../../../executeQueryPlan.js';
 import { isResolveToDottedResultSelection } from '../../../plan/resolveTo/jsonSelection/index.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../../../types.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
@@ -20,7 +20,7 @@ import type { ResolveToBatchParent } from './types.js';
 
 export type MapResolveToBatchResultsArgs = {
   raw: any;
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
+  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>;
   ctx: BackboneExecutionContext;
   parentsWithPaths: ResolveToBatchParent[];
   parentIndices: number[];

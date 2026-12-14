@@ -1,4 +1,4 @@
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { nodeCompletesIdList } from '../optimize/foldHelpers.js';
 
 /**
@@ -33,6 +33,6 @@ export function mergeLocalFieldNodeDependencyMeta<
   };
 }
 
-export function nodeHasAssignedDependencyIds(node: QueryPlanBuildNode): boolean {
+export function nodeHasAssignedDependencyIds(node: PlanDraftNode): boolean {
   return !!(('completesIds' in node && node.completesIds?.length) || ('id' in node && node.id));
 }

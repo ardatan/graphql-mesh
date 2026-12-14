@@ -1,7 +1,7 @@
 import { getNamedType, isAbstractType, isInterfaceType, isObjectType } from 'graphql';
 import type { FieldNode, FragmentDefinitionNode, GraphQLSchema } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
-import type { PathSegment, QueryPlanBuildNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { nestedPlanners } from '../nestedPlanners.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
@@ -28,7 +28,7 @@ export function planContinueAfterLocalField(
    */
   preferredSource?: Subschema,
   guardScope?: LocalNodeGuardScope,
-): QueryPlanBuildNode | undefined {
+): PlanDraftNode | undefined {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -130,7 +130,7 @@ export function planContinueAfterSubscription(
   fieldNode: FieldNode,
   childPath: PathSegment[],
   planCtx: PlanCtx,
-): QueryPlanBuildNode | undefined {
+): PlanDraftNode | undefined {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;

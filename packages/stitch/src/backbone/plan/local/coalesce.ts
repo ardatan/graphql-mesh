@@ -1,7 +1,7 @@
 import type { FieldNode, GraphQLSchema } from 'graphql';
 import { flattenPlanControlFlow } from '../../planShape.js';
 import { orRunIf } from '../../runIf.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { nodeCompletesIdList } from '../optimize/foldHelpers.js';
 import {
   resolveToBatchSourceSelection,
@@ -35,10 +35,10 @@ import {
  */
 export function mergeLocalFieldNodesForTest(
   schema: GraphQLSchema,
-  existing: QueryPlanBuildNode,
-  incoming: QueryPlanBuildNode,
-  siblingNodes?: ReadonlyArray<QueryPlanBuildNode>,
-): QueryPlanBuildNode {
+  existing: PlanDraftNode,
+  incoming: PlanDraftNode,
+  siblingNodes?: ReadonlyArray<PlanDraftNode>,
+): PlanDraftNode {
   const nodeByCompletesId = siblingNodes?.length
     ? indexNodesByCompletesId(siblingNodes)
     : undefined;
@@ -47,17 +47,17 @@ export function mergeLocalFieldNodesForTest(
 
 export function mergeLocalFieldNodes(
   schema: GraphQLSchema,
-  existing: QueryPlanBuildNode,
-  incoming: QueryPlanBuildNode,
+  existing: PlanDraftNode,
+  incoming: PlanDraftNode,
   nodeByCompletesId?: Map<string, { dependsOn?: string[] }>,
-): QueryPlanBuildNode {
+): PlanDraftNode {
   if (existing.kind === 'Island' && incoming.kind === 'Island') {
     const mergedContinue =
       existing.continue && incoming.continue
         ? ({
             kind: 'Parallel' as const,
             nodes: [existing.continue, incoming.continue],
-          } satisfies QueryPlanBuildNode)
+          } satisfies PlanDraftNode)
         : (existing.continue ?? incoming.continue);
     return mergeLocalFieldNodeDependencyMeta(
       {
@@ -100,7 +100,7 @@ export function mergeLocalFieldNodes(
         ? ({
             kind: 'Parallel' as const,
             nodes: [existing.continue, incoming.continue],
-          } satisfies QueryPlanBuildNode)
+          } satisfies PlanDraftNode)
         : (existing.continue ?? incoming.continue);
     return mergeLocalFieldNodeDependencyMeta(
       {
@@ -173,7 +173,7 @@ export function mergeLocalFieldNodes(
         ? ({
             kind: 'Parallel' as const,
             nodes: [existing.continue, incoming.continue],
-          } satisfies QueryPlanBuildNode)
+          } satisfies PlanDraftNode)
         : (existing.continue ?? incoming.continue);
     const rootField: FieldNode = {
       ...rtb.rootField,
@@ -208,9 +208,9 @@ export function mergeLocalFieldNodes(
 /** Recursively coalesce Parallel siblings that share a local-field contract. */
 export function coalesceOverlappingParallelNodes(
   schema: GraphQLSchema,
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   opts?: { preserveMutationSlots?: boolean },
-): QueryPlanBuildNode {
+): PlanDraftNode {
   if (node.kind === 'Parallel') {
     return {
       kind: 'Parallel',
@@ -257,10 +257,7 @@ export function coalesceOverlappingParallelNodes(
  * Final PlanTransform: flatten control-flow then coalesce overlapping local
  * nodes. Mutations keep post-deps slots separate (document-order gates vs middle).
  */
-export function flattenAndCoalescePlanNodes(
-  node: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function flattenAndCoalescePlanNodes(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   return coalesceOverlappingParallelNodes(planCtx.schema, flattenPlanControlFlow(node), {
     preserveMutationSlots: planCtx.operation.operation === 'mutation',
   });
@@ -268,15 +265,15 @@ export function flattenAndCoalescePlanNodes(
 
 export function mergeOverlappingLocalFieldNodes(
   schema: GraphQLSchema,
-  nodes: QueryPlanBuildNode[],
+  nodes: PlanDraftNode[],
   opts?: { preserveMutationSlots?: boolean },
-): QueryPlanBuildNode[] {
+): PlanDraftNode[] {
   if (nodes.length < 2) {
     return nodes;
   }
   // Full sibling graph for transitive BatchFetch coalesce cycle checks.
   const nodeByCompletesId = indexNodesByCompletesId(nodes);
-  const out: QueryPlanBuildNode[] = [];
+  const out: PlanDraftNode[] = [];
   const indicesByKey = new Map<string, number[]>();
   for (const node of nodes) {
     const key = localFieldNodeContractKey(node);

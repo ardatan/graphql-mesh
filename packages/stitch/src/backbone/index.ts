@@ -29,7 +29,9 @@ export { installRootProxyingResolvers, getOriginalRootResolve } from './rootProx
 export { BackboneStatus, getBackboneStatus, setBackboneStatus } from './backboneStatus.js';
 export {
   type QueryPlan,
-  type QueryPlanBuildNode,
+  type PlanDraftNode,
+  type QueryPlanNode,
+  type QueryPlanSubscriptionNode,
   type QueryPlanPublish,
   type QueryPlanPublishField,
   type QueryPlanDependencies,

@@ -7,7 +7,7 @@ import {
   type OperationDefinitionNode,
   type VariableDefinitionNode,
 } from 'graphql';
-import type { QueryPlanBuildNode, StitchContextAliasTemplate } from '../../types.js';
+import type { PlanDraftNode, StitchContextAliasTemplate } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 interface AliasRewriteSite {
@@ -116,10 +116,7 @@ export function compileContextAliasTemplate(
   };
 }
 
-export function stampContextAliasTemplates(
-  root: QueryPlanBuildNode,
-  _planCtx?: PlanCtx,
-): QueryPlanBuildNode {
+export function stampContextAliasTemplates(root: PlanDraftNode, _planCtx?: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampContextAliasTemplates(node)) };
   }

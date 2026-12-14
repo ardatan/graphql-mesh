@@ -31,8 +31,8 @@ import { executeDataflowPlan, finalizeRootResult } from '../../executeQueryPlan.
 import type {
   BackboneExecutionContext,
   PathSegment,
-  QueryPlanBuildNode,
   QueryPlanNodes,
+  QueryPlanSubscriptionNode,
 } from '../../types.js';
 import {
   hydrateEventPayload,
@@ -43,7 +43,7 @@ import {
 import { EXECUTION_ROOT } from '../runtimeTypename.js';
 import { parseResolveToResultSegments } from './write.js';
 
-type SubscriptionNode = Extract<QueryPlanBuildNode, { kind: 'Subscription' }>;
+type SubscriptionNode = QueryPlanSubscriptionNode;
 
 type MeshPubSubLike = {
   subscribe(topic: string): AsyncIterable<unknown>;
@@ -136,42 +136,6 @@ function projectPubSubPayload(
     });
   }
   return extractPubSubResult(payload, node.result);
-}
-
-/** Unwrap Parallel/Condition wrappers to the root Subscription node, if any. */
-export function findRootSubscription(node: QueryPlanBuildNode): SubscriptionNode | null {
-  if (node.kind === 'Subscription') {
-    return node;
-  }
-  if (node.kind === 'Parallel') {
-    for (const child of node.nodes) {
-      const found = findRootSubscription(child);
-      if (found) {
-        return found;
-      }
-    }
-    return null;
-  }
-  if (node.kind === 'Sequence') {
-    for (const child of node.nodes) {
-      const found = findRootSubscription(child);
-      if (found) {
-        return found;
-      }
-    }
-    return null;
-  }
-  if (node.kind === 'Condition') {
-    return (
-      (node.ifClause ? findRootSubscription(node.ifClause) : null) ??
-      (node.elseClause ? findRootSubscription(node.elseClause) : null)
-    );
-  }
-  return null;
-}
-
-export function planHasSubscription(node: QueryPlanBuildNode): boolean {
-  return findRootSubscription(node) != null;
 }
 
 /** Version-appropriate variable values for `info` and `getArgumentValues`. */

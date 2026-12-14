@@ -9,7 +9,7 @@ import type {
 import { leftOverByDelegationPlan } from '@graphql-tools/delegate';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { isLocalField } from '../../localFields.js';
-import type { QueryPlanBuildNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { shallowMergedNestedSelections } from '../entityBoundary.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
 import { nestedPlanners } from '../nestedPlanners.js';
@@ -38,7 +38,7 @@ export function planMergedTypeFollowUps(
      */
     omitLocalFields?: boolean;
   },
-): QueryPlanBuildNode | null {
+): PlanDraftNode | null {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -91,9 +91,9 @@ export function planMergedTypeFollowUps(
     planCtx.context,
     overrideInfo,
   );
-  const stages: QueryPlanBuildNode[] = [];
+  const stages: PlanDraftNode[] = [];
   for (const delegationMap of delegationMaps) {
-    const parallel: QueryPlanBuildNode[] = [];
+    const parallel: PlanDraftNode[] = [];
     for (const [targetSubschema, selectionSet] of delegationMap) {
       // Shallow nested merged/computed selections: a computed `next { value
       // next { id } }` node must not ask the owning subgraph to resolve nested
@@ -334,7 +334,7 @@ export function planMergedTypeFollowUps(
             }
           }
           if (!plannedNestedKeys.has(absKey)) {
-            let childPlan: QueryPlanBuildNode | null = null;
+            let childPlan: PlanDraftNode | null = null;
             for (const candidate of sourcesToTry) {
               childPlan = planMergedTypeFollowUps(
                 namedReturn.name,
@@ -359,7 +359,7 @@ export function planMergedTypeFollowUps(
           }
         }
 
-        const nestedFollowUps: QueryPlanBuildNode[] = [];
+        const nestedFollowUps: PlanDraftNode[] = [];
         for (const concrete of schema.getPossibleTypes(namedReturn)) {
           if (!stitchingInfo.mergedTypes[concrete.name]) {
             continue;
@@ -376,7 +376,7 @@ export function planMergedTypeFollowUps(
           if (!toPlan.length) {
             continue;
           }
-          let childPlan: QueryPlanBuildNode | null = null;
+          let childPlan: PlanDraftNode | null = null;
           for (const candidate of sourcesToTry) {
             childPlan = planMergedTypeFollowUps(
               concrete.name,
@@ -459,7 +459,7 @@ export function planMergedTypeFollowUps(
       if (!remainingNested.some(f => f.name.value !== '__typename')) {
         continue;
       }
-      let childPlan: QueryPlanBuildNode | null = null;
+      let childPlan: PlanDraftNode | null = null;
       for (const candidate of sourcesToTry) {
         childPlan = planMergedTypeFollowUps(
           childTypeName,
@@ -595,7 +595,7 @@ export function planMergedTypeFollowUps(
         }
         orderedBatches.push(batch);
       }
-      const batchNodes: QueryPlanBuildNode[] = orderedBatches.map(batch => {
+      const batchNodes: PlanDraftNode[] = orderedBatches.map(batch => {
         const byTarget = new Map<Subschema, FieldNode[]>();
         for (const f of batch) {
           const target = ownerOf.get(f.name.value)!;

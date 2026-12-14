@@ -10,7 +10,7 @@ import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, PathSegment, QueryPlanBuildNode } from '../types.js';
+import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
 import { collectEntitiesAtPath } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
@@ -342,7 +342,7 @@ export function deepSetPath(obj: Record<string, any>, path: string, value: any):
 }
 
 export function executeBatchFetchNode(
-  node: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (node.resolveToBatch) {

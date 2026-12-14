@@ -1,16 +1,21 @@
-import type { QueryPlan, QueryPlanBuildNode, QueryPlanNode } from '../../src/backbone/types';
+import type {
+  PlanDraftNode,
+  QueryPlan,
+  QueryPlanNode,
+  QueryPlanSubscriptionNode,
+} from '../../src/backbone/types';
 
 /**
  * Rebuild a walkable tree from the compiled node list.
  * Tests inspect plan shape through this helper; the planner does not keep root.
  */
-export function planTree(plan: QueryPlan): QueryPlanBuildNode {
+export function planTree(plan: QueryPlan): PlanDraftNode {
   if (plan.plan.subscription) {
     return plan.plan.subscription;
   }
   const nodes = plan.plan.nodes;
-  const nested = new Set<QueryPlanBuildNode>();
-  const markContinue = (node: QueryPlanBuildNode | undefined): void => {
+  const nested = new Set<PlanDraftNode>();
+  const markContinue = (node: PlanDraftNode | undefined): void => {
     if (node == null || nested.has(node)) {
       return;
     }
@@ -43,4 +48,27 @@ export function planTree(plan: QueryPlan): QueryPlanBuildNode {
     return top[0]!;
   }
   return { kind: 'Parallel', nodes: top as QueryPlanNode[] };
+}
+
+/** Unwrap Parallel/Condition wrappers to the root Subscription node, if any. */
+export function findRootSubscription(node: PlanDraftNode): QueryPlanSubscriptionNode | null {
+  if (node.kind === 'Subscription') {
+    return node;
+  }
+  if (node.kind === 'Parallel' || node.kind === 'Sequence') {
+    for (const child of node.nodes) {
+      const found = findRootSubscription(child);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+  if (node.kind === 'Condition') {
+    return (
+      (node.ifClause ? findRootSubscription(node.ifClause) : null) ??
+      (node.elseClause ? findRootSubscription(node.elseClause) : null)
+    );
+  }
+  return null;
 }

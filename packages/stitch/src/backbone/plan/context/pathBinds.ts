@@ -1,6 +1,6 @@
 import type { FragmentDefinitionNode, OperationDefinitionNode } from 'graphql';
 import { bindContextSelectionPathForFlattenPath } from '../../contextArguments.js';
-import type { PathSegment, QueryPlanBuildNode, StitchContextPathSegment } from '../../types.js';
+import type { PathSegment, PlanDraftNode, StitchContextPathSegment } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 /** Bitmask tables stay small. Wider context nodes keep the runtime bind. */
@@ -17,10 +17,10 @@ function maxProviderDepth(path: PathSegment[], parentDepths: readonly number[]):
 }
 
 function stampFetchPathBinds(
-  node: Extract<QueryPlanBuildNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
-): Extract<QueryPlanBuildNode, { kind: 'Fetch' }> {
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   const contextArguments = node.contextArguments;
   const flattenPaths = node.flattenPaths;
   if (
@@ -72,10 +72,7 @@ function stampFetchPathBinds(
  * Bind context bridge paths for every flatten path and provider depth.
  * Depth itself stays runtime because the nearest provider depends on `__typename`.
  */
-export function stampContextPathBinds(
-  root: QueryPlanBuildNode,
-  planCtx: PlanCtx,
-): QueryPlanBuildNode {
+export function stampContextPathBinds(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const operation = stampOperation(planCtx);
   const fragments = stampFragments(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {

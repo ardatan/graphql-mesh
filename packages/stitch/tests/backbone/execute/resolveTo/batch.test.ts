@@ -19,7 +19,7 @@ import {
   mergeLocalFieldNodesForTest,
 } from '../../../../src/backbone/index';
 import { compileDelegatedDocument } from '../../../../src/backbone/plan/delegate/document';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../../../../src/backbone/types';
+import type { BackboneExecutionContext, QueryPlanNode } from '../../../../src/backbone/types';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
 import { planTree } from '../../planTree';
 
@@ -506,7 +506,7 @@ describe('resolveTo BatchFetch', () => {
       }
     `);
     const operation = document.definitions[0] as OperationDefinitionNode;
-    const batchNode: Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }> = {
+    const batchNode: Extract<QueryPlanNode, { kind: 'BatchFetch' }> = {
       kind: 'BatchFetch',
       subschema: authorsSub,
       delegatedDocument: compileDelegatedDocument(

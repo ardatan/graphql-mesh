@@ -6,7 +6,7 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry, mergeArgsFromKeys, type BatchedMergeEntry } from '../mergeEntry.js';
-import type { BackboneExecutionContext, QueryPlanBuildNode } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
   bindMergeNodeVariables,
   collectAliasParents,
@@ -27,7 +27,7 @@ import { mergeEntityIntoParent } from './mergeResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
-type BatchNode = Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>;
+type BatchNode = Extract<QueryPlanNode, { kind: 'BatchFetch' }>;
 
 export type CompiledBatchFetch = {
   node: BatchNode;

@@ -1,10 +1,7 @@
 import { ensureVariableValue } from './runIf.js';
-import type { QueryPlanBuildNode, QueryPlanDependencies } from './types.js';
+import type { PlanDraftNode, QueryPlanDependencies, QueryPlanNode } from './types.js';
 
-export type ScheduledNode =
-  | Extract<QueryPlanBuildNode, { kind: 'Fetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'BatchFetch' }>
-  | Extract<QueryPlanBuildNode, { kind: 'Island' }>;
+export type ScheduledNode = QueryPlanNode;
 
 function nodeCompletesIds(node: ScheduledNode): string[] {
   if (node.completesIds?.length) {
@@ -23,7 +20,7 @@ function nodeDependsOn(node: ScheduledNode): string[] {
  * `variableValues`. Island is a node; its continue is queued after.
  */
 export function collectExecutableNodes(
-  node: QueryPlanBuildNode,
+  node: PlanDraftNode,
   out: ScheduledNode[],
   variableValues: Record<string, any>,
   variableDefaults?: Record<string, any>,
@@ -60,7 +57,7 @@ export function collectExecutableNodes(
   }
 }
 
-export function planHasCondition(node: QueryPlanBuildNode): boolean {
+export function planHasCondition(node: PlanDraftNode): boolean {
   if (node.kind === 'Condition') {
     return true;
   }

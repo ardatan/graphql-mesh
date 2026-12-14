@@ -1,6 +1,6 @@
 import { Kind, type FieldNode, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { orRunIf } from '../../runIf.js';
-import type { QueryPlanBuildNode, StitchRunIf } from '../../types.js';
+import type { PlanDraftNode, StitchRunIf } from '../../types.js';
 import { stripOwnSkipIncludeDirectives } from '../complete/runIfRoot.js';
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
@@ -104,7 +104,7 @@ export function fieldNodeWithRunIfOccurrenceGates(
  * shared resolver call).
  */
 export function fieldNodeWithOccurrenceRunIfGates(
-  island: Extract<QueryPlanBuildNode, { kind: 'Island' }>,
+  island: Extract<PlanDraftNode, { kind: 'Island' }>,
 ): FieldNode {
   return fieldNodeWithRunIfOccurrenceGates(island.fieldNode, island.runIf);
 }

@@ -1,5 +1,5 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import type { QueryPlanBuildNode, StitchLeafKeyNode } from '../../types.js';
+import type { PlanDraftNode, StitchLeafKeyNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 export function compileLeafKeySelection(selectionSet: SelectionSetNode): StitchLeafKeyNode[] {
@@ -21,10 +21,7 @@ export function compileLeafKeySelection(selectionSet: SelectionSetNode): StitchL
   return nodes;
 }
 
-export function stampLeafKeySelections(
-  root: QueryPlanBuildNode,
-  _planCtx?: PlanCtx,
-): QueryPlanBuildNode {
+export function stampLeafKeySelections(root: PlanDraftNode, _planCtx?: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampLeafKeySelections(node)) };
   }
@@ -39,7 +36,7 @@ export function stampLeafKeySelections(
     return root.continue ? { ...root, continue: stampLeafKeySelections(root.continue) } : root;
   }
   if (root.kind === 'Fetch') {
-    const stamped: QueryPlanBuildNode = {
+    const stamped: PlanDraftNode = {
       ...root,
       leafKeySelection: compileLeafKeySelection(root.selectionSet),
       rootLeafKeySelection: root.rootField?.selectionSet
