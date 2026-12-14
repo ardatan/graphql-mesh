@@ -4617,24 +4617,24 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@dataplan/pg@npm:^1.2.2":
-  version: 1.2.2
-  resolution: "@dataplan/pg@npm:1.2.2"
+"@dataplan/pg@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "@dataplan/pg@npm:1.3.0"
   dependencies:
     "@dataplan/json": "npm:^1.0.2"
-    "@graphile/lru": "npm:^5.0.1"
-    "@types/node": "npm:^22.19.1"
+    "@graphile/lru": "npm:^5.0.2"
+    "@types/node": "npm:22.x || 24.x || 26.x"
     chalk: "npm:^4.1.2"
     debug: "npm:^4.4.3"
     eventemitter3: "npm:^5.0.1"
-    grafast: "npm:^1.2.2"
+    grafast: "npm:^1.3.0"
     pg-sql2: "npm:^5.0.2"
     postgres-array: "npm:~3.0.4"
     postgres-range: "npm:^1.1.4"
     tslib: "npm:^2.8.1"
   peerDependencies:
     "@dataplan/json": ^1.0.2
-    grafast: ^1.2.2
+    grafast: ^1.3.0
     graphile-config: ^1.0.0-rc.5
     graphql: ^16.9.0
     pg: ^8.7.1
@@ -4642,7 +4642,7 @@ __metadata:
   peerDependenciesMeta:
     pg:
       optional: true
-  checksum: 10c0/fb1658fb99309cd36ebc042be260801d97453a1c03f56a033eba520b85404859f513468ebbb0740d7a0b4d932d96b958bb929abbf4af35213e1203707fdeabe4
+  checksum: 10c0/108a41c3654c304ac4e81d6132fabebaea53e110022165e75d4a5d7971e5f8fbdb5534d268c7c9094126d7b1fcb36964e6a195d96111b0152078d458081cb7ce
   languageName: node
   linkType: hard
 
@@ -7651,6 +7651,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@graphile/lru@npm:^5.0.2":
+  version: 5.0.2
+  resolution: "@graphile/lru@npm:5.0.2"
+  dependencies:
+    tslib: "npm:^2.8.1"
+  checksum: 10c0/48c62538b83eb140d0135f76de004170cc42cf4074f8a7a5535e3fc2ad5fad0c5d2c6897db0edde7f7c6ef891f0629a696cc098f06fd2bb8a46b45b47a868144
+  languageName: node
+  linkType: hard
+
 "@graphql-codegen/add@npm:^8.0.0":
   version: 8.0.0
   resolution: "@graphql-codegen/add@npm:8.0.0"
@@ -9958,7 +9967,7 @@ __metadata:
   resolution: "@graphql-mesh/transport-sql@workspace:packages/transports/sql"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.0"
-    "@dataplan/pg": "npm:^1.2.2"
+    "@dataplan/pg": "npm:^1.3.0"
     "@graphql-mesh/string-interpolation": "npm:^0.6.3"
     "@graphql-mesh/transport-common": "npm:^2.0.4"
     "@graphql-mesh/utils": "npm:^0.108.3"
@@ -19500,7 +19509,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:*, @types/node@npm:^26.1.0, @types/node@npm:^26.6.11, @types/node@npm:^26.6.12, @types/node@npm:^26.6.6":
+"@types/node@npm:*, @types/node@npm:22.x || 24.x || 26.x, @types/node@npm:^26.1.0, @types/node@npm:^26.6.11, @types/node@npm:^26.6.12, @types/node@npm:^26.6.6":
   version: 26.6.12
   resolution: "@types/node@npm:26.6.12"
   dependencies:
@@ -19541,7 +19550,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:^22.19.1, @types/node@npm:^22.5.5":
+"@types/node@npm:^22.5.5":
   version: 22.20.5
   resolution: "@types/node@npm:22.20.5"
   dependencies:
@@ -28377,7 +28386,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"grafast@npm:^1.2.0, grafast@npm:^1.2.2":
+"grafast@npm:^1.2.0":
   version: 1.2.2
   resolution: "grafast@npm:1.2.2"
   dependencies:
@@ -28396,6 +28405,28 @@ __metadata:
     "@envelop/core":
       optional: true
   checksum: 10c0/6f9075991c72df43cef858a8d5083049193d68bc4bd149ded1a61a6541bf58017ef0c1ff285e4dbf99091ec91e13341873d32bb809ec97cf7c26d060776b2d9b
+  languageName: node
+  linkType: hard
+
+"grafast@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "grafast@npm:1.3.0"
+  dependencies:
+    "@graphile/lru": "npm:^5.0.2"
+    chalk: "npm:^4.1.2"
+    debug: "npm:^4.4.3"
+    eventemitter3: "npm:^5.0.1"
+    graphile-config: "npm:^1.1.3"
+    graphql: "npm:^16.9.0"
+    iterall: "npm:^1.3.0"
+    tslib: "npm:^2.8.1"
+  peerDependencies:
+    "@envelop/core": ^5.0.0
+    graphql: ^16.9.0
+  peerDependenciesMeta:
+    "@envelop/core":
+      optional: true
+  checksum: 10c0/df584ccc14bffe403bcabc7909254c836ada0af8bd4cebb80adea5e1335af27a3bb64d7400466656bfb7a695e823b7b13fbaaf46e926e11062b203884795c3c7
   languageName: node
   linkType: hard
 
