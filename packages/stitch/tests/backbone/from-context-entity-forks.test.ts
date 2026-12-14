@@ -189,7 +189,9 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
       const entityNodes = collectEntityNodes(planTree(plan));
-      expect(entityNodes.some(h => h.kind === 'FetchNode' && h.contextArguments?.length)).toBe(true);
+      expect(entityNodes.some(h => h.kind === 'FetchNode' && h.contextArguments?.length)).toBe(
+        true,
+      );
       const isolatedRoot: QueryPlanBuildNode = {
         kind: 'Parallel',
         nodes: entityNodes.map((node, i) => ({

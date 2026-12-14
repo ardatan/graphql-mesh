@@ -24,8 +24,8 @@ import {
 import { errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
-import { nodeVariableValue } from './nodeVariableValue.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
+import { nodeVariableValue } from './nodeVariableValue.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { mergeVariableName, shouldForwardRawNodeVariable } from './variables.js';
 

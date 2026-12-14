@@ -12,7 +12,10 @@ import { pathIsPrefix, pathsEqual } from './paths.js';
  * Prefer keeping key path-parent waits (exact parent flatten path, not also
  * at the consumer path) so strip does not strand nested leaves (many-plans f4).
  */
-export function stripDependsOnCycles(root: QueryPlanBuildNode, _planCtx: PlanCtx): QueryPlanBuildNode {
+export function stripDependsOnCycles(
+  root: QueryPlanBuildNode,
+  _planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const nodes: ExecutableNode[] = [];
   collectExecutableNodes(root, nodes, {});
   if (nodes.length < 2) {
@@ -532,7 +535,9 @@ export function stripDependsOnCycles(root: QueryPlanBuildNode, _planCtx: PlanCtx
         }
       }
       if (
-        (next.kind === 'IslandNode' || next.kind === 'FetchNode' || next.kind === 'BatchFetchNode') &&
+        (next.kind === 'IslandNode' ||
+          next.kind === 'FetchNode' ||
+          next.kind === 'BatchFetchNode') &&
         next.continue
       ) {
         return { ...next, continue: rewrite(next.continue) };

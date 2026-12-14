@@ -16,12 +16,12 @@ import {
   type Executor,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
-import { buildQueryPlan } from './queryPlanner.js';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
 import { COERCED_VARIABLE_VALUES, executeQueryPlan } from './executeQueryPlan.js';
 import { completedDataForQueryPlanPublish, projectDataToOperation } from './projectResult.js';
 import { flushQueryPlanPublish } from './pubsub/publish/run.js';
+import { buildQueryPlan } from './queryPlanner.js';
 import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type QueryPlan } from './types.js';
 

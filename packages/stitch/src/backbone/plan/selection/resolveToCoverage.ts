@@ -31,9 +31,15 @@ function stampBatch(
 }
 
 /** Stamp resolveTo coverage trees after node selections are final. */
-export function stampResolveToCoverage(root: QueryPlanBuildNode, _planCtx: PlanCtx): QueryPlanBuildNode {
+export function stampResolveToCoverage(
+  root: QueryPlanBuildNode,
+  _planCtx: PlanCtx,
+): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
-    return { kind: root.kind, nodes: root.nodes.map(node => stampResolveToCoverage(node, _planCtx)) };
+    return {
+      kind: root.kind,
+      nodes: root.nodes.map(node => stampResolveToCoverage(node, _planCtx)),
+    };
   }
   if (root.kind === 'ConditionNode') {
     return {

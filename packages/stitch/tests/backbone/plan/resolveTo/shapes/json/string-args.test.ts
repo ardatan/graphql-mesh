@@ -11,8 +11,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 import { planTree } from '../../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 
 describe('resolveTo json-string-args', () => {
   it('plans and executes @resolveTo string sourceArgs JSONSelection', async () => {

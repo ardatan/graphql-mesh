@@ -107,7 +107,10 @@ export function packIndependentSequenceFetches(
   return out;
 }
 
-export function packIndependentWaves(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function packIndependentWaves(
+  node: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'IslandNode' ||

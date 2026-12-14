@@ -12,8 +12,8 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { RenameRootFields } from '@graphql-tools/wrap';
 import { executeResolveToBatchFetch } from '../../../../src/backbone/execute/resolveTo/batch/index';
 import {
-  buildQueryPlanDependencies,
   buildQueryPlan,
+  buildQueryPlanDependencies,
   collectExecutableNodes,
   getBackboneExecutorBySchema,
   mergeLocalFieldNodesForTest,
@@ -400,7 +400,8 @@ describe('resolveTo BatchFetch', () => {
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
+      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author')
+        batches.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
@@ -671,7 +672,8 @@ describe('resolveTo BatchFetch', () => {
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
+      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author')
+        batches.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };

@@ -16,6 +16,10 @@ import {
 import { fieldNodeWithOccurrenceRunIfGates } from '../selection/gatedWrapMerge.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
 import {
+  mergeLocalFieldNodeDependencyMeta,
+  nodeHasAssignedDependencyIds,
+} from './mergeNodesMeta.js';
+import {
   localFieldNodeParentTypeName,
   parentTypeNamesCanShareRuntimeParent,
   preferParentTypeName,
@@ -25,7 +29,6 @@ import {
   localFieldNodeContractKey,
   localFieldNodeMergeWouldCreateDependsOnCycle,
 } from './nodeMetaMore.js';
-import { nodeHasAssignedDependencyIds, mergeLocalFieldNodeDependencyMeta } from './mergeNodesMeta.js';
 
 /**
  * @internal Exported for post-flatten coalesce dependencies-meta regressions.
@@ -36,7 +39,9 @@ export function mergeLocalFieldNodesForTest(
   incoming: QueryPlanBuildNode,
   siblingNodes?: ReadonlyArray<QueryPlanBuildNode>,
 ): QueryPlanBuildNode {
-  const nodeByCompletesId = siblingNodes?.length ? indexNodesByCompletesId(siblingNodes) : undefined;
+  const nodeByCompletesId = siblingNodes?.length
+    ? indexNodesByCompletesId(siblingNodes)
+    : undefined;
   return mergeLocalFieldNodes(schema, existing, incoming, nodeByCompletesId);
 }
 
@@ -252,7 +257,10 @@ export function coalesceOverlappingParallelNodes(
  * Final PlanTransform: flatten control-flow then coalesce overlapping local
  * nodes. Mutations keep post-deps slots separate (document-order gates vs middle).
  */
-export function flattenAndCoalescePlanNodes(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function flattenAndCoalescePlanNodes(
+  node: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   return coalesceOverlappingParallelNodes(planCtx.schema, flattenPlanControlFlow(node), {
     preserveMutationSlots: planCtx.operation.operation === 'mutation',
   });
@@ -303,7 +311,11 @@ export function mergeOverlappingLocalFieldNodes(
         }
         out[existingIdx] = next;
         // Keep index fresh so later merges see updated dependsOn/completesIds.
-        if (next.kind === 'FetchNode' || next.kind === 'BatchFetchNode' || next.kind === 'IslandNode') {
+        if (
+          next.kind === 'FetchNode' ||
+          next.kind === 'BatchFetchNode' ||
+          next.kind === 'IslandNode'
+        ) {
           for (const id of nodeCompletesIdList(next)) {
             nodeByCompletesId.set(id, next);
           }

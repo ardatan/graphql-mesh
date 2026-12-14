@@ -31,7 +31,10 @@ import { expandFieldDependencies, mergeKeySelectionsForType } from '../depsExpan
 import { selectionSetFromFieldNodes } from '../depsExpandMore.js';
 import { planMergedTypeFollowUps } from '../entity/followUps.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
-import { injectSelectionsIntoRootFetches, planParentEntityNestedNode } from '../filterInjectMore.js';
+import {
+  injectSelectionsIntoRootFetches,
+  planParentEntityNestedNode,
+} from '../filterInjectMore.js';
 import { planContinueAfterSubscription } from '../local/continue.js';
 import { isolateSubscriptionResolveToDeps } from '../local/continueHelpers.js';
 import { planLocalFieldIsland } from '../local/island.js';

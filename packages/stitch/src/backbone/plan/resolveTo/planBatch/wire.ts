@@ -7,7 +7,9 @@ import {
 import { parentPathsFromJsonSelection } from '../jsonSelection/index.js';
 import { resolveToBatchInputPathSuffixes } from './deps.js';
 
-function fetchFlattenPaths(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): PathSegment[][] {
+function fetchFlattenPaths(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): PathSegment[][] {
   if (!node.flattenPaths?.length) {
     return [];
   }
@@ -176,7 +178,11 @@ export function wireResolveToBatchArgDeps(root: QueryPlanBuildNode): QueryPlanBu
         continue: node.continue ? rewrite(node.continue) : undefined,
       };
     }
-    if (node.kind === 'FetchNode' || node.kind === 'IslandNode' || node.kind === 'SubscriptionNode') {
+    if (
+      node.kind === 'FetchNode' ||
+      node.kind === 'IslandNode' ||
+      node.kind === 'SubscriptionNode'
+    ) {
       return {
         ...node,
         continue: node.continue ? rewrite(node.continue) : undefined,

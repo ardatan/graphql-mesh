@@ -64,7 +64,10 @@ function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): bool
  *
  * Node count is unchanged (prefetch is not a scheduled node).
  */
-export function annotateEntityPrefetch(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function annotateEntityPrefetch(
+  root: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const nodes: Array<
     | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
     | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>

@@ -1,6 +1,7 @@
 import type { GraphQLResolveInfo, GraphQLSchema } from 'graphql';
 import {
   checkResultAndHandleErrors,
+  finalizeGatewayRequest,
   type DelegationContext,
   type Subschema,
 } from '@graphql-tools/delegate';
@@ -79,6 +80,12 @@ export function executeDelegatedDocument(
       );
     }
   }
+  // Same last step as Transformer.transformRequest. Plan-time finalize ran with
+  // placeholder args, so the subgraph document is filtered again here.
+  let overlappingAliases = stamp.overlappingAliases;
+  request = finalizeGatewayRequest(request, delegationContext, () => {
+    overlappingAliases = true;
+  });
   const executor = getSubschemaExecutor(subschema, ctx.contextValue);
   return handleMaybePromise(
     () =>
@@ -100,7 +107,7 @@ export function executeDelegatedDocument(
           );
         }
       }
-      if (stamp.overlappingAliases) {
+      if (overlappingAliases) {
         next = removeOverlappingAliases(next);
       }
       return checkResultAndHandleErrors(next, delegationContext);

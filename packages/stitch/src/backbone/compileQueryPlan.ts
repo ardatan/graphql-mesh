@@ -6,11 +6,11 @@ import {
 } from './planDependencies.js';
 import type {
   PathSegment,
+  QueryPlanBuildNode,
+  QueryPlanDependencies,
   QueryPlanExecution,
   QueryPlanNode,
-  QueryPlanBuildNode,
   QueryPlanNodes,
-  QueryPlanDependencies,
 } from './types.js';
 
 const EMPTY_DEPENDENCIES: QueryPlanDependencies = { waits: [], dependents: [] };
@@ -34,7 +34,10 @@ export function compileQueryPlanNodes(
   return queryPlanFromNodes(nodes, dependencies);
 }
 
-function queryPlanFromNodes(nodes: ScheduledNode[], dependencies?: QueryPlanDependencies): QueryPlanNodes {
+function queryPlanFromNodes(
+  nodes: ScheduledNode[],
+  dependencies?: QueryPlanDependencies,
+): QueryPlanNodes {
   const concreteNodes = nodes.filter(isConcreteResolveToNode);
   if (!nodes.length) {
     return {
@@ -47,7 +50,9 @@ function queryPlanFromNodes(nodes: ScheduledNode[], dependencies?: QueryPlanDepe
   }
 
   const resolvedDependencies =
-    dependencies && dependencies.waits.length === nodes.length ? dependencies : buildQueryPlanDependencies(nodes);
+    dependencies && dependencies.waits.length === nodes.length
+      ? dependencies
+      : buildQueryPlanDependencies(nodes);
   const topoOrder = topologicalOrder(resolvedDependencies) ?? nodes.map((_, index) => index);
 
   let syncTopo = true;
@@ -265,7 +270,10 @@ function rootResponseKey(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }
   return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 
-function hasConcurrentSameKeyRoots(nodes: ScheduledNode[], dependencies: QueryPlanDependencies): boolean {
+function hasConcurrentSameKeyRoots(
+  nodes: ScheduledNode[],
+  dependencies: QueryPlanDependencies,
+): boolean {
   const byKey = new Map<string, number[]>();
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;

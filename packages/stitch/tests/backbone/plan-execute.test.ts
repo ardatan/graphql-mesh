@@ -3,6 +3,7 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
+import { compileQueryPlanExecution } from '../../src/backbone/compileQueryPlan';
 import {
   buildQueryPlan,
   coalesceFetchKey,
@@ -13,7 +14,6 @@ import {
 } from '../../src/backbone/index';
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
-import { compileQueryPlanExecution } from '../../src/backbone/compileQueryPlan';
 import { planTree } from './planTree';
 
 /** Mesh `@resolveTo` directive + scalars for typeDefs-based plan-execute cases. */
@@ -299,7 +299,10 @@ describe('stitching backbone', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const collectIslands = (n: QueryPlanBuildNode, out: QueryPlanBuildNode[] = []): QueryPlanBuildNode[] => {
+    const collectIslands = (
+      n: QueryPlanBuildNode,
+      out: QueryPlanBuildNode[] = [],
+    ): QueryPlanBuildNode[] => {
       if (n.kind === 'IslandNode') {
         out.push(n);
         if (n.continue) {
@@ -435,7 +438,10 @@ describe('stitching backbone', () => {
     `);
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const collectIslands = (n: QueryPlanBuildNode, out: QueryPlanBuildNode[] = []): QueryPlanBuildNode[] => {
+    const collectIslands = (
+      n: QueryPlanBuildNode,
+      out: QueryPlanBuildNode[] = [],
+    ): QueryPlanBuildNode[] => {
       if (n.kind === 'IslandNode') {
         out.push(n);
         if (n.continue) {
@@ -970,7 +976,10 @@ describe('stitching backbone', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const collectIslands = (n: QueryPlanBuildNode, out: QueryPlanBuildNode[] = []): QueryPlanBuildNode[] => {
+    const collectIslands = (
+      n: QueryPlanBuildNode,
+      out: QueryPlanBuildNode[] = [],
+    ): QueryPlanBuildNode[] => {
       if (n.kind === 'IslandNode') {
         out.push(n);
         if (n.continue) {
@@ -2042,7 +2051,9 @@ describe('stitching backbone', () => {
         sourceArgTemplates: { id: '{root.id}', locale: 'en' },
       },
     } satisfies FetchNode;
-    expect(localFieldNodeContractKey(withLocale)).not.toEqual(localFieldNodeContractKey(withLiteral));
+    expect(localFieldNodeContractKey(withLocale)).not.toEqual(
+      localFieldNodeContractKey(withLiteral),
+    );
     expect(localFieldNodeContractKey(withLocale)).toEqual(
       localFieldNodeContractKey({
         ...withLocale,
@@ -5411,7 +5422,9 @@ describe('stitching backbone', () => {
       }
       return acc;
     };
-    const bookNode = findAuthorFetches(planTree(plan)).find((h: any) => h.parentTypeName === 'Book');
+    const bookNode = findAuthorFetches(planTree(plan)).find(
+      (h: any) => h.parentTypeName === 'Book',
+    );
     const printed = print(bookNode.rootField.selectionSet);
     expect(printed).toContain('id');
     expect(printed).toContain('name');
@@ -6106,7 +6119,8 @@ describe('stitching backbone', () => {
     const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
-      if (n.kind === 'FetchNode' && n.resolveToWrite?.responseKey === 'complexDataItem') acc.push(n);
+      if (n.kind === 'FetchNode' && n.resolveToWrite?.responseKey === 'complexDataItem')
+        acc.push(n);
       if (n.continue) findComplex(n.continue, acc);
       if (n.nodes) for (const c of n.nodes) findComplex(c, acc);
       return acc;
@@ -6554,7 +6568,8 @@ describe('stitching backbone', () => {
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
+      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author')
+        batches.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
@@ -6675,7 +6690,8 @@ describe('stitching backbone', () => {
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author') batches.push(n);
+      if (n.kind === 'BatchFetchNode' && n.resolveToBatch?.responseKey === 'author')
+        batches.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
@@ -9393,7 +9409,10 @@ describe('backbone plan quality', () => {
     expect(plan.incompleteReasons).toEqual(new Set());
     const fetches = listFetches(planTree(plan));
     expect(fetches.some(f => f.includes('email'))).toBe(true);
-    function walkEntity(n: QueryPlanBuildNode, out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>) {
+    function walkEntity(
+      n: QueryPlanBuildNode,
+      out: Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>,
+    ) {
       if (n.kind === 'FetchNode' && n.entityTypeName === 'User') out.push(n);
       else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkEntity(c, out);

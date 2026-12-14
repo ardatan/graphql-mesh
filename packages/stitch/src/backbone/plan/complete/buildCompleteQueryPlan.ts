@@ -38,18 +38,18 @@ import { annotateEntityPrefetch } from '../optimize/prefetchCore.js';
 import { stripDependsOnCycles } from '../optimize/stripCycles.js';
 import { stampPublishRootFields } from '../publish/rootFields.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { stampFragments, stampOperation } from '../resolveTo/deps.js';
 import { buildEntityReusePlanIndex } from '../reuse/index.js';
 import { planRootField } from '../root/planRootField.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { rootOccurrenceForMerge } from '../selection/gatedWrapMerge.js';
 import { stampLeafKeySelections } from '../selection/leafKeys.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
+import { stampResolveToCoverage } from '../selection/resolveToCoverage.js';
 import { stampReuseSelections } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
-import { stampResolveToCoverage } from '../selection/resolveToCoverage.js';
 import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
 import { stampExecuteFacts } from '../stampExecuteFacts.js';
-import { stampFragments, stampOperation } from '../resolveTo/deps.js';
 import {
   assignRunIfDeep,
   collectRootFieldNodesPreservingSkipInclude,
@@ -61,7 +61,10 @@ import {
  * set variable-independent so schedules cache and conditional entity nodes can
  * BatchFetch together.
  */
-export function wrapRootFieldWithRunIf(field: FieldNode, plan: QueryPlanBuildNode): QueryPlanBuildNode {
+export function wrapRootFieldWithRunIf(
+  field: FieldNode,
+  plan: QueryPlanBuildNode,
+): QueryPlanBuildNode {
   // Collect every @skip/@include (AND) — same-name gates with different
   // variables must all apply after flatten/stamp.
   const gate = skipIncludeGateFromDirectives(field.directives);

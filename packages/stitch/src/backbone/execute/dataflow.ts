@@ -17,7 +17,9 @@ export { allMaybePromises, awaitMaybePromises, getSubschemaExecutor } from './ex
 
 type ExecutableNode = ScheduledNode;
 
-export function rootResponseKey(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string | null {
+export function rootResponseKey(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): string | null {
   if (!node.rootField) {
     return null;
   }
@@ -29,18 +31,25 @@ export function rootResponseKey(node: Extract<QueryPlanBuildNode, { kind: 'Fetch
   return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 
-export function entityPathKey(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string | null {
+export function entityPathKey(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): string | null {
   if (!node.entityTypeName) {
     return null;
   }
   return JSON.stringify(node.flattenPaths ?? null);
 }
 
-export function selectedEntityFields(node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): Set<string> {
+export function selectedEntityFields(
+  node: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): Set<string> {
   return new Set(node.selectedFieldNames ?? []);
 }
 
-export function runOneNode(node: ExecutableNode, ctx: BackboneExecutionContext): MaybePromise<void> {
+export function runOneNode(
+  node: ExecutableNode,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
   if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableDefaults)) {
     return;
   }
@@ -54,7 +63,9 @@ export function runOneNode(node: ExecutableNode, ctx: BackboneExecutionContext):
 }
 
 /** Top-level response keys selected under a root Fetch (skip __typename). */
-export function rootFetchTopFields(fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>): string[] {
+export function rootFetchTopFields(
+  fetch: Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>,
+): string[] {
   return [...(fetch.rootTopResponseKeys ?? [])];
 }
 

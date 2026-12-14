@@ -1,5 +1,5 @@
 import { Kind, type FieldNode, type FragmentDefinitionNode, type SelectionNode } from 'graphql';
-import type { StitchHydrateSelection, QueryPlanBuildNode, StitchRunIf } from '../../types.js';
+import type { QueryPlanBuildNode, StitchHydrateSelection, StitchRunIf } from '../../types.js';
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
@@ -67,9 +67,15 @@ export function compileHydrateSelection(
   return compileSelections(selections, fragments, new Set());
 }
 
-export function stampHydrateSelections(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function stampHydrateSelections(
+  root: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
-    return { kind: root.kind, nodes: root.nodes.map(node => stampHydrateSelections(node, planCtx)) };
+    return {
+      kind: root.kind,
+      nodes: root.nodes.map(node => stampHydrateSelections(node, planCtx)),
+    };
   }
   if (root.kind === 'ConditionNode') {
     return {

@@ -98,7 +98,10 @@ export function selectionCovers(source: SelectionSetNode, needed: SelectionSetNo
  * Always on for queries. Adds a same-subgraph wait when a covering predecessor
  * would otherwise race the copy.
  */
-export function annotateEntityReuse(root: QueryPlanBuildNode, _planCtx: PlanCtx): QueryPlanBuildNode {
+export function annotateEntityReuse(
+  root: QueryPlanBuildNode,
+  _planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const nodes: Array<
     | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
     | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>
@@ -117,7 +120,9 @@ export function annotateEntityReuse(root: QueryPlanBuildNode, _planCtx: PlanCtx)
       return [];
     }
     const needed = node.selectionSet;
-    const selfIds = new Set(node.completesIds?.length ? node.completesIds : node.id ? [node.id] : []);
+    const selfIds = new Set(
+      node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
+    );
     const seen = new Set<string>();
     const out: string[] = [];
     const stack = [...(node.dependsOn ?? [])];

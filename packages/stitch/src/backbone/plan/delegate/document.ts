@@ -14,7 +14,7 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import type { StitchDelegatedDocument, QueryPlanBuildNode } from '../../types.js';
+import type { QueryPlanBuildNode, StitchDelegatedDocument } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 function targetSchemaOf(subschema: Subschema) {
@@ -100,9 +100,14 @@ export function compileDelegatedDocument(
   );
   const sourceArgVariables: Record<string, string> = {};
   if (sourceOperation?.kind === Kind.OPERATION_DEFINITION) {
-    const sourceField = sourceOperation.selectionSet.selections.find(
-      selection => selection.kind === Kind.FIELD,
-    );
+    // prepareGatewayDocument can insert `__typename` before the delegated field.
+    const sourceField =
+      sourceOperation.selectionSet.selections.find(
+        selection => selection.kind === Kind.FIELD && selection.name.value === fieldName,
+      ) ??
+      sourceOperation.selectionSet.selections.find(
+        selection => selection.kind === Kind.FIELD && (selection.arguments?.length ?? 0) > 0,
+      );
     if (sourceField?.kind === Kind.FIELD) {
       for (const argument of sourceField.arguments ?? []) {
         if (argument.value.kind === Kind.VARIABLE) {
@@ -133,9 +138,13 @@ export function compileDelegatedDocument(
     definition => definition.kind === Kind.OPERATION_DEFINITION,
   );
   if (transformedOperation?.kind === Kind.OPERATION_DEFINITION) {
-    const transformedField = transformedOperation.selectionSet.selections.find(
-      selection => selection.kind === Kind.FIELD,
-    );
+    const transformedField =
+      transformedOperation.selectionSet.selections.find(
+        selection => selection.kind === Kind.FIELD && selection.name.value === fieldName,
+      ) ??
+      transformedOperation.selectionSet.selections.find(
+        selection => selection.kind === Kind.FIELD && (selection.arguments?.length ?? 0) > 0,
+      );
     if (transformedField?.kind === Kind.FIELD) {
       for (const argument of transformedField.arguments ?? []) {
         if (argument.value.kind === Kind.VARIABLE && argVariables[argument.name.value] == null) {
@@ -194,7 +203,10 @@ function stampFetch(
   return node;
 }
 
-export function stampDelegatedDocuments(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function stampDelegatedDocuments(
+  root: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,

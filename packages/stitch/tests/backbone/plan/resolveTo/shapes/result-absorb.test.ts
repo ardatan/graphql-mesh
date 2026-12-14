@@ -10,8 +10,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
-import { exec, findResolveToNode, makeTargetSchema } from './helpers';
 import { planTree } from '../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from './helpers';
 
 describe('resolveTo result-absorb', () => {
   it('keeps concrete resultSelection when absorbing overlapping interface node', async () => {

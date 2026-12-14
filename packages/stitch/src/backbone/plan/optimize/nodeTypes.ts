@@ -13,7 +13,8 @@ export type EntityFetchNode = Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>
   entityTypeName: string;
 };
 
-export type FoldableEntityNode = EntityFetchNode | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
+export type FoldableEntityNode =
+  EntityFetchNode | Extract<QueryPlanBuildNode, { kind: 'BatchFetchNode' }>;
 
 export type ExecutableNode =
   | Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>

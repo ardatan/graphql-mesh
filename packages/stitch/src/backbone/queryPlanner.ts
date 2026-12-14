@@ -4,6 +4,7 @@ import {
   type OperationDefinitionNode,
 } from 'graphql';
 import { getStitchingInfo } from '../getStitchingInfo.js';
+import { emptyQueryPlanExecution } from './compileQueryPlan.js';
 import { buildCompleteQueryPlan } from './plan/complete/buildCompleteQueryPlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
@@ -12,7 +13,6 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
 import { collectVariableDefaults } from './runIf.js';
-import { emptyQueryPlanExecution } from './compileQueryPlan.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';

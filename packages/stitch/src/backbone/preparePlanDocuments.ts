@@ -28,7 +28,7 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
-import type { StitchBatchAlias, QueryPlanBuildNode } from './types.js';
+import type { QueryPlanBuildNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -815,7 +815,10 @@ export interface PreparePlanDocumentsOptions {
  * Original selectionSets stay intact for Transformer fallback on nested/abstract.
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
-export function preparePlanDocuments(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function preparePlanDocuments(
+  root: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   return preparePlanDocumentsWithOptions(root, {
     operation: planCtx.operation,
     fragments: planCtx.fragments,

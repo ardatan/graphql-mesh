@@ -222,7 +222,9 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
       return;
     }
     const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetchNode');
-    const contextual = collapsed.nodes.find(n => n.kind === 'FetchNode' && n.contextArguments?.length);
+    const contextual = collapsed.nodes.find(
+      n => n.kind === 'FetchNode' && n.contextArguments?.length,
+    );
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();
     if (ordinary?.kind !== 'BatchFetchNode' || contextual?.kind !== 'FetchNode') {
@@ -308,7 +310,9 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
       return;
     }
     const ordinary = collapsed.nodes.find(n => n.kind === 'BatchFetchNode');
-    const contextual = collapsed.nodes.find(n => n.kind === 'FetchNode' && n.contextArguments?.length);
+    const contextual = collapsed.nodes.find(
+      n => n.kind === 'FetchNode' && n.contextArguments?.length,
+    );
     expect(ordinary).toBeDefined();
     expect(contextual).toBeDefined();
     if (ordinary?.kind !== 'BatchFetchNode' || contextual?.kind !== 'FetchNode') {

@@ -48,7 +48,10 @@ export function collectExecutableFetches(
  * Sequence(Parallel(roots), Parallel(rests)) when heads are independent
  * root Fetches. Does not peel entity nodes (that starved overlapping work).
  */
-export function peelRootParallelHeads(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function peelRootParallelHeads(
+  node: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'IslandNode' ||

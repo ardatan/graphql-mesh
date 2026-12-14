@@ -1,4 +1,4 @@
-import type { QueryPlan, QueryPlanNode, QueryPlanBuildNode } from '../../src/backbone/types';
+import type { QueryPlan, QueryPlanBuildNode, QueryPlanNode } from '../../src/backbone/types';
 
 /**
  * Rebuild a walkable tree from the compiled node list.

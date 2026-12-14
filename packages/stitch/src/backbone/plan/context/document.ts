@@ -184,7 +184,10 @@ export function stampContextFetchDocument(
 }
 
 /** Stamp contextual Fetch documents after node selection is final. */
-export function stampContextFetchDocuments(root: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function stampContextFetchDocuments(
+  root: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const operation = stampOperation(planCtx);
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {

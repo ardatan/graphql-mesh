@@ -80,7 +80,10 @@ export function collapseSameSubschemaEntityFetchesForTest(
  *   fan-outs that must keep sameKey isolation)
  * - Drop exact-duplicate Fetches left by double nested planning
  */
-export function optimizeQueryPlanNode(node: QueryPlanBuildNode, planCtx: PlanCtx): QueryPlanBuildNode {
+export function optimizeQueryPlanNode(
+  node: QueryPlanBuildNode,
+  planCtx: PlanCtx,
+): QueryPlanBuildNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'IslandNode' ||
@@ -167,7 +170,10 @@ export function optimizeQueryPlanNode(node: QueryPlanBuildNode, planCtx: PlanCtx
         // Union refused (requires / arg conflict) - still merge identical
         // selections across paths within this type when fully compatible
         // (object-identity subschema + entity + selection + gate).
-        const byCompat = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
+        const byCompat = new Map<
+          string,
+          Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>
+        >();
         for (const f of group) {
           const ck =
             fetchMergeCompatKey(f) ??
@@ -188,7 +194,10 @@ export function optimizeQueryPlanNode(node: QueryPlanBuildNode, planCtx: PlanCtx
         }
       }
     }
-    const batchGroups = new Map<string, Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>>();
+    const batchGroups = new Map<
+      string,
+      Array<Extract<QueryPlanBuildNode, { kind: 'FetchNode' }>>
+    >();
     const rest: QueryPlanBuildNode[] = [];
     const seenExact = new Set<string>();
     for (const child of afterUnion) {
@@ -239,7 +248,10 @@ export function optimizeQueryPlanNode(node: QueryPlanBuildNode, planCtx: PlanCtx
         if (existingIdx != null) {
           // Same local field from overlapping fragments: merge selections
           // instead of dropping the later Island (would lose customer, etc.).
-          const existing = coalesced[existingIdx] as Extract<QueryPlanBuildNode, { kind: 'IslandNode' }>;
+          const existing = coalesced[existingIdx] as Extract<
+            QueryPlanBuildNode,
+            { kind: 'IslandNode' }
+          >;
           const mergedContinue =
             existing.continue && child.continue
               ? ({
