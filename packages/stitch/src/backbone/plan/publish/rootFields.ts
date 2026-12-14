@@ -14,7 +14,7 @@ export function stampPublishRootFields(planCtx: PlanCtx): StitchPublishRootField
     return [];
   }
   const schema = planCtx.schema as GraphQLSchema;
-  const rootType = getDefinedRootType(schema, 'mutation') as GraphQLObjectType;
+  const rootType = getDefinedRootType(schema, operation.operation) as GraphQLObjectType;
   const projection = buildProjectionPlan(schema, operation, stampFragments(planCtx));
   const fields: StitchPublishRootField[] = [];
   const seen = new Set<string>();
