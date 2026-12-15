@@ -89,6 +89,12 @@ jobs:
       - name: Write planning-large hop sidecar
         if: matrix.runner == 'node'
         run: yarn node --import tsx bench/write-planning-large-hops.mts
+      # Sticky previous-peer identity for fork runs (pull_requests often empty).
+      - name: Write PR identity for sticky previous peer
+        if: github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: printf '%s\n' "$PR_NUMBER" > bench/pr-number.txt
       - name: Upload bench results
         if: always()
         uses: actions/upload-artifact@v7
@@ -99,22 +105,19 @@ jobs:
             bench/results-run-*.json
             bench/planning-large-hops.json
             bench/planning-large-plan-times.json
+            bench/pr-number.txt
           if-no-files-found: ignore
 
-  # Sticky PR comment (same marocchino pattern as Gateway snapshot / Guild website preview).
-  comment:
-    name: sticky PR comment
+  # Regression gate for every PR (including forks). Fork GITHUB_TOKEN is
+  # read-only for comments, but can still fail the check and write a job summary.
+  gate:
+    name: sticky gate
     needs: bench
-    # Same-repo PRs only: fork GITHUB_TOKEN is read-only for comments and would
-    # fail this reporting check even when benches succeed (website.yml pattern).
-    if: >
-      github.event_name == 'pull_request' && always() &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
-      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -240,47 +243,86 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_BRANCH: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CURRENT_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           DEST=previous-bench-artifacts/bench-results-node
           mkdir -p "$DEST"
+          # Commits on this PR: empty-metadata fork runs (no pr-number.txt yet)
+          # are accepted only when the candidate head SHA is on this PR.
+          PR_COMMITS="$(gh api --paginate \
+            "repos/${{ github.repository }}/pulls/${PR_NUMBER}/commits?per_page=100" \
+            --jq '.[].sha' 2>/dev/null || true)"
           # Newest successful pull_request Bench runs on this head branch; filter
           # to this PR number and skip the current run / current head SHA.
+          # Fork runs often omit pull_requests[]; require verifiable PR identity
+          # (artifact pr-number.txt, or empty metadata + SHA on this PR).
           mapfile -t CANDS < <(gh api --method GET \
             "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
             -f event=pull_request \
             -f status=success \
             -f branch="$HEAD_BRANCH" \
             -f per_page=30 \
-            --jq '.workflow_runs[] | "\(.id) \(.head_sha) \([.pull_requests[].number] | join(","))"' \
+            --jq '.workflow_runs[] | "\(.id)|\(.head_sha)|\([.pull_requests[].number] | join(","))|\(.head_repository.full_name // "")"' \
             || true)
           RUN_ID=""
           PREV_SHA=""
           for line in "${CANDS[@]:-}"; do
             [ -n "$line" ] || continue
-            id="$(echo "$line" | awk '{print $1}')"
-            sha="$(echo "$line" | awk '{print $2}')"
-            prs="$(echo "$line" | awk '{print $3}')"
+            # Use | (not TSV): bash read collapses consecutive IFS whitespace,
+            # which drops the empty pull_requests field on fork runs.
+            IFS='|' read -r id sha prs head_repo <<<"$line"
             if [ "$id" = "$CURRENT_RUN_ID" ]; then
               continue
             fi
             if [ "$sha" = "$HEAD_SHA" ]; then
               continue
             fi
+            matched=false
             case ",$prs," in
-              *",${PR_NUMBER},"*) ;;
-              *) continue ;;
+              *",${PR_NUMBER},"*) matched=true ;;
             esac
             rm -rf "$DEST"
             mkdir -p "$DEST"
-            if gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
-              && jq -e . "$DEST/results.json" > /dev/null 2>&1; then
-              RUN_ID="$id"
-              PREV_SHA="$sha"
-              break
+            if [ "$matched" = "true" ]; then
+              if gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
+                && jq -e . "$DEST/results.json" > /dev/null 2>&1; then
+                RUN_ID="$id"
+                PREV_SHA="$sha"
+                break
+              fi
+              continue
             fi
+            # Empty pull_requests: head_repo+branch alone is not PR identity
+            # (branch reuse after a closed fork PR). Require artifact PR number
+            # or, for legacy artifacts without that file, a SHA on this PR.
+            if [ -n "$prs" ] || [ -z "${HEAD_REPO:-}" ] || [ "$head_repo" != "$HEAD_REPO" ]; then
+              continue
+            fi
+            if ! gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
+              || ! jq -e . "$DEST/results.json" > /dev/null 2>&1; then
+              continue
+            fi
+            if [ -f "$DEST/pr-number.txt" ]; then
+              art_pr="$(tr -d '[:space:]' < "$DEST/pr-number.txt" || true)"
+              if [ "$art_pr" != "$PR_NUMBER" ]; then
+                echo "Bench run ${id}: artifact pr-number=${art_pr:-empty} != PR #${PR_NUMBER}; skip."
+                continue
+              fi
+            else
+              case $'\n'"${PR_COMMITS}"$'\n' in
+                *$'\n'"${sha}"$'\n'*) ;;
+                *)
+                  echo "Bench run ${id}: no pr-number.txt and head_sha not on PR #${PR_NUMBER}; skip."
+                  continue
+                  ;;
+              esac
+            fi
+            RUN_ID="$id"
+            PREV_SHA="$sha"
+            break
           done
           if [ -z "$RUN_ID" ]; then
             echo "No previous successful Bench artifact on PR #${PR_NUMBER}; first-commit gate."
@@ -323,16 +365,62 @@ jobs:
             echo "EOF"
             echo "has_regress=$(grep -E '^has_regress=' sticky-gate-out.txt | tail -1 | cut -d= -f2)"
           } >> "$GITHUB_OUTPUT"
-      - name: Sticky PR comment
+      - name: Write sticky gate summary
         if: always() && steps.md.outputs.body != ''
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        run: |
+          set -euo pipefail
+          cat bench-sticky-body.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -s bench-ratio-regressions.txt ]; then
+            {
+              echo
+              echo "### Regressions"
+              echo
+              echo '```'
+              cat bench-ratio-regressions.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload sticky body
+        if: always() && steps.md.outputs.body != ''
+        uses: actions/upload-artifact@v7
         with:
-          header: federation-bench
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          message: ${{ steps.md.outputs.body }}
+          name: bench-sticky-body
+          path: bench-sticky-body.md
+          if-no-files-found: ignore
       - name: Fail on sticky ratio, hop, or plan-time regression
         if: steps.md.outputs.has_regress == 'true'
         run: |
           echo "Sticky bench regression (Hz ratio must stay within 5% of base and previous; hops must not rise; plan time must stay within 5% of base and previous):"
           cat bench-ratio-regressions.txt
           exit 1
+
+  # Sticky PR comment (same marocchino pattern as Gateway snapshot / Guild website preview).
+  comment:
+    name: sticky PR comment
+    needs: [bench, gate]
+    # Same-repo PRs only: fork GITHUB_TOKEN is read-only for comments and would
+    # fail this reporting check even when benches succeed (website.yml pattern).
+    # always(): still post when the gate fails so same-repo PRs keep the sticky.
+    if: >
+      github.event_name == 'pull_request' && always() &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - name: Download sticky body
+        id: body
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: bench-sticky-body
+          path: sticky-body
+      - name: Sticky PR comment
+        if: always() && hashFiles('sticky-body/bench-sticky-body.md') != ''
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        with:
+          header: federation-bench
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          path: sticky-body/bench-sticky-body.md
