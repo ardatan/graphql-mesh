@@ -20,6 +20,7 @@ import {
   type VariableDefinitionNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { getDefinedRootType } from '@graphql-tools/utils';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
@@ -28,6 +29,7 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
+import { flattenSameTypeSelections } from './plan/selection/setBasics.js';
 import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
@@ -811,11 +813,27 @@ function buildRootFetchDocument(
   // (Book.title, Product.categories, User.name) that federation still
   // resolves on the providing root. Gateway-only merge keys (Product.pid)
   // are kept out earlier via raw-schema dep checks in partition/inject.
+  //
+  // Do flatten same-type inline fragments + dedupe response keys so hop docs
+  // match Router QP flat shape (`users{__typename id…}` not
+  // `users{...on User{id…}__typename id}`).
   let cleaned = fieldNode;
   if (cleaned.selectionSet) {
+    let selectionSet = rewriteNullabilityConflicts(cleaned.selectionSet, subgraphSchema);
+    try {
+      const rootType = getDefinedRootType(subgraphSchema, operationType);
+      const fieldType = rootType.getFields()[cleaned.name.value]?.type;
+      const named = fieldType != null ? getNamedType(fieldType) : undefined;
+      selectionSet =
+        named != null && isObjectType(named)
+          ? flattenSameTypeSelections(selectionSet, named.name)
+          : flattenSameTypeSelections(selectionSet);
+    } catch {
+      selectionSet = flattenSameTypeSelections(selectionSet);
+    }
     cleaned = {
       ...cleaned,
-      selectionSet: rewriteNullabilityConflicts(cleaned.selectionSet, subgraphSchema),
+      selectionSet,
     };
   }
   const usedVars = collectUsedVariableNames(cleaned);
@@ -931,13 +949,16 @@ function preparePlanDocumentsWithOptions(
       };
     }
     const schema = targetSchema(root.subschema);
-    const filtered = filterSelectionSetForSubschema(
-      root.selectionSet,
+    const filtered = flattenSameTypeSelections(
+      filterSelectionSetForSubschema(
+        root.selectionSet,
+        root.entityTypeName,
+        schema,
+        fragments,
+        fieldNodesByField,
+        providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
+      ),
       root.entityTypeName,
-      schema,
-      fragments,
-      fieldNodesByField,
-      providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
     );
     const entry = getBatchedMergeEntry(root.subschema, root.entityTypeName);
     const built =
@@ -977,13 +998,16 @@ function preparePlanDocumentsWithOptions(
     const schema = targetSchema(root.subschema);
     const filteredAliases = root.aliases.map(a => ({
       ...a,
-      selectionSet: filterSelectionSetForSubschema(
-        a.selectionSet,
+      selectionSet: flattenSameTypeSelections(
+        filterSelectionSetForSubschema(
+          a.selectionSet,
+          a.entityTypeName,
+          schema,
+          fragments,
+          fieldNodesByField,
+          providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
+        ),
         a.entityTypeName,
-        schema,
-        fragments,
-        fieldNodesByField,
-        providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
       ),
     }));
     // One prebuilt doc only when every alias shares the same merge field + arg.

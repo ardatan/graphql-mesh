@@ -52,6 +52,28 @@ export function planMergedTypeFollowUps(
   // optimizeQueryPlanNode would otherwise keep only the first Island.
   fieldNodes = mergeFieldNodesByResponseKey(fieldNodes);
 
+  // Router omits __typename on concrete entity hops when the gateway already
+  // knows the type from representations (e.g. Product inventory). Keep it when
+  // the type is abstract or a possible type of a union/interface — otherwise
+  // abstract discrimination breaks.
+  const entityTypeForTypename = schema.getType(typeName);
+  let entityNeedsSubgraphTypename =
+    entityTypeForTypename != null && isAbstractType(entityTypeForTypename);
+  if (
+    !entityNeedsSubgraphTypename &&
+    entityTypeForTypename != null &&
+    isObjectType(entityTypeForTypename)
+  ) {
+    for (const t of Object.values(schema.getTypeMap())) {
+      if (isAbstractType(t) && schema.isSubType(t, entityTypeForTypename)) {
+        entityNeedsSubgraphTypename = true;
+        break;
+      }
+    }
+  }
+  const withEntityTypename = (ss: ReturnType<typeof selectionSetOf>) =>
+    entityNeedsSubgraphTypename ? ensureTypename(ss) : ss;
+
   // delegationPlanBuilder / getFieldsNotInSubschema use collectSubFields, which
   // reads nested selections off parent field nodes. Wrap the merged-type fields
   // the same way defaultMergedResolver does at resolve time.
@@ -109,16 +131,16 @@ export function planMergedTypeFollowUps(
       // those directives — re-stamp from the originals so `$a` vs `$b` absorb
       // keys stay distinct after DPB.
       const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
-      const ensured = ensureTypename(restamped);
+      const entitySelectionSet = withEntityTypename(restamped);
       parallel.push({
         kind: 'Fetch',
         subschema: targetSubschema,
         entityTypeName: typeName,
-        selectionSet: ensured,
+        selectionSet: entitySelectionSet,
         flattenPaths: [flattenPath],
         // Multi-gate restamp leaves fields ungated — OR originals onto runIf
         // so both-false skips the foreign resolver (not only projection).
-        runIf: runIfForRestampedForeignFetch(ensured, fieldNodes),
+        runIf: runIfForRestampedForeignFetch(entitySelectionSet, fieldNodes),
       });
     }
     if (parallel.length === 1) {
@@ -551,7 +573,7 @@ export function planMergedTypeFollowUps(
           kind: 'Fetch',
           subschema: target,
           entityTypeName: typeName,
-          selectionSet: ensureTypename(selectionSetOf(fields)),
+          selectionSet: withEntityTypename(selectionSetOf(fields)),
           flattenPaths: [flattenPath],
         });
       } else if (leftoverByTarget.size > 1) {
@@ -561,7 +583,7 @@ export function planMergedTypeFollowUps(
             kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
-            selectionSet: ensureTypename(selectionSetOf(fields)),
+            selectionSet: withEntityTypename(selectionSetOf(fields)),
             flattenPaths: [flattenPath],
           })),
         });
@@ -612,7 +634,7 @@ export function planMergedTypeFollowUps(
             kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
-            selectionSet: ensureTypename(selectionSetOf(fields)),
+            selectionSet: withEntityTypename(selectionSetOf(fields)),
             flattenPaths: [flattenPath],
           };
         }
@@ -622,7 +644,7 @@ export function planMergedTypeFollowUps(
             kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
-            selectionSet: ensureTypename(selectionSetOf(fields)),
+            selectionSet: withEntityTypename(selectionSetOf(fields)),
             flattenPaths: [flattenPath],
           })),
         };
