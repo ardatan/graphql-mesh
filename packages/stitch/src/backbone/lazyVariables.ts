@@ -1,4 +1,4 @@
-import { GraphQLError } from 'graphql';
+import type { GraphQLError } from 'graphql';
 import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 
 const LAZY_VARIABLES = Symbol('stitch.lazyVariableValues');
