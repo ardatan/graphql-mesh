@@ -1,0 +1,606 @@
+/**
+ * Production Router-shaped execute body (Hive router-runtime executor.ts algorithms).
+ *
+ * Replaces the fat syncTopo Fetch/BatchFetch interpreters when the plan is
+ * structurally eligible. Otherwise callers keep classic syncTopo / dataflow.
+ *
+ * Ported algorithms:
+ * - Kahn schedule from Mesh dependsOn (waits / dependents)
+ * - mutable-path flatten walk (Field segments + list auto-expand)
+ * - in-place deepMerge into the data bag
+ * - plan-stamped reuseFrom → copy leaves from earlier producers
+ *
+ * Error remapping, abstract Cast, Island, resolveTo, fromContext, subscription,
+ * and incremental stay on the classic path via {@link planEnablesRouterShaped}
+ * until those cases are covered here.
+ */
+import {
+  GraphQLError,
+  getNamedType,
+  isAbstractType,
+  isObjectType,
+  isUnionType,
+  OperationTypeNode,
+  type SelectionSetNode,
+} from 'graphql';
+import { getDefinedRootType } from '@graphql-tools/utils';
+import type { ExecutionResult } from '@graphql-tools/utils';
+import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
+import { getRepresentationIdentity } from '../representationIdentity.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import type {
+  BackboneExecutionContext,
+  PathSegment,
+  QueryPlanNode,
+  QueryPlanNodes,
+} from '../types.js';
+import { bindMergeNodeVariables, executeBatchFetchNode, matchEntityParent } from './batchFetchNode.js';
+import { registerReuseProducer, tryReuseEntityIntoParent } from './entityReuse.js';
+import { locateRootFieldErrors } from './errors.js';
+import { getSubschemaExecutor } from './executors.js';
+import { executeFetchNode } from './fetchNode.js';
+import { leanMergeEntityIntoParent, leanStampRootValue } from './leanWire.js';
+import { ensureUsedVariableValues, pickClientVariables } from './variables.js';
+
+function entityTypeIsConcreteObject(ctx: BackboneExecutionContext, typeName: string): boolean {
+  const t = ctx.schema.getType(typeName);
+  // Object only — interface/union entity hops stay on classic Cast path.
+  return isObjectType(t) && !isUnionType(t);
+}
+
+function rootFieldReturnsAbstract(
+  ctx: BackboneExecutionContext,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): boolean {
+  if (node.rootField == null) return false;
+  try {
+    const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+    const field = rootType.getFields()[node.rootField.name.value];
+    if (field == null) return false;
+    return isAbstractType(getNamedType(field.type));
+  } catch {
+    return true;
+  }
+}
+
+/** Router deepMerge (executor.ts) — mutates target in place. */
+export function routerDeepMerge(target: any, source: any): any {
+  if (source == null || target === source) {
+    return target ?? source;
+  }
+  if (
+    target == null ||
+    typeof target !== 'object' ||
+    typeof source !== 'object' ||
+    Array.isArray(target) !== Array.isArray(source)
+  ) {
+    return source;
+  }
+  if (Array.isArray(target)) {
+    const length = Math.min(target.length, source.length);
+    for (let i = 0; i < length; i++) {
+      target[i] = routerDeepMerge(target[i], source[i]);
+    }
+    return target;
+  }
+  for (const key in source) {
+    if (key === '__proto__') continue;
+    target[key] = Object.hasOwn(target, key)
+      ? routerDeepMerge(target[key], source[key])
+      : source[key];
+  }
+  return target;
+}
+
+/** Router traverseFlattenPath Field/List subset. */
+export function traverseFlattenPath(
+  current: unknown,
+  path: PathSegment[],
+  index: number,
+  out: Array<Record<string, any>>,
+): void {
+  if (current == null) return;
+  if (index === path.length) {
+    if (typeof current === 'object' && !Array.isArray(current)) {
+      out.push(current as Record<string, any>);
+    } else if (Array.isArray(current)) {
+      for (const item of current) {
+        if (item != null && typeof item === 'object' && !Array.isArray(item)) {
+          out.push(item as Record<string, any>);
+        }
+      }
+    }
+    return;
+  }
+  const segment = path[index]!;
+  if (typeof segment === 'number') {
+    if (Array.isArray(current)) {
+      traverseFlattenPath(current[segment], path, index + 1, out);
+    }
+    return;
+  }
+  if (Array.isArray(current)) {
+    for (const item of current) {
+      traverseFlattenPath(item, path, index, out);
+    }
+    return;
+  }
+  if (typeof current === 'object') {
+    const next = (current as Record<string, any>)[segment];
+    if (Array.isArray(next)) {
+      for (const item of next) {
+        traverseFlattenPath(item, path, index + 1, out);
+      }
+    } else {
+      traverseFlattenPath(next, path, index + 1, out);
+    }
+  }
+}
+
+function collectAtPaths(
+  data: Record<string, any>,
+  paths: PathSegment[][],
+  typeName: string,
+  ctx: BackboneExecutionContext,
+): Array<Record<string, any>> {
+  const located: Array<Record<string, any>> = [];
+  const seen = new Set<Record<string, any>>();
+  for (const path of paths) {
+    const chunk: Array<Record<string, any>> = [];
+    traverseFlattenPath(data, path, 0, chunk);
+    for (const p of chunk) {
+      if (matchEntityParent(p, typeName, ctx.schema) && !seen.has(p)) {
+        seen.add(p);
+        located.push(p);
+      }
+    }
+  }
+  return located;
+}
+
+/**
+ * Structural gate: Router-shaped body can own this selection.
+ * Independent of leanWire (sticky federation has cross-node entityReuse index
+ * so lean stays off; Router-shaped still owns the hot path via reuseFrom).
+ * Falls back for mutation serial roots, Island / resolveTo / fromContext /
+ * runIf / interface-union entity hops / abstract roots / non-syncTopo.
+ */
+export function planEnablesRouterShaped(
+  execution: QueryPlanNodes,
+  ctx: BackboneExecutionContext,
+): boolean {
+  if (!ctx.wireFinalResult) {
+    return false;
+  }
+  // In-place wire projection eligibility (same stamp leanWire reads).
+  if (ctx.wireProjection?.inPlace !== true) {
+    return false;
+  }
+  if (execution.mode !== 'syncTopo') {
+    return false;
+  }
+  // Mutations need serial root-field abort semantics (classic syncTopo).
+  if (ctx.operation.operation !== OperationTypeNode.QUERY) {
+    return false;
+  }
+  const nodes = execution.nodes;
+  if (!nodes.length) {
+    return false;
+  }
+  for (const node of nodes) {
+    if (node.kind === 'Island') {
+      return false;
+    }
+    if (node.kind === 'Fetch') {
+      if (node.runIf != null) return false;
+      if (node.resolveToWrite != null) return false;
+      // Contextual / @fromContext hops need classic context batching.
+      if (node.contextArguments != null || node.contextPathBinds != null) return false;
+      if (node.contextAliasTemplate != null) return false;
+      if (node.delegatedDocument != null) return false;
+      if (node.continue != null) return false;
+      if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
+      // prefetchDependsOn is ignored here (node still waits on full dependsOn).
+      // Interface / union entity hops need classic Cast + error path fidelity.
+      if (node.entityTypeName != null && !entityTypeIsConcreteObject(ctx, node.entityTypeName)) {
+        return false;
+      }
+      // Non-batched merge (`args` only) needs classic per-parent resolve.
+      if (
+        node.entityTypeName != null &&
+        getBatchedMergeEntry(node.subschema, node.entityTypeName) == null
+      ) {
+        return false;
+      }
+      // Union/interface root fields (child-type-mismatch etc.) stay classic.
+      if (rootFieldReturnsAbstract(ctx, node)) {
+        return false;
+      }
+      continue;
+    }
+    if (node.kind === 'BatchFetch') {
+      if (node.runIf != null) return false;
+      if (node.resolveToBatch != null) return false;
+      if ((node as { continue?: unknown }).continue != null) return false;
+      if (node.contextArguments != null) return false;
+      if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
+      if (!node.aliases.length) return false;
+      for (const a of node.aliases) {
+        if (a.runIf != null) return false;
+        if (a.contextArguments != null) return false;
+        if (!entityTypeIsConcreteObject(ctx, a.entityTypeName)) {
+          return false;
+        }
+        if (getBatchedMergeEntry(node.subschema, a.entityTypeName) == null) {
+          return false;
+        }
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function pushResultErrors(
+  ctx: BackboneExecutionContext,
+  errors: readonly GraphQLError[] | undefined,
+  rootField?: Extract<QueryPlanNode, { kind: 'Fetch' }>['rootField'],
+): void {
+  if (!errors?.length) return;
+  if (rootField != null) {
+    const key = rootField.alias?.value ?? rootField.name.value;
+    ctx.errors.push(...locateRootFieldErrors(errors, key, rootField));
+    return;
+  }
+  for (const error of errors) {
+    ctx.errors.push(
+      error instanceof GraphQLError
+        ? error
+        : new GraphQLError(
+            typeof (error as any)?.message === 'string' ? (error as any).message : String(error),
+          ),
+    );
+  }
+}
+
+function hopVariables(
+  ctx: BackboneExecutionContext,
+  variableNames: readonly string[] | undefined,
+): Record<string, any> {
+  const names = variableNames ?? [];
+  if (!names.length) {
+    return Object.create(null);
+  }
+  ensureUsedVariableValues(names, ctx.variableValues, ctx.variableCoercers);
+  return pickClientVariables(names, ctx) ?? Object.create(null);
+}
+
+function runRootFetch(
+  ctx: BackboneExecutionContext,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): MaybePromise<void> {
+  if (!node.document || !node.rootField) return;
+  const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
+  const variables = hopVariables(ctx, node.variableNames);
+  return handleMaybePromise(
+    () =>
+      executor({
+        document: node.document!,
+        variables,
+        context: ctx.contextValue,
+        rootValue: node.subschema.rootValue ?? ctx.rootValue,
+        operationType: OperationTypeNode.QUERY,
+        signal: ctx.signal,
+        subgraphName: node.subschema.name,
+      }) as MaybePromise<ExecutionResult>,
+    (result: ExecutionResult) => {
+      if (result.errors?.length) {
+        pushResultErrors(ctx, result.errors as GraphQLError[], node.rootField!);
+      }
+      if (result.data && typeof result.data === 'object') {
+        const stamped = leanStampRootValue(result.data, node.subschema);
+        routerDeepMerge(ctx.data, stamped);
+        if (node.id) {
+          const roots: Array<Record<string, any>> = [];
+          for (const key of Object.keys(result.data)) {
+            const v = (result.data as any)[key];
+            if (Array.isArray(v)) {
+              for (const item of v) {
+                if (item != null && typeof item === 'object') roots.push(item);
+              }
+            } else if (v != null && typeof v === 'object') {
+              roots.push(v);
+            }
+          }
+          registerReuseProducer(ctx, node.id, roots);
+        }
+      }
+    },
+  );
+}
+
+function runEntityFetch(
+  ctx: BackboneExecutionContext,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): MaybePromise<void> {
+  if (!node.entityTypeName || !node.flattenPaths?.length) return;
+  let parents = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
+  const emptySelection = node.selectionSet as SelectionSetNode;
+  parents = parents.filter(
+    p =>
+      !tryReuseEntityIntoParent(
+        ctx,
+        node.subschema,
+        node.entityTypeName!,
+        p,
+        emptySelection,
+        undefined,
+        node.reuseSelection,
+        node.reuseFrom,
+      ),
+  );
+  if (!parents.length) return;
+
+  const entry = getBatchedMergeEntry(node.subschema, node.entityTypeName);
+  // Controlled fallback: non-batched merge stays on classic Fetch.
+  if (!entry || !node.document) {
+    return executeFetchNode(node, ctx);
+  }
+
+  const keys: any[] = [];
+  const identityToIndex = new Map<string, number>();
+  const parentKeyIndex = new Array<number>(parents.length);
+  for (let i = 0; i < parents.length; i++) {
+    const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
+    if (key == null) {
+      parentKeyIndex[i] = -1;
+      continue;
+    }
+    const identity = getRepresentationIdentity(
+      typeof key === 'object' && key != null
+        ? { __typename: node.entityTypeName, ...(key as object) }
+        : { __typename: node.entityTypeName, id: key },
+    );
+    let idx = identityToIndex.get(identity);
+    if (idx == null) {
+      idx = keys.length;
+      identityToIndex.set(identity, idx);
+      keys.push(key);
+    }
+    parentKeyIndex[i] = idx;
+  }
+  if (!keys.length) return;
+
+  const variables = bindMergeNodeVariables(
+    mergeArgsFromKeys(entry, keys, node.subschema.schema),
+    node.variableNames,
+    ctx,
+    node.mergeVariableName,
+  );
+  const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
+  return handleMaybePromise(
+    () =>
+      executor({
+        document: node.document!,
+        variables,
+        context: ctx.contextValue,
+        rootValue: node.subschema.rootValue ?? ctx.rootValue,
+        operationType: OperationTypeNode.QUERY,
+        signal: ctx.signal,
+        subgraphName: node.subschema.name,
+      }) as MaybePromise<ExecutionResult>,
+    (result: ExecutionResult) => {
+      if (result.errors?.length) {
+        pushResultErrors(ctx, result.errors as GraphQLError[]);
+      }
+      let entities = result.data?.[entry.fieldName];
+      if (entry.valuesFromResults != null && entities != null) {
+        entities = entry.valuesFromResults(entities, keys);
+      }
+      if (!Array.isArray(entities)) return;
+      const produced: Array<Record<string, any>> = [];
+      for (let i = 0; i < parents.length; i++) {
+        const ki = parentKeyIndex[i]!;
+        if (ki < 0) continue;
+        const entity = entities[ki];
+        if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
+        leanMergeEntityIntoParent(parents[i]!, entity as Record<string, any>, node.subschema);
+        produced.push(parents[i]!);
+      }
+      registerReuseProducer(ctx, node.id, produced);
+    },
+  );
+}
+
+function runBatchFetch(
+  ctx: BackboneExecutionContext,
+  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
+): MaybePromise<void> {
+  if (!node.document || !node.aliases.length) return;
+  const allKeys: any[] = [];
+  const prepared: Array<{
+    parents: Array<Record<string, any>>;
+    parentKeyIndex: number[];
+    keyOffset: number;
+    entry: NonNullable<ReturnType<typeof getBatchedMergeEntry>>;
+  }> = [];
+  let mergeEntry: ReturnType<typeof getBatchedMergeEntry> = null;
+
+  for (const a of node.aliases) {
+    let parents = collectAtPaths(ctx.data, a.flattenPaths, a.entityTypeName, ctx);
+    parents = parents.filter(
+      p =>
+        !tryReuseEntityIntoParent(
+          ctx,
+          node.subschema,
+          a.entityTypeName,
+          p,
+          a.selectionSet,
+          undefined,
+          a.reuseSelection,
+          node.reuseFrom,
+        ),
+    );
+    const entry = getBatchedMergeEntry(node.subschema, a.entityTypeName);
+    if (!entry || !parents.length) {
+      prepared.push({
+        parents: [],
+        parentKeyIndex: [],
+        keyOffset: allKeys.length,
+        entry: entry as any,
+      });
+      continue;
+    }
+    if (mergeEntry == null) mergeEntry = entry;
+    const keys: any[] = [];
+    const identityToIndex = new Map<string, number>();
+    const parentKeyIndex = new Array<number>(parents.length);
+    for (let i = 0; i < parents.length; i++) {
+      const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
+      if (key == null) {
+        parentKeyIndex[i] = -1;
+        continue;
+      }
+      const identity =
+        typeof key === 'string' || typeof key === 'number'
+          ? `${a.entityTypeName}\0${key}`
+          : getRepresentationIdentity({ __typename: a.entityTypeName, ...(key as object) });
+      let idx = identityToIndex.get(String(identity));
+      if (idx == null) {
+        idx = keys.length;
+        identityToIndex.set(String(identity), idx);
+        keys.push(key);
+      }
+      parentKeyIndex[i] = idx;
+    }
+    const keyOffset = allKeys.length;
+    for (const k of keys) allKeys.push(k);
+    prepared.push({ parents, parentKeyIndex, keyOffset, entry });
+  }
+
+  if (!mergeEntry || !allKeys.length) {
+    if (!mergeEntry) {
+      return executeBatchFetchNode(node, ctx);
+    }
+    return;
+  }
+
+  const variables = bindMergeNodeVariables(
+    mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
+    node.variableNames,
+    ctx,
+    node.mergeVariableName,
+  );
+  const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
+  const fieldName = mergeEntry.fieldName;
+  return handleMaybePromise(
+    () =>
+      executor({
+        document: node.document!,
+        variables,
+        context: ctx.contextValue,
+        rootValue: node.subschema.rootValue ?? ctx.rootValue,
+        operationType: OperationTypeNode.QUERY,
+        signal: ctx.signal,
+        subgraphName: node.subschema.name,
+      }) as MaybePromise<ExecutionResult>,
+    (result: ExecutionResult) => {
+      if (result.errors?.length) {
+        pushResultErrors(ctx, result.errors as GraphQLError[]);
+      }
+      let entities = result.data?.[fieldName];
+      if (mergeEntry!.valuesFromResults != null && entities != null) {
+        entities = mergeEntry!.valuesFromResults(entities, allKeys);
+      }
+      if (!Array.isArray(entities)) return;
+      const produced: Array<Record<string, any>> = [];
+      for (const prep of prepared) {
+        if (!prep.parents.length) continue;
+        for (let i = 0; i < prep.parents.length; i++) {
+          const ki = prep.parentKeyIndex[i]!;
+          if (ki < 0) continue;
+          const entity = entities[prep.keyOffset + ki];
+          if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
+          leanMergeEntityIntoParent(
+            prep.parents[i]!,
+            entity as Record<string, any>,
+            node.subschema,
+          );
+          produced.push(prep.parents[i]!);
+        }
+      }
+      registerReuseProducer(ctx, node.id, produced);
+    },
+  );
+}
+
+function runNode(ctx: BackboneExecutionContext, node: QueryPlanNode): MaybePromise<void> {
+  if (node.kind === 'Fetch') {
+    return node.rootField ? runRootFetch(ctx, node) : runEntityFetch(ctx, node);
+  }
+  if (node.kind === 'BatchFetch') {
+    return runBatchFetch(ctx, node);
+  }
+  return;
+}
+
+/**
+ * Run a syncTopo selection with the Router-shaped schedule / flatten / merge body.
+ */
+export function executeRouterShapedSelection(
+  execution: QueryPlanNodes,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  const nodes = execution.nodes;
+  const waits = execution.dependencies.waits.slice();
+  const dependents = execution.dependencies.dependents;
+  let running = 0;
+  let deferred: { resolve: () => void; reject: (e: unknown) => void } | undefined;
+  let syncError: unknown;
+
+  const release = (index: number) => {
+    for (const dep of dependents[index]!) {
+      if (--waits[dep]! === 0) start(dep);
+    }
+  };
+  const start = (index: number) => {
+    let result: MaybePromise<void>;
+    try {
+      result = runNode(ctx, nodes[index]!);
+    } catch (e) {
+      syncError = e;
+      return;
+    }
+    if (!isPromise(result)) {
+      release(index);
+      return;
+    }
+    running++;
+    result.then(
+      () => {
+        running--;
+        release(index);
+        if (!running) deferred?.resolve();
+      },
+      e => {
+        syncError = e;
+        deferred?.reject(e);
+      },
+    );
+  };
+
+  const ready: number[] = [];
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i] === 0) ready.push(i);
+  }
+  for (const i of ready) start(i);
+  if (syncError) throw syncError;
+  if (running) {
+    return new Promise<void>((resolve, reject) => {
+      deferred = { resolve, reject };
+    });
+  }
+}

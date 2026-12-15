@@ -5,6 +5,7 @@ import { executeBatchFetchNode } from './batchFetchNode.js';
 import { executeCompiledBatchFetch, tryCompileBatchFetch } from './compiledBatch.js';
 import { runOneNode } from './dataflow.js';
 import { executeFetchNode, prefetchEntityFetch } from './fetchNode.js';
+import { executeRouterShapedSelection, planEnablesRouterShaped } from './routerShaped.js';
 
 const runnersBySelection = new WeakMap<
   QueryPlanNodes,
@@ -130,6 +131,11 @@ export function executeQueryPlanSelection(
 ): MaybePromise<void> {
   if (execution.mode !== 'syncTopo') {
     return undefined;
+  }
+  // Router-shaped schedule/flatten/deepMerge when the plan is lean-eligible
+  // Fetch/BatchFetch only; Island / resolveTo / fromContext stay classic.
+  if (planEnablesRouterShaped(execution, ctx)) {
+    return executeRouterShapedSelection(execution, ctx);
   }
   const runners = runnersFor(execution);
   const waits = execution.dependencies.waits.slice();
