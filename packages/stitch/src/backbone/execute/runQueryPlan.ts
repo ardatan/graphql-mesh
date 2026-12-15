@@ -139,7 +139,7 @@ export function executeQueryPlanSelection(
   // Router-shaped Kahn schedule: thin Fetch/BatchFetch when eligible; classic
   // runners for Island / resolveTo / fromContext on the same schedule.
   if (planEnablesRouterShaped(execution, ctx)) {
-    // All-thin plans can skip the hash remember store (reuseFrom + presence).
+    // All-thin plans: skip hash remember store + plain-bag stamps (reuseFrom).
     if (execution.nodes.every(n => nodeUsesThinRunner(n, ctx))) {
       ctx.leanWire = true;
     }
