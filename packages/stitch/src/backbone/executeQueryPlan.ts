@@ -5,6 +5,7 @@ import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import { createEntityReuseStore, type EntityReusePlanIndex } from './execute/entityReuse.js';
 import { getSubschemaExecutor } from './execute/executors.js';
+import { planEnablesLeanWire } from './execute/leanWire.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription } from './execute/resolveTo/subscription.js';
 import { executeQueryPlanSelection } from './execute/runQueryPlan.js';
@@ -131,6 +132,7 @@ export function executeQueryPlan(
       : Object.create(null);
   // Direct executor (no root-proxy `info`): wire projection is the final result.
   const wireFinalResult = request.info == null;
+  const leanWire = wireFinalResult && planEnablesLeanWire(plan);
   const ctx: BackboneExecutionContext = {
     schema,
     document: request.document,
@@ -145,12 +147,12 @@ export function executeQueryPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    // Always allocate: hash reuse keeps entity node request counts stable on
-    // both wire and root-proxy paths (presence short-circuit alone is not
-    // enough when a later node needs leaves from an earlier rep fetch).
+    // Always allocate: hash reuse / presence short-circuit stay available on
+    // lean wire (provides-on-interface). Store stays tiny when unused.
     entityByRepHash: createEntityReuseStore(),
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
+    leanWire,
     // Fuse client projection into finalize (one tree walk, shared variable bag).
     // Subscriptions set projectionExecutionRoot per event before finalize.
     wireProjection:

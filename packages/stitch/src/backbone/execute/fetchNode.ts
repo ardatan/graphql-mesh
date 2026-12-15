@@ -608,8 +608,10 @@ export function executeFetchNode(
       }
       if (value !== undefined) {
         const skipDeep = ctx.wireFinalResult === true;
-        const annotated = annotateValue(
-          unwrapNullabilityAliases(value),
+        const unwrapped = unwrapNullabilityAliases(value);
+        let annotated: any;
+        annotated = annotateValue(
+          unwrapped,
           errors,
           node.subschema,
           new WeakSet(),

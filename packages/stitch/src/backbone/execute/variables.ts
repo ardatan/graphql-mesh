@@ -107,12 +107,51 @@ export function isPlainObject(value: object): boolean {
  * left untouched so payload keys like `message` / `extensions` are not
  * rewritten as if they were nullability aliases.
  */
+function hasNullabilityAliasKey(value: any, seen: WeakSet<object>): boolean {
+  if (value == null || typeof value !== 'object') {
+    return false;
+  }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (hasNullabilityAliasKey(item, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value) as string[]) {
+    if (key.startsWith('_nullable_') || key.startsWith('_nonNullable_')) {
+      return true;
+    }
+    if (hasNullabilityAliasKey(value[key], seen)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function unwrapNullabilityAliases(
   value: any,
   seen?: WeakMap<object, any>,
   type?: GraphQLOutputType | null,
 ): any {
   if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  // Lean / federation payloads almost never use nullability aliases. Avoid a
+  // full deep clone when the tree has no `_nullable_` / `_nonNullable_` keys.
+  // MESH_EXP_LEAN_OFF forces the classic deep-clone path for A/B.
+  if (
+    process.env.MESH_EXP_LEAN_OFF !== '1' &&
+    !hasNullabilityAliasKey(value, new WeakSet())
+  ) {
     return value;
   }
   const cache = seen ?? new WeakMap<object, any>();

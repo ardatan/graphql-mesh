@@ -21,6 +21,7 @@ import {
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
+import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
@@ -30,6 +31,7 @@ const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
 const mergeDeep = mergeDeepImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
+const leanMergeEntityIntoParent = leanMergeEntityIntoParentImport;
 
 /** Stamp subschema symbols without Object.defineProperties. */
 export function stampSubschema(
@@ -386,6 +388,46 @@ export function mergeEntityIntoParent(
   nodeSelectionSet?: SelectionSetNode,
   stitchKeyInjects?: readonly StitchKeyInject[],
 ): void {
+  // Lean wire + concrete entity: Router-shaped single-pass assign. Abstract
+  // (interface/union) parents keep classic merge for typename / shareable-list.
+  if (ctx?.leanWire === true) {
+    const typeName =
+      (typeof parent.__typename === 'string' ? parent.__typename : undefined) ??
+      (typeof resolverResult.__typename === 'string' ? resolverResult.__typename : undefined);
+    const named = typeName != null ? schema.getType(typeName) : undefined;
+    if (named != null && isObjectType(named)) {
+      leanMergeEntityIntoParent(parent, resolverResult, subschema, (prior, next) =>
+        resolveMergedTypename(prior, next, schema),
+      );
+      if (stitchKeyInjects != null) {
+        stampStitchKeysFromSelection(parent, stitchKeyInjects, schema);
+      }
+      const forksMap = ctx.entityForks;
+      if (!forksMap) {
+        return;
+      }
+      const seen = new Set<Record<string, any>>([parent]);
+      const queue = [...(forksMap.get(parent) ?? [])];
+      while (queue.length) {
+        const fork = queue.shift()!;
+        if (seen.has(fork)) {
+          continue;
+        }
+        seen.add(fork);
+        leanMergeEntityIntoParent(fork, resolverResult, subschema, (prior, next) =>
+          resolveMergedTypename(prior, next, schema),
+        );
+        if (stitchKeyInjects != null) {
+          stampStitchKeysFromSelection(fork, stitchKeyInjects, schema);
+        }
+        const nextForks = forksMap.get(fork);
+        if (nextForks?.length) {
+          queue.push(...nextForks);
+        }
+      }
+      return;
+    }
+  }
   const skipDeep = ctx?.wireFinalResult === true;
   mergeEntityIntoParentOne(parent, resolverResult, schema, subschema, skipDeep);
   if (stitchKeyInjects != null) {

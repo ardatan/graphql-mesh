@@ -129,11 +129,28 @@ export function undoEntityReuseNode(
   }
 }
 
+/** True when any plan hint can remember across entity nodes (count >= 2). */
+export function planCanCrossEntityReuse(
+  index: EntityReusePlanIndex | null | undefined,
+): boolean {
+  if (index == null) {
+    // Ad-hoc / tests without an index: keep prior always-on behavior.
+    return true;
+  }
+  for (const hint of index.values()) {
+    if (hint.entityNodeCount >= 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Hash remember/copy for entity reuse. Off for mutations and after errors.
  * Kept on for the direct wire path too: skipping it increases subgraph
  * `_entities` request counts when a later node needs leaves already fetched
- * for the same representation.
+ * for the same representation. Lean wire plans with no cross-node consumer
+ * skip the store entirely ({@link BackboneExecutionContext.leanWire}).
  */
 export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
   if (ctx.operation.operation === 'mutation') {
@@ -143,6 +160,8 @@ export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
   if (ctx.errors.length) {
     return false;
   }
+  // Lean wire still allows presence/hash reuse — provides-on-interface and
+  // similar plans need tryReuse even when entityNodeCount < 2.
   return true;
 }
 

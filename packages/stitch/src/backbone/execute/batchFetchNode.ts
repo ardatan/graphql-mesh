@@ -24,6 +24,7 @@ import {
 import { errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
+import { compileFlattenCollector } from './flattenProgram.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
@@ -174,6 +175,18 @@ export function collectAliasParents(
 ): Array<Record<string, any>> {
   const parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
+  // Lean wire: one compiled Router-style walk across all flatten paths.
+  if (ctx.leanWire === true && flattenPaths.length) {
+    const located: Array<Record<string, any>> = [];
+    compileFlattenCollector(flattenPaths).collect(ctx.data, located);
+    for (const p of located) {
+      if (matchEntityParent(p, entityTypeName, ctx.schema) && !seen.has(p)) {
+        seen.add(p);
+        parents.push(p);
+      }
+    }
+    return parents;
+  }
   for (const path of flattenPaths) {
     const located = collectEntitiesAtPath(ctx.data, path);
     for (const p of located) {
