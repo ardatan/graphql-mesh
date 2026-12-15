@@ -22,13 +22,12 @@ runs set `BENCH_STICKY_REPEATS=2` and gate on the **mean** of the two same-job s
 
 ## Suites
 
-- `bench/federation/federation.bench.ts` - in-process lanes aligned with Gateway
-  `bench/federation/federation.bench.ts`: Apollo Gateway, `Stitching (classic)`
+- `bench/federation/federation.bench.ts` - in-process Apollo Gateway, `Stitching (classic)`
   (`normalizedExecutor` on `getStitchedSchemaFromSupergraphSdl`), `Stitching (backbone)`
-  (`getBackboneExecutorBySchema`), `Router QP (no entity reuse)`, and sticky `Router QP`
+  (`getBackboneExecutorBySchema`), and `Router QP`
   (`createUnifiedGraphHandler({ entityReuse: ENTITY_REUSE_ENABLED })`). No HTTP, no Hive Gateway
-  binary. Sticky Mesh vs Router QP uses the reuse-on lane so policy matches Mesh stitch/backbone
-  (always on for queries; Gateway #2816).
+  binary. Router QP uses entity reuse so Mesh stitch/backbone (on by default for queries) and Router
+  QP compare with the same reuse policy (`ENTITY_REUSE_ENABLED` in `benchConfig.ts`; Gateway #2816).
 - `bench/federation-example/federation-example.bench.ts` - HTTP load against `@graphql-hive/gateway`
   binary, Tools QP vs `HIVE_ROUTER_RUNTIME` (needs `@graphql-hive/router-runtime`). Ported from
   Gateway `e2e/federation-example/federation-example.bench.ts`. When `ENTITY_REUSE_ENABLED`, the

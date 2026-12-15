@@ -108,7 +108,6 @@ export const NAME_ALIASES: Record<string, string[]> = {
   // Classic normalizedExecutor lane; keep pre-rename "Stitching" for master baselines.
   Stitching: ['Stitching (classic)', 'Stitching'],
   'Stitching (backbone)': ['Stitching (backbone)'],
-  // Fair sticky peer (entity reuse on). Do not alias the no-reuse lane here.
   'Router QP': ['Router QP'],
   'Apollo Gateway': ['Apollo Gateway'],
 };
