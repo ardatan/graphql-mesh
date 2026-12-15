@@ -1,4 +1,5 @@
 import type {
+  ArgumentNode,
   DocumentNode,
   FieldNode,
   FragmentDefinitionNode,
@@ -192,7 +193,7 @@ export interface StitchHydrateSelection {
   fragName?: string;
   typeCondition?: string;
   /** Original field arguments; restored when rebuilding FieldNodes for merge. */
-  arguments?: readonly import('graphql').ArgumentNode[];
+  arguments?: readonly ArgumentNode[];
   children?: StitchHydrateSelection[];
 }
 
