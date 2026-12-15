@@ -24,6 +24,7 @@ import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.
 import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
 import { flushStitchPlanPublish } from './pubsub/publish/run.js';
+import { isRawForwardResult } from './rawForward/index.js';
 import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
 
@@ -255,6 +256,8 @@ export function executor(
           return event;
         });
       }
+      // Only verified single-hop queries can carry the lazy serializer.
+      if (isRawForwardResult(result)) return result;
       // Always project: lifts ExternalObject / unpathed errors into
       // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
       // (`request.info`) keep local root leaves gateway-internal; direct

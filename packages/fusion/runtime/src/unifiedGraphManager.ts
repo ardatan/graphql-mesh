@@ -115,6 +115,14 @@ export interface UnifiedGraphHandlerOpts {
   subgraphDefer?: boolean | Record<string, boolean>;
 
   /**
+   * Forward the response body of a subgraph to the client as is when it is,
+   * byte for byte, the response of the client operation. See the `rawForward`
+   * module for what is eligible; everything else is executed as usual.
+   * @default false
+   */
+  rawForward?: boolean;
+
+  /**
    * The most aliases one entity request to a subgraph may carry. A number applies to all
    * subgraphs, a record sets it by subgraph name (`"*"` = default). Handlers that split requests
    * by aliases, like the Hive Router runtime, follow it. Requests to a subgraph with a limit are
@@ -176,6 +184,13 @@ export interface UnifiedGraphManagerOptions<TContext> {
    * `true` enables all subgraphs; a record enables named subgraphs (`"*"` = default).
    */
   subgraphDefer?: boolean | Record<string, boolean>;
+
+  /**
+   * Forward the response body of a subgraph to the client as is when it is,
+   * byte for byte, the response of the client operation.
+   * @default false
+   */
+  rawForward?: boolean;
 
   /**
    * The most aliases one entity request to a subgraph may carry. A number applies to all
@@ -504,6 +519,7 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
             onDelegateHooks: this.opts.onDelegateHooks,
             batchDelegateOptions: this.opts.batchDelegateOptions,
             subgraphDefer: this.opts.subgraphDefer,
+            rawForward: this.opts.rawForward,
             maxAliasesPerRequest: this.opts.maxAliasesPerRequest,
             log: this.opts.transportContext?.log,
             cache: this.opts.transportContext?.cache,
