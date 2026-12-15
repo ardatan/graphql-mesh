@@ -1,5 +1,5 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import type { PlanDraftNode } from '../types.js';
+import { EMPTY_ARRAY, type PlanDraftNode } from '../types.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { mergeKeyNamesFromSelection } from './selection/mergeKeys.js';
 import { collectUsedVariableNames } from './selection/usedVariables.js';
@@ -27,7 +27,8 @@ function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
 }
 
 function usedNames(node: Parameters<typeof collectUsedVariableNames>[0]): readonly string[] {
-  return [...collectUsedVariableNames(node)];
+  const names = collectUsedVariableNames(node);
+  return names.size === 0 ? EMPTY_ARRAY : [...names];
 }
 
 function selectedNames(selectionSet: SelectionSetNode): string[] {
@@ -56,7 +57,10 @@ function mergeKeysFor(
   entityTypeName: string | undefined,
 ): { mergeKeyNames: string[]; allMergeKeyNames: string[] } {
   if (entityTypeName == null) {
-    return { mergeKeyNames: [], allMergeKeyNames: [] };
+    return {
+      mergeKeyNames: EMPTY_ARRAY as unknown as string[],
+      allMergeKeyNames: EMPTY_ARRAY as unknown as string[],
+    };
   }
   const merged = planCtx.stitchingInfo.mergedTypes[entityTypeName];
   const mergeKeyNames = mergeKeyNamesFromSelection(merged?.selectionSets.get(subschema));
@@ -68,7 +72,10 @@ function mergeKeysFor(
       }
     }
   }
-  return { mergeKeyNames, allMergeKeyNames: [...all] };
+  return {
+    mergeKeyNames: mergeKeyNames.length === 0 ? (EMPTY_ARRAY as unknown as string[]) : mergeKeyNames,
+    allMergeKeyNames: all.size === 0 ? (EMPTY_ARRAY as unknown as string[]) : [...all],
+  };
 }
 
 /**

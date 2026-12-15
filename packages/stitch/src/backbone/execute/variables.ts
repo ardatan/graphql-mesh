@@ -18,7 +18,7 @@ import {
   type QueryPlanVariableCoercers,
 } from '../plan/variableCoercers.js';
 import { ensureVariableValue } from '../runIf.js';
-import type { BackboneExecutionContext } from '../types.js';
+import { EMPTY_ARRAY, EMPTY_OBJECT, type BackboneExecutionContext } from '../types.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
@@ -194,7 +194,11 @@ export function pickClientVariables(
   names: readonly string[],
   ctx: BackboneExecutionContext,
 ): Record<string, unknown> {
+  if (names.length === 0) {
+    return EMPTY_OBJECT;
+  }
   const out: Record<string, unknown> = Object.create(null);
+  let wrote = false;
   for (const name of names) {
     // Same raw-node rules: only forward client-supplied names; prefer wire
     // form (enum names / JSON) over coerced internals, with coerced fallback
@@ -207,9 +211,10 @@ export function pickClientVariables(
       ctx.variableValues[name] !== undefined
     ) {
       out[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
+      wrote = true;
     }
   }
-  return out;
+  return wrote ? out : EMPTY_OBJECT;
 }
 
 /**
@@ -223,9 +228,13 @@ export function wireValuesFromCoerced(
   coerced: Record<string, any>,
   variableCoercers?: QueryPlanVariableCoercers,
 ): Record<string, any> {
+  const names = Object.keys(coerced);
+  if (names.length === 0) {
+    return EMPTY_OBJECT;
+  }
   const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
   const wire: Record<string, any> = Object.create(null);
-  for (const name of Object.keys(coerced)) {
+  for (const name of names) {
     const coercer = coercers?.get(name);
     wire[name] = coercer != null ? coercer.toWire(coerced[name]) : coerced[name];
   }
@@ -261,7 +270,7 @@ export function buildDualVariableBags(
   | { ok: false; errors: GraphQLErrorType[] } {
   const infoValues = request.info?.variableValues;
   if (infoValues != null) {
-    const coercedMap = getCoercedVariableValues(infoValues) ?? {};
+    const coercedMap = getCoercedVariableValues(infoValues) ?? EMPTY_OBJECT;
     const coerced = { ...coercedMap };
     // Genuine GraphQL 17 wrapper: getCoercedVariableValues returns the inner
     // coerced map, not the info object itself. Keep sources for subscription
@@ -291,17 +300,53 @@ export function buildDualVariableBags(
   }
 
   const wire = request.variables;
-  const varDefs = operation.variableDefinitions ?? [];
+  const varDefs = operation.variableDefinitions ?? EMPTY_ARRAY;
   if (!varDefs.length) {
-    return { ok: true, wire, coerced: wire != null ? { ...wire } : {} };
+    return {
+      ok: true,
+      wire,
+      coerced: wire != null ? { ...wire } : EMPTY_OBJECT,
+    };
   }
 
   // Plain executor: keep the raw map. Each variable coerces once on first read
   // through the plan-compiled coercer (or a one-shot compile if the plan has none).
   const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
   if (coercers == null) {
-    return { ok: true, wire, coerced: wire != null ? { ...wire } : {} };
+    return {
+      ok: true,
+      wire,
+      coerced: wire != null ? { ...wire } : EMPTY_OBJECT,
+    };
   }
   return { ok: true, wire, coerced: createLazyVariableValues(coercers, varDefs, wire) };
+}
+
+/**
+ * Variable bag for post-execute client projection. Prefer execute's handoff
+ * (lazy Proxy or already-coerced map) so parseValue never runs twice. Without a
+ * handoff, build the same lazy bag execute uses: skip/include gates coerce on
+ * first read via {@link ensureVariableValue} / {@link evaluateRunIf}.
+ */
+export function projectionVariableValues(
+  handoff: Record<string, any> | undefined,
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+  request: ExecutionRequest,
+  variableCoercers?: QueryPlanVariableCoercers,
+): Record<string, any> {
+  if (handoff != null) {
+    return handoff;
+  }
+  const wire = request.variables;
+  const varDefs = operation.variableDefinitions ?? EMPTY_ARRAY;
+  if (!varDefs.length) {
+    return wire ?? EMPTY_OBJECT;
+  }
+  const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
+  if (coercers == null) {
+    return wire ?? EMPTY_OBJECT;
+  }
+  return createLazyVariableValues(coercers, varDefs, wire);
 }
 

@@ -261,7 +261,9 @@ export function evaluateRunIf(
   if (!dnf?.length) {
     return true;
   }
-  const vars = variableValues ?? {};
+  // Mutable bag: ensureVariableValue may fill a default onto the map. Do not
+  // share frozen EMPTY_OBJECT here.
+  const vars = variableValues ?? Object.create(null);
   for (const and of dnf) {
     let ok = true;
     for (const c of and) {

@@ -149,6 +149,13 @@ export interface StitchContextAliasTemplate {
   groupedDefinitionSites: StitchContextAliasRewriteSite[];
 }
 
+/** One source-document variable to bind at execute for a delegated hop. */
+export interface StitchDelegatedVariableBind {
+  name: string;
+  /** Field argument that feeds this variable before request transforms. */
+  argName?: string;
+}
+
 export interface StitchDelegatedDocument {
   document: DocumentNode;
   /**
@@ -163,11 +170,13 @@ export interface StitchDelegatedDocument {
   /** Argument names on {@link sourceDocument}, before request transforms rename them. */
   sourceArgVariables: Record<string, string>;
   /**
-   * Variable names on {@link sourceDocument} before request transforms.
-   * Execute binds only these names (no full wire/coerced map scan).
+   * Plan-time bind list for {@link sourceDocument} variables. Each entry is one
+   * execute write: optional {@link StitchDelegatedVariableBind.argName} means
+   * the runtime field arg is the coerced/runtime source (wire still preferred).
    */
-  sourceVariableNames: readonly string[];
+  sourceVariableBinds: readonly StitchDelegatedVariableBind[];
   variableNames: string[];
+
   /**
    * Per-transform request state. Execute reapplies transformRequest with real
    * argument values and passes the updated contexts into transformResult.
@@ -598,10 +607,16 @@ export type PlanDraftNode =
 /** Shared empty fragments map (incomplete plans / stub ResolveInfo). */
 export const EMPTY_FRAGMENTS: Record<string, FragmentDefinitionNode> = Object.freeze({});
 
+/** Shared frozen empty array for plan/execute read-only fallbacks (no alloc). */
+export const EMPTY_ARRAY: readonly never[] = Object.freeze([]);
+
+/** Shared frozen null-prototype empty object for read-only execute fallbacks. */
+export const EMPTY_OBJECT: Readonly<Record<string, never>> = Object.freeze(Object.create(null));
+
 /** Shared empty Parallel root for incomplete / collapsed-empty plans. */
 export const EMPTY_PARALLEL: Extract<PlanDraftNode, { kind: 'Parallel' }> = Object.freeze({
   kind: 'Parallel',
-  nodes: Object.freeze([]) as readonly PlanDraftNode[] as PlanDraftNode[],
+  nodes: EMPTY_ARRAY as readonly PlanDraftNode[] as PlanDraftNode[],
 });
 
 /**

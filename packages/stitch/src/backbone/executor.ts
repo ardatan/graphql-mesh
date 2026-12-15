@@ -18,12 +18,11 @@ import {
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
+import { projectionVariableValues } from './execute/variables.js';
 import { COERCED_VARIABLE_VALUES, executeQueryPlan } from './executeQueryPlan.js';
-import { isLazyVariableValues } from './lazyVariables.js';
 import { completedDataForQueryPlanPublish, projectDataToOperation } from './projectResult.js';
 import { flushQueryPlanPublish } from './pubsub/publish/run.js';
 import { buildQueryPlan } from './queryPlanner.js';
-import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type QueryPlan } from './types.js';
 
 /**
@@ -225,16 +224,14 @@ export function executor(
           if (handoff != null) {
             delete (event as any)[COERCED_VARIABLE_VALUES];
           }
-          const projectionVars: Record<string, any> = isLazyVariableValues(handoff)
-            ? handoff!
-            : {
-                ...(handoff != null ? handoff : (request.variables ?? {})),
-              };
-          if (!isLazyVariableValues(projectionVars)) {
-            for (const def of operation.variableDefinitions ?? []) {
-              ensureVariableValue(projectionVars, def.variable.name.value, plan.variableCoercers);
-            }
-          }
+          // Same lazy / handoff bag as execute — no eager per-variable coerce.
+          const projectionVars = projectionVariableValues(
+            handoff,
+            schema,
+            operation,
+            request,
+            plan.variableCoercers,
+          );
           const executionRoot =
             event != null && typeof event === 'object' && EXECUTION_ROOT in event
               ? (event as any)[EXECUTION_ROOT]
@@ -262,10 +259,10 @@ export function executor(
       // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
       // (`request.info`) keep local root leaves gateway-internal; direct
       // executor clients receive serialized wire values.
-      // Reuse execute's coerced bag (handoff) — never call buildDualVariableBags
-      // again. Coerce-failure also hands off an empty bag so valid scalars are
-      // not parseValue'd a second time. Missing handoff → raw request vars
-      // (no second coerce); executeQueryPlan always attaches the Symbol.
+      // Reuse execute's coerced bag (handoff) — never rebuild bags / re-parseValue.
+      // Coerce-failure hands off an empty bag. Missing handoff is rare; then
+      // projectionVariableValues builds the same lazy bag execute uses.
+      // skip/include coerce on first read (evaluateRunIf → ensureVariableValue).
       const handoff = (result as any)[COERCED_VARIABLE_VALUES] as Record<string, any> | undefined;
       if (handoff != null) {
         delete (result as any)[COERCED_VARIABLE_VALUES];
@@ -274,16 +271,13 @@ export function executor(
       if (alreadyProjected) {
         delete (result as any)[WIRE_ALREADY_PROJECTED];
       }
-      const projectionVars: Record<string, any> = isLazyVariableValues(handoff)
-        ? handoff!
-        : {
-            ...(handoff != null ? handoff : (request.variables ?? {})),
-          };
-      if (!isLazyVariableValues(projectionVars)) {
-        for (const def of operation.variableDefinitions ?? []) {
-          ensureVariableValue(projectionVars, def.variable.name.value, plan.variableCoercers);
-        }
-      }
+      const projectionVars = projectionVariableValues(
+        handoff,
+        schema,
+        operation,
+        request,
+        plan.variableCoercers,
+      );
       // Wire fusion: finalize already projected. Root-proxy still projects here.
       if (!alreadyProjected) {
         projectDataToOperation(

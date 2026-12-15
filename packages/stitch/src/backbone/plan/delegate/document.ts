@@ -14,7 +14,12 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import type { PlanDraftNode, StitchDelegatedDocument } from '../../types.js';
+import {
+  EMPTY_ARRAY,
+  type PlanDraftNode,
+  type StitchDelegatedDocument,
+  type StitchDelegatedVariableBind,
+} from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 function targetSchemaOf(subschema: Subschema) {
@@ -86,14 +91,22 @@ export function compileDelegatedDocument(
     context: planCtx.context,
     info,
     returnType: getDefinedRootType(schema, operation).getFields()[fieldName]?.type,
-    transforms: subschema.transforms ?? [],
+    transforms:
+      subschema.transforms == null || subschema.transforms.length === 0
+        ? EMPTY_ARRAY
+        : subschema.transforms,
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;
-  const transforms = (subschema.transforms ?? []).slice().reverse();
-  const transformationContexts = transforms.map(
-    () => Object.create(null) as Record<string, unknown>,
-  );
+  const rawTransforms = subschema.transforms;
+  const transforms =
+    rawTransforms == null || rawTransforms.length === 0
+      ? EMPTY_ARRAY
+      : rawTransforms.slice().reverse();
+  const transformationContexts =
+    transforms.length === 0
+      ? EMPTY_ARRAY
+      : transforms.map(() => Object.create(null) as Record<string, unknown>);
   const sourceDocument = prepareGatewayDocument(request.document, delegationContext);
   const sourceOperation = sourceDocument.definitions.find(
     definition => definition.kind === Kind.OPERATION_DEFINITION,
@@ -161,15 +174,35 @@ export function compileDelegatedDocument(
     fieldName,
     argVariables,
     sourceArgVariables,
-    sourceVariableNames: (sourceOperation?.kind === Kind.OPERATION_DEFINITION
-      ? (sourceOperation.variableDefinitions ?? [])
-      : []
-    ).map(definition => definition.variable.name.value),
-    variableNames: (transformedOperation?.kind === Kind.OPERATION_DEFINITION
-      ? (transformedOperation.variableDefinitions ?? [])
-      : []
-    ).map(definition => definition.variable.name.value),
-    transformationContexts,
+    sourceVariableBinds: (() => {
+      const defs =
+        sourceOperation?.kind === Kind.OPERATION_DEFINITION
+          ? sourceOperation.variableDefinitions
+          : undefined;
+      if (defs == null || defs.length === 0) {
+        return EMPTY_ARRAY as readonly StitchDelegatedVariableBind[];
+      }
+      const argNameByVariable = new Map<string, string>();
+      for (const [argName, variableName] of Object.entries(sourceArgVariables)) {
+        argNameByVariable.set(variableName, argName);
+      }
+      return defs.map(definition => {
+        const name = definition.variable.name.value;
+        const argName = argNameByVariable.get(name);
+        return argName != null ? { name, argName } : { name };
+      });
+    })(),
+    variableNames: (() => {
+      const defs =
+        transformedOperation?.kind === Kind.OPERATION_DEFINITION
+          ? transformedOperation.variableDefinitions
+          : undefined;
+      if (defs == null || defs.length === 0) {
+        return EMPTY_ARRAY as unknown as string[];
+      }
+      return defs.map(definition => definition.variable.name.value);
+    })(),
+    transformationContexts: transformationContexts as Array<Record<string, unknown>>,
     overlappingAliases,
   };
 }

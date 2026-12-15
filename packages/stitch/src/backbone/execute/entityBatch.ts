@@ -11,7 +11,11 @@ import {
   mergeArgsFromKeys as mergeArgsFromKeysImport,
 } from '../mergeEntry.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
+import {
+  EMPTY_ARRAY,
+  type BackboneExecutionContext,
+  type QueryPlanNode,
+} from '../types.js';
 import { bindMergeNodeVariables as bindMergeNodeVariablesImport } from './batchFetchNode.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
 import {
@@ -117,7 +121,7 @@ export function tryExecuteEntitiesBatch(
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   // Hoist once per node — was recomputed for every parent.
-  const keyFields = node.mergeKeyNames ?? [];
+  const keyFields = node.mergeKeyNames ?? EMPTY_ARRAY;
   const keyFn = entry.key;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
@@ -144,7 +148,7 @@ export function tryExecuteEntitiesBatch(
             parentGatewayPaths[i] ?? node.flattenPaths?.[0] ?? [],
             mergedTypeInfo,
             node.leafKeySelection,
-            node.mergeKeyNames ?? [],
+            node.mergeKeyNames ?? EMPTY_ARRAY,
           )
         ) {
           parentKeyIndex[i] = -1;

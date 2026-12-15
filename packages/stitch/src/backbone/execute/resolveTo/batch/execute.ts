@@ -21,7 +21,12 @@ import {
   resolveToJsonSourceArgsUsesBatch,
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
-import type { BackboneExecutionContext, QueryPlanNode } from '../../../types.js';
+import {
+  EMPTY_ARRAY,
+  EMPTY_OBJECT,
+  type BackboneExecutionContext,
+  type QueryPlanNode,
+} from '../../../types.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
@@ -135,7 +140,7 @@ export function executeResolveToBatchFetch(
   };
 
   const clientFieldNode = batch.clientFieldNode;
-  const templates = additionalArgTemplates ?? {};
+  const templates = additionalArgTemplates ?? EMPTY_OBJECT;
   const templateEntries = Object.entries(templates);
   const needsFieldArgs =
     templatesNeedFieldArgs(templates) ||
@@ -157,7 +162,7 @@ export function executeResolveToBatchFetch(
     }
     if (gatewayField) {
       ensureUsedVariableValues(
-        batch.usedVariableNames ?? [],
+        batch.usedVariableNames ?? EMPTY_ARRAY,
         ctx.variableValues,
         ctx.variableCoercers,
       );

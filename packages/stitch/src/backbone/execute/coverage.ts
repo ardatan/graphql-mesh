@@ -20,8 +20,8 @@ function included(
   if (node.omit) {
     return false;
   }
-  const coerced = getCoercedVariableValues(variableValues) ?? {};
-  return evaluateRunIf(node.gate, coerced);
+  const coerced = getCoercedVariableValues(variableValues);
+  return evaluateRunIf(node.gate, coerced ?? undefined);
 }
 
 function mergeEntry(map: Map<string, FieldTreeEntry[]>, key: string, entry: FieldTreeEntry): void {

@@ -28,7 +28,7 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
-import type { PlanDraftNode, StitchBatchAlias } from './types.js';
+import { EMPTY_ARRAY, type PlanDraftNode, type StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -778,7 +778,8 @@ function buildRootFetchDocument(
     };
   }
   const usedVars = collectUsedVariableNames(cleaned);
-  const variableNames = [...usedVars];
+  const variableNames =
+    usedVars.size === 0 ? (EMPTY_ARRAY as unknown as string[]) : [...usedVars];
   const filteredDefs = filterVariableDefinitions(operation.variableDefinitions, usedVars);
   return {
     document: {

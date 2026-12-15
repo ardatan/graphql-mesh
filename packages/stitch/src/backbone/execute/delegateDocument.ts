@@ -7,7 +7,12 @@ import {
 } from '@graphql-tools/delegate';
 import type { ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import type { BackboneExecutionContext, StitchDelegatedDocument } from '../types.js';
+import {
+  EMPTY_ARRAY,
+  EMPTY_OBJECT,
+  type BackboneExecutionContext,
+  type StitchDelegatedDocument,
+} from '../types.js';
 import { getSubschemaExecutor } from './executors.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import { nodeWireValue, shouldForwardRawNodeVariable } from './variables.js';
@@ -34,49 +39,55 @@ function removeOverlappingAliases(result: any): any {
 }
 
 /**
- * Bind only the source-document variables this hop needs. Each name is written
- * once: runtime arg bindings prefer wire, then remaining client names take
- * wire over coerced (Upload-like fallback via {@link nodeVariableValue}).
+ * Bind only the plan-stamped source-document variables. Priority is resolved
+ * into one wire + one runtime value, then {@link nodeVariableValue} writes
+ * `variables[name]` once (wire preferred; Upload-like falls back to runtime).
  */
 function bindDelegatedVariables(
   stamp: StitchDelegatedDocument,
   args: Record<string, unknown>,
   ctx: BackboneExecutionContext,
 ): Record<string, unknown> {
-  const variables: Record<string, unknown> = Object.create(null);
-  const argNameByVariable = new Map<string, string>();
-  for (const [argName, variableName] of Object.entries(stamp.sourceArgVariables)) {
-    argNameByVariable.set(variableName, argName);
+  const binds = stamp.sourceVariableBinds;
+  if (binds.length === 0) {
+    return EMPTY_OBJECT;
   }
 
-  for (const name of stamp.sourceVariableNames) {
-    const argName = argNameByVariable.get(name);
-    if (
+  const variables: Record<string, unknown> = Object.create(null);
+  let wrote = false;
+
+  for (const bind of binds) {
+    const { name, argName } = bind;
+    const fromArg =
       argName != null &&
       Object.prototype.hasOwnProperty.call(args, argName) &&
-      args[argName] !== undefined
-    ) {
-      const wireForName = nodeWireValue(ctx, name);
-      const wireVal = wireForName !== undefined ? wireForName : nodeWireValue(ctx, argName);
-      variables[name] = nodeVariableValue(wireVal, args[argName]);
+      args[argName] !== undefined;
+
+    if (!fromArg && !shouldForwardRawNodeVariable(ctx, name)) {
       continue;
     }
-    if (!shouldForwardRawNodeVariable(ctx, name)) {
-      continue;
-    }
-    if (
+
+    let wireVal = nodeWireValue(ctx, name);
+    let runtimeVal: unknown;
+    if (fromArg) {
+      if (wireVal === undefined) {
+        wireVal = nodeWireValue(ctx, argName!);
+      }
+      runtimeVal = args[argName!];
+    } else if (
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
       ctx.variableValues[name] !== undefined
     ) {
-      variables[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
-      continue;
+      runtimeVal = ctx.variableValues[name];
     }
-    const wireOnly = nodeWireValue(ctx, name);
-    if (wireOnly !== undefined) {
-      variables[name] = wireOnly;
+
+    const value = nodeVariableValue(wireVal, runtimeVal);
+    if (value !== undefined) {
+      variables[name] = value;
+      wrote = true;
     }
   }
-  return variables;
+  return wrote ? variables : EMPTY_OBJECT;
 }
 
 /**
@@ -95,7 +106,13 @@ export function executeDelegatedDocument(
 ): MaybePromise<unknown> {
   const variables = bindDelegatedVariables(stamp, args, ctx);
   const schema = (subschema.transformedSchema ?? subschema.schema) as GraphQLSchema;
-  const transforms = (subschema.transforms ?? []).slice().reverse();
+  const rawTransforms = subschema.transforms;
+  // Empty: shared frozen list (no slice). Non-empty: copy then reverse so the
+  // subschema array is not mutated.
+  const transforms =
+    rawTransforms == null || rawTransforms.length === 0
+      ? EMPTY_ARRAY
+      : rawTransforms.slice().reverse();
   const delegationContext = {
     subschema,
     subschemaConfig: subschema,
@@ -105,7 +122,7 @@ export function executeDelegatedDocument(
     context: ctx.contextValue,
     info,
     returnType,
-    transforms: subschema.transforms ?? [],
+    transforms: rawTransforms == null || rawTransforms.length === 0 ? EMPTY_ARRAY : rawTransforms,
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;
@@ -113,13 +130,14 @@ export function executeDelegatedDocument(
     document: stamp.sourceDocument,
     variables,
   };
+  const transformContexts = stamp.transformationContexts;
   for (let index = 0; index < transforms.length; index++) {
     const transform = transforms[index];
     if (transform?.transformRequest) {
       request = transform.transformRequest(
         request,
         delegationContext,
-        stamp.transformationContexts[index] ?? {},
+        transformContexts[index] ?? EMPTY_OBJECT,
       );
     }
   }
@@ -146,7 +164,7 @@ export function executeDelegatedDocument(
           next = transform.transformResult(
             next,
             delegationContext,
-            stamp.transformationContexts[index] ?? {},
+            transformContexts[index] ?? EMPTY_OBJECT,
           );
         }
       }
