@@ -67,6 +67,57 @@ export function mergeKeyFieldNodesForType(
 }
 
 /**
+ * Keys-only selection for a nested entity under a reentry cut (Router QP
+ * entityReuse stops the client tree here).
+ */
+function nestedEntityKeysOnlySelection(
+  typeName: string,
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+): SelectionSetNode {
+  const keys = mergeKeyFieldNodesForType(typeName, schema, stitchingInfo);
+  return selectionSetOf([TYPENAME_FIELD, ...keys]);
+}
+
+/**
+ * Re-entered entity under a parent entity field (Product.reviews → Review when
+ * Review is already on the path). Mirrors Hive Router QP entityReuse shaping:
+ * keep local leaves; back-edge to the parent is keys-only; `@provides` nested
+ * entities expand once more; other nested entities stay keys-only.
+ */
+function shallowEntityReentrySelections(
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  typeName: string,
+  backEdgeParentType: string,
+  planCtx: PlanCtx,
+  entityPath: readonly string[],
+  providedLeafNames?: ReadonlySet<string>,
+): SelectionSetNode {
+  const schema = planCtx.schema;
+  const stitchingInfo = planCtx.stitchingInfo;
+  const pathWithSelf = entityPath.includes(typeName) ? entityPath : [...entityPath, typeName];
+  // First reentry of this type: allow one `@provides` side expand. Deeper
+  // reentries (author.reviews under product.reviews.author) stay keys-only on
+  // every nested entity — matches Router fragment `a` tails.
+  const priorHits = entityPath.filter(t => t === typeName).length;
+  const allowProvidesSideExpand = priorHits < 2;
+
+  return shallowEntityBoundarySelections(
+    selectionSet,
+    subschema,
+    typeName,
+    planCtx,
+    providedLeafNames,
+    pathWithSelf,
+    {
+      backEdgeParentType,
+      allowProvidesSideExpand,
+    },
+  );
+}
+
+/**
  * Under an entity-boundary nested selection, keep only `__typename`, merge
  * keys, and non-computed fields local to `subschema`. External fields and
  * nested computed fields are planned as separate nodes by appendNestedForFields.
@@ -81,6 +132,20 @@ export function shallowEntityBoundarySelections(
    * displayName): external on the child type but still returned by this node.
    */
   providedLeafNames?: ReadonlySet<string>,
+  /**
+   * Entity types already entered on this hop selection path (root entity first).
+   * Re-entering a type uses Router-like entityReuse shaping instead of rebuilding
+   * the full client tree (Review↔Product↔Review…).
+   */
+  entityPath: readonly string[] = [],
+  /**
+   * When set, this boundary is a reentry expand: nested entity policy follows
+   * back-edge / `@provides` rules instead of unrestricted recursion.
+   */
+  reentry?: {
+    backEdgeParentType: string;
+    allowProvidesSideExpand: boolean;
+  },
 ): SelectionSetNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
@@ -88,6 +153,7 @@ export function shallowEntityBoundarySelections(
   const type = schema.getType(typeName);
   const kept: SelectionNode[] = [];
   let hasTypename = false;
+  const pathForChildren = entityPath.includes(typeName) ? entityPath : [...entityPath, typeName];
 
   const injectFieldDeps = (ownerTypeName: string, fieldName: string): void => {
     // Gateway-local / computed field deps that *are* fetchable here
@@ -181,21 +247,71 @@ export function shallowEntityBoundarySelections(
       }
     }
     if (nestedReturnName) {
-      // Nested entity boundaries (Review.product -> Product): strip computed
-      // leaves so @requires become follow-up nodes, but keep other leaves
-      // including @provides/@external (Review.author.username). Full entity
-      // shallow would drop those provided fields and force extra subgraph calls.
-      const stripComputed = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo);
-      kept.push({
-        ...fieldSel,
-        selectionSet: shallowMergedNestedSelections(
-          fieldSel.selectionSet,
-          subschema,
-          nestedReturnName,
-          planCtx,
-          stripComputed,
-        ),
-      });
+      const nestedIsEntity = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo);
+      if (nestedIsEntity && reentry) {
+        // Reentry policy (Router entityReuse):
+        // - back-edge to the parent entity → keys only
+        // - `@provides` nested entity → one side expand when allowed
+        // - otherwise → keys only
+        if (nestedReturnName === reentry.backEdgeParentType) {
+          kept.push({
+            ...fieldSel,
+            selectionSet: nestedEntityKeysOnlySelection(nestedReturnName, schema, stitchingInfo),
+          });
+        } else if (
+          reentry.allowProvidesSideExpand &&
+          subschema.merge?.[typeName]?.fields?.[nestedName]?.provides != null
+        ) {
+          const providesSS = subschema.merge?.[typeName]?.fields?.[nestedName]?.provides;
+          kept.push({
+            ...fieldSel,
+            selectionSet: shallowEntityBoundarySelections(
+              fieldSel.selectionSet,
+              subschema,
+              nestedReturnName,
+              planCtx,
+              providesSS
+                ? fieldNamesFromProvidesSelectionSet(providesSS, nestedReturnName, schema)
+                : undefined,
+              pathForChildren,
+            ),
+          });
+        } else {
+          kept.push({
+            ...fieldSel,
+            selectionSet: nestedEntityKeysOnlySelection(nestedReturnName, schema, stitchingInfo),
+          });
+        }
+      } else if (nestedIsEntity && pathForChildren.includes(nestedReturnName)) {
+        kept.push({
+          ...fieldSel,
+          selectionSet: shallowEntityReentrySelections(
+            fieldSel.selectionSet,
+            subschema,
+            nestedReturnName,
+            typeName,
+            planCtx,
+            pathForChildren,
+          ),
+        });
+      } else {
+        // Nested entity boundaries (Review.product -> Product): strip computed
+        // leaves so @requires become follow-up nodes, but keep other leaves
+        // including @provides/@external (Review.author.username). Full entity
+        // shallow would drop those provided fields and force extra subgraph calls.
+        const stripComputed = nestedIsEntity;
+        kept.push({
+          ...fieldSel,
+          selectionSet: shallowMergedNestedSelections(
+            fieldSel.selectionSet,
+            subschema,
+            nestedReturnName,
+            planCtx,
+            stripComputed,
+            nestedIsEntity ? pathForChildren : entityPath,
+          ),
+        });
+      }
     } else {
       kept.push({ ...fieldSel, selectionSet: undefined });
     }
@@ -214,6 +330,8 @@ export function shallowEntityBoundarySelections(
         cond,
         planCtx,
         providedLeafNames,
+        pathForChildren,
+        reentry,
       );
       if (inner.selections.length) {
         kept.push({ ...nested, selectionSet: inner });
@@ -390,6 +508,11 @@ export function shallowMergedNestedSelections(
    * Top-level entity nodes leave this false so their own computed fields stay.
    */
   stripComputedLeaves = false,
+  /**
+   * Entity types already entered on this hop path. Defaults to `[parent]` when
+   * `parentTypeName` is itself an entity boundary (entity Fetch root).
+   */
+  entityPath?: readonly string[],
 ): SelectionSetNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
@@ -400,9 +523,19 @@ export function shallowMergedNestedSelections(
   ) {
     return selectionSet;
   }
+  const path: readonly string[] =
+    entityPath ??
+    (isEntityBoundaryType(parentTypeName, schema, stitchingInfo) ? [parentTypeName] : []);
   // Union parents: only inline fragments / typename; rewrite each fragment.
   if (isUnionType(parentType)) {
-    return shallowEntityBoundarySelections(selectionSet, subschema, parentTypeName, planCtx);
+    return shallowEntityBoundarySelections(
+      selectionSet,
+      subschema,
+      parentTypeName,
+      planCtx,
+      undefined,
+      path,
+    );
   }
   const fieldComputedOnType = (fieldName: string, typeName: string): boolean =>
     subschema.merge?.[typeName]?.fields?.[fieldName]?.computed === true;
@@ -419,6 +552,7 @@ export function shallowMergedNestedSelections(
           cond,
           planCtx,
           stripComputedLeaves,
+          path,
         ),
       });
       continue;
@@ -484,6 +618,7 @@ export function shallowMergedNestedSelections(
           namedReturn.name,
           planCtx,
           stripComputedLeaves,
+          path,
         ),
       });
       continue;
@@ -492,6 +627,24 @@ export function shallowMergedNestedSelections(
       stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
         sel.name.value
       ];
+    const providedLeafNames = providedSelection
+      ? fieldNamesFromProvidesSelectionSet(providedSelection, namedReturn.name, schema)
+      : undefined;
+    if (path.includes(namedReturn.name)) {
+      next.push({
+        ...sel,
+        selectionSet: shallowEntityReentrySelections(
+          sel.selectionSet,
+          subschema,
+          namedReturn.name,
+          parentTypeName,
+          planCtx,
+          path,
+          providedLeafNames,
+        ),
+      });
+      continue;
+    }
     next.push({
       ...sel,
       selectionSet: shallowEntityBoundarySelections(
@@ -499,9 +652,8 @@ export function shallowMergedNestedSelections(
         subschema,
         namedReturn.name,
         planCtx,
-        providedSelection
-          ? fieldNamesFromProvidesSelectionSet(providedSelection, namedReturn.name, schema)
-          : undefined,
+        providedLeafNames,
+        path,
       ),
     });
   }
