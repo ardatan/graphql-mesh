@@ -89,6 +89,12 @@ jobs:
       - name: Write planning-large hop sidecar
         if: matrix.runner == 'node'
         run: yarn node --import tsx bench/write-planning-large-hops.mts
+      # Sticky previous-peer identity for fork runs (pull_requests often empty).
+      - name: Write PR identity for sticky previous peer
+        if: github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: printf '%s\n' "$PR_NUMBER" > bench/pr-number.txt
       - name: Upload bench results
         if: always()
         uses: actions/upload-artifact@v7
@@ -99,6 +105,7 @@ jobs:
             bench/results-run-*.json
             bench/planning-large-hops.json
             bench/planning-large-plan-times.json
+            bench/pr-number.txt
           if-no-files-found: ignore
 
   # Regression gate for every PR (including forks). Fork GITHUB_TOKEN is
@@ -243,10 +250,15 @@ jobs:
           set -euo pipefail
           DEST=previous-bench-artifacts/bench-results-node
           mkdir -p "$DEST"
+          # Commits on this PR: empty-metadata fork runs (no pr-number.txt yet)
+          # are accepted only when the candidate head SHA is on this PR.
+          PR_COMMITS="$(gh api --paginate \
+            "repos/${{ github.repository }}/pulls/${PR_NUMBER}/commits?per_page=100" \
+            --jq '.[].sha' 2>/dev/null || true)"
           # Newest successful pull_request Bench runs on this head branch; filter
           # to this PR number and skip the current run / current head SHA.
-          # Fork runs often omit pull_requests[]; fall back to matching the PR
-          # head repository (branch filter already applied in the API query).
+          # Fork runs often omit pull_requests[]; require verifiable PR identity
+          # (artifact pr-number.txt, or empty metadata + SHA on this PR).
           mapfile -t CANDS < <(gh api --method GET \
             "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
             -f event=pull_request \
@@ -272,22 +284,45 @@ jobs:
             case ",$prs," in
               *",${PR_NUMBER},"*) matched=true ;;
             esac
-            # Fork workflow runs often leave pull_requests empty; still bind by
-            # head repository (API already filtered on head branch name).
-            if [ "$matched" = "false" ] && [ -z "$prs" ] && [ -n "${HEAD_REPO:-}" ] && [ "$head_repo" = "$HEAD_REPO" ]; then
-              matched=true
-            fi
-            if [ "$matched" != "true" ]; then
-              continue
-            fi
             rm -rf "$DEST"
             mkdir -p "$DEST"
-            if gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
-              && jq -e . "$DEST/results.json" > /dev/null 2>&1; then
-              RUN_ID="$id"
-              PREV_SHA="$sha"
-              break
+            if [ "$matched" = "true" ]; then
+              if gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
+                && jq -e . "$DEST/results.json" > /dev/null 2>&1; then
+                RUN_ID="$id"
+                PREV_SHA="$sha"
+                break
+              fi
+              continue
             fi
+            # Empty pull_requests: head_repo+branch alone is not PR identity
+            # (branch reuse after a closed fork PR). Require artifact PR number
+            # or, for legacy artifacts without that file, a SHA on this PR.
+            if [ -n "$prs" ] || [ -z "${HEAD_REPO:-}" ] || [ "$head_repo" != "$HEAD_REPO" ]; then
+              continue
+            fi
+            if ! gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
+              || ! jq -e . "$DEST/results.json" > /dev/null 2>&1; then
+              continue
+            fi
+            if [ -f "$DEST/pr-number.txt" ]; then
+              art_pr="$(tr -d '[:space:]' < "$DEST/pr-number.txt" || true)"
+              if [ "$art_pr" != "$PR_NUMBER" ]; then
+                echo "Bench run ${id}: artifact pr-number=${art_pr:-empty} != PR #${PR_NUMBER}; skip."
+                continue
+              fi
+            else
+              case $'\n'"${PR_COMMITS}"$'\n' in
+                *$'\n'"${sha}"$'\n'*) ;;
+                *)
+                  echo "Bench run ${id}: no pr-number.txt and head_sha not on PR #${PR_NUMBER}; skip."
+                  continue
+                  ;;
+              esac
+            fi
+            RUN_ID="$id"
+            PREV_SHA="$sha"
+            break
           done
           if [ -z "$RUN_ID" ]; then
             echo "No previous successful Bench artifact on PR #${PR_NUMBER}; first-commit gate."
