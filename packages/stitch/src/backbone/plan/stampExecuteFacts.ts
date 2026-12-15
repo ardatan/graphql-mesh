@@ -124,7 +124,9 @@ export function fieldNeedsArgumentValues(
     return false;
   }
   for (const arg of field.args) {
-    if (arg.defaultValue !== undefined) {
+    // GraphQL 17 prefers `arg.default` ({ value } | { literal }); defaultValue
+    // remains during the deprecation window.
+    if (arg.defaultValue !== undefined || arg.default != null) {
       return true;
     }
   }

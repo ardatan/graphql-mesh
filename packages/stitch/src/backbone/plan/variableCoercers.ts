@@ -20,6 +20,46 @@ const FAIL = Symbol('stitch.variableCoerceFail');
 
 type Path = ReadonlyArray<string | number>;
 
+/**
+ * GraphQL 17 stores argument / input-field defaults on `default` as
+ * `{ value }` or `{ literal }`. `defaultValue` remains during deprecation.
+ */
+function resolveInputDefaultValue(
+  field: { defaultValue?: unknown; default?: { value?: unknown; literal?: unknown } },
+  inputType: GraphQLInputType,
+): unknown {
+  if (field.defaultValue !== undefined) {
+    return field.defaultValue;
+  }
+  const def = field.default;
+  if (def == null) {
+    return undefined;
+  }
+  if ('value' in def && def.value !== undefined) {
+    return def.value;
+  }
+  if (def.literal != null) {
+    try {
+      return valueFromAST(def.literal as Parameters<typeof valueFromAST>[0], inputType);
+    } catch {
+      try {
+        return valueFromASTUntyped(def.literal as Parameters<typeof valueFromASTUntyped>[0]);
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Per-request copy so resolvers cannot mutate plan-held list/input defaults. */
+function cloneDefaultValue(value: unknown): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  return structuredClone(value);
+}
+
 export type VariableCoerceResult =
   { ok: true; value: unknown } | { ok: false; error: GraphQLError };
 
@@ -122,13 +162,16 @@ function compileType(
       return out;
     };
   } else if (isInputObjectType(type)) {
-    const fields = Object.values(type.getFields()).map(field => ({
-      name: field.name,
-      required: isNonNullType(field.type) && field.defaultValue === undefined,
-      hasDefault: field.defaultValue !== undefined,
-      defaultValue: field.defaultValue,
-      coerce: compileType(field.type, cache, onLeafError),
-    }));
+    const fields = Object.values(type.getFields()).map(field => {
+      const defaultValue = resolveInputDefaultValue(field, field.type);
+      return {
+        name: field.name,
+        required: isNonNullType(field.type) && defaultValue === undefined,
+        hasDefault: defaultValue !== undefined,
+        defaultValue,
+        coerce: compileType(field.type, cache, onLeafError),
+      };
+    });
     const fieldNames = new Set(fields.map(field => field.name));
     const oneOf = type.isOneOf === true;
     const typeName = type.name;
@@ -160,7 +203,7 @@ function compileType(
             return FAIL;
           }
           if (field.hasDefault) {
-            out[field.name] = field.defaultValue;
+            out[field.name] = cloneDefaultValue(field.defaultValue);
           }
         } else {
           const coerced = field.coerce(fieldValue, [...path, field.name]);
@@ -361,7 +404,7 @@ export function compileVariableCoercers(
       coerce(wireValue: unknown): VariableCoerceResult {
         if (wireValue === undefined) {
           if (hasDefault) {
-            return { ok: true, value: defaultValue };
+            return { ok: true, value: cloneDefaultValue(defaultValue) };
           }
           if (nonNull) {
             return {

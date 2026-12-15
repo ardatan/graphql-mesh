@@ -3,8 +3,9 @@
  * base Bench snapshot or the previous successful Bench run on the same PR
  * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
  * Mesh <= base / previous; no hop %). Cold plan time may rise up to 5% vs
- * those same base and previous peers (`current > reference * 1.05` fails).
- * A missing peer is skipped. Plan time is not gated against the other planner.
+ * base (`current > base * 1.05` fails), and vs `max(previous, base)` when a
+ * previous Bench exists. A missing peer is skipped. Plan time is not gated
+ * against the other planner.
  */
 
 /** Floor for sticky Hz-ratio comparisons vs base / previous (5% drop allowed). */

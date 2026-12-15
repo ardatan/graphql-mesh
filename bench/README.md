@@ -51,8 +51,9 @@ Sticky values:
 - planning-large Mesh hop counts per query (lower is better; Mesh hops `<=` Hive Router Rust QP
   fetches, and Mesh hops `<=` base / previous; hops stay strict with no %)
 - planning-large cold plan time per query: Mesh plan ms, Router QP plan ms, and Mesh/QP (lower Mesh
-  plan ms is better). The gate fails when mean Mesh plan ms is more than 5% above the base peer or
-  the previous commit (`current > reference * 1.05`). A missing peer is skipped. Mesh plan ms above
+  plan ms is better). The gate fails when mean Mesh plan ms is more than 5% above the base peer
+  (`current > base * 1.05`), or more than 5% above `max(previous, base)` when a previous Bench
+  exists (`current > max(previous, base) * 1.05`). A missing peer is skipped. Mesh plan ms above
   Router QP plan ms does not fail the gate.
 
 Hop and plan-time sidecar: `bench/write-planning-large-hops.mts` writes
