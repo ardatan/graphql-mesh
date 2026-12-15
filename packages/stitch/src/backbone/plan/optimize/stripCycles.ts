@@ -6,11 +6,17 @@ import type { ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { pathIsPrefix, pathsEqual } from './paths.js';
 
 /**
- * Remove dependsOn edges that make the node graph cyclic.
+ * Remove dependsOn edges that make the node graph cyclic, and drop waits on
+ * ids no remaining node completes (orphans after elide/fold).
+ *
  * Among a cycle, drop edges where an earlier node waits on a later node
  * (annotate order); keep later→earlier so providers still gate consumers.
  * Prefer keeping key path-parent waits (exact parent flatten path, not also
  * at the consumer path) so strip does not strand nested leaves (many-plans f4).
+ *
+ * Elide/fold can remove a producer while dependents still list its id. Those
+ * orphans must be stripped here — otherwise {@link buildQueryPlanDependencies}
+ * throws `depends on unknown id` (many-plans after self-recursive reentry).
  */
 export function stripDependsOnCycles(root: PlanDraftNode, _planCtx: PlanCtx): PlanDraftNode {
   const nodes: ExecutableNode[] = [];
@@ -516,7 +522,24 @@ export function stripDependsOnCycles(root: PlanDraftNode, _planCtx: PlanCtx): Pl
     }
   }
 
-  if (!dropForNode.size) {
+  let hasOrphanDependsOn = false;
+  for (const node of nodes) {
+    const deps = node.dependsOn;
+    if (deps == null || deps.length === 0) {
+      continue;
+    }
+    for (const d of deps) {
+      if (!idOwner.has(d)) {
+        hasOrphanDependsOn = true;
+        break;
+      }
+    }
+    if (hasOrphanDependsOn) {
+      break;
+    }
+  }
+
+  if (!dropForNode.size && !hasOrphanDependsOn) {
     return root;
   }
 
@@ -525,13 +548,20 @@ export function stripDependsOnCycles(root: PlanDraftNode, _planCtx: PlanCtx): Pl
       const idx = nodes.indexOf(node as (typeof nodes)[number]);
       const removePreds = idx >= 0 ? dropForNode.get(idx) : undefined;
       let next: PlanDraftNode = node;
-      if (removePreds?.size && node.dependsOn?.length) {
+      if (node.dependsOn?.length) {
         const filtered = node.dependsOn.filter(d => {
           const j = idOwner.get(d);
-          return j == null || !removePreds.has(j);
+          // Drop waits on elided/unknown producers and cycle back-edges.
+          if (j == null) {
+            return false;
+          }
+          return removePreds == null || !removePreds.has(j);
         });
         if (filtered.length !== node.dependsOn.length) {
-          next = { ...node, dependsOn: filtered };
+          next = {
+            ...node,
+            dependsOn: filtered.length ? filtered : undefined,
+          };
         }
       }
       if (
