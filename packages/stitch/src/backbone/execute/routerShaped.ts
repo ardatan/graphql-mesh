@@ -1,18 +1,17 @@
 /**
  * Production Router-shaped execute body (Hive router-runtime executor.ts algorithms).
  *
- * Replaces the fat syncTopo Fetch/BatchFetch interpreters when the plan is
- * structurally eligible. Otherwise callers keep classic syncTopo / dataflow.
+ * Uses a Kahn schedule from Mesh dependsOn for syncTopo plans. Eligible
+ * Fetch/BatchFetch hops run the thin flatten/deepMerge/reuseFrom path;
+ * Island / resolveTo / fromContext / runIf / non-batched merge / ancestor
+ * guards fall through to classic node runners on the same schedule
+ * (controlled per-node fallback — no env flags).
  *
  * Ported algorithms:
  * - Kahn schedule from Mesh dependsOn (waits / dependents)
- * - mutable-path flatten walk (Field segments + list auto-expand)
+ * - mutable-path flatten walk (compiled collectors)
  * - in-place deepMerge into the data bag
  * - plan-stamped reuseFrom → copy leaves from earlier producers
- *
- * Error remapping, abstract Cast, Island, resolveTo, fromContext, subscription,
- * and incremental stay on the classic path via {@link planEnablesRouterShaped}
- * until those cases are covered here.
  */
 import {
   GraphQLError,
@@ -24,49 +23,40 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
-import { getDefinedRootType, type ExecutionResult } from '@graphql-tools/utils';
+import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
-import { getRepresentationIdentity } from '../representationIdentity.js';
-import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
   QueryPlanNode,
   QueryPlanNodes,
 } from '../types.js';
-import { bindMergeNodeVariables, executeBatchFetchNode, matchEntityParent } from './batchFetchNode.js';
+import {
+  bindMergeNodeVariables,
+  executeBatchFetchNode,
+  matchEntityParent,
+  projectRepresentations,
+} from './batchFetchNode.js';
+import { runOneNode } from './dataflow.js';
 import { registerReuseProducer, tryReuseEntityIntoParent } from './entityReuse.js';
 import { locateRootFieldErrors } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
+import { compileFlattenCollector } from './flattenProgram.js';
+import { executeIslandNode } from './islandNode.js';
 import { leanStampRootValue } from './leanWire.js';
+import { parentMatchesTypeGuard } from './typeGuards.js';
 import { ensureUsedVariableValues, pickClientVariables } from './variables.js';
-
-/** Stamp subschema on the merged object (wire projection fromSubgraph). */
-function stampEntity(parent: Record<string, any>, subschema: Subschema): void {
-  (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
-}
 
 function entityTypeIsConcreteObject(ctx: BackboneExecutionContext, typeName: string): boolean {
   const t = ctx.schema.getType(typeName);
-  // Object only — interface/union entity hops stay on classic Cast path.
+  // Interface/union entity hops use classic mergeEntityIntoParent (Cast fidelity).
   return isObjectType(t) && !isUnionType(t);
 }
 
-function rootFieldReturnsAbstract(
-  ctx: BackboneExecutionContext,
-  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
-): boolean {
-  if (node.rootField == null) return false;
-  try {
-    const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
-    const field = rootType.getFields()[node.rootField.name.value];
-    if (field == null) return false;
-    return isAbstractType(getNamedType(field.type));
-  } catch {
-    return true;
-  }
+function stampEntity(parent: Record<string, any>, subschema: Subschema): void {
+  (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
 }
 
 /** Router deepMerge (executor.ts) — mutates target in place. */
@@ -98,78 +88,35 @@ export function routerDeepMerge(target: any, source: any): any {
   return target;
 }
 
-/** Router traverseFlattenPath Field/List subset. */
-export function traverseFlattenPath(
-  current: unknown,
-  path: PathSegment[],
-  index: number,
-  out: Array<Record<string, any>>,
-): void {
-  if (current == null) return;
-  if (index === path.length) {
-    if (typeof current === 'object' && !Array.isArray(current)) {
-      out.push(current as Record<string, any>);
-    } else if (Array.isArray(current)) {
-      for (const item of current) {
-        if (item != null && typeof item === 'object' && !Array.isArray(item)) {
-          out.push(item as Record<string, any>);
-        }
-      }
-    }
-    return;
-  }
-  const segment = path[index]!;
-  if (typeof segment === 'number') {
-    if (Array.isArray(current)) {
-      traverseFlattenPath(current[segment], path, index + 1, out);
-    }
-    return;
-  }
-  if (Array.isArray(current)) {
-    for (const item of current) {
-      traverseFlattenPath(item, path, index, out);
-    }
-    return;
-  }
-  if (typeof current === 'object') {
-    const next = (current as Record<string, any>)[segment];
-    if (Array.isArray(next)) {
-      for (const item of next) {
-        traverseFlattenPath(item, path, index + 1, out);
-      }
-    } else {
-      traverseFlattenPath(next, path, index + 1, out);
-    }
-  }
-}
-
 function collectAtPaths(
   data: Record<string, any>,
   paths: PathSegment[][],
   typeName: string,
   ctx: BackboneExecutionContext,
+  parentTypeGuard?: readonly string[],
 ): Array<Record<string, any>> {
+  const chunk: Array<Record<string, any>> = [];
+  compileFlattenCollector(paths).collect(data, chunk);
   const located: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
-  for (const path of paths) {
-    const chunk: Array<Record<string, any>> = [];
-    traverseFlattenPath(data, path, 0, chunk);
-    for (const p of chunk) {
-      if (matchEntityParent(p, typeName, ctx.schema) && !seen.has(p)) {
-        seen.add(p);
-        located.push(p);
-      }
+  for (const p of chunk) {
+    if (!matchEntityParent(p, typeName, ctx.schema) || seen.has(p)) {
+      continue;
     }
+    if (!parentMatchesTypeGuard(p, parentTypeGuard, ctx.schema)) {
+      continue;
+    }
+    seen.add(p);
+    located.push(p);
   }
   return located;
 }
 
 /**
- * Structural gate: Router-shaped body can own this selection.
- * Independent of leanWire (sticky federation has cross-node entityReuse index
- * so lean stays off; Router-shaped still owns the hot path via reuseFrom).
- * Falls back for mutation serial roots, Island / resolveTo / fromContext /
- * runIf / interface-union entity hops / abstract roots / non-syncTopo.
+ * Plan-level gate: Router-shaped Kahn schedule owns this selection.
+ * Per-node thin vs classic is decided by {@link nodeUsesThinRunner}.
+ * Plans with abstract roots stay on classic syncTopo (type-error nullification
+ * / possible-types fidelity — e.g. union-interface-distributed).
  */
 export function planEnablesRouterShaped(
   execution: QueryPlanNodes,
@@ -178,7 +125,6 @@ export function planEnablesRouterShaped(
   if (!ctx.wireFinalResult) {
     return false;
   }
-  // In-place wire projection eligibility (same stamp leanWire reads).
   if (ctx.wireProjection?.inPlace !== true) {
     return false;
   }
@@ -189,74 +135,113 @@ export function planEnablesRouterShaped(
   if (ctx.operation.operation !== OperationTypeNode.QUERY) {
     return false;
   }
-  const nodes = execution.nodes;
-  if (!nodes.length) {
+  if (!execution.nodes.length) {
     return false;
   }
-  for (const node of nodes) {
-    if (node.kind === 'Island') {
+  for (const node of execution.nodes) {
+    if (node.kind === 'Fetch' && node.rootField != null && rootFieldReturnsAbstract(ctx, node)) {
       return false;
     }
-    if (node.kind === 'Fetch') {
-      if (node.runIf != null) return false;
-      if (node.resolveToWrite != null) return false;
-      // Contextual / @fromContext hops need classic context batching.
-      if (node.contextArguments != null || node.contextPathBinds != null) return false;
-      if (node.contextAliasTemplate != null) return false;
-      if (node.delegatedDocument != null) return false;
-      if (node.continue != null) return false;
-      if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
-      // prefetchDependsOn is ignored here (node still waits on full dependsOn).
-      // Interface / union entity hops need classic Cast + error path fidelity.
-      if (node.entityTypeName != null && !entityTypeIsConcreteObject(ctx, node.entityTypeName)) {
-        return false;
-      }
-      // Non-batched merge (`args` only) needs classic per-parent resolve.
-      if (
-        node.entityTypeName != null &&
-        getBatchedMergeEntry(node.subschema, node.entityTypeName) == null
-      ) {
-        return false;
-      }
-      // Union/interface root fields (child-type-mismatch etc.) stay classic.
-      if (rootFieldReturnsAbstract(ctx, node)) {
-        return false;
-      }
-      continue;
-    }
-    if (node.kind === 'BatchFetch') {
-      if (node.runIf != null) return false;
-      if (node.resolveToBatch != null) return false;
-      if ((node as { continue?: unknown }).continue != null) return false;
-      if (node.contextArguments != null) return false;
-      if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
-      if (!node.aliases.length) return false;
-      for (const a of node.aliases) {
-        if (a.runIf != null) return false;
-        if (a.contextArguments != null) return false;
-        if (!entityTypeIsConcreteObject(ctx, a.entityTypeName)) {
-          return false;
-        }
-        if (getBatchedMergeEntry(node.subschema, a.entityTypeName) == null) {
-          return false;
-        }
-      }
-      continue;
-    }
-    return false;
   }
   return true;
+}
+
+/**
+ * Thin Fetch/BatchFetch runner eligibility. Everything else uses classic
+ * runners on the same Kahn schedule (Island, resolveTo, fromContext, …).
+ */
+export function nodeUsesThinRunner(node: QueryPlanNode, ctx: BackboneExecutionContext): boolean {
+  if (node.kind === 'Fetch') {
+    if (node.runIf != null) return false;
+    if (node.resolveToWrite != null) return false;
+    if (node.contextArguments != null || node.contextPathBinds != null) return false;
+    if (node.contextAliasTemplate != null) return false;
+    if (node.delegatedDocument != null) return false;
+    if (node.continue != null) return false;
+    // Ancestor guards need collectEntitiesWithAncestorsAtPath.
+    if (node.ancestorTypeGuards != null) return false;
+    if (node.entityTypeName != null) {
+      if (!entityTypeIsConcreteObject(ctx, node.entityTypeName)) {
+        return false;
+      }
+      if (getBatchedMergeEntry(node.subschema, node.entityTypeName) == null) {
+        return false;
+      }
+    }
+    // Abstract roots stay classic (shareable / child-type-mismatch fidelity).
+    if (node.rootField != null && rootFieldReturnsAbstract(ctx, node)) {
+      return false;
+    }
+    return true;
+  }
+  if (node.kind === 'BatchFetch') {
+    if (node.runIf != null) return false;
+    if (node.resolveToBatch != null) return false;
+    if ((node as { continue?: unknown }).continue != null) return false;
+    if (node.contextArguments != null) return false;
+    if (node.ancestorTypeGuards != null) return false;
+    if (!node.aliases.length) return false;
+    for (const a of node.aliases) {
+      if (a.runIf != null) return false;
+      if (a.contextArguments != null) return false;
+      if (!entityTypeIsConcreteObject(ctx, a.entityTypeName)) {
+        return false;
+      }
+      if (getBatchedMergeEntry(node.subschema, a.entityTypeName) == null) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function rootFieldReturnsAbstract(
+  ctx: BackboneExecutionContext,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): boolean {
+  if (node.rootField == null) return false;
+  const rootType =
+    ctx.operation.operation === OperationTypeNode.QUERY
+      ? ctx.schema.getQueryType()
+      : ctx.operation.operation === OperationTypeNode.MUTATION
+        ? ctx.schema.getMutationType()
+        : ctx.schema.getSubscriptionType();
+  if (rootType == null) {
+    return true;
+  }
+  const field = rootType.getFields()[node.rootField.name.value];
+  if (field == null) {
+    return true;
+  }
+  return isAbstractType(getNamedType(field.type));
 }
 
 function pushResultErrors(
   ctx: BackboneExecutionContext,
   errors: readonly GraphQLError[] | undefined,
   rootField?: Extract<QueryPlanNode, { kind: 'Fetch' }>['rootField'],
+  gatewayPaths?: ReadonlyArray<ReadonlyArray<string | number>>,
 ): void {
   if (!errors?.length) return;
   if (rootField != null) {
     const key = rootField.alias?.value ?? rootField.name.value;
     ctx.errors.push(...locateRootFieldErrors(errors, key, rootField));
+    return;
+  }
+  if (gatewayPaths?.length) {
+    for (const error of errors) {
+      const gqlError =
+        error instanceof GraphQLError
+          ? error
+          : new GraphQLError(
+              typeof (error as any)?.message === 'string' ? (error as any).message : String(error),
+            );
+      const suffix = Array.isArray(gqlError.path) ? gqlError.path.slice(1) : [];
+      for (const gatewayPath of gatewayPaths) {
+        ctx.errors.push(relocatedError(gqlError, [...gatewayPath, ...suffix]));
+      }
+    }
     return;
   }
   for (const error of errors) {
@@ -331,8 +316,13 @@ function runEntityFetch(
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
 ): MaybePromise<void> {
   if (!node.entityTypeName || !node.flattenPaths?.length) return;
-  let parents = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
-  const emptySelection = node.selectionSet as SelectionSetNode;
+  let parents = collectAtPaths(
+    ctx.data,
+    node.flattenPaths,
+    node.entityTypeName,
+    ctx,
+    node.parentTypeGuard,
+  );
   parents = parents.filter(
     p =>
       !tryReuseEntityIntoParent(
@@ -340,7 +330,7 @@ function runEntityFetch(
         node.subschema,
         node.entityTypeName!,
         p,
-        emptySelection,
+        node.selectionSet as SelectionSetNode,
         undefined,
         node.reuseSelection,
         node.reuseFrom,
@@ -348,43 +338,21 @@ function runEntityFetch(
   );
   if (!parents.length) return;
 
-  const entry = getBatchedMergeEntry(node.subschema, node.entityTypeName);
-  // Controlled fallback: non-batched merge stays on classic Fetch.
-  if (!entry || !node.document) {
+  const projected = projectRepresentations(parents, node.subschema, node.entityTypeName);
+  if (!projected || !node.document) {
     return executeFetchNode(node, ctx);
   }
-
-  const keys: any[] = [];
-  const identityToIndex = new Map<string, number>();
-  const parentKeyIndex = new Array<number>(parents.length);
-  for (let i = 0; i < parents.length; i++) {
-    const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
-    if (key == null) {
-      parentKeyIndex[i] = -1;
-      continue;
-    }
-    const identity = getRepresentationIdentity(
-      typeof key === 'object' && key != null
-        ? { __typename: node.entityTypeName, ...(key as object) }
-        : { __typename: node.entityTypeName, id: key },
-    );
-    let idx = identityToIndex.get(identity);
-    if (idx == null) {
-      idx = keys.length;
-      identityToIndex.set(identity, idx);
-      keys.push(key);
-    }
-    parentKeyIndex[i] = idx;
-  }
+  const { keys, parentKeyIndex, entry } = projected;
   if (!keys.length) return;
 
   const variables = bindMergeNodeVariables(
-    mergeArgsFromKeys(entry, keys, node.subschema.schema),
+    mergeArgsFromKeys(entry as any, keys, node.subschema.schema),
     node.variableNames,
     ctx,
     node.mergeVariableName,
   );
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
+  const fullEntry = getBatchedMergeEntry(node.subschema, node.entityTypeName)!;
   return handleMaybePromise(
     () =>
       executor({
@@ -398,11 +366,24 @@ function runEntityFetch(
       }) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
-        pushResultErrors(ctx, result.errors as GraphQLError[]);
+        // Gateway paths only when remapping errors (hot path skips the walk).
+        const located: Array<{
+          entity: Record<string, any>;
+          gatewayPath: Array<string | number>;
+        }> = [];
+        compileFlattenCollector(node.flattenPaths).collectWithPaths(ctx.data, located);
+        const parentSet = new Set(parents);
+        const gatewayPaths: Array<Array<string | number>> = [];
+        for (const { entity, gatewayPath } of located) {
+          if (parentSet.has(entity)) {
+            gatewayPaths.push(gatewayPath);
+          }
+        }
+        pushResultErrors(ctx, result.errors as GraphQLError[], undefined, gatewayPaths);
       }
       let entities = result.data?.[entry.fieldName];
-      if (entry.valuesFromResults != null && entities != null) {
-        entities = entry.valuesFromResults(entities, keys);
+      if (fullEntry.valuesFromResults != null && entities != null) {
+        entities = fullEntry.valuesFromResults(entities, keys);
       }
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];
@@ -410,7 +391,11 @@ function runEntityFetch(
         const ki = parentKeyIndex[i]!;
         if (ki < 0) continue;
         const entity = entities[ki];
-        if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
+        if (entity instanceof Error) {
+          ctx.errors.push(entity);
+          continue;
+        }
+        if (entity == null || typeof entity !== 'object') continue;
         routerDeepMerge(parents[i], entity);
         stampEntity(parents[i]!, node.subschema);
         produced.push(parents[i]!);
@@ -430,12 +415,18 @@ function runBatchFetch(
     parents: Array<Record<string, any>>;
     parentKeyIndex: number[];
     keyOffset: number;
-    entry: NonNullable<ReturnType<typeof getBatchedMergeEntry>>;
+    keyCount: number;
   }> = [];
   let mergeEntry: ReturnType<typeof getBatchedMergeEntry> = null;
 
   for (const a of node.aliases) {
-    let parents = collectAtPaths(ctx.data, a.flattenPaths, a.entityTypeName, ctx);
+    let parents = collectAtPaths(
+      ctx.data,
+      a.flattenPaths,
+      a.entityTypeName,
+      ctx,
+      node.parentTypeGuard,
+    );
     parents = parents.filter(
       p =>
         !tryReuseEntityIntoParent(
@@ -455,35 +446,27 @@ function runBatchFetch(
         parents: [],
         parentKeyIndex: [],
         keyOffset: allKeys.length,
-        entry: entry as any,
+        keyCount: 0,
       });
       continue;
     }
-    if (mergeEntry == null) mergeEntry = entry;
-    const keys: any[] = [];
-    const identityToIndex = new Map<string, number>();
-    const parentKeyIndex = new Array<number>(parents.length);
-    for (let i = 0; i < parents.length; i++) {
-      const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
-      if (key == null) {
-        parentKeyIndex[i] = -1;
-        continue;
-      }
-      const identity =
-        typeof key === 'string' || typeof key === 'number'
-          ? `${a.entityTypeName}\0${key}`
-          : getRepresentationIdentity({ __typename: a.entityTypeName, ...(key as object) });
-      let idx = identityToIndex.get(String(identity));
-      if (idx == null) {
-        idx = keys.length;
-        identityToIndex.set(String(identity), idx);
-        keys.push(key);
-      }
-      parentKeyIndex[i] = idx;
+    // Mixed valuesFromResults across aliases: classic BatchFetch reshapes slices.
+    if (mergeEntry != null && mergeEntry.valuesFromResults !== entry.valuesFromResults) {
+      return executeBatchFetchNode(node, ctx);
+    }
+    mergeEntry = entry;
+    const projected = projectRepresentations(parents, node.subschema, a.entityTypeName, entry);
+    if (!projected) {
+      return executeBatchFetchNode(node, ctx);
     }
     const keyOffset = allKeys.length;
-    for (const k of keys) allKeys.push(k);
-    prepared.push({ parents, parentKeyIndex, keyOffset, entry });
+    for (const k of projected.keys) allKeys.push(k);
+    prepared.push({
+      parents,
+      parentKeyIndex: projected.parentKeyIndex,
+      keyOffset,
+      keyCount: projected.keys.length,
+    });
   }
 
   if (!mergeEntry || !allKeys.length) {
@@ -523,12 +506,16 @@ function runBatchFetch(
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];
       for (const prep of prepared) {
-        if (!prep.parents.length) continue;
+        if (!prep.keyCount) continue;
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) continue;
           const entity = entities[prep.keyOffset + ki];
-          if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
+          if (entity instanceof Error) {
+            ctx.errors.push(entity);
+            continue;
+          }
+          if (entity == null || typeof entity !== 'object') continue;
           routerDeepMerge(prep.parents[i], entity);
           stampEntity(prep.parents[i]!, node.subschema);
           produced.push(prep.parents[i]!);
@@ -540,17 +527,42 @@ function runBatchFetch(
 }
 
 function runNode(ctx: BackboneExecutionContext, node: QueryPlanNode): MaybePromise<void> {
-  if (node.kind === 'Fetch') {
-    return node.rootField ? runRootFetch(ctx, node) : runEntityFetch(ctx, node);
+  if (nodeUsesThinRunner(node, ctx)) {
+    if (node.kind === 'Fetch') {
+      return node.rootField ? runRootFetch(ctx, node) : runEntityFetch(ctx, node);
+    }
+    if (node.kind === 'BatchFetch') {
+      return runBatchFetch(ctx, node);
+    }
   }
-  if (node.kind === 'BatchFetch') {
-    return runBatchFetch(ctx, node);
+  // Classic runners on the same Kahn schedule.
+  // runIf / resolveTo / context BatchFetch must go through runOneNode so
+  // evaluateRunIf and nested resolveTo dispatch stay intact.
+  if (
+    node.kind === 'Fetch' &&
+    node.runIf == null &&
+    node.resolveToWrite == null &&
+    node.contextArguments == null
+  ) {
+    return executeFetchNode(node, ctx);
   }
-  return;
+  if (
+    node.kind === 'BatchFetch' &&
+    node.runIf == null &&
+    node.resolveToBatch == null &&
+    node.contextArguments == null
+  ) {
+    return executeBatchFetchNode(node, ctx);
+  }
+  if (node.kind === 'Island' && node.runIf == null) {
+    return executeIslandNode(node, ctx);
+  }
+  return runOneNode(node as any, ctx);
 }
 
 /**
- * Run a syncTopo selection with the Router-shaped schedule / flatten / merge body.
+ * Run a syncTopo selection with the Router-shaped Kahn schedule.
+ * Thin Fetch/BatchFetch when eligible; classic runners otherwise.
  */
 export function executeRouterShapedSelection(
   execution: QueryPlanNodes,

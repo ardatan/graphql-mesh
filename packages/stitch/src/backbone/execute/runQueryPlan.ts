@@ -5,7 +5,11 @@ import { executeBatchFetchNode } from './batchFetchNode.js';
 import { executeCompiledBatchFetch, tryCompileBatchFetch } from './compiledBatch.js';
 import { runOneNode } from './dataflow.js';
 import { executeFetchNode, prefetchEntityFetch } from './fetchNode.js';
-import { executeRouterShapedSelection, planEnablesRouterShaped } from './routerShaped.js';
+import {
+  executeRouterShapedSelection,
+  nodeUsesThinRunner,
+  planEnablesRouterShaped,
+} from './routerShaped.js';
 
 const runnersBySelection = new WeakMap<
   QueryPlanNodes,
@@ -132,9 +136,13 @@ export function executeQueryPlanSelection(
   if (execution.mode !== 'syncTopo') {
     return undefined;
   }
-  // Router-shaped schedule/flatten/deepMerge when the plan is lean-eligible
-  // Fetch/BatchFetch only; Island / resolveTo / fromContext stay classic.
+  // Router-shaped Kahn schedule: thin Fetch/BatchFetch when eligible; classic
+  // runners for Island / resolveTo / fromContext on the same schedule.
   if (planEnablesRouterShaped(execution, ctx)) {
+    // All-thin plans can skip the hash remember store (reuseFrom + presence).
+    if (execution.nodes.every(n => nodeUsesThinRunner(n, ctx))) {
+      ctx.leanWire = true;
+    }
     return executeRouterShapedSelection(execution, ctx);
   }
   const runners = runnersFor(execution);
