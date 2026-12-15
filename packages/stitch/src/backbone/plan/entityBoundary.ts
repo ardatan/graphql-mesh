@@ -11,6 +11,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { entityTypeIsSelfRecursive } from './optimize/batchShape.js';
 import { fieldAvailableOnSubschema, isEntityBoundaryType } from './ownership.js';
 import { fieldNamesFromProvidesSelectionSet } from './provides.js';
 import { planFieldNodesByField } from './resolveTo/deps.js';
@@ -282,7 +283,21 @@ export function shallowEntityBoundarySelections(
             selectionSet: nestedEntityKeysOnlySelection(nestedReturnName, schema, stitchingInfo),
           });
         }
-      } else if (nestedIsEntity && pathForChildren.includes(nestedReturnName)) {
+      } else if (
+        nestedIsEntity &&
+        pathForChildren.includes(nestedReturnName) &&
+        // Self-recursive entities (many-plans Node.n*: Node) must keep the full
+        // client tree; cutting them to keys drops shareable f* leaves. Mutual
+        // cycles (Review↔Product) still take Router-shaped reentry below.
+        !entityTypeIsSelfRecursive(nestedReturnName, schema, stitchingInfo)
+      ) {
+        // Reentering an entity already on the hop path (User under me.reviews.author).
+        // Still honor @provides on this field so external leaves (username) stay on
+        // the hop — bare reentry without providedLeafNames drops them as unavailable.
+        const providesSS = subschema.merge?.[typeName]?.fields?.[nestedName]?.provides;
+        const providedFromField = providesSS
+          ? fieldNamesFromProvidesSelectionSet(providesSS, nestedReturnName, schema)
+          : undefined;
         kept.push({
           ...fieldSel,
           selectionSet: shallowEntityReentrySelections(
@@ -292,6 +307,7 @@ export function shallowEntityBoundarySelections(
             typeName,
             planCtx,
             pathForChildren,
+            providedFromField,
           ),
         });
       } else {
@@ -630,7 +646,20 @@ export function shallowMergedNestedSelections(
     const providedLeafNames = providedSelection
       ? fieldNamesFromProvidesSelectionSet(providedSelection, namedReturn.name, schema)
       : undefined;
-    if (path.includes(namedReturn.name)) {
+    if (
+      path.includes(namedReturn.name) &&
+      !entityTypeIsSelfRecursive(namedReturn.name, schema, stitchingInfo)
+    ) {
+      // Prefer field @provides from merge config when plan-time map is empty.
+      const providesSS =
+        providedLeafNames == null
+          ? subschema.merge?.[parentTypeName]?.fields?.[sel.name.value]?.provides
+          : undefined;
+      const provided =
+        providedLeafNames ??
+        (providesSS
+          ? fieldNamesFromProvidesSelectionSet(providesSS, namedReturn.name, schema)
+          : undefined);
       next.push({
         ...sel,
         selectionSet: shallowEntityReentrySelections(
@@ -640,7 +669,7 @@ export function shallowMergedNestedSelections(
           parentTypeName,
           planCtx,
           path,
-          providedLeafNames,
+          provided,
         ),
       });
       continue;
