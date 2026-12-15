@@ -386,6 +386,11 @@ export type PlanDraftNode =
        */
       usedVariableNames?: readonly string[];
       /**
+       * Root / transform Fetch: true when {@link rootField} needs
+       * `getArgumentValues` (AST args or schema defaults).
+       */
+      needsArgumentValues?: boolean;
+      /**
        * Node ids whose results may already cover this entity selection.
        * Execute may copy by representation hash and skip HTTP.
        */
@@ -430,6 +435,11 @@ export type PlanDraftNode =
          * Execute fills defaults without re-walking the AST.
          */
         usedVariableNames?: readonly string[];
+        /**
+         * True when execute must run `getArgumentValues` on
+         * {@link clientFieldNode} (`{args.*}` templates / argsFromFieldArgs).
+         */
+        needsFieldArgs?: boolean;
         resultPath?: string;
         /** JSONSelection applied to the subgraph payload before write-back. */
         resultSelection?: string;
@@ -517,6 +527,11 @@ export type PlanDraftNode =
          * Execute fills defaults without re-walking the AST.
          */
         usedVariableNames?: readonly string[];
+        /**
+         * True when execute must run `getArgumentValues` on
+         * {@link clientFieldNode} for additionalArgs / `$args` selections.
+         */
+        needsFieldArgs?: boolean;
         parentTypeName?: string;
         /** Source root type name (for rebuilding abstract `result` wrappers). */
         sourceTypeName?: string;
@@ -552,6 +567,11 @@ export type PlanDraftNode =
        * Execute fills defaults without re-walking the AST.
        */
       usedVariableNames?: readonly string[];
+      /**
+       * True when execute must run `getArgumentValues` (AST args or schema
+       * argument defaults). False skips coerce/bind for this Island.
+       */
+      needsArgumentValues?: boolean;
       /** Plan-time introspection document for `__schema` / `__type`. */
       document?: DocumentNode;
       variableNames?: readonly string[];
@@ -591,6 +611,11 @@ export type PlanDraftNode =
       kind: 'Subscription';
       parentTypeName: string;
       fieldNode: FieldNode;
+      /**
+       * True when subscribe must run `getArgumentValues` (topic `{args.*}` /
+       * AST args / schema defaults).
+       */
+      needsArgumentValues?: boolean;
       responseKey: string;
       /** Topic template (Mesh string interpolator). */
       pubsubTopic: string;
@@ -719,9 +744,16 @@ export interface QueryPlan {
     }
   >;
   /**
+   * True when the client operation declares at least one variable.
+   * Execute skips dual-bag / lazy coerce / serialize-back when false.
+   * Hop-generated variables (merge keys, context args, resolveTo binds) still run.
+   */
+  hasClientVariables?: boolean;
+  /**
    * Plan-time per-variable coercers (default / non-null / input parse). The
    * direct executor path runs each coercer once on first variable read.
    * Defaults live only here; execute does not keep a separate defaults map.
+   * Absent when {@link hasClientVariables} is false.
    */
   variableCoercers?: QueryPlanVariableCoercers;
   /**

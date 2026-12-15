@@ -290,6 +290,14 @@ export function buildDualVariableBags(
       sources?: Record<string, unknown>;
     }
   | { ok: false; errors: GraphQLErrorType[] } {
+  // No client variable definitions: skip coerce / serialize-back / lazy proxy.
+  // Hop-generated variables (merge keys, context args, resolveTo binds) still
+  // build their own maps at the hop — they do not use this dual bag.
+  const varDefs = operation.variableDefinitions;
+  if (varDefs == null || varDefs.length === 0) {
+    return { ok: true, wire: undefined, coerced: Object.create(null) };
+  }
+
   const infoValues = request.info?.variableValues;
   if (infoValues != null) {
     const coercedMap = getCoercedVariableValues(infoValues);
@@ -325,14 +333,6 @@ export function buildDualVariableBags(
   }
 
   const wire = request.variables;
-  const varDefs = operation.variableDefinitions;
-  if (varDefs == null || varDefs.length === 0) {
-    return {
-      ok: true,
-      wire,
-      coerced: wire != null ? { ...wire } : Object.create(null),
-    };
-  }
 
   // Plain executor: keep the raw map. Each variable coerces once on first read
   // through the plan-compiled coercer (or a one-shot compile if the plan has none).

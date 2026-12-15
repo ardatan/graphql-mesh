@@ -40,12 +40,14 @@ export function buildQueryPlan(
 ): QueryPlan {
   const stitchingInfo = getStitchingInfo(schema);
 
+  const hasClientVariables = (operation.variableDefinitions?.length ?? 0) > 0;
   if (!stitchingInfo) {
     return {
       operation,
       fragments,
       plan: emptyQueryPlanExecution(),
-      variableCoercers: compileVariableCoercers(schema, operation),
+      hasClientVariables,
+      variableCoercers: hasClientVariables ? compileVariableCoercers(schema, operation) : undefined,
       projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
       incompleteReasons: new Set(['Schema is not a stitched schema']),
@@ -105,6 +107,11 @@ export function buildQueryPlan(
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
     plan.fragments = fragments;
+    // Client operation is the source of truth for the dual-bag fast path.
+    plan.hasClientVariables = hasClientVariables;
+    if (!hasClientVariables) {
+      plan.variableCoercers = undefined;
+    }
     // Client operation projection (not the pubsub-injected planning document).
     plan.projection = buildProjectionPlan(schema, operation, fragments);
     if (preparedPublish.publish) {
@@ -128,7 +135,8 @@ export function buildQueryPlan(
       operation,
       fragments,
       plan: emptyQueryPlanExecution(),
-      variableCoercers: compileVariableCoercers(schema, operation),
+      hasClientVariables,
+      variableCoercers: hasClientVariables ? compileVariableCoercers(schema, operation) : undefined,
       ...(projection ? { projection } : {}),
       incomplete: true,
       incompleteReasons: incompleteReasons.size ? incompleteReasons : new Set([reason]),

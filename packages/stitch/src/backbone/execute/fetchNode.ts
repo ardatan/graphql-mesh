@@ -235,14 +235,14 @@ export function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
+    // Plan stamps needsFieldArgs; fall back to runtime detect when absent.
     const needsFieldArgs =
-      templatesNeedFieldArgs(sourceArgTemplates) ||
-      resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection);
+      node.resolveToWrite?.needsFieldArgs ??
+      (templatesNeedFieldArgs(sourceArgTemplates) ||
+        resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection) ||
+        (argsFromFieldArgs != null && Object.keys(argsFromFieldArgs).length > 0));
     let fieldArgs: Record<string, any> = {};
-    if (
-      clientFieldNode &&
-      ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || needsFieldArgs)
-    ) {
+    if (clientFieldNode && needsFieldArgs) {
       let gatewayField: { type: any; args?: any } | undefined;
       if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
         gatewayField = declaringType.getFields()[clientFieldNode.name.value];
@@ -663,14 +663,15 @@ export function executeFetchNode(
       const nodeSubschema = node.subschema;
       const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-      ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
-      const args = fieldDef
-        ? getArgumentValues(
-            fieldDef,
-            rootFieldNode,
-            asGetArgumentValuesVariables(ctx.variableValues),
-          )
-        : {};
+      let args: Record<string, any> = {};
+      if (node.needsArgumentValues !== false && fieldDef) {
+        ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+        args = getArgumentValues(
+          fieldDef,
+          rootFieldNode,
+          asGetArgumentValuesVariables(ctx.variableValues),
+        );
+      }
       const info = {
         schema: ctx.schema,
         parentType: rootType,

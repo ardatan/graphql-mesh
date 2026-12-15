@@ -53,10 +53,14 @@ export function executeQueryPlan(
   request: ExecutionRequest,
 ): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
   // Live coerced map for local getArgumentValues; wire bag for raw hops.
+  // No client variable definitions: empty bags (hop-generated vars still bind).
   // `info.variableValues` means upstream already coerced. Otherwise each raw
   // variable is coerced on first read and cached. Defaults and Yoga `undefined`
   // ghosts are still handled on first read via `ensureVariableValue`.
-  const bags = buildDualVariableBags(schema, plan.operation, request, plan.variableCoercers);
+  const bags =
+    plan.hasClientVariables === false
+      ? { ok: true as const, wire: undefined, coerced: Object.create(null) as Record<string, any> }
+      : buildDualVariableBags(schema, plan.operation, request, plan.variableCoercers);
   if (bags.ok === false) {
     // Request error: omit `data` so GraphQL over HTTP can return 4xx.
     return { errors: stampVariableCoercionRequestErrors(bags.errors) };

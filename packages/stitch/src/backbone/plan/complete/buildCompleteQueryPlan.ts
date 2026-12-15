@@ -343,15 +343,20 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
 
   const root = stages.reduce<PlanDraftNode>((node, stage) => stage(node, planCtx), rootRaw);
   const plan = compileQueryPlanExecution(root);
+  const operation = stampOperation(planCtx);
+  const hasClientVariables = (operation.variableDefinitions?.length ?? 0) > 0;
   return {
-    operation: stampOperation(planCtx),
+    operation,
     fragments: stampFragments(planCtx),
     plan,
     entityReusePlanIndex: buildEntityReusePlanIndex(root),
     allowsInPlaceWireProjection: planAllowsInPlaceWireProjection(root),
     publishRootFields: stampPublishRootFields(planCtx),
     finalizeRootFields: stampFinalizeRootFields(planCtx),
-    variableCoercers: compileVariableCoercers(planCtx.schema, stampOperation(planCtx)),
+    hasClientVariables,
+    variableCoercers: hasClientVariables
+      ? compileVariableCoercers(planCtx.schema, operation)
+      : undefined,
     incomplete: planCtx.incompleteReasons.size > 0,
     incompleteReasons: planCtx.incompleteReasons,
   };

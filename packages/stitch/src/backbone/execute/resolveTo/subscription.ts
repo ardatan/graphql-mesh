@@ -563,7 +563,7 @@ export function executeSubscription(
   try {
     variableValues = subscriptionVariableValues(schema, ctx);
     args =
-      field != null
+      field != null && node.needsArgumentValues !== false
         ? getArgumentValues(field, node.fieldNode, variableValues)
         : Object.create(null);
     info = buildSubscribeInfoStub(schema, node, ctx, variableValues);

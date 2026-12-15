@@ -134,13 +134,15 @@ export function executeResolveToBatchFetch(
   const clientFieldNode = batch.clientFieldNode;
   const templates = additionalArgTemplates;
   const templateEntries = templates != null ? Object.entries(templates) : [];
+  // Plan stamps needsFieldArgs; fall back to runtime detect when absent.
   const needsFieldArgs =
-    templatesNeedFieldArgs(templates) ||
-    resolveToJsonSelectionsNeedFieldArgs(
-      sourceArgsJsonSelection,
-      additionalArgsJsonSelection,
-      resultSelection,
-    );
+    batch.needsFieldArgs ??
+    (templatesNeedFieldArgs(templates) ||
+      resolveToJsonSelectionsNeedFieldArgs(
+        sourceArgsJsonSelection,
+        additionalArgsJsonSelection,
+        resultSelection,
+      ));
   let fieldArgs: Record<string, any> = {};
   let gatewayFieldType: GraphQLOutputType | undefined;
   if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
