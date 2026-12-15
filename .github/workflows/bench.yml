@@ -236,6 +236,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_BRANCH: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CURRENT_RUN_ID: ${{ github.run_id }}
         run: |
@@ -244,31 +245,41 @@ jobs:
           mkdir -p "$DEST"
           # Newest successful pull_request Bench runs on this head branch; filter
           # to this PR number and skip the current run / current head SHA.
+          # Fork runs often omit pull_requests[]; fall back to matching the PR
+          # head repository (branch filter already applied in the API query).
           mapfile -t CANDS < <(gh api --method GET \
             "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
             -f event=pull_request \
             -f status=success \
             -f branch="$HEAD_BRANCH" \
             -f per_page=30 \
-            --jq '.workflow_runs[] | "\(.id) \(.head_sha) \([.pull_requests[].number] | join(","))"' \
+            --jq '.workflow_runs[] | "\(.id)|\(.head_sha)|\([.pull_requests[].number] | join(","))|\(.head_repository.full_name // "")"' \
             || true)
           RUN_ID=""
           PREV_SHA=""
           for line in "${CANDS[@]:-}"; do
             [ -n "$line" ] || continue
-            id="$(echo "$line" | awk '{print $1}')"
-            sha="$(echo "$line" | awk '{print $2}')"
-            prs="$(echo "$line" | awk '{print $3}')"
+            # Use | (not TSV): bash read collapses consecutive IFS whitespace,
+            # which drops the empty pull_requests field on fork runs.
+            IFS='|' read -r id sha prs head_repo <<<"$line"
             if [ "$id" = "$CURRENT_RUN_ID" ]; then
               continue
             fi
             if [ "$sha" = "$HEAD_SHA" ]; then
               continue
             fi
+            matched=false
             case ",$prs," in
-              *",${PR_NUMBER},"*) ;;
-              *) continue ;;
+              *",${PR_NUMBER},"*) matched=true ;;
             esac
+            # Fork workflow runs often leave pull_requests empty; still bind by
+            # head repository (API already filtered on head branch name).
+            if [ "$matched" = "false" ] && [ -z "$prs" ] && [ -n "${HEAD_REPO:-}" ] && [ "$head_repo" = "$HEAD_REPO" ]; then
+              matched=true
+            fi
+            if [ "$matched" != "true" ]; then
+              continue
+            fi
             rm -rf "$DEST"
             mkdir -p "$DEST"
             if gh run download "$id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}" \
