@@ -101,20 +101,16 @@ jobs:
             bench/planning-large-plan-times.json
           if-no-files-found: ignore
 
-  # Sticky PR comment (same marocchino pattern as Gateway snapshot / Guild website preview).
-  comment:
-    name: sticky PR comment
+  # Regression gate for every PR (including forks). Fork GITHUB_TOKEN is
+  # read-only for comments, but can still fail the check and write a job summary.
+  gate:
+    name: sticky gate
     needs: bench
-    # Same-repo PRs only: fork GITHUB_TOKEN is read-only for comments and would
-    # fail this reporting check even when benches succeed (website.yml pattern).
-    if: >
-      github.event_name == 'pull_request' && always() &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
-      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -323,16 +319,62 @@ jobs:
             echo "EOF"
             echo "has_regress=$(grep -E '^has_regress=' sticky-gate-out.txt | tail -1 | cut -d= -f2)"
           } >> "$GITHUB_OUTPUT"
-      - name: Sticky PR comment
+      - name: Write sticky gate summary
         if: always() && steps.md.outputs.body != ''
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        run: |
+          set -euo pipefail
+          cat bench-sticky-body.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -s bench-ratio-regressions.txt ]; then
+            {
+              echo
+              echo "### Regressions"
+              echo
+              echo '```'
+              cat bench-ratio-regressions.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload sticky body
+        if: always() && steps.md.outputs.body != ''
+        uses: actions/upload-artifact@v7
         with:
-          header: federation-bench
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          message: ${{ steps.md.outputs.body }}
+          name: bench-sticky-body
+          path: bench-sticky-body.md
+          if-no-files-found: ignore
       - name: Fail on sticky ratio, hop, or plan-time regression
         if: steps.md.outputs.has_regress == 'true'
         run: |
           echo "Sticky bench regression (Hz ratio must stay within 5% of base and previous; hops must not rise; plan time must stay within 5% of base and previous):"
           cat bench-ratio-regressions.txt
           exit 1
+
+  # Sticky PR comment (same marocchino pattern as Gateway snapshot / Guild website preview).
+  comment:
+    name: sticky PR comment
+    needs: [bench, gate]
+    # Same-repo PRs only: fork GITHUB_TOKEN is read-only for comments and would
+    # fail this reporting check even when benches succeed (website.yml pattern).
+    # always(): still post when the gate fails so same-repo PRs keep the sticky.
+    if: >
+      github.event_name == 'pull_request' && always() &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - name: Download sticky body
+        id: body
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: bench-sticky-body
+          path: sticky-body
+      - name: Sticky PR comment
+        if: always() && hashFiles('sticky-body/bench-sticky-body.md') != ''
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        with:
+          header: federation-bench
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          path: sticky-body/bench-sticky-body.md
