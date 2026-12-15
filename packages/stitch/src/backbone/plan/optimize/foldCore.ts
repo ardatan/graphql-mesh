@@ -25,7 +25,9 @@ import {
   isEntityFetchNode,
   isFoldableEntityNode,
   makeSubschemaKeyFn,
+  mergedDependsOnList,
   nodeCompletesIdList,
+  unionCompletesIdList,
 } from './foldHelpers.js';
 import type { EntityFetchNode, ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { collapseSameSubschemaEntityFetches } from './peelCore.js';
@@ -41,7 +43,7 @@ export function expandFoldableToEntityFetches(node: FoldableEntityNode): EntityF
     const ids = completesIdsForBatchAlias(node, i);
     return {
       kind: 'Fetch' as const,
-      ...(ids.length ? { id: ids[0], completesIds: ids } : {}),
+      ...(ids.length ? { id: ids[0], completesIds: ids as string[] } : {}),
       ...(node.dependsOn?.length ? { dependsOn: node.dependsOn } : {}),
       subschema: node.subschema,
       entityTypeName: a.entityTypeName,
@@ -170,7 +172,7 @@ function attachContextArgumentsToPlanRec(
         kind: 'Fetch',
         id: aliasCompletes[0] ?? node.id,
         completesIds: aliasCompletes.length
-          ? aliasCompletes
+          ? (aliasCompletes as string[])
           : (node.completesIds ?? (node.id ? [node.id] : undefined)),
         dependsOn: node.dependsOn,
         subschema: node.subschema,
@@ -234,31 +236,22 @@ export function withFoldDependencyMeta(
   collapsed: PlanDraftNode,
   group: FoldableEntityNode[],
 ): PlanDraftNode {
-  const completesIds = [...new Set(group.flatMap(nodeCompletesIdList))];
-  const dependsOn = new Set<string>();
-  for (const h of group) {
-    for (const d of h.dependsOn ?? []) {
-      dependsOn.add(d);
-    }
-  }
-  for (const id of completesIds) {
-    dependsOn.delete(id);
-  }
-  const depList = [...dependsOn];
+  const completesIds = unionCompletesIdList(group);
+  const dependsOn = mergedDependsOnList(group, completesIds);
   if (collapsed.kind === 'Fetch') {
     return {
       ...collapsed,
       id: completesIds[0] ?? collapsed.id,
-      completesIds: completesIds.length ? completesIds : collapsed.completesIds,
-      dependsOn: depList.length ? depList : collapsed.dependsOn,
+      completesIds: completesIds.length ? (completesIds as string[]) : collapsed.completesIds,
+      dependsOn: dependsOn ?? collapsed.dependsOn,
     };
   }
   if (collapsed.kind === 'BatchFetch') {
     return {
       ...collapsed,
       id: completesIds[0] ?? collapsed.id,
-      completesIds: completesIds.length ? completesIds : collapsed.completesIds,
-      dependsOn: depList.length ? depList : collapsed.dependsOn,
+      completesIds: completesIds.length ? (completesIds as string[]) : collapsed.completesIds,
+      dependsOn: dependsOn ?? collapsed.dependsOn,
     };
   }
   if (collapsed.kind === 'Parallel') {
@@ -283,8 +276,10 @@ export function withFoldDependencyMeta(
             child.id ??
             ownCompletes[0] ??
             (collapsed.nodes.length === 1 ? completesIds[0] : undefined),
-          completesIds: childCompletes?.length ? childCompletes : child.completesIds,
-          dependsOn: i === 0 && depList.length ? depList : child.dependsOn,
+          completesIds: childCompletes?.length
+            ? (childCompletes as string[])
+            : child.completesIds,
+          dependsOn: i === 0 && dependsOn != null ? dependsOn : child.dependsOn,
         };
       }),
     };

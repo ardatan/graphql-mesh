@@ -44,15 +44,80 @@ export function batchAliasFromEntityNode(
     selectionSet: g.selectionSet,
     flattenPaths: fetchFlattenPaths(g),
     runIf: g.runIf,
-    ...(completesIds.length ? { completesIds } : {}),
+    ...(completesIds.length ? { completesIds: completesIds as string[] } : {}),
   };
 }
 
-export function nodeCompletesIdList(node: { id?: string; completesIds?: string[] }): string[] {
+const EMPTY_COMPLETES_IDS: readonly string[] = Object.freeze([]);
+
+/**
+ * Completion ids for a node. Returns the existing `completesIds` array when
+ * present (callers must not mutate it). No defensive copy.
+ */
+export function nodeCompletesIdList(node: {
+  id?: string;
+  completesIds?: readonly string[];
+}): readonly string[] {
   if (node.completesIds?.length) {
-    return [...node.completesIds];
+    return node.completesIds;
   }
-  return node.id ? [node.id] : [];
+  return node.id ? [node.id] : EMPTY_COMPLETES_IDS;
+}
+
+/**
+ * Unique completion ids across sources. One source reuses
+ * {@link nodeCompletesIdList} (no Set). Multiple sources: one pass into a Set
+ * and a result array (no flatMap + spread).
+ */
+export function unionCompletesIdList(
+  sources: ReadonlyArray<{ id?: string; completesIds?: readonly string[] }>,
+): readonly string[] {
+  if (sources.length === 0) {
+    return EMPTY_COMPLETES_IDS;
+  }
+  if (sources.length === 1) {
+    return nodeCompletesIdList(sources[0]!);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < sources.length; i++) {
+    const ids = nodeCompletesIdList(sources[i]!);
+    for (let j = 0; j < ids.length; j++) {
+      const id = ids[j]!;
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * External dependsOn union minus completion ids. Returns undefined when empty
+ * so callers keep the previous `dependsOn`. Materializes the Set once.
+ */
+export function mergedDependsOnList(
+  sources: ReadonlyArray<{ dependsOn?: readonly string[] }>,
+  excludeCompletesIds: readonly string[],
+): string[] | undefined {
+  const dependsOn = new Set<string>();
+  for (let i = 0; i < sources.length; i++) {
+    const deps = sources[i]!.dependsOn;
+    if (!deps?.length) {
+      continue;
+    }
+    for (let j = 0; j < deps.length; j++) {
+      dependsOn.add(deps[j]!);
+    }
+  }
+  for (let i = 0; i < excludeCompletesIds.length; i++) {
+    dependsOn.delete(excludeCompletesIds[i]!);
+  }
+  if (!dependsOn.size) {
+    return undefined;
+  }
+  return [...dependsOn];
 }
 
 /**
@@ -65,22 +130,13 @@ export function mergeNodeDependencyMeta(
   node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
 ): Extract<PlanDraftNode, { kind: 'Fetch' }> {
-  const completesIds = [...new Set(sources.flatMap(nodeCompletesIdList))];
-  const dependsOn = new Set<string>();
-  for (const h of sources) {
-    for (const d of h.dependsOn ?? []) {
-      dependsOn.add(d);
-    }
-  }
-  for (const id of completesIds) {
-    dependsOn.delete(id);
-  }
-  const depList = [...dependsOn];
+  const completesIds = unionCompletesIdList(sources);
+  const dependsOn = mergedDependsOnList(sources, completesIds);
   return {
     ...node,
     id: node.id ?? completesIds[0],
-    completesIds: completesIds.length ? completesIds : node.completesIds,
-    dependsOn: depList.length ? depList : node.dependsOn,
+    completesIds: completesIds.length ? (completesIds as string[]) : node.completesIds,
+    dependsOn: dependsOn ?? node.dependsOn,
   };
 }
 
@@ -178,10 +234,20 @@ export function foldGroupWouldCreateDependsOnCycle(
   group: FoldableEntityNode[],
   nodeByCompletesId: Map<string, ExecutableNode>,
 ): boolean {
-  const groupIds = new Set(group.flatMap(nodeCompletesIdList));
+  const groupIds = new Set<string>();
+  for (let i = 0; i < group.length; i++) {
+    const ids = nodeCompletesIdList(group[i]!);
+    for (let j = 0; j < ids.length; j++) {
+      groupIds.add(ids[j]!);
+    }
+  }
   const outsideDeps = new Set<string>();
   for (const h of group) {
-    for (const d of h.dependsOn ?? []) {
+    const deps = h.dependsOn;
+    if (deps == null || deps.length === 0) {
+      continue;
+    }
+    for (const d of deps) {
       if (!groupIds.has(d)) {
         outsideDeps.add(d);
       }

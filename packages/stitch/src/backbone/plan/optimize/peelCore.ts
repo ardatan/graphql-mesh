@@ -11,6 +11,7 @@ import {
   batchAliasFromEntityNode,
   mergeNodeDependencyMeta,
   nodeCompletesIdList,
+  unionCompletesIdList,
 } from './foldHelpers.js';
 import type { EntityFetchNode } from './nodeTypes.js';
 import { sequenceContainsFetchDependingOn } from './packCore.js';
@@ -498,14 +499,16 @@ export function collapseSameSubschemaEntityFetches(
     // Ordinary BatchFetch must own only ordinary nodes' completion IDs so
     // withFoldDependencyMeta does not give contextual completesIds to both
     // Parallel children.
-    const ordinaryCompletesIds = [...new Set(ordinary.flatMap(nodeCompletesIdList))];
+    const ordinaryCompletesIds = unionCompletesIdList(ordinary);
     const batchOrdinary =
       ordinary.length === 1
         ? ordinary[0]!
         : ({
             kind: 'BatchFetch' as const,
             id: ordinaryCompletesIds[0],
-            completesIds: ordinaryCompletesIds.length ? ordinaryCompletesIds : undefined,
+            completesIds: ordinaryCompletesIds.length
+              ? (ordinaryCompletesIds as string[])
+              : undefined,
             subschema: ordinary[0]!.subschema,
             aliases: ordinary.map((g, i) => batchAliasFromEntityNode(g, i)),
             runIf: ordinary.reduce(
@@ -519,11 +522,11 @@ export function collapseSameSubschemaEntityFetches(
     };
   }
 
-  const batchCompletesIds = [...new Set(collapsed.flatMap(nodeCompletesIdList))];
+  const batchCompletesIds = unionCompletesIdList(collapsed);
   return {
     kind: 'BatchFetch',
     id: batchCompletesIds[0],
-    completesIds: batchCompletesIds.length ? batchCompletesIds : undefined,
+    completesIds: batchCompletesIds.length ? (batchCompletesIds as string[]) : undefined,
     subschema: collapsed[0]!.subschema,
     aliases: collapsed.map((g, i) => batchAliasFromEntityNode(g, i)),
     runIf: collapsed.reduce(

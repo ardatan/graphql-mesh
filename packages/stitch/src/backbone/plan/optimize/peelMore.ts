@@ -133,20 +133,23 @@ export function resolveEntityGraphqlType(stitchingInfo: StitchingInfo, typeName:
  * Prefer per-alias `completesIds` (same-type coalesce folded into the batch).
  * Fall back to one node-level id per alias only when counts match.
  */
+const EMPTY_ALIAS_COMPLETES: readonly string[] = Object.freeze([]);
+
 export function completesIdsForBatchAlias(
   node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
   aliasIndex: number,
-): string[] {
+): readonly string[] {
   const alias = node.aliases[aliasIndex]!;
   if (alias.completesIds?.length) {
-    return [...alias.completesIds];
+    // Alias owns this list; callers must not mutate.
+    return alias.completesIds;
   }
   const nodeIds = node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [];
   if (nodeIds.length === node.aliases.length) {
     const id = nodeIds[aliasIndex];
-    return id ? [id] : [];
+    return id ? [id] : EMPTY_ALIAS_COMPLETES;
   }
   // Mismatched counts without per-alias sets: do not assign by position
   // (that would steal another alias's id). Leave empty; callers keep node id.
-  return [];
+  return EMPTY_ALIAS_COMPLETES;
 }

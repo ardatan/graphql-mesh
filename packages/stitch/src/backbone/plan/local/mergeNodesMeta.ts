@@ -1,5 +1,5 @@
 import type { PlanDraftNode } from '../../types.js';
-import { nodeCompletesIdList } from '../optimize/foldHelpers.js';
+import { mergedDependsOnList, unionCompletesIdList } from '../optimize/foldHelpers.js';
 
 /**
  * Union `id` / `completesIds` / external `dependsOn` from overlapping local
@@ -12,24 +12,17 @@ export function mergeLocalFieldNodeDependencyMeta<
   node: T,
   sources: ReadonlyArray<{ id?: string; completesIds?: string[]; dependsOn?: string[] }>,
 ): T {
-  const completesIds = [...new Set(sources.flatMap(nodeCompletesIdList))];
-  const dependsOn = new Set<string>();
-  for (const h of sources) {
-    for (const d of h.dependsOn ?? []) {
-      dependsOn.add(d);
-    }
-  }
-  for (const id of completesIds) {
-    dependsOn.delete(id);
-  }
+  const completesIds = unionCompletesIdList(sources);
   const hadSchedule = sources.some(
     s => !!s.id || !!s.completesIds?.length || !!s.dependsOn?.length,
   );
+  const dependsOn = hadSchedule ? mergedDependsOnList(sources, completesIds) : undefined;
   return {
     ...node,
     id: node.id ?? completesIds[0],
-    completesIds: completesIds.length ? completesIds : node.completesIds,
-    dependsOn: hadSchedule ? [...dependsOn] : node.dependsOn,
+    completesIds: completesIds.length ? (completesIds as string[]) : node.completesIds,
+    // Empty merged list still replaces prior dependsOn when sources had schedule.
+    dependsOn: hadSchedule ? (dependsOn ?? []) : node.dependsOn,
   };
 }
 

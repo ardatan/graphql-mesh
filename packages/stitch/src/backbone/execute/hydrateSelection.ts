@@ -137,7 +137,7 @@ function selectionFromSelection(node: StitchHydrateSelection): SelectionNode | u
     kind: Kind.FIELD,
     name: { kind: Kind.NAME, value: node.fieldName },
     alias: responseKey !== node.fieldName ? { kind: Kind.NAME, value: responseKey } : undefined,
-    arguments: node.arguments ? [...node.arguments] : undefined,
+    arguments: node.arguments,
     directives: directivesFromGate(node.gate),
     selectionSet: node.children
       ? {

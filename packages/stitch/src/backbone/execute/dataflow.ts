@@ -56,9 +56,13 @@ export function runOneNode(
   return executeFetchNode(node, ctx);
 }
 
+const EMPTY_ROOT_TOP_KEYS: readonly string[] = Object.freeze([]);
+
 /** Top-level response keys selected under a root Fetch (skip __typename). */
-export function rootFetchTopFields(fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>): string[] {
-  return [...(fetch.rootTopResponseKeys ?? [])];
+export function rootFetchTopFields(
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): readonly string[] {
+  return fetch.rootTopResponseKeys ?? EMPTY_ROOT_TOP_KEYS;
 }
 
 /**
