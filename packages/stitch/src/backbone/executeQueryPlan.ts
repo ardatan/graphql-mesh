@@ -3,7 +3,7 @@ import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/util
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
-import type { EntityReusePlanIndex } from './execute/entityReuse.js';
+import { createEntityReuseStore, type EntityReusePlanIndex } from './execute/entityReuse.js';
 import { getSubschemaExecutor } from './execute/executors.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription } from './execute/resolveTo/subscription.js';
@@ -148,7 +148,7 @@ export function executeQueryPlan(
     // Always allocate: hash reuse keeps entity node request counts stable on
     // both wire and root-proxy paths (presence short-circuit alone is not
     // enough when a later node needs leaves from an earlier rep fetch).
-    entityByRepHash: new Map(),
+    entityByRepHash: createEntityReuseStore(),
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
     // Fuse client projection into finalize (one tree walk, shared variable bag).

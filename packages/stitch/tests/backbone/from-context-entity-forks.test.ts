@@ -4,6 +4,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { compileQueryPlanNodes } from '../../src/backbone/compileQueryPlan.js';
 import { executeDataflowPlan } from '../../src/backbone/execute/dataflow.js';
+import { createEntityReuseStore } from '../../src/backbone/execute/entityReuse.js';
 import { buildQueryPlan } from '../../src/backbone/index.js';
 import type { BackboneExecutionContext, PlanDraftNode } from '../../src/backbone/types.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
@@ -184,7 +185,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
           ],
         },
         errors: [],
-        entityByRepHash: new Map(),
+        entityByRepHash: createEntityReuseStore(),
       };
       expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
@@ -353,7 +354,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
         ],
       },
       errors: [],
-      entityByRepHash: new Map(),
+      entityByRepHash: createEntityReuseStore(),
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
@@ -649,7 +650,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag1, bag2] },
       errors: [],
-      entityByRepHash: new Map(),
+      entityByRepHash: createEntityReuseStore(),
     };
     expect(ctx.data.bags[0].item).toBe(ctx.data.bags[1].item);
 
@@ -893,7 +894,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag0] },
       errors: [],
-      entityByRepHash: new Map(),
+      entityByRepHash: createEntityReuseStore(),
     };
 
     const orderedNodes = [bagNode, ...entityNodes.filter(h => h !== bagNode)];
@@ -1164,7 +1165,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { bags: [bag] },
       errors: [],
-      entityByRepHash: new Map(),
+      entityByRepHash: createEntityReuseStore(),
     };
 
     await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(node), ctx));
@@ -1325,7 +1326,7 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
       rootValue: undefined,
       data: { shelves: [shelf] },
       errors: [],
-      entityByRepHash: new Map(),
+      entityByRepHash: createEntityReuseStore(),
     };
 
     await awaitPlan(executeDataflowPlan(compileQueryPlanNodes(node), ctx));

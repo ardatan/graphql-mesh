@@ -147,8 +147,35 @@ export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
 }
 
 /**
+ * Nested entity-reuse store. WeakMap by subschema object avoids encoding the
+ * subgraph name into every leaf key; `size` supports the empty short-circuit.
+ */
+export type EntityReuseStore = {
+  size: number;
+  bySub: WeakMap<Subschema, Map<string, Map<string, Record<string, any>>>>;
+};
+
+export function createEntityReuseStore(): EntityReuseStore {
+  return { size: 0, bySub: new WeakMap() };
+}
+
+/**
+ * Length-prefixed leaf (kind + identity + context). Bucketed by subschema
+ * WeakMap + type name in {@link EntityReuseStore}.
+ */
+export function encodeEntityReuseLeaf(
+  kind: string,
+  identity: string,
+  contextIdentity?: string | null,
+): string {
+  const ctx = contextIdentity != null && contextIdentity !== '' ? contextIdentity : '';
+  return `${kind.length}:${kind}` + `${identity.length}:${identity}` + `${ctx.length}:${ctx}`;
+}
+
+/**
  * Length-prefixed segments: unambiguous with embedded NULs / `::ctx:` inside
  * identity or context, without `JSON.stringify` on the hot remember/reuse path.
+ * Kept for tests and within-node parent grouping (full flat key).
  */
 export function encodeEntityReuseHash(
   sub: string,
@@ -157,26 +184,20 @@ export function encodeEntityReuseHash(
   identity: string,
   contextIdentity?: string | null,
 ): string {
-  const ctx = contextIdentity != null && contextIdentity !== '' ? contextIdentity : '';
   return (
     `${sub.length}:${sub}` +
     `${entityTypeName.length}:${entityTypeName}` +
-    `${kind.length}:${kind}` +
-    `${identity.length}:${identity}` +
-    `${ctx.length}:${ctx}`
+    encodeEntityReuseLeaf(kind, identity, contextIdentity)
   );
 }
 
-export function representationHash(
+type RepresentationKeyParts = { kind: string; identity: string };
+
+function representationKeyParts(
   parent: Record<string, any>,
   nodeSubschema: Subschema,
   entityTypeName: string,
-  /** Context value tuple identity; required for contextual nodes. */
-  contextIdentity?: string | null,
-): string | null {
-  const sub = nodeSubschema.name ?? `anon:${entityTypeName}`;
-  const hashTuple = (kind: string, identity: string) =>
-    encodeEntityReuseHash(sub, entityTypeName, kind, identity, contextIdentity);
+): RepresentationKeyParts | null {
   const keyedParent = parentWithStitchKeysAsFields(parent);
   const entry = getBatchedMergeEntry(nodeSubschema, entityTypeName);
   if (entry) {
@@ -189,10 +210,10 @@ export function representationHash(
     const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
     const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
     if (scalarField != null) {
-      return hashTuple('rep', String((key as Record<string, unknown>)[scalarField]));
+      return { kind: 'rep', identity: String((key as Record<string, unknown>)[scalarField]) };
     }
     // Scope by subgraph + type + key (+ context when contextual).
-    return hashTuple('rep', representationIdentity(key, cacheKeyFn));
+    return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
   }
   // Classic stitching merge (`args` / selectionSet) — hash key fields from
   // selectionSet so we do not invoke user `args()` (call-count sensitive;
@@ -213,7 +234,7 @@ export function representationHash(
         }
       }
     }
-    return hashTuple('keys', getRepresentationIdentity(keyFields));
+    return { kind: 'keys', identity: getRepresentationIdentity(keyFields) };
   }
   if (typeof mergeConfig.args === 'function') {
     try {
@@ -221,7 +242,7 @@ export function representationHash(
       if (args == null) {
         return null;
       }
-      return hashTuple('args', getRepresentationIdentity(args));
+      return { kind: 'args', identity: getRepresentationIdentity(args) };
     } catch {
       return null;
     }
@@ -231,9 +252,38 @@ export function representationHash(
     if (key == null) {
       return null;
     }
-    return hashTuple('key', getRepresentationIdentity(key));
+    return { kind: 'key', identity: getRepresentationIdentity(key) };
   }
   return null;
+}
+
+/** Flat hash for tests / same-node parent grouping. */
+export function representationHash(
+  parent: Record<string, any>,
+  nodeSubschema: Subschema,
+  entityTypeName: string,
+  /** Context value tuple identity; required for contextual nodes. */
+  contextIdentity?: string | null,
+): string | null {
+  const parts = representationKeyParts(parent, nodeSubschema, entityTypeName);
+  if (parts == null) {
+    return null;
+  }
+  const sub = nodeSubschema.name ?? `anon:${entityTypeName}`;
+  return encodeEntityReuseHash(sub, entityTypeName, parts.kind, parts.identity, contextIdentity);
+}
+
+function representationLeaf(
+  parent: Record<string, any>,
+  nodeSubschema: Subschema,
+  entityTypeName: string,
+  contextIdentity?: string | null,
+): string | null {
+  const parts = representationKeyParts(parent, nodeSubschema, entityTypeName);
+  if (parts == null) {
+    return null;
+  }
+  return encodeEntityReuseLeaf(parts.kind, parts.identity, contextIdentity);
 }
 
 const mergeKeyFieldNamesBySubschema = new WeakMap<object, Map<string, Set<string>>>();
@@ -478,12 +528,24 @@ export function rememberEntityForReuse(
   if (!shouldRememberForPlan(ctx, nodeSubschema, entityTypeName, source)) {
     return;
   }
-  const hash = representationHash(parent, nodeSubschema, entityTypeName, contextIdentity);
-  if (!hash) {
+  const leaf = representationLeaf(parent, nodeSubschema, entityTypeName, contextIdentity);
+  if (!leaf) {
     return;
   }
-  if (!ctx.entityByRepHash) {
-    ctx.entityByRepHash = new Map();
+  let store = ctx.entityByRepHash;
+  if (!store) {
+    store = createEntityReuseStore();
+    ctx.entityByRepHash = store;
+  }
+  let byType = store.bySub.get(nodeSubschema);
+  if (!byType) {
+    byType = new Map();
+    store.bySub.set(nodeSubschema, byType);
+  }
+  let byLeaf = byType.get(entityTypeName);
+  if (!byLeaf) {
+    byLeaf = new Map();
+    byType.set(entityTypeName, byLeaf);
   }
   const leanTopKeys = ctx.entityReusePlanIndex?.get(
     entityReuseIndexKey(nodeSubschema, entityTypeName),
@@ -491,10 +553,16 @@ export function rememberEntityForReuse(
   // Snapshot parent once (arg fields already stripped). Prefer the richer
   // snapshot when the same rep was already seeded (root + later entity node).
   const snap = snapshotEntityForReuse(parent, nodeSubschema, entityTypeName, leanTopKeys);
-  const prior = ctx.entityByRepHash.get(hash);
-  // `prior` is always a previous snapshot (no arg fields), so merging snap on
-  // top matches snapshot({ ...prior, ...parent }) without a second filter pass.
-  ctx.entityByRepHash.set(hash, prior ? { ...prior, ...snap } : snap);
+  const prior = byLeaf.get(leaf);
+  if (prior) {
+    // Mutate the stored snapshot in place — tryReuse only reads it.
+    for (const key of Object.keys(snap)) {
+      prior[key] = snap[key];
+    }
+  } else {
+    byLeaf.set(leaf, snap);
+    store.size++;
+  }
 }
 
 /**
@@ -567,11 +635,11 @@ export function tryReuseEntityIntoParent(
   if (!hasContextIdentity && reuseSelectionSatisfiedBy(parent, reuseSelection, ctx.schema)) {
     return true;
   }
-  const hash = representationHash(parent, nodeSubschema, entityTypeName, contextIdentity);
-  if (!hash) {
+  const leaf = representationLeaf(parent, nodeSubschema, entityTypeName, contextIdentity);
+  if (!leaf) {
     return false;
   }
-  const cached = ctx.entityByRepHash.get(hash);
+  const cached = ctx.entityByRepHash.bySub.get(nodeSubschema)?.get(entityTypeName)?.get(leaf);
   if (!cached || !reuseSelectionSatisfiedBy(cached, reuseSelection, ctx.schema)) {
     return false;
   }

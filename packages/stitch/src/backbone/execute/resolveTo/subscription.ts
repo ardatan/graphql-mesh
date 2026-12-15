@@ -34,6 +34,7 @@ import type {
   QueryPlanSubscriptionNode,
 } from '../../types.js';
 import { executeDataflowPlan } from '../dataflow.js';
+import { createEntityReuseStore } from '../entityReuse.js';
 import {
   hydrateEventPayload,
   isTypeResolutionError,
@@ -429,7 +430,7 @@ function applyEventAndContinue(
         ...baseCtx,
         data: { [node.responseKey]: payload },
         errors: [...stampItemErrors],
-        entityByRepHash: new Map(),
+        entityByRepHash: createEntityReuseStore(),
         entityForks: undefined,
         abortRemainingNodes: false,
       };

@@ -817,11 +817,11 @@ export interface BackboneExecutionContext {
   data: Record<string, any>;
   errors: Error[];
   /**
-   * Representation-hash → entity object for reuse across nodes.
-   * Hash remember/copy runs on both wire and root-proxy paths so overlapping
-   * entity fetches stay deduped. Skipped for mutations / after errors.
+   * Entity reuse store: WeakMap(subschema) → type → leaf hash → snapshot.
+   * Nested maps avoid concatenating subschema+type into every Map key on the
+   * remember/tryReuse hot path. Skipped for mutations / after errors.
    */
-  entityByRepHash?: Map<string, Record<string, any>>;
+  entityByRepHash?: import('./execute/entityReuse.js').EntityReuseStore;
   /**
    * Plan-time entity-reuse consumers (subschema+type node counts and lean
    * snapshot keys). When set, remember/seed only runs when a later entity node

@@ -23,6 +23,7 @@ import { stampIslandIntrospectionDocuments } from '../island/introspection.js';
 import { flattenAndCoalescePlanNodes } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
+import { elideCoveredEntityFetches } from '../optimize/elideCoveredEntityFetches.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import {
   attachContextArgumentsToPlan,
@@ -312,6 +313,9 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
     // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
     stages.push(foldSameWaveSubgraphFetches);
+    // Drop entity Fetches already covered by an earlier BatchFetch selection
+    // along a nested path (reuse-only trailing hops such as REVIEWS@User).
+    stages.push(elideCoveredEntityFetches);
   }
   stages.push(
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn

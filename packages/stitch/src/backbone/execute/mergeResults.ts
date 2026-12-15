@@ -313,28 +313,58 @@ export function mergeEntityValues(existing: any, incoming: any): any {
     // `object` type with Object.keys strings hits TS2538 (symbol index).
     const left = existing as Record<string, any>;
     const right = incoming as Record<string, any>;
-    const lt = left.__typename as string | undefined;
-    const rt = right.__typename as string | undefined;
     const out: Record<string, any> = { ...left };
-    for (const key of Object.keys(right)) {
-      if (isDangerousObjectKey(key)) {
-        continue;
-      }
-      if (key === '__typename') {
-        // Prefer an already-resolved concrete typename over interfaceObject.
-        out[key] = lt ?? rt;
-        continue;
-      }
-      out[key] = mergeEntityValues(left[key], right[key]);
-    }
-    if (lt != null) {
-      out.__typename = lt;
-    } else if (rt != null) {
-      out.__typename = rt;
-    }
+    mergeEntityValuesInPlace(out, right);
     return out;
   }
   return incoming;
+}
+
+/**
+ * Mutate `left` with deep-merged fields from `right` (shareable-list aware).
+ * Used by {@link mergeEntityIntoParentOne} on the overlapping-key path so we
+ * do not allocate `{ ...parent }` + Object.assign per nested entity.
+ */
+function mergeEntityValuesInPlace(left: Record<string, any>, right: Record<string, any>): void {
+  const lt = left.__typename as string | undefined;
+  const rt = right.__typename as string | undefined;
+  for (const key of Object.keys(right)) {
+    if (isDangerousObjectKey(key)) {
+      continue;
+    }
+    if (key === '__typename') {
+      continue;
+    }
+    const lv = left[key];
+    const rv = right[key];
+    if (lv == null) {
+      left[key] = rv;
+      continue;
+    }
+    if (rv == null) {
+      continue;
+    }
+    if (Array.isArray(lv) && Array.isArray(rv)) {
+      left[key] = lv.length ? mergeShareableArrays(lv, rv) : rv;
+      continue;
+    }
+    if (
+      typeof lv === 'object' &&
+      typeof rv === 'object' &&
+      !Array.isArray(lv) &&
+      !Array.isArray(rv)
+    ) {
+      mergeEntityValuesInPlace(lv as Record<string, any>, rv as Record<string, any>);
+      continue;
+    }
+    left[key] = mergeEntityValues(lv, rv);
+  }
+  // Prefer an already-resolved concrete typename over interfaceObject.
+  if (lt != null) {
+    left.__typename = lt;
+  } else if (rt != null) {
+    left.__typename = rt;
+  }
 }
 
 /**
@@ -451,15 +481,10 @@ export function mergeEntityIntoParentOne(
     }
     return;
   }
-  // Overlapping keys: first-writer shareable lists + deep merge (avoid mergeDeep
-  // array replace/concat that flips OnlyA ↔ OnlyB under shareable paths).
-  const merged = mergeEntityValues(parent, resolverResult) as Record<string, any>;
-  Object.assign(parent, merged);
-  parent.__typename = resolveMergedTypename(
-    priorTypename,
-    merged.__typename as string | undefined,
-    schema,
-  );
+  // Overlapping keys: first-writer shareable lists + in-place deep merge
+  // (avoid `{ ...parent }` + Object.assign that flips OnlyA ↔ OnlyB).
+  mergeEntityValuesInPlace(parent, resolverResult);
+  parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
   stampSubschema(parent, subschema, undefined, skipDeep);
   // Annotate fresh nested objects from the node so later entity nodes can find
   // OBJECT_SUBSCHEMA_SYMBOL on children (root-proxy / full project only).
