@@ -14,13 +14,20 @@ import {
   type OperationDefinitionNode,
   type SelectionNode,
 } from 'graphql';
-import { annotateExternalObject, UNPATHED_ERRORS_SYMBOL } from '@graphql-tools/delegate';
+import {
+  annotateExternalObject as annotateExternalObjectImport,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
+} from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
 import { executor } from './executor.js';
 import { EMPTY_FRAGMENTS } from './types.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const annotateExternalObject = annotateExternalObjectImport;
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 /** Schemas that already have root proxying installed (no schema mutation). */
 const schemasWithRootProxying = new WeakSet<GraphQLSchema>();

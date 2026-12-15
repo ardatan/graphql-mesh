@@ -17,13 +17,13 @@ import {
   type GraphQLObjectType,
 } from 'graphql';
 import {
-  defaultMergedResolver as classicDefaultMergedResolver,
-  getReceiver,
-  getSubschema,
-  getUnpathedErrors,
-  isExternalObject,
+  defaultMergedResolver as classicDefaultMergedResolverImport,
+  getReceiver as getReceiverImport,
+  getSubschema as getSubschemaImport,
+  getUnpathedErrors as getUnpathedErrorsImport,
+  isExternalObject as isExternalObjectImport,
   isSubschemaConfig,
-  resolveExternalValue,
+  resolveExternalValue as resolveExternalValueImport,
   Subschema,
   type StitchingInfo,
   type SubschemaConfig,
@@ -53,6 +53,14 @@ import {
   type MergeTypeCandidate,
   type SubschemaConfigTransform,
 } from './types.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const classicDefaultMergedResolver = classicDefaultMergedResolverImport;
+const getReceiver = getReceiverImport;
+const getSubschema = getSubschemaImport;
+const getUnpathedErrors = getUnpathedErrorsImport;
+const isExternalObject = isExternalObjectImport;
+const resolveExternalValue = resolveExternalValueImport;
 
 export function stitchSchemas<TContext extends Record<string, any> = Record<string, any>>(
   options: IStitchSchemasOptions<TContext>,

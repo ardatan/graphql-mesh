@@ -2,9 +2,17 @@ import { GraphQLError, responsePathAsArray, type GraphQLResolveInfo } from 'grap
 import { isDangerousObjectKey, type ExecutionResult } from '@graphql-tools/utils';
 import { createDeferredPromise, fakePromise } from '@whatwg-node/promise-helpers';
 import { setOwnProp } from './isPrototypePollutingKey.js';
-import { annotateExternalObject, isExternalObject } from './mergeFields.js';
-import { RECEIVER_SYMBOL } from './symbols.js';
+import {
+  annotateExternalObject as annotateExternalObjectImport,
+  isExternalObject as isExternalObjectImport,
+} from './mergeFields.js';
+import { RECEIVER_SYMBOL as RECEIVER_SYMBOL_IMPORT } from './symbols.js';
 import { type DelegationContext } from './types.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const annotateExternalObject = annotateExternalObjectImport;
+const isExternalObject = isExternalObjectImport;
+const RECEIVER_SYMBOL = RECEIVER_SYMBOL_IMPORT;
 
 type Patch = {
   path?: ReadonlyArray<string | number>;

@@ -38,12 +38,12 @@ import {
 import {
   delegateToSchema,
   extractUnavailableFieldsFromSelectionSet,
-  FIELD_SUBSCHEMA_MAP_SYMBOL,
+  FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
   handleOverrideByDelegation,
-  isExternalObject,
-  OBJECT_SUBSCHEMA_SYMBOL,
+  isExternalObject as isExternalObjectImport,
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
   subtractSelectionSets,
-  UNPATHED_ERRORS_SYMBOL,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
   type BatchingOptions,
   type MergedFieldConfig,
   type MergedFieldContextArgument,
@@ -81,6 +81,12 @@ import {
   parseJoinDirective,
   type ProgressiveOverrideHandler,
 } from './utils.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
+const isExternalObject = isExternalObjectImport;
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 function keySelectionIncludesAllFields(
   keyFieldSet: string,

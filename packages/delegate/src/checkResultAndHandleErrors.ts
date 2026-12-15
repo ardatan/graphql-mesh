@@ -5,8 +5,11 @@ import {
   type GraphQLResolveInfo,
 } from 'graphql';
 import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
-import { resolveExternalValue } from './resolveExternalValue.js';
+import { resolveExternalValue as resolveExternalValueImport } from './resolveExternalValue.js';
 import { type DelegationContext } from './types.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const resolveExternalValue = resolveExternalValueImport;
 
 export function checkResultAndHandleErrors<TContext extends Record<string, any>>(
   // TODO: investigate the reason
