@@ -6,7 +6,7 @@ import {
   type GraphQLSchema,
   type SelectionSetNode,
 } from 'graphql';
-import type { PlanDraftNode } from '../types.js';
+import type { PathSegment, PlanDraftNode } from '../types.js';
 import { templatesNeedFieldArgs } from './resolveTo/arg/index.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { resolveToJsonSelectionsNeedFieldArgs } from './resolveTo/jsonSelection/index.js';
@@ -52,14 +52,22 @@ function selectedNames(selectionSet: SelectionSetNode): string[] {
   return names;
 }
 
-function rootTopKeys(selectionSet: SelectionSetNode | undefined): string[] {
+function rootTopKeys(selectionSet: SelectionSetNode | undefined): string[] | undefined {
+  const selections = selectionSet?.selections;
+  if (selections == null || selections.length === 0) {
+    return undefined;
+  }
   const names: string[] = [];
-  for (const sel of selectionSet?.selections ?? []) {
+  for (const sel of selections) {
     if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
       names.push(sel.alias?.value ?? sel.name.value);
     }
   }
-  return names;
+  return names.length === 0 ? undefined : names;
+}
+
+function flattenPathsKey(flattenPaths: PathSegment[][] | undefined): string {
+  return flattenPaths == null ? 'null' : JSON.stringify(flattenPaths);
 }
 
 function mergeKeysFor(
@@ -204,6 +212,7 @@ export function stampExecuteFacts(root: PlanDraftNode, planCtx: PlanCtx): PlanDr
       leafOnly: root.entityTypeName ? isLeafOnlySelection(root.selectionSet) : root.leafOnly,
       selectedFieldNames: selectedNames(root.selectionSet),
       rootTopResponseKeys: rootTopKeys(rootField?.selectionSet),
+      entityPathKey: root.entityTypeName != null ? flattenPathsKey(root.flattenPaths) : undefined,
       usedVariableNames: clientFieldNode ? usedNames(clientFieldNode) : root.usedVariableNames,
       mergeKeyNames: keys.mergeKeyNames,
       allMergeKeyNames: keys.allMergeKeyNames,

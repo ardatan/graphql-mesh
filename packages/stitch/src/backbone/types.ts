@@ -368,6 +368,12 @@ export type PlanDraftNode =
       stitchKeyInjects?: StitchKeyInject[];
       selectedFieldNames?: readonly string[];
       rootTopResponseKeys?: readonly string[];
+      /**
+       * Plan-time key for same-path entity Fetch grouping
+       * (`JSON.stringify(flattenPaths)`). Execute reads this instead of
+       * stringifying on every ready-set.
+       */
+      entityPathKey?: string;
       nullEntityLeafNames?: readonly string[];
       /** Merge-key field names for this node subschema. */
       mergeKeyNames?: readonly string[];

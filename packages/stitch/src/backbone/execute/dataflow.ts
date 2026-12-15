@@ -33,6 +33,9 @@ export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): 
   if (!node.entityTypeName) {
     return null;
   }
+  if (node.entityPathKey != null) {
+    return node.entityPathKey;
+  }
   const paths = node.flattenPaths;
   return paths == null ? 'null' : JSON.stringify(paths);
 }
