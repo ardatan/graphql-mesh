@@ -3,7 +3,6 @@ import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
-  collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
   deepSetPath,
   ensureUsedVariableValues,
   maybeAbortMutationAfterNullifiedRoot,
@@ -22,12 +21,18 @@ import {
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../../../types.js';
+import {
+  collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
+} from '../../entitiesAtPath.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
 import { runResolveToBatchGroup } from './runGroup.js';
 import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
 
+// Capture from entitiesAtPath directly (not executeQueryPlan barrel): capturing
+// the re-export during the dataflow <-> resolveTo cycle leaves the binding
+// undefined under CJS/Jest.
 const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 
 /**
