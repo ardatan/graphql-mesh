@@ -1,5 +1,7 @@
 import {
   GraphQLError,
+  astFromValue,
+  getNullableType,
   isInputObjectType,
   isInputType,
   isLeafType,
@@ -23,8 +25,9 @@ export type VariableCoerceResult =
   | { ok: false; error: GraphQLError };
 
 /**
- * Plan-time coercer for one operation variable. Defaults and non-null checks
- * are compiled here. Execute calls {@link coerce} on first read only.
+ * Plan-time coercer for one operation variable. Defaults, non-null checks, and
+ * GQL16 serialize-back live here. Execute calls {@link coerce} / {@link toWire}
+ * without re-walking input type kinds.
  */
 export type CompiledVariableCoercer = {
   name: string;
@@ -35,6 +38,11 @@ export type CompiledVariableCoercer = {
    * name (`undefined`). Does not read the wire map itself.
    */
   coerce: (wireValue: unknown) => VariableCoerceResult;
+  /**
+   * Serialize a coerced runtime value back to wire/input form (enum names,
+   * JSON). Type shape is closed over at plan time.
+   */
+  toWire: (coerced: unknown) => unknown;
 };
 
 export type QueryPlanVariableCoercers = ReadonlyMap<string, CompiledVariableCoercer>;
@@ -215,10 +223,93 @@ function compileType(
   return compiled;
 }
 
+type ValueToWire = (coerced: unknown) => unknown;
+
 /**
- * Compile one coercer per operation variable. Defaults are coerced once at
- * plan time. Execute only runs {@link CompiledVariableCoercer.coerce} for
- * names that are actually read.
+ * Compile serialize-back for one input type. List / input-object / leaf shape
+ * is fixed at plan time so execute does not re-run isListType / isInputObject.
+ */
+function compileToWire(
+  type: GraphQLInputType,
+  cache: Map<GraphQLInputType, ValueToWire>,
+): ValueToWire {
+  const cached = cache.get(type);
+  if (cached != null) {
+    return cached;
+  }
+
+  let compiled: ValueToWire = value => value;
+  cache.set(type, value => compiled(value));
+
+  const nullable = getNullableType(type);
+  if (isListType(nullable)) {
+    const item = compileToWire(nullable.ofType, cache);
+    compiled = coerced => {
+      if (coerced == null) {
+        return coerced;
+      }
+      if (!Array.isArray(coerced)) {
+        return coerced;
+      }
+      return coerced.map(entry => item(entry));
+    };
+  } else if (isInputObjectType(nullable)) {
+    const fields = Object.entries(nullable.getFields()).map(([fieldName, field]) => ({
+      name: fieldName,
+      toWire: compileToWire(field.type, cache),
+    }));
+    compiled = coerced => {
+      if (coerced == null) {
+        return coerced;
+      }
+      if (typeof coerced !== 'object') {
+        return coerced;
+      }
+      const out: Record<string, unknown> = Object.create(null);
+      for (const field of fields) {
+        if (!Object.prototype.hasOwnProperty.call(coerced, field.name)) {
+          continue;
+        }
+        out[field.name] = field.toWire((coerced as Record<string, unknown>)[field.name]);
+      }
+      return out;
+    };
+  } else if (isLeafType(nullable)) {
+    const leaf = nullable;
+    // astFromValue wants the original (possibly NonNull) type wrapper.
+    const astType = type;
+    compiled = coerced => {
+      if (coerced == null) {
+        return coerced;
+      }
+      try {
+        const ast = astFromValue(coerced, astType);
+        if (ast == null) {
+          return coerced;
+        }
+        const serialized = valueFromASTUntyped(ast);
+        try {
+          leaf.parseValue(serialized);
+          return serialized;
+        } catch {
+          return coerced;
+        }
+      } catch {
+        return coerced;
+      }
+    };
+  } else {
+    compiled = coerced => coerced;
+  }
+
+  cache.set(type, compiled);
+  return compiled;
+}
+
+/**
+ * Compile one coercer per operation variable. Defaults and wire serializers are
+ * built once at plan time. Execute only runs {@link CompiledVariableCoercer.coerce}
+ * / {@link CompiledVariableCoercer.toWire} for names that are needed.
  */
 export function compileVariableCoercers(
   schema: GraphQLSchema,
@@ -230,6 +321,7 @@ export function compileVariableCoercers(
   }
 
   const out = new Map<string, CompiledVariableCoercer>();
+  const wireCache = new Map<GraphQLInputType, ValueToWire>();
   for (const def of defs) {
     const name = def.variable.name.value;
     const inputType = typeFromAST(schema, def.type);
@@ -245,6 +337,7 @@ export function compileVariableCoercers(
     };
     const typeCache = new Map<GraphQLInputType, ValueCoercer>();
     const valueCoercer = compileType(inputType, typeCache, onLeafError);
+    const toWire = compileToWire(inputType, wireCache);
 
     let hasDefault = false;
     let defaultValue: unknown;
@@ -269,6 +362,7 @@ export function compileVariableCoercers(
       name,
       def,
       type: inputType,
+      toWire,
       coerce(wireValue: unknown): VariableCoerceResult {
         if (wireValue === undefined) {
           if (hasDefault) {

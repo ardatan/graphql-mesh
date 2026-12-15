@@ -1,18 +1,11 @@
 import {
-  astFromValue,
   getNamedType,
-  getNullableType,
-  isInputObjectType,
-  isInputType,
   isInterfaceType,
   isLeafType,
   isListType,
   isNonNullType,
   isObjectType,
-  typeFromAST,
-  valueFromASTUntyped,
   type GraphQLError as GraphQLErrorType,
-  type GraphQLInputType,
   type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
@@ -221,78 +214,20 @@ export function pickClientVariables(
 
 /**
  * GQL16 has no `sources[].value`. Serialize coerced runtime values back to
- * wire/input form (enum names, etc.) for raw subgraph hops.
- *
- * Walks lists / input objects per field so a failed asymmetric-scalar
- * round-trip does not fall back the whole variable. Leaf rule: use
- * serialize-back when `parseValue` accepts it; otherwise keep the coerced
- * runtime value for that leaf only.
+ * wire/input form via plan-compiled per-variable {@link CompiledVariableCoercer.toWire}.
+ * Execute does not re-walk input type kinds.
  */
-function wireValueFromCoerced(type: GraphQLInputType, coerced: unknown): unknown {
-  if (coerced == null) {
-    return coerced;
-  }
-  const nullable = getNullableType(type);
-  if (isListType(nullable)) {
-    if (!Array.isArray(coerced)) {
-      return coerced;
-    }
-    return coerced.map(item => wireValueFromCoerced(nullable.ofType, item));
-  }
-  if (isInputObjectType(nullable)) {
-    if (typeof coerced !== 'object') {
-      return coerced;
-    }
-    const out: Record<string, unknown> = Object.create(null);
-    for (const [fieldName, field] of Object.entries(nullable.getFields())) {
-      if (!Object.prototype.hasOwnProperty.call(coerced, fieldName)) {
-        continue;
-      }
-      out[fieldName] = wireValueFromCoerced(
-        field.type,
-        (coerced as Record<string, unknown>)[fieldName],
-      );
-    }
-    return out;
-  }
-  try {
-    const ast = astFromValue(coerced, type);
-    if (ast == null) {
-      return coerced;
-    }
-    const serialized = valueFromASTUntyped(ast);
-    if (isLeafType(nullable)) {
-      try {
-        nullable.parseValue(serialized);
-        return serialized;
-      } catch {
-        return coerced;
-      }
-    }
-    return serialized;
-  } catch {
-    return coerced;
-  }
-}
-
-/** @internal Exported for dual-bag / GQL16 asymmetric scalar regressions. */
 export function wireValuesFromCoerced(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   coerced: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
 ): Record<string, any> {
+  const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
   const wire: Record<string, any> = Object.create(null);
-  for (const def of operation.variableDefinitions ?? []) {
-    const name = def.variable.name.value;
-    if (!Object.prototype.hasOwnProperty.call(coerced, name)) {
-      continue;
-    }
-    const type = typeFromAST(schema, def.type);
-    if (type == null || !isInputType(type)) {
-      wire[name] = coerced[name];
-      continue;
-    }
-    wire[name] = wireValueFromCoerced(type, coerced[name]);
+  for (const name of Object.keys(coerced)) {
+    const coercer = coercers?.get(name);
+    wire[name] = coercer != null ? coercer.toWire(coerced[name]) : coerced[name];
   }
   return wire;
 }
@@ -347,9 +282,10 @@ export function buildDualVariableBags(
     if (sources != null && typeof sources === 'object' && !Array.isArray(sources)) {
       return { ok: true, wire: undefined, coerced, sources };
     }
+    const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
     return {
       ok: true,
-      wire: wireValuesFromCoerced(schema, operation, coerced),
+      wire: wireValuesFromCoerced(schema, operation, coerced, coercers),
       coerced,
     };
   }
@@ -369,9 +305,3 @@ export function buildDualVariableBags(
   return { ok: true, wire, coerced: createLazyVariableValues(coercers, varDefs, wire) };
 }
 
-/**
- * Rewrite a delegated subgraph request so the subgraph executor receives raw
- * wire values. Client names follow the raw-node rules. Generated variables are
- * serialized back when the gateway schema can name them, then the Upload
- * fallback still applies.
- */
