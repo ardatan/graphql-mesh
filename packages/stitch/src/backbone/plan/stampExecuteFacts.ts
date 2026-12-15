@@ -44,9 +44,15 @@ function usedNames(
 
 function selectedNames(selectionSet: SelectionSetNode): string[] {
   const names: string[] = [];
+  const seen = new Set<string>();
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-      names.push(sel.name.value);
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      seen.add(name);
+      names.push(name);
     }
   }
   return names;
