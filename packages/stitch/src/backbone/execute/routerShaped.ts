@@ -32,7 +32,6 @@ import {
   getBatchedMergeEntry as getBatchedMergeEntryImport,
   mergeArgsFromKeys as mergeArgsFromKeysImport,
 } from '../mergeEntry.js';
-import { getRepresentationIdentity as getRepresentationIdentityImport } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
 import type {
   BackboneExecutionContext,
@@ -47,6 +46,7 @@ import {
 } from './batchFetchNode.js';
 import { runOneNode as runOneNodeImport } from './dataflow.js';
 import {
+  batchedKeyIdentity as batchedKeyIdentityImport,
   registerReuseProducer as registerReuseProducerImport,
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
 } from './entityReuse.js';
@@ -63,12 +63,12 @@ import {
 // Capture live ESM bindings once (vitest export-getter tax on sticky hot path).
 const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const mergeArgsFromKeys = mergeArgsFromKeysImport;
-const getRepresentationIdentity = getRepresentationIdentityImport;
 const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
 const bindMergeNodeVariables = bindMergeNodeVariablesImport;
 const executeBatchFetchNode = executeBatchFetchNodeImport;
 const matchEntityParent = matchEntityParentImport;
 const runOneNode = runOneNodeImport;
+const batchedKeyIdentity = batchedKeyIdentityImport;
 const registerReuseProducer = registerReuseProducerImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 const locateRootFieldErrors = locateRootFieldErrorsImport;
@@ -303,16 +303,19 @@ function pushResultErrors(
   }
 }
 
+/** Shared empty hop vars — avoid per-root `Object.create(null)` alloc. */
+const EMPTY_HOP_VARIABLES: Record<string, any> = Object.create(null);
+
 function hopVariables(
   ctx: BackboneExecutionContext,
   variableNames: readonly string[] | undefined,
 ): Record<string, any> {
   const names = variableNames ?? [];
   if (!names.length) {
-    return Object.create(null);
+    return EMPTY_HOP_VARIABLES;
   }
   ensureUsedVariableValues(names, ctx.variableValues, ctx.variableCoercers);
-  return pickClientVariables(names, ctx) ?? Object.create(null);
+  return pickClientVariables(names, ctx) ?? EMPTY_HOP_VARIABLES;
 }
 
 function runRootFetch(
@@ -398,11 +401,8 @@ function runEntityFetch(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const identity = getRepresentationIdentity(
-      typeof key === 'object' && key != null
-        ? { __typename: node.entityTypeName, ...(key as object) }
-        : { __typename: node.entityTypeName, id: key },
-    );
+    // Match classic entityBatch: no `{ __typename, ...key }` alloc per parent.
+    const identity = batchedKeyIdentity(entry, key);
     let idx = identityToIndex.get(identity);
     if (idx == null) {
       idx = keys.length;
@@ -506,14 +506,11 @@ function runBatchFetch(
         parentKeyIndex[i] = -1;
         continue;
       }
-      const identity =
-        typeof key === 'string' || typeof key === 'number'
-          ? `${a.entityTypeName}\0${key}`
-          : getRepresentationIdentity({ __typename: a.entityTypeName, ...(key as object) });
-      let idx = identityToIndex.get(String(identity));
+      const identity = batchedKeyIdentity(entry, key);
+      let idx = identityToIndex.get(identity);
       if (idx == null) {
         idx = keys.length;
-        identityToIndex.set(String(identity), idx);
+        identityToIndex.set(identity, idx);
         keys.push(key);
       }
       parentKeyIndex[i] = idx;
