@@ -35,7 +35,11 @@ import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { leafKeysFromSelection } from './leafKeys.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
-import { remapMergeArgsToVariables, shouldForwardRawNodeVariable } from './variables.js';
+import {
+  nodeWireValue,
+  remapMergeArgsToVariables,
+  shouldForwardRawNodeVariable,
+} from './variables.js';
 
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
@@ -78,19 +82,19 @@ function bindContextClientVariables(
   if (names == null) {
     return out;
   }
-  const wire = ctx.wireVariableValues;
   for (const name of names) {
     if (!shouldForwardRawNodeVariable(ctx, name)) {
       continue;
     }
-    if (
+    // Same as pickClientVariables: hop remap can leave wire keys that the
+    // upstream coerced bag does not share — still forward the wire value.
+    const wireVal = nodeWireValue(ctx, name);
+    const hasCoerced =
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      out[name] = nodeVariableValue(
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-        ctx.variableValues[name],
-      );
+      ctx.variableValues[name] !== undefined;
+    const value = nodeVariableValue(wireVal, hasCoerced ? ctx.variableValues[name] : undefined);
+    if (value !== undefined) {
+      out[name] = value;
     }
   }
   return out;

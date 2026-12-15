@@ -1908,6 +1908,27 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       expect(seen).toEqual(['keep']);
     });
 
+    it('fills subscription args from wire when the coerced bag is empty', () => {
+      const schema = makeSchema();
+      const defs = parse(/* GraphQL */ `
+        subscription ($topic: String!) {
+          byFilterVar(filter: { topic: $topic }) {
+            id
+          }
+        }
+      `).definitions.flatMap(d =>
+        d.kind === Kind.OPERATION_DEFINITION ? (d.variableDefinitions ?? []) : [],
+      );
+      const emptySources = { topic: { signature: {} } };
+      const filled = variableValuesForSubscription(schema, defs, Object.create(null), {
+        wireValues: { topic: 'from-wire' },
+        sources: emptySources,
+        major: 17,
+      });
+      expect(filled.coerced).toEqual({ topic: 'from-wire' });
+      expect(filled.sources).not.toBe(emptySources);
+    });
+
     it('reuses the request coercion sources instead of coercing variables again', async () => {
       const schema = makeSchema();
       const sources = { topic: { signature: {}, value: 'from-request' } };

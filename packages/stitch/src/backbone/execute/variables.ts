@@ -225,14 +225,18 @@ export function pickClientVariables(
     // Same raw-node rules: only forward client-supplied names; prefer wire
     // form (enum names / JSON) over coerced internals, with coerced fallback
     // for non-plain runtime objects (Upload-like); keep explicit nulls.
+    // Wire may use hop-remapped names (`$input`) while the upstream coerced
+    // bag still has the client names (`$deviceInput`) — still forward wire.
     if (!shouldForwardRawNodeVariable(ctx, name)) {
       continue;
     }
-    if (
+    const wireVal = nodeWireValue(ctx, name);
+    const hasCoerced =
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      out[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
+      ctx.variableValues[name] !== undefined;
+    const value = nodeVariableValue(wireVal, hasCoerced ? ctx.variableValues[name] : undefined);
+    if (value !== undefined) {
+      out[name] = value;
       wrote = true;
     }
   }

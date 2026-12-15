@@ -5,9 +5,11 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { nodeVariableValue } from '../../src/backbone/execute/nodeVariableValue.js';
 import {
   buildDualVariableBags,
+  pickClientVariables,
   wireValuesFromCoerced,
 } from '../../src/backbone/execute/variables.js';
 import { getBackboneExecutorBySchema } from '../../src/backbone/index.js';
+import type { BackboneExecutionContext } from '../../src/backbone/types.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 
 /**
@@ -608,6 +610,16 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
     const coerced = upload.promise;
     expect(nodeVariableValue(upload, coerced)).toBe(coerced);
     expect(nodeVariableValue(Promise.resolve(1), 1)).toBe(1);
+  });
+
+  it('pickClientVariables forwards wire when coerced keys differ after remap', () => {
+    const input = { name: 'Bot', userName: 'Carlos', status: false };
+    const ctx = {
+      wireVariableValues: { input },
+      variableValues: { deviceInput: input },
+    } as unknown as BackboneExecutionContext;
+    expect(pickClientVariables(['input'], ctx)).toEqual({ input });
+    expect(pickClientVariables(['deviceInput'], ctx)).toBeUndefined();
   });
 
   it('raw Fetch prefers coerced when GQL17-style wire is Upload-like', async () => {

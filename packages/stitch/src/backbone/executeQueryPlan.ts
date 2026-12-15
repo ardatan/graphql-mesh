@@ -10,10 +10,7 @@ import { executeSubscription } from './execute/resolveTo/subscription.js';
 import { executeQueryPlanSelection } from './execute/runQueryPlan.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { lazyVariableErrors } from './lazyVariables.js';
-import {
-  pickUsedRequestVariables,
-  usedVariableNamesForDocument,
-} from './plan/passthrough.js';
+import { pickUsedRequestVariables, usedVariableNamesForDocument } from './plan/passthrough.js';
 import { completedDataForQueryPlanPublish } from './projectResult.js';
 import { flushQueryPlanPublish, runQueryPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
