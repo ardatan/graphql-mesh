@@ -6,7 +6,7 @@ import {
   type FragmentDefinitionNode,
   type OperationDefinitionNode,
 } from 'graphql';
-import { EMPTY_ARRAY, type PlanDraftNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { collectUsedVariableNames } from '../selection/usedVariables.js';
 
@@ -69,8 +69,7 @@ function stampIslandDocument(
   return {
     ...node,
     document,
-    variableNames:
-      usedVars.size === 0 ? (EMPTY_ARRAY as unknown as string[]) : [...usedVars],
+    variableNames: usedVars.size === 0 ? undefined : [...usedVars],
   };
 }
 

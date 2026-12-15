@@ -31,11 +31,7 @@ import {
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { ensureVariableValue } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
-import {
-  EMPTY_ARRAY,
-  type BackboneExecutionContext,
-  type QueryPlanNode,
-} from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
   deepSetPath,
@@ -258,7 +254,7 @@ export function executeFetchNode(
         // Match Island / transform-root: apply operation-variable defaults
         // before reading client field args for `{args.*}`.
         ensureUsedVariableValues(
-          node.resolveToWrite?.usedVariableNames ?? node.usedVariableNames ?? EMPTY_ARRAY,
+          node.resolveToWrite?.usedVariableNames ?? node.usedVariableNames,
           ctx.variableValues,
           ctx.variableCoercers,
         );
@@ -670,11 +666,7 @@ export function executeFetchNode(
       const nodeSubschema = node.subschema;
       const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-      ensureUsedVariableValues(
-        node.variableNames ?? EMPTY_ARRAY,
-        ctx.variableValues,
-        ctx.variableCoercers,
-      );
+      ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
       const args = fieldDef
         ? getArgumentValues(
             fieldDef,
@@ -956,9 +948,9 @@ export function executeFetchNode(
   }
 
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
-    const keyFields = node.mergeKeyNames ?? EMPTY_ARRAY;
+    const keyFields = node.mergeKeyNames;
     // Explicit null-keys from a prior node: skip without SATISFIABILITY_ERROR.
-    if (keyFields.length && parentHasNullMergeKey(primary.parent, keyFields)) {
+    if (keyFields?.length && parentHasNullMergeKey(primary.parent, keyFields)) {
       return;
     }
     // Unresolvable leftover (bio needing email): do not call merge with
@@ -973,7 +965,7 @@ export function executeFetchNode(
         primary.gatewayPath,
         mergedTypeInfo,
         node.leafKeySelection,
-        node.mergeKeyNames ?? EMPTY_ARRAY,
+        keyFields,
       )
     ) {
       return;

@@ -159,7 +159,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       result.errors = clientErrors as any;
     }
   }
-  // Handoff execute's coerced bag for projection (avoid a second parseValue).
+  // Handoff execute's coerced bag for publish / rare executor fallbacks.
   Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
     value: ctx.variableValues,
     enumerable: false,
@@ -167,7 +167,8 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     writable: true,
   });
 
-  // Wire fusion: project once here so the executor skips a second tree walk.
+  // Project once here with the same variable bag execute used (lazy or
+  // pre-coerced). Executor skips a second walk when WIRE_ALREADY_PROJECTED.
   const wireProjection = ctx.wireProjection;
   if (wireProjection != null && result.data != null && typeof result.data === 'object') {
     projectDataToOperation(
@@ -177,8 +178,8 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       ctx.variableValues,
       result,
       ctx.contextValue,
-      false,
-      ctx.rootValue,
+      wireProjection.preserveLocalRootLeaves,
+      ctx.projectionExecutionRoot ?? ctx.rootValue,
       wireProjection.projection,
       ctx.variableCoercers,
       wireProjection.inPlace,

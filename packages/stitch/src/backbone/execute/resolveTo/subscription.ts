@@ -484,9 +484,10 @@ function applyEventAndContinue(
             ctx.abortRemainingNodes = true;
             return { data: null };
           }
+          // Projection resolveType may read the published envelope as rootValue.
+          ctx.projectionExecutionRoot = rawPayload;
           const finalized = finalizeRootResult(ctx);
-          // Projection resolveType may read info.rootValue as the published
-          // envelope (not the parent bag under responseKey).
+          ctx.projectionExecutionRoot = undefined;
           Object.defineProperty(finalized, EXECUTION_ROOT, {
             value: rawPayload,
             enumerable: false,

@@ -19,7 +19,6 @@ import { awaitMaybePromises } from './executors.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { mergeRootValues } from './mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
-import { EMPTY_ARRAY } from '../types.js';
 import {
   ensureUsedVariableValues,
   isLeafOutputType,
@@ -96,7 +95,7 @@ export function executeIslandNode(
       () =>
         createDefaultExecutor(ctx.schema)({
           document: miniDoc,
-          variables: pickClientVariables(node.variableNames ?? EMPTY_ARRAY, ctx),
+          variables: pickClientVariables(node.variableNames, ctx),
           context: ctx.contextValue,
           rootValue: ctx.rootValue,
         }) as MaybePromise<ExecutionResult>,
@@ -120,11 +119,7 @@ export function executeIslandNode(
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const isRootIsland = parentType === rootType;
   const resolve = (isRootIsland ? getOriginalRootResolve(field) : undefined) ?? field.resolve;
-  ensureUsedVariableValues(
-    node.usedVariableNames ?? EMPTY_ARRAY,
-    ctx.variableValues,
-    ctx.variableCoercers,
-  );
+  ensureUsedVariableValues(node.usedVariableNames, ctx.variableValues, ctx.variableCoercers);
   const args = getArgumentValues(
     field,
     node.fieldNode,

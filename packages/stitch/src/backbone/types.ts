@@ -173,15 +173,18 @@ export interface StitchDelegatedDocument {
    * Plan-time bind list for {@link sourceDocument} variables. Each entry is one
    * execute write: optional {@link StitchDelegatedVariableBind.argName} means
    * the runtime field arg is the coerced/runtime source (wire still preferred).
+   * Omitted when the source document has no variables.
    */
-  sourceVariableBinds: readonly StitchDelegatedVariableBind[];
-  variableNames: string[];
+  sourceVariableBinds?: readonly StitchDelegatedVariableBind[];
+  /** Omitted when the transformed document has no variables. */
+  variableNames?: string[];
 
   /**
    * Per-transform request state. Execute reapplies transformRequest with real
    * argument values and passes the updated contexts into transformResult.
+   * Omitted when there are no transforms.
    */
-  transformationContexts: Array<Record<string, unknown>>;
+  transformationContexts?: Array<Record<string, unknown>>;
   overlappingAliases: boolean;
 }
 
@@ -809,13 +812,20 @@ export interface BackboneExecutionContext {
    */
   wireFinalResult?: boolean;
   /**
-   * When set with {@link wireFinalResult}, finalize runs client projection once
-   * (node/projection fusion) so the executor does not walk the tree again.
+   * When set, finalize runs client projection once (execute/projection fusion)
+   * so the executor does not walk the tree again or rebuild variable bags.
    */
   wireProjection?: {
     projection: ProjectionPlan;
     inPlace: boolean;
+    /** Root-proxy path: keep local Island leaves for graphql-js. */
+    preserveLocalRootLeaves: boolean;
   };
+  /**
+   * Subscription events: published envelope for projection resolveType /
+   * function fields. Set on the event path before {@link finalizeRootResult}.
+   */
+  projectionExecutionRoot?: unknown;
   /**
    * Contextual nodes may shallow-fork a shared parent so distinct context groups
    * do not leak writes. Ordinary merges into the source must also reach every

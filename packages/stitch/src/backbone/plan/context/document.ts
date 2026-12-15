@@ -14,7 +14,7 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from '../../mergeEntry.js';
-import { EMPTY_ARRAY, type PlanDraftNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { filterVariableDefinitions } from '../selection/usedVariables.js';
 import {
@@ -74,16 +74,20 @@ function clientVariableNames(
   used: Set<string>,
   mergeVariableName: string,
   contextNames: ReadonlySet<string>,
-): string[] {
+): string[] | undefined {
+  const defs = operation.variableDefinitions;
+  if (defs == null || defs.length === 0) {
+    return undefined;
+  }
   const names: string[] = [];
-  for (const def of operation.variableDefinitions ?? EMPTY_ARRAY) {
+  for (const def of defs) {
     const name = def.variable.name.value;
     if (!used.has(name) || name === mergeVariableName || contextNames.has(name)) {
       continue;
     }
     names.push(name);
   }
-  return names.length === 0 ? (EMPTY_ARRAY as unknown as string[]) : names;
+  return names.length === 0 ? undefined : names;
 }
 
 /**

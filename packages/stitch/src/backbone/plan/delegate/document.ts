@@ -18,7 +18,6 @@ import {
   EMPTY_ARRAY,
   type PlanDraftNode,
   type StitchDelegatedDocument,
-  type StitchDelegatedVariableBind,
 } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
@@ -99,14 +98,11 @@ export function compileDelegatedDocument(
     skipTypeMerging: true,
   } as DelegationContext<any>;
   const rawTransforms = subschema.transforms;
-  const transforms =
-    rawTransforms == null || rawTransforms.length === 0
-      ? EMPTY_ARRAY
-      : rawTransforms.slice().reverse();
-  const transformationContexts =
-    transforms.length === 0
-      ? EMPTY_ARRAY
-      : transforms.map(() => Object.create(null) as Record<string, unknown>);
+  const hasTransforms = rawTransforms != null && rawTransforms.length > 0;
+  const transforms = hasTransforms ? rawTransforms.slice().reverse() : undefined;
+  const transformationContexts = hasTransforms
+    ? transforms!.map(() => Object.create(null) as Record<string, unknown>)
+    : undefined;
   const sourceDocument = prepareGatewayDocument(request.document, delegationContext);
   const sourceOperation = sourceDocument.definitions.find(
     definition => definition.kind === Kind.OPERATION_DEFINITION,
@@ -133,14 +129,16 @@ export function compileDelegatedDocument(
     ...request,
     document: sourceDocument,
   };
-  for (let index = 0; index < transforms.length; index++) {
-    const transform = transforms[index];
-    if (transform?.transformRequest) {
-      transformedRequest = transform.transformRequest(
-        transformedRequest,
-        delegationContext,
-        transformationContexts[index]!,
-      );
+  if (transforms != null) {
+    for (let index = 0; index < transforms.length; index++) {
+      const transform = transforms[index];
+      if (transform?.transformRequest) {
+        transformedRequest = transform.transformRequest(
+          transformedRequest,
+          delegationContext,
+          transformationContexts![index]!,
+        );
+      }
     }
   }
   let overlappingAliases = false;
@@ -180,7 +178,7 @@ export function compileDelegatedDocument(
           ? sourceOperation.variableDefinitions
           : undefined;
       if (defs == null || defs.length === 0) {
-        return EMPTY_ARRAY as readonly StitchDelegatedVariableBind[];
+        return undefined;
       }
       const argNameByVariable = new Map<string, string>();
       for (const [argName, variableName] of Object.entries(sourceArgVariables)) {
@@ -198,11 +196,11 @@ export function compileDelegatedDocument(
           ? transformedOperation.variableDefinitions
           : undefined;
       if (defs == null || defs.length === 0) {
-        return EMPTY_ARRAY as unknown as string[];
+        return undefined;
       }
       return defs.map(definition => definition.variable.name.value);
     })(),
-    transformationContexts: transformationContexts as Array<Record<string, unknown>>,
+    transformationContexts,
     overlappingAliases,
   };
 }

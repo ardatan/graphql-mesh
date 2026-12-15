@@ -18,7 +18,7 @@ import {
   type QueryPlanVariableCoercers,
 } from '../plan/variableCoercers.js';
 import { ensureVariableValue } from '../runIf.js';
-import { EMPTY_ARRAY, EMPTY_OBJECT, type BackboneExecutionContext } from '../types.js';
+import type { BackboneExecutionContext } from '../types.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
@@ -148,10 +148,16 @@ export function unwrapNullabilityAliases(
 }
 
 export function ensureUsedVariableValues(
-  names: Iterable<string>,
+  names: Iterable<string> | null | undefined,
   variableValues: Record<string, any>,
   variableCoercers?: QueryPlanVariableCoercers,
 ): void {
+  if (names == null) {
+    return;
+  }
+  if (Array.isArray(names) && names.length === 0) {
+    return;
+  }
   for (const name of names) {
     ensureVariableValue(variableValues, name, variableCoercers);
   }
@@ -191,11 +197,11 @@ export function remapMergeArgsToVariables(
  * names come from the QueryPlan (Island.variableNames, etc.).
  */
 export function pickClientVariables(
-  names: readonly string[],
+  names: readonly string[] | null | undefined,
   ctx: BackboneExecutionContext,
-): Record<string, unknown> {
-  if (names.length === 0) {
-    return EMPTY_OBJECT;
+): Record<string, unknown> | undefined {
+  if (names == null || names.length === 0) {
+    return undefined;
   }
   const out: Record<string, unknown> = Object.create(null);
   let wrote = false;
@@ -214,7 +220,7 @@ export function pickClientVariables(
       wrote = true;
     }
   }
-  return wrote ? out : EMPTY_OBJECT;
+  return wrote ? out : undefined;
 }
 
 /**
@@ -230,7 +236,7 @@ export function wireValuesFromCoerced(
 ): Record<string, any> {
   const names = Object.keys(coerced);
   if (names.length === 0) {
-    return EMPTY_OBJECT;
+    return Object.create(null);
   }
   const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
   const wire: Record<string, any> = Object.create(null);
@@ -270,16 +276,19 @@ export function buildDualVariableBags(
   | { ok: false; errors: GraphQLErrorType[] } {
   const infoValues = request.info?.variableValues;
   if (infoValues != null) {
-    const coercedMap = getCoercedVariableValues(infoValues) ?? EMPTY_OBJECT;
-    const coerced = { ...coercedMap };
+    const coercedMap = getCoercedVariableValues(infoValues);
+    // Mutable bag: ensureVariableValue may fill defaults onto it. Do not share
+    // frozen EMPTY_OBJECT.
+    const coerced =
+      coercedMap != null ? { ...coercedMap } : (Object.create(null) as Record<string, any>);
     // Genuine GraphQL 17 wrapper: getCoercedVariableValues returns the inner
     // coerced map, not the info object itself. Keep sources for subscription
     // and publish even when the wire bag is request.variables.
     // Compare through unknown: getCoercedVariableValues returns a plain map,
     // while GraphQL 17 info.variableValues is a VariableValues wrapper.
     const sources =
+      coercedMap != null &&
       (coercedMap as unknown) !== (infoValues as unknown) &&
-      infoValues != null &&
       typeof infoValues === 'object'
         ? (infoValues as { sources?: Record<string, unknown> }).sources
         : undefined;
@@ -300,12 +309,12 @@ export function buildDualVariableBags(
   }
 
   const wire = request.variables;
-  const varDefs = operation.variableDefinitions ?? EMPTY_ARRAY;
-  if (!varDefs.length) {
+  const varDefs = operation.variableDefinitions;
+  if (varDefs == null || varDefs.length === 0) {
     return {
       ok: true,
       wire,
-      coerced: wire != null ? { ...wire } : EMPTY_OBJECT,
+      coerced: wire != null ? { ...wire } : Object.create(null),
     };
   }
 
@@ -316,37 +325,9 @@ export function buildDualVariableBags(
     return {
       ok: true,
       wire,
-      coerced: wire != null ? { ...wire } : EMPTY_OBJECT,
+      coerced: wire != null ? { ...wire } : Object.create(null),
     };
   }
   return { ok: true, wire, coerced: createLazyVariableValues(coercers, varDefs, wire) };
-}
-
-/**
- * Variable bag for post-execute client projection. Prefer execute's handoff
- * (lazy Proxy or already-coerced map) so parseValue never runs twice. Without a
- * handoff, build the same lazy bag execute uses: skip/include gates coerce on
- * first read via {@link ensureVariableValue} / {@link evaluateRunIf}.
- */
-export function projectionVariableValues(
-  handoff: Record<string, any> | undefined,
-  schema: GraphQLSchema,
-  operation: OperationDefinitionNode,
-  request: ExecutionRequest,
-  variableCoercers?: QueryPlanVariableCoercers,
-): Record<string, any> {
-  if (handoff != null) {
-    return handoff;
-  }
-  const wire = request.variables;
-  const varDefs = operation.variableDefinitions ?? EMPTY_ARRAY;
-  if (!varDefs.length) {
-    return wire ?? EMPTY_OBJECT;
-  }
-  const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
-  if (coercers == null) {
-    return wire ?? EMPTY_OBJECT;
-  }
-  return createLazyVariableValues(coercers, varDefs, wire);
 }
 

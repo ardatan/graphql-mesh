@@ -18,7 +18,6 @@ import {
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
 import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
-import { projectionVariableValues } from './execute/variables.js';
 import { COERCED_VARIABLE_VALUES, executeQueryPlan } from './executeQueryPlan.js';
 import { completedDataForQueryPlanPublish, projectDataToOperation } from './projectResult.js';
 import { flushQueryPlanPublish } from './pubsub/publish/run.js';
@@ -224,45 +223,39 @@ export function executor(
           if (handoff != null) {
             delete (event as any)[COERCED_VARIABLE_VALUES];
           }
-          // Same lazy / handoff bag as execute — no eager per-variable coerce.
-          const projectionVars = projectionVariableValues(
-            handoff,
-            schema,
-            operation,
-            request,
-            plan.variableCoercers,
-          );
-          const executionRoot =
-            event != null && typeof event === 'object' && EXECUTION_ROOT in event
-              ? (event as any)[EXECUTION_ROOT]
-              : request.rootValue;
+          const alreadyProjected = (event as any)[WIRE_ALREADY_PROJECTED] === true;
+          if (alreadyProjected) {
+            delete (event as any)[WIRE_ALREADY_PROJECTED];
+          }
+          // Finalize already projected with ctx.variableValues. Fallback only
+          // when the plan had no projection stamp (incomplete / edge paths).
+          if (!alreadyProjected) {
+            const executionRoot =
+              event != null && typeof event === 'object' && EXECUTION_ROOT in event
+                ? (event as any)[EXECUTION_ROOT]
+                : request.rootValue;
+            projectDataToOperation(
+              schema,
+              operation,
+              plan.fragments,
+              handoff ?? request.variables ?? Object.create(null),
+              event,
+              request.context,
+              request.info != null,
+              executionRoot,
+              plan.projection,
+              plan.variableCoercers,
+              request.info == null && plan.allowsInPlaceWireProjection === true,
+            );
+          }
           if (event != null && typeof event === 'object' && EXECUTION_ROOT in event) {
             delete (event as any)[EXECUTION_ROOT];
           }
-          projectDataToOperation(
-            schema,
-            operation,
-            plan.fragments,
-            projectionVars,
-            event,
-            request.context,
-            request.info != null,
-            executionRoot,
-            plan.projection,
-            plan.variableCoercers,
-            request.info == null && plan.allowsInPlaceWireProjection === true,
-          );
           return event;
         });
       }
-      // Always project: lifts ExternalObject / unpathed errors into
-      // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
-      // (`request.info`) keep local root leaves gateway-internal; direct
-      // executor clients receive serialized wire values.
-      // Reuse execute's coerced bag (handoff) — never rebuild bags / re-parseValue.
-      // Coerce-failure hands off an empty bag. Missing handoff is rare; then
-      // projectionVariableValues builds the same lazy bag execute uses.
-      // skip/include coerce on first read (evaluateRunIf → ensureVariableValue).
+      // Prefer execute's fused projection (same variable bag). Handoff is only
+      // for publish / rare no-projection fallback — never rebuild or re-coerce.
       const handoff = (result as any)[COERCED_VARIABLE_VALUES] as Record<string, any> | undefined;
       if (handoff != null) {
         delete (result as any)[COERCED_VARIABLE_VALUES];
@@ -271,14 +264,7 @@ export function executor(
       if (alreadyProjected) {
         delete (result as any)[WIRE_ALREADY_PROJECTED];
       }
-      const projectionVars = projectionVariableValues(
-        handoff,
-        schema,
-        operation,
-        request,
-        plan.variableCoercers,
-      );
-      // Wire fusion: finalize already projected. Root-proxy still projects here.
+      const projectionVars = handoff ?? request.variables ?? Object.create(null);
       if (!alreadyProjected) {
         projectDataToOperation(
           schema,

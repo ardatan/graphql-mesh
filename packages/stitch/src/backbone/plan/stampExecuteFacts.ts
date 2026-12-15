@@ -1,5 +1,5 @@
 import { Kind, type SelectionSetNode } from 'graphql';
-import { EMPTY_ARRAY, type PlanDraftNode } from '../types.js';
+import type { PlanDraftNode } from '../types.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { mergeKeyNamesFromSelection } from './selection/mergeKeys.js';
 import { collectUsedVariableNames } from './selection/usedVariables.js';
@@ -26,9 +26,11 @@ function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
   return true;
 }
 
-function usedNames(node: Parameters<typeof collectUsedVariableNames>[0]): readonly string[] {
+function usedNames(
+  node: Parameters<typeof collectUsedVariableNames>[0],
+): readonly string[] | undefined {
   const names = collectUsedVariableNames(node);
-  return names.size === 0 ? EMPTY_ARRAY : [...names];
+  return names.size === 0 ? undefined : [...names];
 }
 
 function selectedNames(selectionSet: SelectionSetNode): string[] {
@@ -55,12 +57,12 @@ function mergeKeysFor(
   planCtx: PlanCtx,
   subschema: Extract<PlanDraftNode, { kind: 'Fetch' }>['subschema'],
   entityTypeName: string | undefined,
-): { mergeKeyNames: string[]; allMergeKeyNames: string[] } {
+): {
+  mergeKeyNames: string[] | undefined;
+  allMergeKeyNames: string[] | undefined;
+} {
   if (entityTypeName == null) {
-    return {
-      mergeKeyNames: EMPTY_ARRAY as unknown as string[],
-      allMergeKeyNames: EMPTY_ARRAY as unknown as string[],
-    };
+    return { mergeKeyNames: undefined, allMergeKeyNames: undefined };
   }
   const merged = planCtx.stitchingInfo.mergedTypes[entityTypeName];
   const mergeKeyNames = mergeKeyNamesFromSelection(merged?.selectionSets.get(subschema));
@@ -73,8 +75,8 @@ function mergeKeysFor(
     }
   }
   return {
-    mergeKeyNames: mergeKeyNames.length === 0 ? (EMPTY_ARRAY as unknown as string[]) : mergeKeyNames,
-    allMergeKeyNames: all.size === 0 ? (EMPTY_ARRAY as unknown as string[]) : [...all],
+    mergeKeyNames: mergeKeyNames.length === 0 ? undefined : mergeKeyNames,
+    allMergeKeyNames: all.size === 0 ? undefined : [...all],
   };
 }
 

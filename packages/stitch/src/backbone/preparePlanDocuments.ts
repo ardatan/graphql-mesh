@@ -28,7 +28,7 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
-import { EMPTY_ARRAY, type PlanDraftNode, type StitchBatchAlias } from './types.js';
+import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -759,7 +759,7 @@ function buildRootFetchDocument(
   fieldNode: FieldNode,
   subgraphSchema: GraphQLSchema,
   operationType: OperationDefinitionNode['operation'] = operation.operation,
-): { document: DocumentNode; variableNames: readonly string[] } {
+): { document: DocumentNode; variableNames: readonly string[] | undefined } {
   // Keep nested @skip/@include for subgraph evaluation (provides-scope /
   // Condition). Root Condition nodes strip only the root field's own
   // directives before planning.
@@ -778,8 +778,7 @@ function buildRootFetchDocument(
     };
   }
   const usedVars = collectUsedVariableNames(cleaned);
-  const variableNames =
-    usedVars.size === 0 ? (EMPTY_ARRAY as unknown as string[]) : [...usedVars];
+  const variableNames = usedVars.size === 0 ? undefined : [...usedVars];
   const filteredDefs = filterVariableDefinitions(operation.variableDefinitions, usedVars);
   return {
     document: {

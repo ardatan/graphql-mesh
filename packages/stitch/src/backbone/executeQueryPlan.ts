@@ -130,13 +130,14 @@ export function executeQueryPlan(
     entityByRepHash: new Map(),
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
-    // Fuse client projection into finalize on the wire query/mutation path
-    // (one tree walk). Subscriptions project per-event in the executor map.
+    // Fuse client projection into finalize (one tree walk, shared variable bag).
+    // Subscriptions set projectionExecutionRoot per event before finalize.
     wireProjection:
-      wireFinalResult && plan.projection != null && plan.operation.operation !== 'subscription'
+      plan.projection != null
         ? {
             projection: plan.projection,
-            inPlace: plan.allowsInPlaceWireProjection === true,
+            inPlace: wireFinalResult && plan.allowsInPlaceWireProjection === true,
+            preserveLocalRootLeaves: !wireFinalResult,
           }
         : undefined,
     publishRootFields: plan.publishRootFields,

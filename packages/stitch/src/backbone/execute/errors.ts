@@ -524,9 +524,9 @@ export function emitSatisfiabilityIfUnresolvable(
   flattenPath: PathSegment[],
   mergedTypeInfo: NonNullable<StitchingInfo['mergedTypes'][string]>,
   leafSelection?: readonly StitchLeafKeyNode[],
-  keyFields: readonly string[] = [],
+  keyFields?: readonly string[],
 ): boolean {
-  if (!keyFields.length || parentHasMergeKeys(parent, keyFields)) {
+  if (keyFields == null || keyFields.length === 0 || parentHasMergeKeys(parent, keyFields)) {
     return false;
   }
   const sourceSubschema =

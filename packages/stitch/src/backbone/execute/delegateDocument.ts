@@ -9,7 +9,6 @@ import type { ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
   EMPTY_ARRAY,
-  EMPTY_OBJECT,
   type BackboneExecutionContext,
   type StitchDelegatedDocument,
 } from '../types.js';
@@ -42,15 +41,16 @@ function removeOverlappingAliases(result: any): any {
  * Bind only the plan-stamped source-document variables. Priority is resolved
  * into one wire + one runtime value, then {@link nodeVariableValue} writes
  * `variables[name]` once (wire preferred; Upload-like falls back to runtime).
+ * Returns undefined when there is nothing to bind (no empty-object allocate).
  */
 function bindDelegatedVariables(
   stamp: StitchDelegatedDocument,
   args: Record<string, unknown>,
   ctx: BackboneExecutionContext,
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
   const binds = stamp.sourceVariableBinds;
-  if (binds.length === 0) {
-    return EMPTY_OBJECT;
+  if (binds == null || binds.length === 0) {
+    return undefined;
   }
 
   const variables: Record<string, unknown> = Object.create(null);
@@ -87,7 +87,7 @@ function bindDelegatedVariables(
       wrote = true;
     }
   }
-  return wrote ? variables : EMPTY_OBJECT;
+  return wrote ? variables : undefined;
 }
 
 /**
@@ -107,12 +107,10 @@ export function executeDelegatedDocument(
   const variables = bindDelegatedVariables(stamp, args, ctx);
   const schema = (subschema.transformedSchema ?? subschema.schema) as GraphQLSchema;
   const rawTransforms = subschema.transforms;
-  // Empty: shared frozen list (no slice). Non-empty: copy then reverse so the
-  // subschema array is not mutated.
-  const transforms =
-    rawTransforms == null || rawTransforms.length === 0
-      ? EMPTY_ARRAY
-      : rawTransforms.slice().reverse();
+  const hasTransforms = rawTransforms != null && rawTransforms.length > 0;
+  // Non-empty: copy then reverse so the subschema array is not mutated.
+  // Empty: skip reverse/slice; shared EMPTY_ARRAY only for the tools API field.
+  const transforms = hasTransforms ? rawTransforms.slice().reverse() : undefined;
   const delegationContext = {
     subschema,
     subschemaConfig: subschema,
@@ -122,7 +120,7 @@ export function executeDelegatedDocument(
     context: ctx.contextValue,
     info,
     returnType,
-    transforms: rawTransforms == null || rawTransforms.length === 0 ? EMPTY_ARRAY : rawTransforms,
+    transforms: hasTransforms ? rawTransforms : EMPTY_ARRAY,
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;
@@ -131,14 +129,16 @@ export function executeDelegatedDocument(
     variables,
   };
   const transformContexts = stamp.transformationContexts;
-  for (let index = 0; index < transforms.length; index++) {
-    const transform = transforms[index];
-    if (transform?.transformRequest) {
-      request = transform.transformRequest(
-        request,
-        delegationContext,
-        transformContexts[index] ?? EMPTY_OBJECT,
-      );
+  if (transforms != null) {
+    for (let index = 0; index < transforms.length; index++) {
+      const transform = transforms[index];
+      if (transform?.transformRequest) {
+        request = transform.transformRequest(
+          request,
+          delegationContext,
+          transformContexts![index]!,
+        );
+      }
     }
   }
   // Same last step as Transformer.transformRequest. Plan-time finalize ran with
@@ -158,14 +158,12 @@ export function executeDelegatedDocument(
       }),
     result => {
       let next = result as any;
-      for (let index = transforms.length - 1; index >= 0; index--) {
-        const transform = transforms[index];
-        if (transform?.transformResult) {
-          next = transform.transformResult(
-            next,
-            delegationContext,
-            transformContexts[index] ?? EMPTY_OBJECT,
-          );
+      if (transforms != null) {
+        for (let index = transforms.length - 1; index >= 0; index--) {
+          const transform = transforms[index];
+          if (transform?.transformResult) {
+            next = transform.transformResult(next, delegationContext, transformContexts![index]!);
+          }
         }
       }
       if (overlappingAliases) {
