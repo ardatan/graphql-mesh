@@ -118,7 +118,7 @@ export function executeQueryPlan(
     wireVariableValues,
     variableSources: bags.sources,
     suppliedVariableNames,
-    variableDefaults: plan.variableDefaults,
+    variableCoercers: plan.variableCoercers,
     contextValue,
     rootValue: request.rootValue,
     signal: request.signal,
@@ -220,6 +220,6 @@ function selectQueryPlanExecution(plan: QueryPlan, ctx: BackboneExecutionContext
   if (branches == null) {
     return plan.plan;
   }
-  const value = ensureVariableValue(ctx.variableValues, branches.condition, ctx.variableDefaults);
+  const value = ensureVariableValue(ctx.variableValues, branches.condition, ctx.variableCoercers);
   return value === true ? branches.ifPlan : branches.elsePlan;
 }

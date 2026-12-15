@@ -9,23 +9,16 @@ import {
   isListType,
   isNonNullType,
   isObjectType,
-  Kind,
   typeFromAST,
   valueFromASTUntyped,
-  visit,
-  type DocumentNode,
   type GraphQLError as GraphQLErrorType,
   type GraphQLInputType,
   type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
-  type SelectionNode,
-  type SelectionSetNode,
-  type VariableDefinitionNode,
 } from 'graphql';
-import { createDefaultExecutor, getCoercedVariableValues } from '@graphql-tools/delegate';
-import type { Subschema } from '@graphql-tools/delegate';
-import type { ExecutionRequest, Executor } from '@graphql-tools/utils';
+import { getCoercedVariableValues } from '@graphql-tools/delegate';
+import type { ExecutionRequest } from '@graphql-tools/utils';
 import { coerceLazyVariableValue, createLazyVariableValues } from '../lazyVariables.js';
 import {
   compileVariableCoercers,
@@ -38,13 +31,6 @@ import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
 export const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
 
-/**
- * Whether a node variable should be forwarded on a raw subgraph request.
- * Typed plan defaults stay in `variableValues` for local evaluation; omit
- * originally absent names when the prepared document carries the default so
- * the subgraph sees the AST default (e.g. enum name) rather than a coerced
- * internal value.
- */
 /**
  * Raw node value for one name. A flat wire map is read directly. When that map
  * is absent, GraphQL 17 sources are read on demand: only an own `value` that
@@ -71,12 +57,9 @@ export function nodeWireValue(ctx: BackboneExecutionContext, name: string): unkn
 }
 
 export function shouldForwardRawNodeVariable(ctx: BackboneExecutionContext, name: string): boolean {
-  if ((ctx.suppliedVariableNames ?? EMPTY_SUPPLIED_VARIABLE_NAMES).has(name)) {
-    return true;
-  }
-  return !(
-    ctx.variableDefaults != null && Object.prototype.hasOwnProperty.call(ctx.variableDefaults, name)
-  );
+  // Only client-supplied names go on the wire. Plan defaults stay local so the
+  // subgraph document can apply its own AST default (enum name, etc.).
+  return (ctx.suppliedVariableNames ?? EMPTY_SUPPLIED_VARIABLE_NAMES).has(name);
 }
 
 /** True when the named type (after non-null / list wrappers) is a leaf. */
@@ -174,10 +157,10 @@ export function unwrapNullabilityAliases(
 export function ensureUsedVariableValues(
   names: Iterable<string>,
   variableValues: Record<string, any>,
-  variableDefaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
 ): void {
   for (const name of names) {
-    ensureVariableValue(variableValues, name, variableDefaults);
+    ensureVariableValue(variableValues, name, variableCoercers);
   }
 }
 
@@ -210,75 +193,16 @@ export function remapMergeArgsToVariables(
   return out;
 }
 
-export function filterVariableDefinitions(
-  defs: readonly VariableDefinitionNode[] | undefined,
-  used: Set<string>,
-): VariableDefinitionNode[] | undefined {
-  if (!defs?.length) {
-    return undefined;
-  }
-  const filtered = defs.filter(d => used.has(d.variable.name.value));
-  return filtered.length ? filtered : undefined;
-}
-
 /**
- * When sibling inline fragments select the same field with conflicting
- * nullability (User.id: ID! vs Admin.id: ID), rewrite with `_nullable_` /
- * `_nonNullable_` aliases - same as finalizeGatewayRequest.
+ * Bind plan-stamped client variable names for a hop. No document AST walk —
+ * names come from the QueryPlan (Island.variableNames, etc.).
  */
-
-export function addClientVariableDefinitions(
-  document: DocumentNode,
-  selectionSet: SelectionSetNode,
-  ctx: BackboneExecutionContext,
-): DocumentNode {
-  const used = new Set<string>();
-  visit(
-    { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '_' }, selectionSet },
-    {
-      Variable(v) {
-        used.add(v.name.value);
-      },
-    },
-  );
-  const clientDefs = filterVariableDefinitions(ctx.operation.variableDefinitions, used);
-  if (!clientDefs?.length) {
-    return document;
-  }
-  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
-  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
-    return document;
-  }
-  const existing = new Set((op.variableDefinitions ?? []).map(v => v.variable.name.value));
-  const extra = clientDefs.filter(d => !existing.has(d.variable.name.value));
-  if (!extra.length) {
-    return document;
-  }
-  return {
-    kind: Kind.DOCUMENT,
-    definitions: document.definitions.map(def => {
-      if (def.kind !== Kind.OPERATION_DEFINITION) {
-        return def;
-      }
-      return {
-        ...def,
-        variableDefinitions: [...(def.variableDefinitions ?? []), ...extra],
-      };
-    }),
-  };
-}
-
 export function pickClientVariables(
-  document: DocumentNode,
+  names: readonly string[],
   ctx: BackboneExecutionContext,
 ): Record<string, unknown> {
-  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
-  const out: Record<string, unknown> = {};
-  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
-    return out;
-  }
-  for (const def of op.variableDefinitions ?? []) {
-    const name = def.variable.name.value;
+  const out: Record<string, unknown> = Object.create(null);
+  for (const name of names) {
     // Same raw-node rules: only forward client-supplied names; prefer wire
     // form (enum names / JSON) over coerced internals, with coerced fallback
     // for non-plain runtime objects (Upload-like); keep explicit nulls.
@@ -451,82 +375,3 @@ export function buildDualVariableBags(
  * serialized back when the gateway schema can name them, then the Upload
  * fallback still applies.
  */
-export function rewriteSubgraphVariables(
-  document: DocumentNode,
-  variables: Record<string, any> | undefined,
-  ctx: BackboneExecutionContext,
-): Record<string, any> | undefined {
-  if (variables == null) {
-    return variables;
-  }
-  const op = document.definitions.find(def => def.kind === Kind.OPERATION_DEFINITION);
-  if (op == null || op.kind !== Kind.OPERATION_DEFINITION) {
-    return variables;
-  }
-  const clientNames = new Set(
-    (ctx.operation.variableDefinitions ?? []).map(def => def.variable.name.value),
-  );
-  const out: Record<string, any> = { ...variables };
-  for (const def of op.variableDefinitions ?? []) {
-    const name = def.variable.name.value;
-    if (clientNames.has(name)) {
-      if (!shouldForwardRawNodeVariable(ctx, name)) {
-        if (def.defaultValue != null) {
-          delete out[name];
-        }
-        continue;
-      }
-      if (
-        Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-        ctx.variableValues[name] !== undefined
-      ) {
-        out[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
-      }
-      continue;
-    }
-    if (!Object.prototype.hasOwnProperty.call(out, name) || out[name] === undefined) {
-      continue;
-    }
-    const type = typeFromAST(ctx.schema, def.type);
-    const serialized =
-      type != null && isInputType(type) ? wireValueFromCoerced(type, out[name]) : out[name];
-    out[name] = nodeVariableValue(serialized, out[name]);
-  }
-  return out;
-}
-
-/**
- * Subschema config whose executor rewrites variables before the real subgraph
- * executor runs. A plain config avoids Subschema private fields and keeps
- * merge resolver identity on the original subschema.
- */
-export function subschemaWithWireVariables(
-  subschema: Subschema,
-  ctx: BackboneExecutionContext,
-): Subschema {
-  const transformedSchema = subschema.transformedSchema ?? subschema.schema;
-  // Match delegateToSchema: the subgraph executor runs against the original
-  // schema after transforms rewrite the request. The transformed schema can
-  // share field objects with the gateway, whose root resolvers are proxies.
-  const base: Executor = subschema.executor ?? createDefaultExecutor(subschema.schema);
-  // `transformedSchema` makes isSubschema true, so delegate uses the already
-  // transformed schema and does not apply transforms a second time.
-  // `schema` stays the original so delegation context matches a real Subschema.
-  return {
-    name: subschema.name,
-    schema: subschema.schema,
-    transformedSchema,
-    executor(request: ExecutionRequest) {
-      return base({
-        ...request,
-        variables: rewriteSubgraphVariables(request.document, request.variables, ctx),
-      });
-    },
-    batch: subschema.batch,
-    batchingOptions: subschema.batchingOptions,
-    defer: subschema.defer,
-    rootValue: subschema.rootValue,
-    transforms: subschema.transforms,
-    merge: subschema.merge,
-  } as unknown as Subschema;
-}

@@ -95,7 +95,7 @@ export function executeIslandNode(
       () =>
         createDefaultExecutor(ctx.schema)({
           document: miniDoc,
-          variables: pickClientVariables(miniDoc, ctx),
+          variables: pickClientVariables(node.variableNames ?? [], ctx),
           context: ctx.contextValue,
           rootValue: ctx.rootValue,
         }) as MaybePromise<ExecutionResult>,
@@ -119,7 +119,7 @@ export function executeIslandNode(
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const isRootIsland = parentType === rootType;
   const resolve = (isRootIsland ? getOriginalRootResolve(field) : undefined) ?? field.resolve;
-  ensureUsedVariableValues(node.usedVariableNames ?? [], ctx.variableValues, ctx.variableDefaults);
+  ensureUsedVariableValues(node.usedVariableNames ?? [], ctx.variableValues, ctx.variableCoercers);
   const args = getArgumentValues(
     field,
     node.fieldNode,

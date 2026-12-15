@@ -256,7 +256,7 @@ export function executeFetchNode(
         ensureUsedVariableValues(
           node.resolveToWrite?.usedVariableNames ?? node.usedVariableNames ?? [],
           ctx.variableValues,
-          ctx.variableDefaults,
+          ctx.variableCoercers,
         );
         fieldArgs = getArgumentValues(
           gatewayField as any,
@@ -666,7 +666,7 @@ export function executeFetchNode(
       const nodeSubschema = node.subschema;
       const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-      ensureUsedVariableValues(node.variableNames ?? [], ctx.variableValues, ctx.variableDefaults);
+      ensureUsedVariableValues(node.variableNames ?? [], ctx.variableValues, ctx.variableCoercers);
       const args = fieldDef
         ? getArgumentValues(
             fieldDef,
@@ -719,7 +719,7 @@ export function executeFetchNode(
     if (node.variableNames?.length) {
       variables = Object.create(null);
       for (const name of node.variableNames) {
-        ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
+        ensureVariableValue(ctx.variableValues, name, ctx.variableCoercers);
         if (!shouldForwardRawNodeVariable(ctx, name)) {
           continue;
         }

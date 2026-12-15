@@ -13,7 +13,6 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
 import { compileVariableCoercers } from './plan/variableCoercers.js';
-import { collectVariableDefaults } from './runIf.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';
@@ -46,7 +45,6 @@ export function buildQueryPlan(
       operation,
       fragments,
       plan: emptyQueryPlanExecution(),
-      variableDefaults: collectVariableDefaults(operation, schema),
       variableCoercers: compileVariableCoercers(schema, operation),
       projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
@@ -130,7 +128,6 @@ export function buildQueryPlan(
       operation,
       fragments,
       plan: emptyQueryPlanExecution(),
-      variableDefaults: collectVariableDefaults(operation, schema),
       variableCoercers: compileVariableCoercers(schema, operation),
       ...(projection ? { projection } : {}),
       incomplete: true,

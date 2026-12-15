@@ -162,6 +162,11 @@ export interface StitchDelegatedDocument {
   argVariables: Record<string, string>;
   /** Argument names on {@link sourceDocument}, before request transforms rename them. */
   sourceArgVariables: Record<string, string>;
+  /**
+   * Variable names on {@link sourceDocument} before request transforms.
+   * Execute binds only these names (no full wire/coerced map scan).
+   */
+  sourceVariableNames: readonly string[];
   variableNames: string[];
   /**
    * Per-transform request state. Execute reapplies transformRequest with real
@@ -696,13 +701,9 @@ export interface QueryPlan {
     }
   >;
   /**
-   * Operation variable defaults from the document AST. Execute fills a missing
-   * variable into `variableValues` on first read (Condition / runIf / node args).
-   */
-  variableDefaults?: Record<string, any>;
-  /**
    * Plan-time per-variable coercers (default / non-null / input parse). The
    * direct executor path runs each coercer once on first variable read.
+   * Defaults live only here; execute does not keep a separate defaults map.
    */
   variableCoercers?: QueryPlanVariableCoercers;
   /**
@@ -755,8 +756,8 @@ export interface BackboneExecutionContext {
    * client value stay off the wire so subgraphs see AST defaults.
    */
   suppliedVariableNames?: ReadonlySet<string>;
-  /** From {@link QueryPlan.variableDefaults}; used by on-demand fill. */
-  variableDefaults?: Record<string, any>;
+  /** From {@link QueryPlan.variableCoercers}; on-demand default / coerce fill. */
+  variableCoercers?: QueryPlanVariableCoercers;
   contextValue: any;
   rootValue: any;
   signal?: AbortSignal;

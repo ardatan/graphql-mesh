@@ -5,7 +5,6 @@ import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import { planAllowsInPlaceWireProjection } from '../../project/inPlaceWire.js';
 import {
   andRunIf,
-  collectVariableDefaults,
   flattenConditionsToRunIf,
   isNeverRunIf,
   negateRunIf,
@@ -352,7 +351,6 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     allowsInPlaceWireProjection: planAllowsInPlaceWireProjection(root),
     publishRootFields: stampPublishRootFields(planCtx),
     finalizeRootFields: stampFinalizeRootFields(planCtx),
-    variableDefaults: collectVariableDefaults(stampOperation(planCtx), planCtx.schema),
     variableCoercers: compileVariableCoercers(planCtx.schema, stampOperation(planCtx)),
     incomplete: planCtx.incompleteReasons.size > 0,
     incompleteReasons: planCtx.incompleteReasons,

@@ -232,7 +232,7 @@ export function executor(
               };
           if (!isLazyVariableValues(projectionVars)) {
             for (const def of operation.variableDefinitions ?? []) {
-              ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
+              ensureVariableValue(projectionVars, def.variable.name.value, plan.variableCoercers);
             }
           }
           const executionRoot =
@@ -252,7 +252,7 @@ export function executor(
             request.info != null,
             executionRoot,
             plan.projection,
-            plan.variableDefaults,
+            plan.variableCoercers,
             request.info == null && plan.allowsInPlaceWireProjection === true,
           );
           return event;
@@ -281,7 +281,7 @@ export function executor(
           };
       if (!isLazyVariableValues(projectionVars)) {
         for (const def of operation.variableDefinitions ?? []) {
-          ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
+          ensureVariableValue(projectionVars, def.variable.name.value, plan.variableCoercers);
         }
       }
       // Wire fusion: finalize already projected. Root-proxy still projects here.
@@ -296,7 +296,7 @@ export function executor(
           request.info != null,
           request.rootValue,
           plan.projection,
-          plan.variableDefaults,
+          plan.variableCoercers,
           request.info == null && plan.allowsInPlaceWireProjection === true,
         );
       }

@@ -4,6 +4,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
+import type { QueryPlanVariableCoercers } from '../plan/variableCoercers.js';
 import {
   pushNonNullMissError as pushNonNullMissErrorImport,
   pushProjectionError as pushProjectionErrorImport,
@@ -44,7 +45,7 @@ function projectOnce(
   const fields = collectProjectionFields(
     walkCtx.projection.root,
     walkCtx.variableValues,
-    walkCtx.variableDefaults,
+    walkCtx.variableCoercers,
   );
   // Plain `{}` (gateway #2816): V8 fast properties on the projected response.
   const projected: Record<string, any> = {};
@@ -183,7 +184,7 @@ export function projectDataToOperation(
   executionRoot?: unknown,
   /** Prebuilt projection plan; built on demand when omitted. */
   projectionPlan?: ProjectionPlan,
-  variableDefaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
   /**
    * When true with wire mode: mutate execute objects in place. Caller must
    * ensure the stitch plan has no `@resolveTo` / `@fromContext` nodes.
@@ -206,7 +207,7 @@ export function projectDataToOperation(
     schema,
     fragments,
     variableValues,
-    variableDefaults,
+    variableCoercers,
     result,
     contextValue,
     operation,

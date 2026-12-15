@@ -53,7 +53,7 @@ export function projectAbstractObject(
   const fields = collectProjectionFields(
     plan,
     ctx.variableValues,
-    ctx.variableDefaults,
+    ctx.variableCoercers,
     abstractArmOk,
   );
 

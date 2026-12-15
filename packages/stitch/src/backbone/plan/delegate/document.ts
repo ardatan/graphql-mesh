@@ -161,6 +161,10 @@ export function compileDelegatedDocument(
     fieldName,
     argVariables,
     sourceArgVariables,
+    sourceVariableNames: (sourceOperation?.kind === Kind.OPERATION_DEFINITION
+      ? (sourceOperation.variableDefinitions ?? [])
+      : []
+    ).map(definition => definition.variable.name.value),
     variableNames: (transformedOperation?.kind === Kind.OPERATION_DEFINITION
       ? (transformedOperation.variableDefinitions ?? [])
       : []

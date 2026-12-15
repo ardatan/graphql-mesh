@@ -159,7 +159,7 @@ export function executeResolveToBatchFetch(
       ensureUsedVariableValues(
         batch.usedVariableNames ?? [],
         ctx.variableValues,
-        ctx.variableDefaults,
+        ctx.variableCoercers,
       );
       fieldArgs = getArgumentValues(
         gatewayField as any,

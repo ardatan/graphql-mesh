@@ -1,3 +1,4 @@
+import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 import { ensureVariableValue } from './runIf.js';
 import type { PlanDraftNode, QueryPlanDependencies, QueryPlanNode } from './types.js';
 
@@ -23,12 +24,12 @@ export function collectExecutableNodes(
   node: PlanDraftNode,
   out: ScheduledNode[],
   variableValues: Record<string, any>,
-  variableDefaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
 ): void {
   if (node.kind === 'Subscription') {
     // Subscribe node itself is not a dataflow ScheduledNode — continue runs per event.
     if (node.continue) {
-      collectExecutableNodes(node.continue, out, variableValues, variableDefaults);
+      collectExecutableNodes(node.continue, out, variableValues, variableCoercers);
     }
     return;
   }
@@ -38,21 +39,21 @@ export function collectExecutableNodes(
       (node.kind === 'Island' || node.kind === 'Fetch' || node.kind === 'BatchFetch') &&
       node.continue
     ) {
-      collectExecutableNodes(node.continue, out, variableValues, variableDefaults);
+      collectExecutableNodes(node.continue, out, variableValues, variableCoercers);
     }
     return;
   }
   if (node.kind === 'Condition') {
-    const value = ensureVariableValue(variableValues, node.condition, variableDefaults);
+    const value = ensureVariableValue(variableValues, node.condition, variableCoercers);
     const taken = value === true ? node.ifClause : node.elseClause;
     if (taken) {
-      collectExecutableNodes(taken, out, variableValues, variableDefaults);
+      collectExecutableNodes(taken, out, variableValues, variableCoercers);
     }
     return;
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     for (const child of node.nodes) {
-      collectExecutableNodes(child, out, variableValues, variableDefaults);
+      collectExecutableNodes(child, out, variableValues, variableCoercers);
     }
   }
 }

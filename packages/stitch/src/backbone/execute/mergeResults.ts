@@ -180,7 +180,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       false,
       ctx.rootValue,
       wireProjection.projection,
-      ctx.variableDefaults,
+      ctx.variableCoercers,
       wireProjection.inPlace,
     );
     Object.defineProperty(result, WIRE_ALREADY_PROJECTED, {

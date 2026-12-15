@@ -255,7 +255,7 @@ export function bindMergeNodeVariables(
     return variables;
   }
   for (const name of clientVariableNames) {
-    ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
+    ensureVariableValue(ctx.variableValues, name, ctx.variableCoercers);
     if (!shouldForwardRawNodeVariable(ctx, name)) {
       continue;
     }
@@ -342,7 +342,7 @@ export function executeBatchFetchNode(
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (node.resolveToBatch) {
-    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableDefaults)) {
+    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableCoercers)) {
       return;
     }
     return executeResolveToBatchFetch(node, ctx);
@@ -351,7 +351,7 @@ export function executeBatchFetchNode(
     return;
   }
   const activeAliases = node.aliases.filter(a =>
-    evaluateRunIf(a.runIf ?? node.runIf, ctx.variableValues, ctx.variableDefaults),
+    evaluateRunIf(a.runIf ?? node.runIf, ctx.variableValues, ctx.variableCoercers),
   );
   if (!activeAliases.length) {
     return;

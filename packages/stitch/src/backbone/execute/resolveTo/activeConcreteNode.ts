@@ -48,7 +48,7 @@ export function planHasActiveConcreteResolveToWrite(
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
       (ancestors == null ||
         ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
-      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
+      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableCoercers) &&
       resolveToWriteFlattenPathsOverlap(n.flattenPaths, abstractFlattenPath) &&
       coverageSelectionCovers(n.delegatedCoverage, neededCoverage, variableValues)
     ) {
@@ -61,7 +61,7 @@ export function planHasActiveConcreteResolveToWrite(
       parentMatchesTypeGuard({ __typename: concreteTypeName }, n.parentTypeGuard, ctx.schema) &&
       (ancestors == null ||
         ancestorsMatchTypeGuards(ancestors, n.ancestorTypeGuards, ctx.schema)) &&
-      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableDefaults) &&
+      evaluateRunIf(n.runIf, ctx.variableValues, ctx.variableCoercers) &&
       resolveToWriteFlattenPathsOverlap(
         n.aliases.flatMap(a => a.flattenPaths),
         abstractFlattenPath,

@@ -7,6 +7,7 @@ import {
   isNonNullType,
   typeFromAST,
   valueFromAST,
+  valueFromASTUntyped,
   type GraphQLInputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
@@ -252,7 +253,12 @@ export function compileVariableCoercers(
         defaultValue = valueFromAST(def.defaultValue, inputType);
         hasDefault = true;
       } catch {
-        hasDefault = false;
+        try {
+          defaultValue = valueFromASTUntyped(def.defaultValue);
+          hasDefault = true;
+        } catch {
+          hasDefault = false;
+        }
       }
     }
 
