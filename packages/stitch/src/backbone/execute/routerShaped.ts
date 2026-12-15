@@ -17,8 +17,8 @@
  * - plan-stamped reuseFrom → copy leaves from earlier producers
  */
 import {
-  GraphQLError,
   getNamedType,
+  GraphQLError,
   isAbstractType,
   isObjectType,
   isUnionType,

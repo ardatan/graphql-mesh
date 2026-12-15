@@ -611,13 +611,7 @@ export function executeFetchNode(
         const skipDeep = ctx.wireFinalResult === true;
         const unwrapped = unwrapNullabilityAliases(value);
         let annotated: any;
-        annotated = annotateValue(
-          unwrapped,
-          errors,
-          node.subschema,
-          new WeakSet(),
-          skipDeep,
-        );
+        annotated = annotateValue(unwrapped, errors, node.subschema, new WeakSet(), skipDeep);
         if (annotated != null) {
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
@@ -811,10 +805,7 @@ export function executeFetchNode(
   }
   // Plan-stamped reuseFrom runs even when hash tryReuse is off (leanWire).
   // Contextual identity is never passed here.
-  if (
-    !opts?.forceRememberReuse &&
-    (reusePhase.tryReuse || (node.reuseFrom?.length ?? 0) > 0)
-  ) {
+  if (!opts?.forceRememberReuse && (reusePhase.tryReuse || (node.reuseFrom?.length ?? 0) > 0)) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(

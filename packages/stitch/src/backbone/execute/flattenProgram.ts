@@ -16,7 +16,9 @@ export type FlattenCollector = {
   ): void;
 };
 
-function compileEntityOnlyWalker(path: PathSegment[]): (value: any, out: Array<Record<string, any>>) => void {
+function compileEntityOnlyWalker(
+  path: PathSegment[],
+): (value: any, out: Array<Record<string, any>>) => void {
   function walk(value: any, depth: number, out: Array<Record<string, any>>): void {
     if (value == null) {
       return;

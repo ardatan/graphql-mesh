@@ -130,9 +130,7 @@ export function undoEntityReuseNode(
 }
 
 /** True when any plan hint can remember across entity nodes (count >= 2). */
-export function planCanCrossEntityReuse(
-  index: EntityReusePlanIndex | null | undefined,
-): boolean {
+export function planCanCrossEntityReuse(index: EntityReusePlanIndex | null | undefined): boolean {
   if (index == null) {
     // Ad-hoc / tests without an index: keep prior always-on behavior.
     return true;
@@ -550,19 +548,12 @@ export function rememberEntityForReuse(
   // store. Presence tryReuse stays on. Kill with MESH_EXP_LEAN_HASH=1.
   // Prefetch still seeds the hash store (force) so the real lean node can
   // tryReuse nested parents without a second inventory HTTP.
-  if (
-    ctx.leanWire === true &&
-    process.env.MESH_EXP_LEAN_HASH !== '1' &&
-    force !== true
-  ) {
+  if (ctx.leanWire === true && process.env.MESH_EXP_LEAN_HASH !== '1' && force !== true) {
     return;
   }
   // Prefetch force-remember must seed even when the plan hint would skip a
   // normal entity remember (count edge cases); the real node reads this store.
-  if (
-    force !== true &&
-    !shouldRememberForPlan(ctx, nodeSubschema, entityTypeName, source)
-  ) {
+  if (force !== true && !shouldRememberForPlan(ctx, nodeSubschema, entityTypeName, source)) {
     return;
   }
   const leaf = representationLeaf(parent, nodeSubschema, entityTypeName, contextIdentity);
@@ -718,11 +709,7 @@ export function tryReuseFromPlanSources(
       continue;
     }
     for (const source of sources) {
-      if (
-        parentType != null &&
-        source.__typename != null &&
-        source.__typename !== parentType
-      ) {
+      if (parentType != null && source.__typename != null && source.__typename !== parentType) {
         continue;
       }
       if (entityKeyForReuse(source) !== parentKey) {

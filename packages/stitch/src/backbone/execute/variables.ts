@@ -148,10 +148,7 @@ export function unwrapNullabilityAliases(
   // Lean / federation payloads almost never use nullability aliases. Avoid a
   // full deep clone when the tree has no `_nullable_` / `_nonNullable_` keys.
   // MESH_EXP_LEAN_OFF forces the classic deep-clone path for A/B.
-  if (
-    process.env.MESH_EXP_LEAN_OFF !== '1' &&
-    !hasNullabilityAliasKey(value, new WeakSet())
-  ) {
+  if (process.env.MESH_EXP_LEAN_OFF !== '1' && !hasNullabilityAliasKey(value, new WeakSet())) {
     return value;
   }
   const cache = seen ?? new WeakMap<object, any>();

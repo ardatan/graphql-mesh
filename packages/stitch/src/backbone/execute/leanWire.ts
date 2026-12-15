@@ -48,10 +48,7 @@ export function leanMergeEntityIntoParent(
   parent: Record<string, any>,
   entity: Record<string, any>,
   subschema: Subschema,
-  resolveTypename?: (
-    prior: string | undefined,
-    next: string | undefined,
-  ) => string | undefined,
+  resolveTypename?: (prior: string | undefined, next: string | undefined) => string | undefined,
 ): void {
   for (const key in entity) {
     if (key === '__typename' || isDangerousObjectKey(key)) {
@@ -69,12 +66,7 @@ export function leanMergeEntityIntoParent(
     ) {
       // Overlapping nested object: merge keys into the existing parent object
       // so shared identity / later hops keep the same reference.
-      leanMergeEntityIntoParent(
-        prior,
-        next as Record<string, any>,
-        subschema,
-        resolveTypename,
-      );
+      leanMergeEntityIntoParent(prior, next as Record<string, any>, subschema, resolveTypename);
       continue;
     }
     // Shareable lists: keep parent list when lengths match and only typenames
