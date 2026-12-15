@@ -1,6 +1,6 @@
 import { type GraphQLError, type GraphQLSchema } from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
-import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
@@ -186,7 +186,9 @@ export function executeQueryPlan(
 
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
+  // Also required for direct-wire plans that still include Island hops.
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
+
   const runPlan = () => {
     // Flat sync-topo execution skips the per-request dataflow pump when safe.
     // Both modes read the same nodes, dependencies, and topo order.
@@ -195,6 +197,47 @@ export function executeQueryPlan(
     }
     return executeDataflowPlan(selected, ctx);
   };
+
+  // Sticky / lean wire query: sync schedule + no publish → Exp-style finalize
+  // (no handleMaybePromise nesting, no publish/flush handoff).
+  const leanSyncWire =
+    wireFinalResult &&
+    selected.mode === 'syncTopo' &&
+    plan.publish == null &&
+    plan.operation.operation === 'query';
+
+  if (leanSyncWire) {
+    const finish = (): ExecutionResult => {
+      try {
+        const failed = lazyCoercionRequestError(variableValues);
+        if (failed != null) {
+          return failed;
+        }
+        const result = finalizeRootResult(ctx);
+        const afterProject = lazyCoercionRequestError(variableValues);
+        return afterProject ?? result;
+      } finally {
+        setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+      }
+    };
+    const scheduled = runPlan();
+    if (!isPromise(scheduled)) {
+      return finish();
+    }
+    return handleMaybePromise(
+      () => scheduled,
+      finish,
+      err => {
+        setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+        const failed = lazyCoercionRequestError(variableValues);
+        if (failed != null) {
+          return failed;
+        }
+        throw err;
+      },
+    );
+  }
+
   return handleMaybePromise(
     runPlan,
     () => {

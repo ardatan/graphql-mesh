@@ -343,7 +343,17 @@ function projectObjectInPlace(
       Reflect.deleteProperty(value, key);
     }
   }
-  stripWireAnnotations(value);
+  // Plain-bag lean wire: only the root bag carries OBJECT_SUBSCHEMA; nested
+  // objects inherit fromSubgraph via threading — skip annotation delete +
+  // setPrototypeOf when already clean (Exp-style sticky hot path).
+  if (
+    hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL) ||
+    hasOwnAnnotation(value, FIELD_SUBSCHEMA_MAP_SYMBOL) ||
+    hasOwnAnnotation(value, UNPATHED_ERRORS_SYMBOL) ||
+    hasOwnAnnotation(value, PLAN_RESOLVED_KEYS)
+  ) {
+    stripWireAnnotations(value);
+  }
   if (Object.getPrototypeOf(value) !== null) {
     Object.setPrototypeOf(value, null);
   }

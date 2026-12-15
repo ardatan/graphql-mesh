@@ -87,6 +87,29 @@ export function stampConcreteTypename(value: any, returnType: GraphQLOutputType)
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
 export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
+  // Lean wire sticky path (Exp-style): bag is already the result, no error /
+  // symbol / finalizeRootFields traffic — project in place and return.
+  if (ctx.wireFinalResult && ctx.leanWire === true && ctx.errors.length === 0) {
+    const result: ExecutionResult = { data: ctx.data };
+    const wireProjection = ctx.wireProjection;
+    if (wireProjection != null && result.data != null && typeof result.data === 'object') {
+      projectDataToOperation(
+        ctx.schema,
+        ctx.operation,
+        ctx.fragments,
+        ctx.variableValues,
+        result,
+        ctx.contextValue,
+        wireProjection.preserveLocalRootLeaves,
+        ctx.projectionExecutionRoot ?? ctx.rootValue,
+        wireProjection.projection,
+        ctx.variableCoercers,
+        wireProjection.inPlace,
+      );
+    }
+    return result;
+  }
+
   // Wire path: mutate the execute bag in place (no symbol preserve / spread).
   // Root-proxy still shallow-copies so ExternalObject symbols survive.
   const data: Record<string, any> = ctx.wireFinalResult
@@ -96,12 +119,15 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
 
   const finalizeRootFields = ctx.finalizeRootFields;
   if (finalizeRootFields != null) {
+    const hasErrors = ctx.errors.length > 0;
     for (const field of finalizeRootFields) {
       const responseKey = field.responseKey;
-      const hasFieldError = ctx.errors.some(e => {
-        const path = (e as GraphQLError).path;
-        return !path?.length || path[0] === responseKey;
-      });
+      const hasFieldError =
+        hasErrors &&
+        ctx.errors.some(e => {
+          const path = (e as GraphQLError).path;
+          return !path?.length || path[0] === responseKey;
+        });
       const missing = !(responseKey in data) || data[responseKey] === undefined;
       if (missing && hasFieldError) {
         if (!field.nullable) {
