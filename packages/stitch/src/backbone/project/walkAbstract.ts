@@ -5,7 +5,10 @@ import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypenam
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionCollectedField } from '../plan/projection/types.js';
 import { isPlanResolvedField as isPlanResolvedFieldImport } from '../planResolvedFields.js';
-import { copyExternalObjectAnnotations, hasOwnAnnotation } from './annotations.js';
+import {
+  copyExternalObjectAnnotations as copyExternalObjectAnnotationsImport,
+  hasOwnAnnotation as hasOwnAnnotationImport,
+} from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
 import {
   childResponsePath as childResponsePathImport,
@@ -20,6 +23,8 @@ const childResponsePath = childResponsePathImport;
 const noteMissedNonNullField = noteMissedNonNullFieldImport;
 const projectPlannedValue = projectPlannedValueImport;
 const collectProjectionFields = collectProjectionFieldsImport;
+const copyExternalObjectAnnotations = copyExternalObjectAnnotationsImport;
+const hasOwnAnnotation = hasOwnAnnotationImport;
 
 export function projectAbstractObject(
   ctx: ProjectionWalkCtx,

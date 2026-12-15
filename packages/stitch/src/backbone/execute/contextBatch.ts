@@ -23,7 +23,10 @@ import type {
 } from '../types.js';
 import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
 import { fillContextAliasedDocument } from './contextAlias.js';
-import { collectEntitiesWithAncestorsAtPath, forkEntityAtGatewayPath } from './entitiesAtPath.js';
+import {
+  collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
+  forkEntityAtGatewayPath as forkEntityAtGatewayPathImport,
+} from './entitiesAtPath.js';
 import { normalizeExecutorRejection } from './entityBatch.js';
 import {
   batchedKeyIdentity,
@@ -39,6 +42,8 @@ import { remapMergeArgsToVariables, shouldForwardRawNodeVariable } from './varia
 
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
+const forkEntityAtGatewayPath = forkEntityAtGatewayPathImport;
 
 /**
  * Federation `@fromContext` entity node: group entities by distinct context

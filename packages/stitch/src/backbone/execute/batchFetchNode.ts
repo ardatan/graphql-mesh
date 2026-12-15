@@ -11,7 +11,7 @@ import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
-import { collectEntitiesAtPath } from './entitiesAtPath.js';
+import { collectEntitiesAtPath as collectEntitiesAtPathImport } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
   batchedKeyIdentity,
@@ -30,6 +30,7 @@ import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { mergeVariableName, shouldForwardRawNodeVariable } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const collectEntitiesAtPath = collectEntitiesAtPathImport;
 
 export type BatchAliasPrep = {
   alias: string;

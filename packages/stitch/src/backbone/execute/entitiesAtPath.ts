@@ -4,13 +4,14 @@ import {
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
-import { copyPlanResolvedFields } from '../planResolvedFields.js';
+import { copyPlanResolvedFields as copyPlanResolvedFieldsImport } from '../planResolvedFields.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
+const copyPlanResolvedFields = copyPlanResolvedFieldsImport;
 
 export type ParentWithGatewayPath = {
   parent: Record<string, any>;

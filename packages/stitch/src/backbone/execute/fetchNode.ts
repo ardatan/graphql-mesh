@@ -40,8 +40,8 @@ import {
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
 import { executeDelegatedDocument } from './delegateDocument.js';
 import {
-  collectEntitiesAtPathWithPaths,
-  collectEntitiesWithAncestorsAtPath,
+  collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
+  collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
   type ParentWithGatewayPath,
 } from './entitiesAtPath.js';
 import {
@@ -111,6 +111,8 @@ const getStitchingInfo = getStitchingInfoImport;
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
+const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
+const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 
 export type ExecuteFetchNodeOptions = {
   /**

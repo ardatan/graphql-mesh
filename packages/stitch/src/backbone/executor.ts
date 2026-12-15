@@ -9,7 +9,7 @@ import {
 import { executorFromSchema, getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
   getOperationASTFromRequest,
-  isAsyncIterable,
+  isAsyncIterable as isAsyncIterableImport,
   memoize1,
   type ExecutionRequest,
   type ExecutionResult,
@@ -24,6 +24,9 @@ import { flushQueryPlanPublish } from './pubsub/publish/run.js';
 import { buildQueryPlan } from './queryPlanner.js';
 import { ensureVariableValue } from './runIf.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type QueryPlan } from './types.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const isAsyncIterable = isAsyncIterableImport;
 
 /**
  * Pure schema introspection only (`__schema` / `__type` / `__typename` roots)

@@ -16,8 +16,8 @@ import {
   PLAN_RESOLVED_KEYS,
 } from '../planResolvedFields.js';
 import {
-  copyExternalObjectAnnotations,
-  hasOwnAnnotation,
+  copyExternalObjectAnnotations as copyExternalObjectAnnotationsImport,
+  hasOwnAnnotation as hasOwnAnnotationImport,
   isPlainObject as isPlainObjectImport,
 } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
@@ -40,6 +40,8 @@ const noteMissedNonNullField = noteMissedNonNullFieldImport;
 const projectPlannedValue = projectPlannedValueImport;
 const collectProjectionFields = collectProjectionFieldsImport;
 const isPlainObject = isPlainObjectImport;
+const copyExternalObjectAnnotations = copyExternalObjectAnnotationsImport;
+const hasOwnAnnotation = hasOwnAnnotationImport;
 
 /** GraphQL Int bounds (graphql-js GRAPHQL_MAX_INT / GRAPHQL_MIN_INT). */
 const GRAPHQL_MAX_INT = 2147483647;

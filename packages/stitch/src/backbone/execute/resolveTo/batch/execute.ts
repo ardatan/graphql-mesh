@@ -3,7 +3,7 @@ import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
-  collectEntitiesWithAncestorsAtPath,
+  collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
   deepSetPath,
   ensureUsedVariableValues,
   maybeAbortMutationAfterNullifiedRoot,
@@ -27,6 +27,8 @@ import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
 import { runResolveToBatchGroup } from './runGroup.js';
 import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
+
+const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 
 /**
  * `@resolveTo` keysArg/keyField batch: one subgraph root-field call for all

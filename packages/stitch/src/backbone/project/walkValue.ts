@@ -4,7 +4,7 @@ import type {
   ProjectionFieldTypeMeta,
 } from '../plan/projection/types.js';
 import {
-  copyExternalObjectAnnotations,
+  copyExternalObjectAnnotations as copyExternalObjectAnnotationsImport,
   isPlainObject as isPlainObjectImport,
 } from './annotations.js';
 import { pushProjectionError } from './errors.js';
@@ -28,6 +28,7 @@ const noteNeedsPathPass = noteNeedsPathPassImport;
 const projectObjectWithPlan = projectObjectWithPlanImport;
 const isPlainObject = isPlainObjectImport;
 const resolveConcreteObjectType = resolveConcreteObjectTypeImport;
+const copyExternalObjectAnnotations = copyExternalObjectAnnotationsImport;
 
 function listItemTypeIsNullable(meta: ProjectionFieldTypeMeta, depth: number): boolean {
   if (depth >= meta.listItemNullable.length) {
