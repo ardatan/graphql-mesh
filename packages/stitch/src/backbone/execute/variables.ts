@@ -179,6 +179,23 @@ export function ensureUsedVariableValues(
   }
 }
 
+/** True when wire has a defined own key that the coerced bag does not. */
+export function wireHasNamesMissingFromCoerced(
+  wire: Record<string, any>,
+  coerced: Record<string, any>,
+  names: Iterable<string>,
+): boolean {
+  for (const name of names) {
+    if (!Object.prototype.hasOwnProperty.call(wire, name) || wire[name] === undefined) {
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(coerced, name) || coerced[name] === undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Allocate a collision-free merge-arg variable name (master uses `_stitch_*`). */
 export function mergeVariableName(
   argName: string,
@@ -321,9 +338,22 @@ export function buildDualVariableBags(
         ? (infoValues as { sources?: Record<string, unknown> }).sources
         : undefined;
     // Proxying resolvers forward Yoga's uncoerced map as request.variables.
-    // info.variableValues means upstream already coerced - do not coerce again.
+    // info.variableValues means upstream already coerced - do not coerce again
+    // when the maps share names. If wire has client-supplied names the coerced
+    // bag lacks (empty upstream bag, or hop remap), use the plan-compiled lazy
+    // bag over wire so ensure / subscription share one coerce path.
     if (request.variables != null) {
-      return { ok: true, wire: request.variables, coerced, sources };
+      const wire = request.variables;
+      const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
+      if (coercers != null && wireHasNamesMissingFromCoerced(wire, coerced, coercers.keys())) {
+        return {
+          ok: true,
+          wire,
+          coerced: createLazyVariableValues(coercers, wire),
+          sources,
+        };
+      }
+      return { ok: true, wire, coerced, sources };
     }
     if (sources != null && typeof sources === 'object' && !Array.isArray(sources)) {
       return { ok: true, wire: undefined, coerced, sources };

@@ -41,6 +41,7 @@ import {
   stampEventTypename,
 } from '../hydrateEventPayload.js';
 import { finalizeRootResult } from '../mergeResults.js';
+import { ensureUsedVariableValues } from '../variables.js';
 import { parseResolveToResultSegments } from './write.js';
 
 type SubscriptionNode = QueryPlanSubscriptionNode;
@@ -138,14 +139,28 @@ function projectPubSubPayload(
   return extractPubSubResult(payload, node.result);
 }
 
-/** Version-appropriate variable values for `info` and `getArgumentValues`. */
+/**
+ * Version-appropriate variable values for `info` and `getArgumentValues`.
+ * Materialize through the execute lazy bag (plan-compiled coercers), then shape
+ * for GraphQL 16/17. Sources for GQL17 nested literals come from plan coercer
+ * types, not a second `getVariableValues` pass.
+ */
 function subscriptionVariableValues(schema: GraphQLSchema, ctx: BackboneExecutionContext): any {
-  return variableValuesForSubscription(
-    schema,
-    ctx.operation.variableDefinitions,
-    ctx.variableValues,
-    { wireValues: ctx.wireVariableValues, sources: ctx.variableSources },
-  );
+  const defs = ctx.operation.variableDefinitions;
+  if (defs?.length) {
+    ensureUsedVariableValues(
+      defs.map(d => d.variable.name.value),
+      ctx.variableValues,
+      ctx.variableCoercers,
+    );
+  }
+  return variableValuesForSubscription(schema, defs, ctx.variableValues, {
+    wireValues: ctx.wireVariableValues,
+    // Prefer plan-built sources when coercers exist so GQL17 replaceVariables
+    // gets signature.type. Reuse request sources only when there is no plan map.
+    sources: ctx.variableCoercers == null ? ctx.variableSources : undefined,
+    variableCoercers: ctx.variableCoercers,
+  });
 }
 
 function buildSubscribeInfoStub(

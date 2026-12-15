@@ -1908,7 +1908,7 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       expect(seen).toEqual(['keep']);
     });
 
-    it('fills subscription args from wire when the coerced bag is empty', () => {
+    it('shapes the execute bag without re-coercing from wire', () => {
       const schema = makeSchema();
       const defs = parse(/* GraphQL */ `
         subscription ($topic: String!) {
@@ -1919,14 +1919,27 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       `).definitions.flatMap(d =>
         d.kind === Kind.OPERATION_DEFINITION ? (d.variableDefinitions ?? []) : [],
       );
-      const emptySources = { topic: { signature: {} } };
-      const filled = variableValuesForSubscription(schema, defs, Object.create(null), {
+      const sources = { topic: { signature: {}, value: 'keep' } };
+      // Empty flat stays empty: coerce happens on the execute lazy bag only.
+      const empty = variableValuesForSubscription(schema, defs, Object.create(null), {
         wireValues: { topic: 'from-wire' },
-        sources: emptySources,
+        sources,
         major: 17,
       });
-      expect(filled.coerced).toEqual({ topic: 'from-wire' });
-      expect(filled.sources).not.toBe(emptySources);
+      expect(empty.coerced).toEqual({});
+      expect(empty.sources).toBe(sources);
+
+      const filled = variableValuesForSubscription(
+        schema,
+        defs,
+        { topic: 'from-bag' },
+        {
+          sources,
+          major: 17,
+        },
+      );
+      expect(filled.coerced).toEqual({ topic: 'from-bag' });
+      expect(filled.sources).toBe(sources);
     });
 
     it('reuses the request coercion sources instead of coercing variables again', async () => {

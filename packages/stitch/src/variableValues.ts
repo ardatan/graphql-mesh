@@ -1,130 +1,78 @@
-import {
-  getVariableValues,
-  versionInfo,
-  type GraphQLSchema,
-  type VariableDefinitionNode,
-} from 'graphql';
-import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
-import { isLazyVariableValues } from './backbone/lazyVariables.js';
+import { versionInfo, type GraphQLSchema, type VariableDefinitionNode } from 'graphql';
+import type { QueryPlanVariableCoercers } from './backbone/plan/variableCoercers.js';
 
 function emptySources(): Record<string, unknown> {
   return Object.create(null);
 }
 
 /**
- * `info.variableValues` / `getArgumentValues` input for a subscription node.
- * GraphQL 16: the flat coerced map. GraphQL 17: the `{ coerced, sources }`
- * envelope. `sources` (signatures + supplied values) come from the request's
- * own variable coercion when known; otherwise from a fresh coercion of the
- * wire variables, which also fills operation defaults. Either way variables
- * nested in literals (`filter: { topic: $topic }`) are substituted and
- * defaults apply when a variable is omitted. Values already coerced by the
- * request win. `major` is injectable for tests.
- *
- * For GraphQL 16/17 `getArgumentValues` variable shaping, use
- * `asGetArgumentValuesVariables` from `@graphql-tools/utils`.
+ * Build GraphQL 17 `sources` from plan-compiled coercers + the execute bag.
+ * `replaceVariables` needs `signature.type` (the GraphQL input type object) to
+ * turn coerced values back into AST literals inside input / custom-scalar args.
+ * No runtime `getVariableValues`.
  */
-function wireSuppliedMissingFromFlat(
-  variableDefinitions: readonly VariableDefinitionNode[] | undefined,
-  flatCoercedValues: Record<string, any>,
-  wireValues: Record<string, any> | undefined,
-): boolean {
-  if (variableDefinitions == null || variableDefinitions.length === 0 || wireValues == null) {
-    return false;
+function sourcesFromPlanCoercers(
+  coercers: QueryPlanVariableCoercers | undefined,
+  coerced: Record<string, any>,
+): Record<string, unknown> {
+  const sources = emptySources();
+  if (coercers == null) {
+    return sources;
   }
-  // Lazy bags already coerce from wire on read — probing them would force a
-  // duplicate coerce before getVariableValues fills the GQL17 envelope.
-  if (isLazyVariableValues(flatCoercedValues)) {
-    return false;
-  }
-  for (const def of variableDefinitions) {
-    const name = def.variable.name.value;
-    if (!Object.prototype.hasOwnProperty.call(wireValues, name) || wireValues[name] === undefined) {
-      continue;
+  for (const [name, coercer] of coercers) {
+    const signature: {
+      name: string;
+      type: (typeof coercer)['type'];
+      default?: { literal: NonNullable<(typeof coercer)['def']['defaultValue']> };
+    } = {
+      name: coercer.name,
+      type: coercer.type,
+    };
+    if (coercer.def.defaultValue != null) {
+      signature.default = { literal: coercer.def.defaultValue };
     }
-    if (
-      !Object.prototype.hasOwnProperty.call(flatCoercedValues, name) ||
-      flatCoercedValues[name] === undefined
-    ) {
-      return true;
-    }
+    sources[name] = {
+      signature,
+      value: Object.prototype.hasOwnProperty.call(coerced, name) ? coerced[name] : undefined,
+    };
   }
-  return false;
+  return sources;
 }
 
-function coerceVariablesFromWire(
-  schema: GraphQLSchema,
-  variableDefinitions: readonly VariableDefinitionNode[],
-  wireValues: Record<string, any>,
-): { coerced: Record<string, any>; sources: Record<string, unknown> } | undefined {
-  const normalized = coerceGetVariableValuesResult(
-    getVariableValues(schema, variableDefinitions, wireValues, { maxErrors: 50 }),
-  );
-  if ('errors' in normalized) {
-    return undefined;
-  }
-  return normalized.variableValues;
-}
-
+/**
+ * Shape the execute variable bag for subscription `getArgumentValues` / info.
+ * GraphQL 16: the flat coerced map. GraphQL 17: `{ coerced, sources }`.
+ *
+ * Does not coerce. Callers must materialize values first through the plan
+ * compiled lazy bag (`ensureUsedVariableValues`). Request-supplied `sources`
+ * are reused when present; otherwise sources are built from plan coercers.
+ */
 export function variableValuesForSubscription(
-  schema: GraphQLSchema,
+  _schema: GraphQLSchema,
   variableDefinitions: readonly VariableDefinitionNode[] | undefined,
   flatCoercedValues: Record<string, any>,
   options: {
     wireValues?: Record<string, any>;
     sources?: Record<string, unknown>;
+    variableCoercers?: QueryPlanVariableCoercers;
     major?: number;
   } = {},
 ): any {
-  const major = options.major ?? versionInfo.major;
-  // Dual-bag execute can leave wire full while the coerced bag is empty
-  // (empty upstream info.variableValues + request.variables). Rebuild from
-  // wire so getArgumentValues / pubsubTopic `{args.*}` still resolve.
-  const refillFromWire = wireSuppliedMissingFromFlat(
-    variableDefinitions,
-    flatCoercedValues,
-    options.wireValues,
-  );
-
-  if (major < 17) {
-    if (
-      !refillFromWire ||
-      variableDefinitions == null ||
-      variableDefinitions.length === 0 ||
-      options.wireValues == null
-    ) {
-      return flatCoercedValues;
-    }
-    const fromWire = coerceVariablesFromWire(schema, variableDefinitions, options.wireValues);
-    if (fromWire == null) {
-      return flatCoercedValues;
-    }
-    const out: Record<string, any> = Object.create(null);
-    Object.assign(out, fromWire.coerced);
-    for (const name of Object.keys(flatCoercedValues)) {
-      if (flatCoercedValues[name] !== undefined) {
-        out[name] = flatCoercedValues[name];
-      }
-    }
-    return out;
+  if ((options.major ?? versionInfo.major) < 17) {
+    return flatCoercedValues;
   }
-
-  let sources = options.sources;
   // Null prototype: a variable named `__proto__` is a regular own key.
   const coerced: Record<string, any> = Object.create(null);
-  if (sources == null || refillFromWire) {
-    if (sources == null) {
-      sources = emptySources();
-    }
-    if (variableDefinitions?.length) {
-      const fromWire = coerceVariablesFromWire(
-        schema,
-        variableDefinitions,
-        options.wireValues ?? flatCoercedValues,
-      );
-      if (fromWire != null) {
-        sources = fromWire.sources;
-        Object.assign(coerced, fromWire.coerced);
+  // Prefer operation defs so lazy bags materialize used names (Object.keys on
+  // a lazy proxy only lists already-cached target keys).
+  if (variableDefinitions?.length) {
+    for (const def of variableDefinitions) {
+      const name = def.variable.name.value;
+      if (
+        Object.prototype.hasOwnProperty.call(flatCoercedValues, name) &&
+        flatCoercedValues[name] !== undefined
+      ) {
+        coerced[name] = flatCoercedValues[name];
       }
     }
   }
@@ -133,5 +81,9 @@ export function variableValuesForSubscription(
       coerced[name] = flatCoercedValues[name];
     }
   }
+  const sources =
+    options.sources != null
+      ? options.sources
+      : sourcesFromPlanCoercers(options.variableCoercers, coerced);
   return { coerced, sources };
 }
