@@ -11,6 +11,7 @@ import type {
 import type { Subschema } from '@graphql-tools/delegate';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
+import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 
 export type PathSegment = string | number;
 
@@ -699,6 +700,11 @@ export interface QueryPlan {
    * variable into `variableValues` on first read (Condition / runIf / node args).
    */
   variableDefaults?: Record<string, any>;
+  /**
+   * Plan-time per-variable coercers (default / non-null / input parse). The
+   * direct executor path runs each coercer once on first variable read.
+   */
+  variableCoercers?: QueryPlanVariableCoercers;
   /**
    * Mutation `@pubsubPublish` descriptor (topic/selection/key inject). Execute
    * fires an injected publisher callback then strips injected aliases.

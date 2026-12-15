@@ -20,7 +20,6 @@ import { defineDataProperty } from './hydrateEventPayload.js';
 import { mergeRootValues } from './mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
-  collectUsedVariableNames,
   ensureUsedVariableValues,
   isLeafOutputType,
   markLocalRootLeafKey,

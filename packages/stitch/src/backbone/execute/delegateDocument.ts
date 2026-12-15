@@ -9,6 +9,8 @@ import type { ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import type { BackboneExecutionContext, StitchDelegatedDocument } from '../types.js';
 import { getSubschemaExecutor } from './executors.js';
+import { nodeVariableValue } from './nodeVariableValue.js';
+import { nodeWireValue } from './variables.js';
 
 function removeOverlappingAliases(result: any): any {
   if (result != null) {
@@ -47,7 +49,15 @@ export function executeDelegatedDocument(
 ): MaybePromise<unknown> {
   // Prefer raw wire values for client-supplied names so subgraphs coerce enum
   // names / JSON themselves. Generated merge args still come from coerced/runtime.
-  const variables: Record<string, unknown> = { ...(ctx.wireVariableValues ?? ctx.variableValues) };
+  const variables: Record<string, unknown> = Object.create(null);
+  const wire = ctx.wireVariableValues;
+  if (wire != null) {
+    for (const name of Object.keys(wire)) {
+      if (wire[name] !== undefined) {
+        variables[name] = wire[name];
+      }
+    }
+  }
   for (const name of Object.keys(ctx.variableValues)) {
     if (variables[name] === undefined && ctx.variableValues[name] !== undefined) {
       variables[name] = ctx.variableValues[name];
@@ -55,7 +65,13 @@ export function executeDelegatedDocument(
   }
   for (const [argName, variableName] of Object.entries(stamp.sourceArgVariables)) {
     if (Object.prototype.hasOwnProperty.call(args, argName) && args[argName] !== undefined) {
-      variables[variableName] = args[argName];
+      // Prefer wire under the delegated variable name; if missing (generated
+      // `_field_arg` names), fall back to the client arg/variable wire when the
+      // arg name matches a client wire key, else the coerced arg value.
+      const wireForDelegated = nodeWireValue(ctx, variableName);
+      const wireForArg =
+        wireForDelegated === undefined ? nodeWireValue(ctx, argName) : wireForDelegated;
+      variables[variableName] = nodeVariableValue(wireForArg, args[argName]);
     }
   }
   const schema = (subschema.transformedSchema ?? subschema.schema) as GraphQLSchema;

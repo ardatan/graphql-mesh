@@ -1,24 +1,10 @@
-import {
-  getVariableValues as coerceVariableValues,
-  GraphQLError,
-  isInputType,
-  isNonNullType,
-  typeFromAST,
-  valueFromAST,
-  type GraphQLSchema,
-  type VariableDefinitionNode,
-} from 'graphql';
-import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
+import { GraphQLError, type VariableDefinitionNode } from 'graphql';
+import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 
-/**
- * Lazy per-variable coerce for the direct executor path.
- * Plan-time compiled coercers will drive the leaf walk; this cache still
- * ensures each variable is coerced once on first read.
- */
 const LAZY_VARIABLES = Symbol('stitch.lazyVariableValues');
 
 type LazyVariableState = {
-  schema: GraphQLSchema;
+  coercers: QueryPlanVariableCoercers;
   defs: Map<string, VariableDefinitionNode>;
   wire: Record<string, any> | undefined;
   done: Set<string>;
@@ -47,9 +33,13 @@ export function lazyVariableErrors(
   return state.errors;
 }
 
+function wireHasOwn(wire: Record<string, any> | undefined, name: string): boolean {
+  return wire != null && Object.prototype.hasOwnProperty.call(wire, name);
+}
+
 /**
  * Coerce one variable the first time it is read. Later reads use the cached
- * coerced value. A missing wire map is checked before graphql-js reads it.
+ * coerced value. Plan-time compiled coercers own default / non-null / parse.
  */
 export function coerceLazyVariableValue(
   variableValues: Record<string, any> | undefined,
@@ -59,53 +49,23 @@ export function coerceLazyVariableValue(
   if (state == null || state.done.has(name)) {
     return;
   }
-  const def = state.defs.get(name);
-  if (def == null) {
+  const coercer = state.coercers.get(name);
+  if (coercer == null) {
     return;
   }
   state.done.add(name);
 
-  if (state.wire == null) {
-    if (def.defaultValue != null) {
-      const type = typeFromAST(state.schema, def.type);
-      if (type != null && isInputType(type)) {
-        try {
-          Object.defineProperty(state.target, name, {
-            value: valueFromAST(def.defaultValue, type),
-            writable: true,
-            enumerable: true,
-            configurable: true,
-          });
-        } catch (error) {
-          state.errors.push(error as GraphQLError);
-        }
-      }
-      return;
-    }
-    const type = typeFromAST(state.schema, def.type);
-    if (type != null && isNonNullType(type)) {
-      state.errors.push(
-        new GraphQLError(
-          `Variable "$${name}" of required type "${String(type)}" was not provided.`,
-          {
-            nodes: def,
-          },
-        ),
-      );
-    }
+  const supplied = wireHasOwn(state.wire, name);
+  const wireValue = supplied ? state.wire![name] : undefined;
+  // Yoga may leave an own key with value undefined; treat that as omitted.
+  const result = coercer.coerce(wireValue === undefined ? undefined : wireValue);
+  if (!result.ok) {
+    state.errors.push(result.error);
     return;
   }
-
-  const coercedResult = coerceVariableValues(state.schema, [def], state.wire, { maxErrors: 50 });
-  const normalized = coerceGetVariableValuesResult(coercedResult);
-  if ('errors' in normalized) {
-    state.errors.push(...normalized.errors);
-    return;
-  }
-  const coerced = normalized.variableValues.coerced;
-  if (Object.prototype.hasOwnProperty.call(coerced, name)) {
+  if (result.value !== undefined) {
     Object.defineProperty(state.target, name, {
-      value: coerced[name],
+      value: result.value,
       writable: true,
       enumerable: true,
       configurable: true,
@@ -113,8 +73,12 @@ export function coerceLazyVariableValue(
   }
 }
 
+/**
+ * Lazy coerced bag for the direct executor path. Each variable runs its
+ * plan-compiled coercer once on first access. Unused names are not coerced.
+ */
 export function createLazyVariableValues(
-  schema: GraphQLSchema,
+  coercers: QueryPlanVariableCoercers,
   variableDefinitions: readonly VariableDefinitionNode[],
   wire: Record<string, any> | undefined,
 ): Record<string, any> {
@@ -124,7 +88,7 @@ export function createLazyVariableValues(
     defs.set(def.variable.name.value, def);
   }
   const state: LazyVariableState = {
-    schema,
+    coercers,
     defs,
     wire,
     done: new Set(),

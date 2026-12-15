@@ -950,7 +950,11 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
           schema: remote,
           transforms: [new RenameTypes(name => name)],
           executor: (async (req: ExecutionRequest) => {
-            seenHop = req.variables?.color;
+            // Transforms may rewrite $color to a generated name (_echo_color).
+            // Assert the hop still receives the wire enum name, not the
+            // gateway-coerced internal value (1).
+            const vars = req.variables ?? {};
+            seenHop = 'color' in vars ? vars.color : Object.values(vars)[0];
             return { data: { echo: 'ok' } };
           }) as any,
         },

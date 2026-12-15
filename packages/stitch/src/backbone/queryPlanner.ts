@@ -12,6 +12,7 @@ import { buildProjectionPlan } from './plan/projection/build.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
+import { compileVariableCoercers } from './plan/variableCoercers.js';
 import { collectVariableDefaults } from './runIf.js';
 import type { QueryPlan } from './types.js';
 
@@ -46,6 +47,7 @@ export function buildQueryPlan(
       fragments,
       plan: emptyQueryPlanExecution(),
       variableDefaults: collectVariableDefaults(operation, schema),
+      variableCoercers: compileVariableCoercers(schema, operation),
       projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
       incompleteReasons: new Set(['Schema is not a stitched schema']),
@@ -129,6 +131,7 @@ export function buildQueryPlan(
       fragments,
       plan: emptyQueryPlanExecution(),
       variableDefaults: collectVariableDefaults(operation, schema),
+      variableCoercers: compileVariableCoercers(schema, operation),
       ...(projection ? { projection } : {}),
       incomplete: true,
       incompleteReasons: incompleteReasons.size ? incompleteReasons : new Set([reason]),

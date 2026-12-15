@@ -62,7 +62,7 @@ export function executeQueryPlan(
   // `info.variableValues` means upstream already coerced. Otherwise each raw
   // variable is coerced on first read and cached. Defaults and Yoga `undefined`
   // ghosts are still handled on first read via `ensureVariableValue`.
-  const bags = buildDualVariableBags(schema, plan.operation, request);
+  const bags = buildDualVariableBags(schema, plan.operation, request, plan.variableCoercers);
   if (bags.ok === false) {
     // Request error: omit `data` so GraphQL over HTTP can return 4xx.
     // Match graphql-js and graphql-tools executor: `{ errors }` plus HTTP 400.

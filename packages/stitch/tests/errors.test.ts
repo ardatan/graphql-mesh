@@ -499,13 +499,18 @@ describe('variable coercion request errors', () => {
   test('invalid Int variable is a request error without data and HTTP 400', async () => {
     const result = await executePing({ n: 'bad' });
     expectRequestError(result);
-    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n".*invalid/i);
+    // Same GraphQL 17 wording on GraphQL 16 and 17.
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$n" has invalid value: Int cannot represent non-integer value: "bad"',
+    );
   });
 
   test('missing required variable is a request error without data and HTTP 400', async () => {
     const result = await executePing(undefined);
     expectRequestError(result);
-    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n"/);
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$n" has invalid value: Expected a value of non-null type "Int!" to be provided.',
+    );
   });
 
   test('unused invalid variable is not coerced on a direct executor call', async () => {
@@ -575,7 +580,9 @@ describe('variable coercion request errors', () => {
       context: { params: { variables: { n: 'bad' } } },
     })) as ExecutionResult;
     expectRequestError(result);
-    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n".*invalid/i);
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$n" has invalid value: Int cannot represent non-integer value: "bad"',
+    );
   });
 
   test('invalid @oneOf input is a request error without data and HTTP 400', async () => {
@@ -606,5 +613,8 @@ describe('variable coercion request errors', () => {
       variables: { f: { a: 'x', b: 1 } },
     })) as ExecutionResult;
     expectRequestError(result);
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$f" has invalid value: Within OneOf Input Object type "Filter", exactly one field must be specified, and the value for that field must be non-null.',
+    );
   });
 });

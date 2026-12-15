@@ -14,6 +14,7 @@ import {
   stampRunIf,
 } from '../../runIf.js';
 import type { PlanDraftNode, QueryPlan, StitchRunIf } from '../../types.js';
+import { compileVariableCoercers } from '../variableCoercers.js';
 import { stampContextAliasTemplates } from '../context/aliasTemplate.js';
 import { stampContextFetchDocuments } from '../context/document.js';
 import { stampContextPathBinds } from '../context/pathBinds.js';
@@ -352,6 +353,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     publishRootFields: stampPublishRootFields(planCtx),
     finalizeRootFields: stampFinalizeRootFields(planCtx),
     variableDefaults: collectVariableDefaults(stampOperation(planCtx), planCtx.schema),
+    variableCoercers: compileVariableCoercers(planCtx.schema, stampOperation(planCtx)),
     incomplete: planCtx.incompleteReasons.size > 0,
     incompleteReasons: planCtx.incompleteReasons,
   };

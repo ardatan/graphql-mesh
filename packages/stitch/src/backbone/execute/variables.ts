@@ -27,6 +27,10 @@ import { createDefaultExecutor, getCoercedVariableValues } from '@graphql-tools/
 import type { Subschema } from '@graphql-tools/delegate';
 import type { ExecutionRequest, Executor } from '@graphql-tools/utils';
 import { coerceLazyVariableValue, createLazyVariableValues } from '../lazyVariables.js';
+import {
+  compileVariableCoercers,
+  type QueryPlanVariableCoercers,
+} from '../plan/variableCoercers.js';
 import { ensureVariableValue } from '../runIf.js';
 import type { BackboneExecutionContext } from '../types.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
@@ -387,6 +391,7 @@ export function buildDualVariableBags(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   request: ExecutionRequest,
+  variableCoercers?: QueryPlanVariableCoercers,
 ):
   | {
       ok: true;
@@ -406,6 +411,8 @@ export function buildDualVariableBags(
       coercedMap !== infoValues && infoValues != null && typeof infoValues === 'object'
         ? (infoValues as { sources?: Record<string, unknown> }).sources
         : undefined;
+    // Proxying resolvers forward Yoga's uncoerced map as request.variables.
+    // info.variableValues means upstream already coerced - do not coerce again.
     if (request.variables != null) {
       return { ok: true, wire: request.variables, coerced, sources };
     }
@@ -425,8 +432,13 @@ export function buildDualVariableBags(
     return { ok: true, wire, coerced: wire != null ? { ...wire } : {} };
   }
 
-  // Plain executor: keep the raw map and coerce each variable on first read.
-  return { ok: true, wire, coerced: createLazyVariableValues(schema, varDefs, wire) };
+  // Plain executor: keep the raw map. Each variable coerces once on first read
+  // through the plan-compiled coercer (or a one-shot compile if the plan has none).
+  const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
+  if (coercers == null) {
+    return { ok: true, wire, coerced: wire != null ? { ...wire } : {} };
+  }
+  return { ok: true, wire, coerced: createLazyVariableValues(coercers, varDefs, wire) };
 }
 
 /**
