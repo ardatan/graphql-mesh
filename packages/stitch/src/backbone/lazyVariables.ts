@@ -59,7 +59,7 @@ export function coerceLazyVariableValue(
   const wireValue = supplied ? state.wire![name] : undefined;
   // Yoga may leave an own key with value undefined; treat that as omitted.
   const result = coercer.coerce(wireValue === undefined ? undefined : wireValue);
-  if (!result.ok) {
+  if (result.ok === false) {
     state.errors.push(result.error);
     return;
   }

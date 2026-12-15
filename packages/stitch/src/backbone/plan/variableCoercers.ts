@@ -186,10 +186,13 @@ function compileType(
         return null;
       }
       try {
+        // GraphQL 17 leaf types may expose coerceInputValue; GraphQL 16 uses parseValue.
+        const leafWithCoerce = leaf as unknown as {
+          coerceInputValue?: (v: unknown) => unknown;
+        };
         const coerced =
-          typeof (leaf as { coerceInputValue?: (v: unknown) => unknown }).coerceInputValue ===
-          'function'
-            ? (leaf as { coerceInputValue: (v: unknown) => unknown }).coerceInputValue(value)
+          typeof leafWithCoerce.coerceInputValue === 'function'
+            ? leafWithCoerce.coerceInputValue(value)
             : leaf.parseValue(value);
         if (coerced === undefined) {
           onLeafError(`Expected type "${leaf.name}".`, path);

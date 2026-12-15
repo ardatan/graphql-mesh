@@ -407,8 +407,12 @@ export function buildDualVariableBags(
     // Genuine GraphQL 17 wrapper: getCoercedVariableValues returns the inner
     // coerced map, not the info object itself. Keep sources for subscription
     // and publish even when the wire bag is request.variables.
+    // Compare through unknown: getCoercedVariableValues returns a plain map,
+    // while GraphQL 17 info.variableValues is a VariableValues wrapper.
     const sources =
-      coercedMap !== infoValues && infoValues != null && typeof infoValues === 'object'
+      (coercedMap as unknown) !== (infoValues as unknown) &&
+      infoValues != null &&
+      typeof infoValues === 'object'
         ? (infoValues as { sources?: Record<string, unknown> }).sources
         : undefined;
     // Proxying resolvers forward Yoga's uncoerced map as request.variables.

@@ -826,8 +826,11 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
     if ('errors' in coercedResult) {
       return;
     }
+    // GraphQL 16 returns `{ coerced }`; GraphQL 17 returns `{ variableValues }`.
     const variableValues =
-      'variableValues' in coercedResult ? coercedResult.variableValues : coercedResult.coerced;
+      'variableValues' in coercedResult
+        ? coercedResult.variableValues
+        : (coercedResult as { coerced: Record<string, unknown> }).coerced;
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = (await executor({
@@ -889,8 +892,11 @@ describe('raw node variable wire vs coerced (Upload-like)', () => {
     if ('errors' in coercedResult) {
       return;
     }
+    // GraphQL 16 returns `{ coerced }`; GraphQL 17 returns `{ variableValues }`.
     const variableValues =
-      'variableValues' in coercedResult ? coercedResult.variableValues : coercedResult.coerced;
+      'variableValues' in coercedResult
+        ? coercedResult.variableValues
+        : (coercedResult as { coerced: Record<string, unknown> }).coerced;
 
     const bags = buildDualVariableBags(schema, operation, {
       document,
