@@ -3,11 +3,38 @@ import { isMarkedPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
 import type { PlanDraftNode, StitchKeyInject } from '../../types.js';
 import { stampFragments, type PlanCtx } from '../resolveTo/deps.js';
 
+function hasInject(nodes: readonly StitchKeyInject[] | undefined): boolean {
+  if (nodes == null || nodes.length === 0) {
+    return false;
+  }
+  for (const node of nodes) {
+    if (node.inject || hasInject(node.children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Keep only inject leaves and the fragment / field path that reaches them.
+ * Execute then skips the walk when the plan left `stitchKeyInjects` unset.
+ */
+function pruneInjects(nodes: readonly StitchKeyInject[]): StitchKeyInject[] {
+  const out: StitchKeyInject[] = [];
+  for (const node of nodes) {
+    const children = node.children?.length ? pruneInjects(node.children) : undefined;
+    if (node.inject || (children != null && children.length > 0)) {
+      out.push(children != null ? { ...node, children } : node);
+    }
+  }
+  return out;
+}
+
 function compileInjects(
   selectionSet: SelectionSetNode,
   fragments: Record<string, FragmentDefinitionNode>,
   seen: Set<string>,
-): StitchKeyInject[] {
+): StitchKeyInject[] | undefined {
   const out: StitchKeyInject[] = [];
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
@@ -46,7 +73,10 @@ function compileInjects(
       children: compileInjects(fragment.selectionSet, fragments, seen),
     });
   }
-  return out;
+  if (!hasInject(out)) {
+    return undefined;
+  }
+  return pruneInjects(out);
 }
 
 export function stampStitchKeyInjects(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {

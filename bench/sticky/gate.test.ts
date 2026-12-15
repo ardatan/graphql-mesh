@@ -254,14 +254,27 @@ describe('bench sticky gate', () => {
       );
       expect(vsBase.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(false);
 
-      const vsPrevious = compareStickySnapshots(
+      // Lucky previous (faster than base) must not fail when current still
+      // matches base: previous peer is max(previous, base).
+      const luckyPrevious = compareStickySnapshots(
         snap(2.0, 53, 211),
         { base: snap(2.0, 53, 210), previous: snap(2.0, 53, 200) },
         refs,
         '| table |\n',
       );
+      expect(luckyPrevious.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(false);
+      expect(luckyPrevious.regressions.some(r => r.includes('master'))).toBe(false);
+
+      // Previous slower than base still gates on that previous when current
+      // rises more than 5% above it (and above base).
+      const vsPrevious = compareStickySnapshots(
+        snap(2.0, 53, 320),
+        { base: snap(2.0, 53, 210), previous: snap(2.0, 53, 300) },
+        refs,
+        '| table |\n',
+      );
       expect(vsPrevious.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(true);
-      expect(vsPrevious.regressions.some(r => r.includes('master'))).toBe(false);
+      expect(vsPrevious.regressions.some(r => r.includes('master'))).toBe(true);
       expect(vsPrevious.sections.planTimesBlock).toContain('Mesh plan ms');
       expect(vsPrevious.sections.planTimesBlock).toContain('Router QP plan ms');
       expect(vsPrevious.sections.planTimesBlock).toContain('Mesh/QP');
