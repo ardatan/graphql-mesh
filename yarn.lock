@@ -6201,7 +6201,7 @@ __metadata:
     "@graphql-mesh/compose-cli": "workspace:^"
     "@omnigraph/openapi": "workspace:^"
     "@types/node": "npm:^26.6.12"
-    fastify: "npm:^5.12.8"
+    fastify: "npm:^5.12.9"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
     ts-node-dev: "npm:2.0.0"
@@ -6341,7 +6341,7 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.104.2"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@types/node": "npm:^26.6.12"
-    fastify: "npm:5.12.8"
+    fastify: "npm:5.12.9"
     graphql: "npm:17.1.0"
     ts-node: "npm:^10.9.2"
     ts-node-dev: "npm:2.0.0"
@@ -27257,9 +27257,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fastify@npm:5.12.8":
-  version: 5.12.8
-  resolution: "fastify@npm:5.12.8"
+"fastify@npm:5.12.9":
+  version: 5.12.9
+  resolution: "fastify@npm:5.12.9"
   dependencies:
     "@fastify/ajv-compiler": "npm:^4.0.5"
     "@fastify/error": "npm:^4.0.0"
@@ -27276,7 +27276,7 @@ __metadata:
     secure-json-parse: "npm:^4.0.0"
     semver: "npm:^7.6.0"
     toad-cache: "npm:^3.7.0"
-  checksum: 10c0/cd79733f38d738a087200d430a7d55e76b2c20ece8b7746c7ec06e2b22251a342b38a54adfe4ae8ef953655fd448e2804d3814cab26f9af117ba5d769e61a577
+  checksum: 10c0/d70e8356ec90943489e3b81f3f19f95516542d313b829e1f810bf0e1865f9ec7463ccb097e92d82b643ef142dcd1f6f6e0c86c67be5e786cc35b4be2dfa7723c
   languageName: node
   linkType: hard
 
