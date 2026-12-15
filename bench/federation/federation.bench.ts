@@ -177,7 +177,8 @@ describe('Federation', () => {
           },
         ),
       ),
-      bench('Stitching', () =>
+      // graphql-js execute + root proxies (outer completeValue walk)
+      bench('Stitching (classic)', () =>
         handleMaybePromise(
           () =>
             normalizedExecutor({
