@@ -22,8 +22,6 @@ import type { BackboneExecutionContext } from '../types.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
-export const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
-
 /**
  * Raw node value for one name. A flat wire map is read directly. When that map
  * is absent, GraphQL 17 sources are read on demand: only an own `value` that
@@ -49,10 +47,28 @@ export function nodeWireValue(ctx: BackboneExecutionContext, name: string): unkn
   return value === undefined ? undefined : value;
 }
 
+/**
+ * True when the client supplied this name (wire own-key, or GQL17 source with
+ * own `value`). Checked on demand — no separate supplied-name Set iteration.
+ * Plan defaults stay local so the subgraph can apply its AST default.
+ */
 export function shouldForwardRawNodeVariable(ctx: BackboneExecutionContext, name: string): boolean {
-  // Only client-supplied names go on the wire. Plan defaults stay local so the
-  // subgraph document can apply its own AST default (enum name, etc.).
-  return (ctx.suppliedVariableNames ?? EMPTY_SUPPLIED_VARIABLE_NAMES).has(name);
+  const wire = ctx.wireVariableValues;
+  if (wire != null) {
+    return Object.prototype.hasOwnProperty.call(wire, name) && wire[name] !== undefined;
+  }
+  const sources = ctx.variableSources;
+  if (sources == null) {
+    return false;
+  }
+  const src = sources[name];
+  if (src == null || typeof src !== 'object') {
+    return false;
+  }
+  if (!Object.prototype.hasOwnProperty.call(src, 'value')) {
+    return false;
+  }
+  return (src as { value: unknown }).value !== undefined;
 }
 
 /** True when the named type (after non-null / list wrappers) is a leaf. */
@@ -328,6 +344,5 @@ export function buildDualVariableBags(
       coerced: wire != null ? { ...wire } : Object.create(null),
     };
   }
-  return { ok: true, wire, coerced: createLazyVariableValues(coercers, varDefs, wire) };
+  return { ok: true, wire, coerced: createLazyVariableValues(coercers, wire) };
 }
-

@@ -156,11 +156,7 @@ export function executeResolveToBatchFetch(
       gatewayField = declaringType.getFields()[clientFieldNode.name.value];
     }
     if (gatewayField) {
-      ensureUsedVariableValues(
-        batch.usedVariableNames,
-        ctx.variableValues,
-        ctx.variableCoercers,
-      );
+      ensureUsedVariableValues(batch.usedVariableNames, ctx.variableValues, ctx.variableCoercers);
       fieldArgs = getArgumentValues(
         gatewayField as any,
         clientFieldNode,

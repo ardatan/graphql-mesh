@@ -8,7 +8,7 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
-import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
+import { evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
 import { collectEntitiesAtPath } from './entitiesAtPath.js';
@@ -25,9 +25,8 @@ import { errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
-import { nodeVariableValue } from './nodeVariableValue.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
-import { nodeWireValue, mergeVariableName, shouldForwardRawNodeVariable } from './variables.js';
+import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
@@ -254,18 +253,10 @@ export function bindMergeNodeVariables(
   if (!clientVariableNames?.length) {
     return variables;
   }
-  for (const name of clientVariableNames) {
-    ensureVariableValue(ctx.variableValues, name, ctx.variableCoercers);
-    if (!shouldForwardRawNodeVariable(ctx, name)) {
-      continue;
-    }
-    // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
-    if (
-      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      variables[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
-    }
+  ensureUsedVariableValues(clientVariableNames, ctx.variableValues, ctx.variableCoercers);
+  const clientVars = pickClientVariables(clientVariableNames, ctx);
+  if (clientVars != null) {
+    Object.assign(variables, clientVars);
   }
   return variables;
 }

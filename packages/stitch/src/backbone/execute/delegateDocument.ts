@@ -7,11 +7,7 @@ import {
 } from '@graphql-tools/delegate';
 import type { ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import {
-  EMPTY_ARRAY,
-  type BackboneExecutionContext,
-  type StitchDelegatedDocument,
-} from '../types.js';
+import type { BackboneExecutionContext, StitchDelegatedDocument } from '../types.js';
 import { getSubschemaExecutor } from './executors.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import { nodeWireValue, shouldForwardRawNodeVariable } from './variables.js';
@@ -107,10 +103,10 @@ export function executeDelegatedDocument(
   const variables = bindDelegatedVariables(stamp, args, ctx);
   const schema = (subschema.transformedSchema ?? subschema.schema) as GraphQLSchema;
   const rawTransforms = subschema.transforms;
-  const hasTransforms = rawTransforms != null && rawTransforms.length > 0;
   // Non-empty: copy then reverse so the subschema array is not mutated.
-  // Empty: skip reverse/slice; shared EMPTY_ARRAY only for the tools API field.
-  const transforms = hasTransforms ? rawTransforms.slice().reverse() : undefined;
+  // Absent/empty: leave undefined; loops below early-return.
+  const transforms =
+    rawTransforms != null && rawTransforms.length > 0 ? rawTransforms.slice().reverse() : undefined;
   const delegationContext = {
     subschema,
     subschemaConfig: subschema,
@@ -120,7 +116,8 @@ export function executeDelegatedDocument(
     context: ctx.contextValue,
     info,
     returnType,
-    transforms: hasTransforms ? rawTransforms : EMPTY_ARRAY,
+    // Optional on DelegationContext: pass through as-is (may be undefined).
+    transforms: rawTransforms,
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;

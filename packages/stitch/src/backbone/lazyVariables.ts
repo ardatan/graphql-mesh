@@ -1,11 +1,10 @@
-import { GraphQLError, type VariableDefinitionNode } from 'graphql';
+import { GraphQLError } from 'graphql';
 import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 
 const LAZY_VARIABLES = Symbol('stitch.lazyVariableValues');
 
 type LazyVariableState = {
   coercers: QueryPlanVariableCoercers;
-  defs: Map<string, VariableDefinitionNode>;
   wire: Record<string, any> | undefined;
   done: Set<string>;
   errors: GraphQLError[];
@@ -76,20 +75,15 @@ export function coerceLazyVariableValue(
 /**
  * Lazy coerced bag for the direct executor path. Each variable runs its
  * plan-compiled coercer once on first access. Unused names are not coerced.
+ * Coercers already close over each variable definition at plan time.
  */
 export function createLazyVariableValues(
   coercers: QueryPlanVariableCoercers,
-  variableDefinitions: readonly VariableDefinitionNode[],
   wire: Record<string, any> | undefined,
 ): Record<string, any> {
-  const target: Record<string, any> = {};
-  const defs = new Map<string, VariableDefinitionNode>();
-  for (const def of variableDefinitions) {
-    defs.set(def.variable.name.value, def);
-  }
+  const target: Record<string, any> = Object.create(null);
   const state: LazyVariableState = {
     coercers,
-    defs,
     wire,
     done: new Set(),
     errors: [],

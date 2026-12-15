@@ -10,9 +10,9 @@ import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
 import { buildProjectionPlan } from './plan/projection/build.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
+import { compileVariableCoercers } from './plan/variableCoercers.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
-import { compileVariableCoercers } from './plan/variableCoercers.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';

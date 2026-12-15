@@ -2,25 +2,17 @@ import {
   GraphQLError,
   Kind,
   type DocumentNode,
-  type GraphQLResolveInfo,
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
 import { executorFromSchema, getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
   getOperationASTFromRequest,
-  isAsyncIterable,
   memoize1,
   type ExecutionRequest,
-  type ExecutionResult,
   type Executor,
 } from '@graphql-tools/utils';
-import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
-import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
-import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
-import { COERCED_VARIABLE_VALUES, executeQueryPlan } from './executeQueryPlan.js';
-import { completedDataForQueryPlanPublish, projectDataToOperation } from './projectResult.js';
-import { flushQueryPlanPublish } from './pubsub/publish/run.js';
+import { executeQueryPlan } from './executeQueryPlan.js';
 import { buildQueryPlan } from './queryPlanner.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type QueryPlan } from './types.js';
 
@@ -209,96 +201,9 @@ export function executor(
     };
   }
 
-  return handleMaybePromise(
-    // executeQueryPlan shallow-copies variables into its own live map — pass
-    // the request through; no executor-level wrapper/copy.
-    () => executeQueryPlan(schema, plan, request),
-    (result: ExecutionResult | AsyncIterable<ExecutionResult>) => {
-      if (isAsyncIterable(result)) {
-        // Subscription: project each event before yielding (1:1; filterBy skip
-        // stays in execute/resolveTo/subscription — mapAsyncIterator cannot drop).
-        return mapAsyncIterator(result, (event: ExecutionResult) => {
-          const handoff = (event as any)[COERCED_VARIABLE_VALUES] as
-            Record<string, any> | undefined;
-          if (handoff != null) {
-            delete (event as any)[COERCED_VARIABLE_VALUES];
-          }
-          const alreadyProjected = (event as any)[WIRE_ALREADY_PROJECTED] === true;
-          if (alreadyProjected) {
-            delete (event as any)[WIRE_ALREADY_PROJECTED];
-          }
-          // Finalize already projected with ctx.variableValues. Fallback only
-          // when the plan had no projection stamp (incomplete / edge paths).
-          if (!alreadyProjected) {
-            const executionRoot =
-              event != null && typeof event === 'object' && EXECUTION_ROOT in event
-                ? (event as any)[EXECUTION_ROOT]
-                : request.rootValue;
-            projectDataToOperation(
-              schema,
-              operation,
-              plan.fragments,
-              handoff ?? request.variables ?? Object.create(null),
-              event,
-              request.context,
-              request.info != null,
-              executionRoot,
-              plan.projection,
-              plan.variableCoercers,
-              request.info == null && plan.allowsInPlaceWireProjection === true,
-            );
-          }
-          if (event != null && typeof event === 'object' && EXECUTION_ROOT in event) {
-            delete (event as any)[EXECUTION_ROOT];
-          }
-          return event;
-        });
-      }
-      // Prefer execute's fused projection (same variable bag). Handoff is only
-      // for publish / rare no-projection fallback — never rebuild or re-coerce.
-      const handoff = (result as any)[COERCED_VARIABLE_VALUES] as Record<string, any> | undefined;
-      if (handoff != null) {
-        delete (result as any)[COERCED_VARIABLE_VALUES];
-      }
-      const alreadyProjected = (result as any)[WIRE_ALREADY_PROJECTED] === true;
-      if (alreadyProjected) {
-        delete (result as any)[WIRE_ALREADY_PROJECTED];
-      }
-      const projectionVars = handoff ?? request.variables ?? Object.create(null);
-      if (!alreadyProjected) {
-        projectDataToOperation(
-          schema,
-          operation,
-          plan.fragments,
-          projectionVars,
-          result,
-          request.context,
-          request.info != null,
-          request.rootValue,
-          plan.projection,
-          plan.variableCoercers,
-          request.info == null && plan.allowsInPlaceWireProjection === true,
-        );
-      }
-      // Publish after projection so rejected non-null scalars never reach the
-      // broker. Root-proxy keeps raw local leaves on `result` for graphql-js;
-      // flush sees a completed/serialized copy so subscribers match the client.
-      const publishData = completedDataForQueryPlanPublish(
-        schema,
-        operation,
-        plan.fragments,
-        projectionVars,
-        result,
-        plan.projection,
-      );
-      const publishResult = publishData === result.data ? result : { ...result, data: publishData };
-      return handleMaybePromise(
-        () => flushQueryPlanPublish(request.context, publishResult),
-        () => result,
-        () => result,
-      );
-    },
-  );
+  // Projection + pubsub flush run inside executeQueryPlan (finalizeRootResult
+  // and the same variable bag). No result-symbol handoff back to the executor.
+  return executeQueryPlan(schema, plan, request);
 }
 
 /**

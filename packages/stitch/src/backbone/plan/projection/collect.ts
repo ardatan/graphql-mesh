@@ -1,5 +1,5 @@
-import type { QueryPlanVariableCoercers } from '../variableCoercers.js';
 import { evaluateRunIf } from '../../runIf.js';
+import type { QueryPlanVariableCoercers } from '../variableCoercers.js';
 import { mergeIntoCollectedField } from './mergeFields.js';
 import type { ProjectionCollectedField, ProjectionObjectPlan, ProjectionSel } from './types.js';
 

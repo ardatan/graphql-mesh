@@ -13,7 +13,6 @@ import {
   stampRunIf,
 } from '../../runIf.js';
 import type { PlanDraftNode, QueryPlan, StitchRunIf } from '../../types.js';
-import { compileVariableCoercers } from '../variableCoercers.js';
 import { stampContextAliasTemplates } from '../context/aliasTemplate.js';
 import { stampContextFetchDocuments } from '../context/document.js';
 import { stampContextPathBinds } from '../context/pathBinds.js';
@@ -50,6 +49,7 @@ import { stampReuseSelections } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
 import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
 import { stampExecuteFacts } from '../stampExecuteFacts.js';
+import { compileVariableCoercers } from '../variableCoercers.js';
 import {
   assignRunIfDeep,
   collectRootFieldNodesPreservingSkipInclude,

@@ -7,10 +7,10 @@ import type { EntityReusePlanIndex } from './execute/entityReuse.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription } from './execute/resolveTo/subscription.js';
 import { executeQueryPlanSelection } from './execute/runQueryPlan.js';
-import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { lazyVariableErrors } from './lazyVariables.js';
-import { runQueryPlanPublish } from './pubsub/publish/run.js';
+import { completedDataForQueryPlanPublish } from './projectResult.js';
+import { flushQueryPlanPublish, runQueryPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
 import type { BackboneExecutionContext, QueryPlan, QueryPlanNodes } from './types.js';
 
@@ -32,7 +32,6 @@ function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): Gr
 
 const EMPTY_ENTITY_REUSE_INDEX: EntityReusePlanIndex = new Map();
 
-export { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 export { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
 export { isLeafOutputType } from './execute/variables.js';
 export { stampConcreteTypename } from './execute/mergeResults.js';
@@ -53,6 +52,21 @@ export { parentMatchesIslandType } from './execute/islandNode.js';
 export { deepSetPath } from './execute/batchFetchNode.js';
 export { buildDualVariableBags } from './execute/variables.js';
 
+/**
+ * If a lazy variable coerce failed while the plan ran, turn that into a
+ * request error (`{ errors }` + HTTP 400) and drop `data`. Lazy coerce stores
+ * errors on the bag instead of throwing mid-node.
+ */
+function lazyCoercionRequestError(
+  variableValues: Record<string, any>,
+): ExecutionResult | undefined {
+  const errors = lazyVariableErrors(variableValues);
+  if (errors == null) {
+    return undefined;
+  }
+  return { errors: stampVariableCoercionRequestErrors(errors) };
+}
+
 export function executeQueryPlan(
   schema: GraphQLSchema,
   plan: QueryPlan,
@@ -65,43 +79,10 @@ export function executeQueryPlan(
   const bags = buildDualVariableBags(schema, plan.operation, request, plan.variableCoercers);
   if (bags.ok === false) {
     // Request error: omit `data` so GraphQL over HTTP can return 4xx.
-    // Match graphql-js and graphql-tools executor: `{ errors }` plus HTTP 400.
-    const result: ExecutionResult = { errors: stampVariableCoercionRequestErrors(bags.errors) };
-    // Handoff an empty coerced bag so executor projection does not rebuild
-    // bags / re-parseValue valid scalars that already ran during this coerce.
-    Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
-      value: {},
-      enumerable: false,
-      configurable: true,
-      writable: true,
-    });
-    return result;
+    return { errors: stampVariableCoercionRequestErrors(bags.errors) };
   }
   const variableValues: Record<string, any> = bags.coerced;
   const wireVariableValues = bags.wire;
-  // Supplied names come from the flat wire map when it exists. Otherwise
-  // GraphQL 17 sources are read directly: own `value`, skipping undefined.
-  const suppliedVariableNames = new Set<string>();
-  if (wireVariableValues != null) {
-    for (const name of Object.keys(wireVariableValues)) {
-      if (wireVariableValues[name] !== undefined) {
-        suppliedVariableNames.add(name);
-      }
-    }
-  } else if (bags.sources != null) {
-    for (const name of Object.keys(bags.sources)) {
-      const src = bags.sources[name];
-      if (src == null || typeof src !== 'object') {
-        continue;
-      }
-      if (!Object.prototype.hasOwnProperty.call(src, 'value')) {
-        continue;
-      }
-      if ((src as { value: unknown }).value !== undefined) {
-        suppliedVariableNames.add(name);
-      }
-    }
-  }
 
   const contextValue =
     request.context != null && typeof request.context === 'object'
@@ -117,7 +98,6 @@ export function executeQueryPlan(
     variableValues,
     wireVariableValues,
     variableSources: bags.sources,
-    suppliedVariableNames,
     variableCoercers: plan.variableCoercers,
     contextValue,
     rootValue: request.rootValue,
@@ -164,20 +144,6 @@ export function executeQueryPlan(
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
   setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
-  const requestErrorFromLazy = () => {
-    const errors = lazyVariableErrors(variableValues);
-    if (errors == null) {
-      return undefined;
-    }
-    const result: ExecutionResult = { errors: stampVariableCoercionRequestErrors(errors) };
-    Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
-      value: {},
-      enumerable: false,
-      configurable: true,
-      writable: true,
-    });
-    return result;
-  };
   const runPlan = () => {
     // Flat sync-topo execution skips the per-request dataflow pump when safe.
     // Both modes read the same nodes, dependencies, and topo order.
@@ -189,7 +155,7 @@ export function executeQueryPlan(
   return handleMaybePromise(
     runPlan,
     () => {
-      const failed = requestErrorFromLazy();
+      const failed = lazyCoercionRequestError(variableValues);
       if (failed != null) {
         return failed;
       }
@@ -197,12 +163,32 @@ export function executeQueryPlan(
         () => runQueryPlanPublish(plan, ctx, request),
         () => {
           const result = finalizeRootResult(ctx);
-          return requestErrorFromLazy() ?? result;
+          const afterProject = lazyCoercionRequestError(variableValues);
+          if (afterProject != null) {
+            return afterProject;
+          }
+          // Publish after projection so rejected non-null scalars never reach
+          // the broker. Uses ctx.variableValues directly (no result Symbol).
+          const publishData = completedDataForQueryPlanPublish(
+            schema,
+            plan.operation,
+            plan.fragments,
+            variableValues,
+            result,
+            plan.projection,
+          );
+          const publishResult =
+            publishData === result.data ? result : { ...result, data: publishData };
+          return handleMaybePromise(
+            () => flushQueryPlanPublish(request.context, publishResult),
+            () => result,
+            () => result,
+          );
         },
       );
     },
     err => {
-      const failed = requestErrorFromLazy();
+      const failed = lazyCoercionRequestError(variableValues);
       if (failed != null) {
         return failed;
       }

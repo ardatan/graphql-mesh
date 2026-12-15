@@ -1,7 +1,7 @@
 import {
-  GraphQLError,
   astFromValue,
   getNullableType,
+  GraphQLError,
   isInputObjectType,
   isInputType,
   isLeafType,
@@ -21,8 +21,7 @@ const FAIL = Symbol('stitch.variableCoerceFail');
 type Path = ReadonlyArray<string | number>;
 
 export type VariableCoerceResult =
-  | { ok: true; value: unknown }
-  | { ok: false; error: GraphQLError };
+  { ok: true; value: unknown } | { ok: false; error: GraphQLError };
 
 /**
  * Plan-time coercer for one operation variable. Defaults, non-null checks, and
@@ -51,9 +50,7 @@ function printPath(path: Path): string {
   if (path.length === 0) {
     return '';
   }
-  return ` at ${path
-    .map(key => (typeof key === 'number' ? `[${key}]` : `.${key}`))
-    .join('')}`;
+  return ` at ${path.map(key => (typeof key === 'number' ? `[${key}]` : `.${key}`)).join('')}`;
 }
 
 function invalidValueError(
@@ -210,9 +207,7 @@ function compileType(
         return coerced;
       } catch (error) {
         const message =
-          error instanceof Error && error.message
-            ? error.message
-            : `Expected type "${leaf.name}".`;
+          error instanceof Error && error.message ? error.message : `Expected type "${leaf.name}".`;
         onLeafError(message, path);
         return FAIL;
       }

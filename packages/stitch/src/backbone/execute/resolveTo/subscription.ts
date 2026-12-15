@@ -40,7 +40,6 @@ import {
   prepareEventParentsForContinue,
   stampEventTypename,
 } from '../hydrateEventPayload.js';
-import { EXECUTION_ROOT } from '../runtimeTypename.js';
 import { parseResolveToResultSegments } from './write.js';
 
 type SubscriptionNode = QueryPlanSubscriptionNode;
@@ -484,15 +483,11 @@ function applyEventAndContinue(
             ctx.abortRemainingNodes = true;
             return { data: null };
           }
-          // Projection resolveType may read the published envelope as rootValue.
+          // Projection resolveType may read the published envelope as rootValue
+          // (ctx.projectionExecutionRoot); no result Symbol handoff needed.
           ctx.projectionExecutionRoot = rawPayload;
           const finalized = finalizeRootResult(ctx);
           ctx.projectionExecutionRoot = undefined;
-          Object.defineProperty(finalized, EXECUTION_ROOT, {
-            value: rawPayload,
-            enumerable: false,
-            configurable: true,
-          });
           return finalized;
         },
         // Node / source-read failures stay rejected so the pull loop can

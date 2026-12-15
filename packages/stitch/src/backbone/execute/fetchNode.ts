@@ -29,7 +29,6 @@ import {
   resolveToJsonSelectionsNeedFieldArgs,
 } from '../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
-import { ensureVariableValue } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
@@ -77,7 +76,6 @@ import {
   stampConcreteTypename,
   stampSubschema,
 } from './mergeResults.js';
-import { nodeVariableValue } from './nodeVariableValue.js';
 import { planHasActiveConcreteResolveToWrite } from './resolveTo/activeConcreteNode.js';
 import {
   coerceProjectedResolveToLeaf,
@@ -91,10 +89,9 @@ import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } fr
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
   ensureUsedVariableValues,
-  nodeWireValue,
   isLeafOutputType,
   markLocalRootLeafKey,
-  shouldForwardRawNodeVariable,
+  pickClientVariables,
   unwrapNullabilityAliases,
 } from './variables.js';
 
@@ -715,24 +712,11 @@ export function executeFetchNode(
         }),
       );
     }
+    // Same bind rules as Island / merge hops: ensure used names, then pick wire.
     let variables: Record<string, any> | undefined;
     if (node.variableNames?.length) {
-      variables = Object.create(null);
-      for (const name of node.variableNames) {
-        ensureVariableValue(ctx.variableValues, name, ctx.variableCoercers);
-        if (!shouldForwardRawNodeVariable(ctx, name)) {
-          continue;
-        }
-        // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
-        if (
-          Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-          ctx.variableValues[name] !== undefined
-        ) {
-          // Prefer wire/source for subgraph JSON (enum names); coerced for
-          // non-plain runtime objects (Upload-like scalars).
-          variables[name] = nodeVariableValue(nodeWireValue(ctx, name), ctx.variableValues[name]);
-        }
-      }
+      ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+      variables = pickClientVariables(node.variableNames, ctx);
     }
 
     const request: ExecutionRequest = {

@@ -14,21 +14,25 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import {
-  EMPTY_ARRAY,
-  type PlanDraftNode,
-  type StitchDelegatedDocument,
-} from '../../types.js';
+import type { PlanDraftNode, StitchDelegatedDocument } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 function targetSchemaOf(subschema: Subschema) {
   return subschema.transformedSchema ?? subschema.schema;
 }
 
-function argNames(subschema: Subschema, operation: OperationTypeNode, fieldName: string): string[] {
+function argNames(
+  subschema: Subschema,
+  operation: OperationTypeNode,
+  fieldName: string,
+): string[] | undefined {
   const schema = targetSchemaOf(subschema);
   const root = getDefinedRootType(schema, operation);
-  return root.getFields()[fieldName]?.args.map(arg => arg.name) ?? [];
+  const args = root.getFields()[fieldName]?.args;
+  if (args == null || args.length === 0) {
+    return undefined;
+  }
+  return args.map(arg => arg.name);
 }
 
 export function compileDelegatedDocument(
@@ -41,8 +45,11 @@ export function compileDelegatedDocument(
 ): StitchDelegatedDocument | undefined {
   const schema = targetSchemaOf(subschema);
   const args: Record<string, unknown> = Object.create(null);
-  for (const name of argNames(subschema, operation, fieldName)) {
-    args[name] = null;
+  const names = argNames(subschema, operation, fieldName);
+  if (names != null) {
+    for (const name of names) {
+      args[name] = null;
+    }
   }
   const info = {
     schema: planCtx.schema,
@@ -90,19 +97,18 @@ export function compileDelegatedDocument(
     context: planCtx.context,
     info,
     returnType: getDefinedRootType(schema, operation).getFields()[fieldName]?.type,
-    transforms:
-      subschema.transforms == null || subschema.transforms.length === 0
-        ? EMPTY_ARRAY
-        : subschema.transforms,
+    // Optional: omit when absent/empty; consumers early-return.
+    transforms: subschema.transforms,
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;
   const rawTransforms = subschema.transforms;
-  const hasTransforms = rawTransforms != null && rawTransforms.length > 0;
-  const transforms = hasTransforms ? rawTransforms.slice().reverse() : undefined;
-  const transformationContexts = hasTransforms
-    ? transforms!.map(() => Object.create(null) as Record<string, unknown>)
-    : undefined;
+  const transforms =
+    rawTransforms != null && rawTransforms.length > 0 ? rawTransforms.slice().reverse() : undefined;
+  const transformationContexts =
+    transforms != null
+      ? transforms.map(() => Object.create(null) as Record<string, unknown>)
+      : undefined;
   const sourceDocument = prepareGatewayDocument(request.document, delegationContext);
   const sourceOperation = sourceDocument.definitions.find(
     definition => definition.kind === Kind.OPERATION_DEFINITION,

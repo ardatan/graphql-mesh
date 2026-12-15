@@ -1,9 +1,7 @@
 import { Kind, type SelectionSetNode } from 'graphql';
 
 /** Key field names from a merge selection set (`{ email }` -> `['email']`). */
-export function mergeKeyNamesFromSelection(
-  selectionSet: SelectionSetNode | undefined,
-): string[] {
+export function mergeKeyNamesFromSelection(selectionSet: SelectionSetNode | undefined): string[] {
   if (!selectionSet) {
     return [];
   }

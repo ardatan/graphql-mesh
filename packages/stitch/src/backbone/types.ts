@@ -768,12 +768,6 @@ export interface BackboneExecutionContext {
    * executor path). Absent on GraphQL 16 and when the caller already coerced.
    */
   variableSources?: Record<string, unknown>;
-  /**
-   * Names the client actually supplied (GQL17 `sources` with own `value`,
-   * including null). Raw node binders forward these; plan defaults without a
-   * client value stay off the wire so subgraphs see AST defaults.
-   */
-  suppliedVariableNames?: ReadonlySet<string>;
   /** From {@link QueryPlan.variableCoercers}; on-demand default / coerce fill. */
   variableCoercers?: QueryPlanVariableCoercers;
   contextValue: any;
