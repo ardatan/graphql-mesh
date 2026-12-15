@@ -34,6 +34,8 @@ const collectEntitiesAtPath = collectEntitiesAtPathImport;
 
 export type BatchAliasPrep = {
   alias: string;
+  /** Index into `node.aliases` so null-stamp / merge use the matching alias. */
+  aliasIndex: number;
   entityTypeName: string;
   parents: Array<Record<string, any>>;
   parentKeyIndex: number[];
@@ -412,9 +414,11 @@ export function executeBatchFetchNode(
           );
         }
       }
+      const aliasIndex = node.aliases.findIndex(alias => alias.alias === a.alias);
       if (!parents.length) {
         prepared.push({
           alias: a.alias,
+          aliasIndex: aliasIndex < 0 ? i : aliasIndex,
           entityTypeName: a.entityTypeName,
           parents: [],
           parentKeyIndex: [],
@@ -447,6 +451,7 @@ export function executeBatchFetchNode(
       }
       prepared.push({
         alias: a.alias,
+        aliasIndex: aliasIndex < 0 ? i : aliasIndex,
         entityTypeName: a.entityTypeName,
         parents,
         parentKeyIndex: projected.parentKeyIndex,
@@ -504,6 +509,7 @@ export function executeBatchFetchNode(
                 ctx.errors.push(entity);
                 continue;
               }
+              const aliasMeta = node.aliases[prep.aliasIndex];
               if (entity == null || typeof entity !== 'object') {
                 markNullEntityKeys(
                   prep.parents[i]!,
@@ -511,30 +517,19 @@ export function executeBatchFetchNode(
                   prep.entityTypeName,
                   getStitchingInfo(ctx.schema),
                   undefined,
-                  node.aliases.find(
-                    alias =>
-                      alias.alias === prep.alias || alias.entityTypeName === prep.entityTypeName,
-                  )?.nullEntityLeafNames,
-                  node.aliases.find(
-                    alias =>
-                      alias.alias === prep.alias || alias.entityTypeName === prep.entityTypeName,
-                  )?.allMergeKeyNames,
+                  aliasMeta?.nullEntityLeafNames,
+                  aliasMeta?.allMergeKeyNames,
                 );
                 continue;
               }
-              const aliasSelection = node.aliases.find(
-                a => a.alias === prep.alias || a.entityTypeName === prep.entityTypeName,
-              )?.selectionSet;
               mergeEntityIntoParent(
                 prep.parents[i]!,
                 entity as Record<string, any>,
                 ctx.schema,
                 node.subschema,
                 ctx,
-                aliasSelection,
-                node.aliases.find(
-                  a => a.alias === prep.alias || a.entityTypeName === prep.entityTypeName,
-                )?.stitchKeyInjects,
+                aliasMeta?.selectionSet,
+                aliasMeta?.stitchKeyInjects,
               );
               if (prep.rememberEntities !== false) {
                 rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);

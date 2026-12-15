@@ -5,13 +5,31 @@ import {
 } from '@graphql-tools/delegate';
 import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
 import { copyPlanResolvedFields as copyPlanResolvedFieldsImport } from '../planResolvedFields.js';
+import { STITCH_KEY_VALUES as STITCH_KEY_VALUES_IMPORT } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
+const STITCH_KEY_VALUES = STITCH_KEY_VALUES_IMPORT;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
 const copyPlanResolvedFields = copyPlanResolvedFieldsImport;
+
+function copyStitchKeyValues(from: object, to: object): void {
+  if (!Object.prototype.hasOwnProperty.call(from, STITCH_KEY_VALUES)) {
+    return;
+  }
+  const map = (from as Record<PropertyKey, unknown>)[STITCH_KEY_VALUES];
+  if (map == null || typeof map !== 'object') {
+    return;
+  }
+  Object.defineProperty(to, STITCH_KEY_VALUES, {
+    value: { ...(map as Record<string, unknown>) },
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+}
 
 export type ParentWithGatewayPath = {
   parent: Record<string, any>;
@@ -324,6 +342,8 @@ export function forkEntityAtGatewayPath(
   // PLAN_RESOLVED_KEYS is non-enumerable — spread does not copy it. Without the
   // marker a later dual-write on the fork replaces instead of mergeRootValues.
   copyPlanResolvedFields(entity, fork);
+  // STITCH_KEY_VALUES is also non-enumerable; forks must keep merge-key maps.
+  copyStitchKeyValues(entity, fork);
   if (Object.prototype.hasOwnProperty.call(entity, OBJECT_SUBSCHEMA_SYMBOL)) {
     fork[OBJECT_SUBSCHEMA_SYMBOL as any] = (entity as any)[OBJECT_SUBSCHEMA_SYMBOL];
   }
@@ -367,6 +387,7 @@ export function forkEntityAtGatewayPath(
       // Without it a later dual-write on this ancestor clone replaces instead
       // of merging (e.g. loses author.id written before the contextual fork).
       copyPlanResolvedFields(child, clone);
+      copyStitchKeyValues(child, clone);
       if (Object.prototype.hasOwnProperty.call(child, OBJECT_SUBSCHEMA_SYMBOL)) {
         clone[OBJECT_SUBSCHEMA_SYMBOL as any] = (child as any)[OBJECT_SUBSCHEMA_SYMBOL];
       }

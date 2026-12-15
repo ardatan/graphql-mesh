@@ -695,9 +695,9 @@ function hydrateNestedSelections(
               stitchingInfo,
               fieldNodesByField,
               opts,
-              hydrateSelection == null
-                ? undefined
-                : hydrateSelectionChildren(hydrateSelection, selection),
+              // `selection` already comes from collectHydrateFields (merged
+              // composites). Use its children directly; no tree walk.
+              selection.children,
               hydrateDepSelections,
             ),
           hydrated => {
@@ -844,32 +844,6 @@ function fragmentApplies(
   return (
     isInterfaceType(condition) && concreteType.getInterfaces().some(i => i.name === condition.name)
   );
-}
-
-/**
- * Composite field selections (response key deduped, sub-selections merged)
- * that apply to the event's concrete type, flattening fragments.
- */
-function hydrateSelectionChildren(
-  execution: readonly StitchHydrateSelection[],
-  wanted: StitchHydrateSelection,
-): StitchHydrateSelection[] | undefined {
-  for (const selection of execution) {
-    if (
-      selection.kind === 'field' &&
-      selection.responseKey === wanted.responseKey &&
-      selection.fieldName === wanted.fieldName
-    ) {
-      return selection.children;
-    }
-    if (selection.children) {
-      const nested = hydrateSelectionChildren(selection.children, wanted);
-      if (nested != null) {
-        return nested;
-      }
-    }
-  }
-  return undefined;
 }
 
 function buildNestedSubscribeInfo(
@@ -1059,9 +1033,8 @@ export function prepareEventParentsForContinue(
               sourceVal,
               childNamedType,
               grandChildren,
-              execution == null || childNode == null
-                ? undefined
-                : hydrateSelectionChildren(execution, childNode),
+              // childNode already has merged children from collectHydrateFields.
+              childNode.children,
             )
           : cloneWritableValue(sourceVal, childNamedType),
       );

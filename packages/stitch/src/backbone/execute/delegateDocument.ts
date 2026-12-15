@@ -33,9 +33,10 @@ function removeOverlappingAliases(result: any): any {
 
 /**
  * Execute a plan-time delegated document. The gateway document is prepared at
- * plan time. Request transforms run here with the real argument values, then
- * the subgraph executor runs the transformed document. Result transforms stay
- * at execute because they depend on the response.
+ * plan time. Request transforms run here with the real argument values and a
+ * fresh transformationContexts array per call, then the subgraph executor runs
+ * the transformed document. Result transforms stay at execute because they
+ * depend on the response.
  */
 export function executeDelegatedDocument(
   stamp: StitchDelegatedDocument,
@@ -53,6 +54,11 @@ export function executeDelegatedDocument(
   }
   const schema = (subschema.transformedSchema ?? subschema.schema) as GraphQLSchema;
   const transforms = (subschema.transforms ?? []).slice().reverse();
+  // Fresh per call so concurrent resolveTo parents sharing a stamp cannot race.
+  const transformationContexts = transforms.map(
+    () => Object.create(null) as Record<string, unknown>,
+  );
+  const rootValue = subschema.rootValue ?? ctx.rootValue;
   const delegationContext = {
     subschema,
     subschemaConfig: subschema,
@@ -69,6 +75,10 @@ export function executeDelegatedDocument(
   let request: ExecutionRequest = {
     document: stamp.sourceDocument,
     variables,
+    context: ctx.contextValue,
+    info,
+    rootValue,
+    operationType: ctx.operation.operation,
   };
   for (let index = 0; index < transforms.length; index++) {
     const transform = transforms[index];
@@ -76,13 +86,12 @@ export function executeDelegatedDocument(
       request = transform.transformRequest(
         request,
         delegationContext,
-        stamp.transformationContexts[index] ?? {},
+        transformationContexts[index]!,
       );
     }
   }
-  // Same last step as Transformer.transformRequest. Plan-time finalize ran with
-  // placeholder args, so the subgraph document is filtered again here.
-  let overlappingAliases = stamp.overlappingAliases;
+  // Same last step as Transformer.transformRequest.
+  let overlappingAliases = false;
   request = finalizeGatewayRequest(request, delegationContext, () => {
     overlappingAliases = true;
   });
@@ -93,7 +102,7 @@ export function executeDelegatedDocument(
         document: request.document,
         variables: request.variables,
         context: ctx.contextValue,
-        rootValue: ctx.rootValue,
+        rootValue,
       }),
     result => {
       let next = result as any;
@@ -103,7 +112,7 @@ export function executeDelegatedDocument(
           next = transform.transformResult(
             next,
             delegationContext,
-            stamp.transformationContexts[index] ?? {},
+            transformationContexts[index]!,
           );
         }
       }

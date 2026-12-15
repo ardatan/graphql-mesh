@@ -149,12 +149,14 @@ export interface StitchContextAliasTemplate {
 }
 
 export interface StitchDelegatedDocument {
+  /**
+   * Prepared gateway document before request transforms. Execute runs
+   * transformRequest with real args and context from this document.
+   */
   document: DocumentNode;
   /**
-   * Gateway document after `prepareGatewayDocument` and before request transforms.
-   * Execute binds real argument values onto this document and runs transformRequest.
-   * Plan-time transformRequest only sees placeholder args, so value mapping cannot
-   * be baked into {@link document}.
+   * Same as {@link document}. Kept for stamps that still name the prepared
+   * document separately from a plan-time transformed document.
    */
   sourceDocument: DocumentNode;
   fieldName: string;
@@ -162,12 +164,6 @@ export interface StitchDelegatedDocument {
   /** Argument names on {@link sourceDocument}, before request transforms rename them. */
   sourceArgVariables: Record<string, string>;
   variableNames: string[];
-  /**
-   * Per-transform request state. Execute reapplies transformRequest with real
-   * argument values and passes the updated contexts into transformResult.
-   */
-  transformationContexts: Array<Record<string, unknown>>;
-  overlappingAliases: boolean;
 }
 
 export interface StitchHydrateSelection {
@@ -179,6 +175,8 @@ export interface StitchHydrateSelection {
   composite?: boolean;
   fragName?: string;
   typeCondition?: string;
+  /** Original field arguments; restored when rebuilding FieldNodes for merge. */
+  arguments?: readonly import('graphql').ArgumentNode[];
   children?: StitchHydrateSelection[];
 }
 

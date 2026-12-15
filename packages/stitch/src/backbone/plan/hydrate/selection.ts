@@ -3,22 +3,32 @@ import type { PlanDraftNode, StitchHydrateSelection, StitchRunIf } from '../../t
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
-function gateFrom(directives: FieldNode['directives']): StitchRunIf | undefined {
+function gateFrom(directives: FieldNode['directives']): StitchRunIf | 'omit' | undefined {
   const gate = skipIncludeGateFromDirectives(directives);
   if ('omit' in gate) {
-    return [[{ variable: '__stitch_omit', equals: true }]];
+    return 'omit';
   }
   return gate.clauses.length ? [gate.clauses] : undefined;
 }
 
+/**
+ * Compile hydrate selections. Fragment spreads use a cycle stack only so a
+ * second gated spread of the same fragment name stays in the tree. Literal
+ * `@skip(if: true)` / `@include(if: false)` selections are dropped here
+ * instead of stamping a synthetic `__stitch_omit` variable.
+ */
 function compileSelections(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
-  seen: Set<string>,
+  stack: Set<string>,
 ): StitchHydrateSelection[] {
   const out: StitchHydrateSelection[] = [];
   for (const selection of selections) {
-    const gate = gateFrom(selection.directives);
+    const gateOrOmit = gateFrom(selection.directives);
+    if (gateOrOmit === 'omit') {
+      continue;
+    }
+    const gate = gateOrOmit;
     if (selection.kind === Kind.FIELD) {
       out.push({
         kind: 'field',
@@ -26,8 +36,9 @@ function compileSelections(
         fieldName: selection.name.value,
         responseKey: selection.alias?.value ?? selection.name.value,
         composite: selection.selectionSet != null,
+        arguments: selection.arguments,
         children: selection.selectionSet
-          ? compileSelections(selection.selectionSet.selections, fragments, seen)
+          ? compileSelections(selection.selectionSet.selections, fragments, stack)
           : undefined,
       });
       continue;
@@ -37,24 +48,25 @@ function compileSelections(
         kind: 'fragment',
         gate,
         typeCondition: selection.typeCondition?.name.value,
-        children: compileSelections(selection.selectionSet.selections, fragments, seen),
+        children: compileSelections(selection.selectionSet.selections, fragments, stack),
       });
       continue;
     }
-    if (seen.has(selection.name.value)) {
+    if (stack.has(selection.name.value)) {
       continue;
     }
     const fragment = fragments[selection.name.value];
     if (fragment == null) {
       continue;
     }
-    seen.add(selection.name.value);
+    const nextStack = new Set(stack);
+    nextStack.add(selection.name.value);
     out.push({
       kind: 'fragment',
       gate,
       fragName: selection.name.value,
       typeCondition: fragment.typeCondition.name.value,
-      children: compileSelections(fragment.selectionSet.selections, fragments, new Set(seen)),
+      children: compileSelections(fragment.selectionSet.selections, fragments, nextStack),
     });
   }
   return out;
