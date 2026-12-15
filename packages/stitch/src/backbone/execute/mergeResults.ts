@@ -415,8 +415,44 @@ export function mergeEntityIntoParentOne(
     stampSubschema(parent, subschema, undefined, skipDeep);
     return;
   }
-  // Nested: first-writer shareable lists + deep merge (avoid mergeDeep array
-  // replace/concat that flips OnlyA ↔ OnlyB under shareable paths).
+  // Nested payloads: when no own-key overlap (aside from __typename), assign in
+  // place — avoids `{ ...parent }` + Object.assign on every REVIEWS merge into
+  // parents that only hold identity leaves from an earlier hop.
+  let keyOverlap = false;
+  for (const key in resolverResult) {
+    if (key === '__typename' || isDangerousObjectKey(key)) {
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(parent, key)) {
+      keyOverlap = true;
+      break;
+    }
+  }
+  if (!keyOverlap) {
+    for (const key in resolverResult) {
+      if (isDangerousObjectKey(key) || key === '__typename') {
+        continue;
+      }
+      parent[key] = resolverResult[key];
+    }
+    parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+    stampSubschema(parent, subschema, undefined, skipDeep);
+    if (skipDeep) {
+      return;
+    }
+    for (const key in resolverResult) {
+      if (key === '__typename') {
+        continue;
+      }
+      const v = parent[key];
+      if (v != null && typeof v === 'object') {
+        annotateValue(v, [], subschema);
+      }
+    }
+    return;
+  }
+  // Overlapping keys: first-writer shareable lists + deep merge (avoid mergeDeep
+  // array replace/concat that flips OnlyA ↔ OnlyB under shareable paths).
   const merged = mergeEntityValues(parent, resolverResult) as Record<string, any>;
   Object.assign(parent, merged);
   parent.__typename = resolveMergedTypename(

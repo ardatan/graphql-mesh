@@ -423,12 +423,35 @@ export function snapshotEntityForReuse(
       : null;
   // Single pass: copy keepers only (no spread-then-delete).
   const snap: Record<string, any> = Object.create(null);
+  if (lean != null) {
+    // Lean path: only __typename, merge keys, and stamped topKeys — do not walk
+    // every parent key (User parents carry accounts leaves + reviews).
+    if (Object.prototype.hasOwnProperty.call(parent, '__typename')) {
+      snap.__typename = parent.__typename;
+    }
+    for (const key of keyFields) {
+      if (Object.prototype.hasOwnProperty.call(parent, key)) {
+        snap[key] = parent[key];
+      }
+    }
+    for (const key of lean) {
+      if (key === '__typename' || keyFields.has(key)) {
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(parent, key)) {
+        continue;
+      }
+      const fieldDef = fields[key];
+      if (fieldDef != null && fieldDef.args.length > 0) {
+        continue;
+      }
+      snap[key] = parent[key];
+    }
+    return snap;
+  }
   for (const key of Object.keys(parent)) {
     if (key === '__typename' || keyFields.has(key)) {
       snap[key] = parent[key];
-      continue;
-    }
-    if (lean != null && !lean.has(key)) {
       continue;
     }
     const fieldDef = fields[key];
