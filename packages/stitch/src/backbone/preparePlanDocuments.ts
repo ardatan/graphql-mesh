@@ -759,7 +759,7 @@ function buildRootFetchDocument(
   fieldNode: FieldNode,
   subgraphSchema: GraphQLSchema,
   operationType: OperationDefinitionNode['operation'] = operation.operation,
-): { document: DocumentNode; variableNames: readonly string[] } {
+): { document: DocumentNode; variableNames: readonly string[] | undefined } {
   // Keep nested @skip/@include for subgraph evaluation (provides-scope /
   // Condition). Root Condition nodes strip only the root field's own
   // directives before planning.
@@ -778,7 +778,7 @@ function buildRootFetchDocument(
     };
   }
   const usedVars = collectUsedVariableNames(cleaned);
-  const variableNames = [...usedVars];
+  const variableNames = usedVars.size === 0 ? undefined : [...usedVars];
   const filteredDefs = filterVariableDefinitions(operation.variableDefinitions, usedVars);
   return {
     document: {

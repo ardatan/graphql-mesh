@@ -27,20 +27,21 @@ import {
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
 import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
-import { executeDataflowPlan, finalizeRootResult } from '../../executeQueryPlan.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
   QueryPlanNodes,
   QueryPlanSubscriptionNode,
 } from '../../types.js';
+import { executeDataflowPlan } from '../dataflow.js';
 import {
   hydrateEventPayload,
   isTypeResolutionError,
   prepareEventParentsForContinue,
   stampEventTypename,
 } from '../hydrateEventPayload.js';
-import { EXECUTION_ROOT } from '../runtimeTypename.js';
+import { finalizeRootResult } from '../mergeResults.js';
+import { ensureUsedVariableValues } from '../variables.js';
 import { parseResolveToResultSegments } from './write.js';
 
 type SubscriptionNode = QueryPlanSubscriptionNode;
@@ -138,14 +139,28 @@ function projectPubSubPayload(
   return extractPubSubResult(payload, node.result);
 }
 
-/** Version-appropriate variable values for `info` and `getArgumentValues`. */
+/**
+ * Version-appropriate variable values for `info` and `getArgumentValues`.
+ * Materialize through the execute lazy bag (plan-compiled coercers), then shape
+ * for GraphQL 16/17. Sources for GQL17 nested literals come from plan coercer
+ * types, not a second `getVariableValues` pass.
+ */
 function subscriptionVariableValues(schema: GraphQLSchema, ctx: BackboneExecutionContext): any {
-  return variableValuesForSubscription(
-    schema,
-    ctx.operation.variableDefinitions,
-    ctx.variableValues,
-    { wireValues: ctx.wireVariableValues, sources: ctx.variableSources },
-  );
+  const defs = ctx.operation.variableDefinitions;
+  if (defs?.length) {
+    ensureUsedVariableValues(
+      defs.map(d => d.variable.name.value),
+      ctx.variableValues,
+      ctx.variableCoercers,
+    );
+  }
+  return variableValuesForSubscription(schema, defs, ctx.variableValues, {
+    wireValues: ctx.wireVariableValues,
+    // Prefer plan-built sources when coercers exist so GQL17 replaceVariables
+    // gets signature.type. Reuse request sources only when there is no plan map.
+    sources: ctx.variableCoercers == null ? ctx.variableSources : undefined,
+    variableCoercers: ctx.variableCoercers,
+  });
 }
 
 function buildSubscribeInfoStub(
@@ -484,14 +499,11 @@ function applyEventAndContinue(
             ctx.abortRemainingNodes = true;
             return { data: null };
           }
+          // Projection resolveType may read the published envelope as rootValue
+          // (ctx.projectionExecutionRoot); no result Symbol handoff needed.
+          ctx.projectionExecutionRoot = rawPayload;
           const finalized = finalizeRootResult(ctx);
-          // Projection resolveType may read info.rootValue as the published
-          // envelope (not the parent bag under responseKey).
-          Object.defineProperty(finalized, EXECUTION_ROOT, {
-            value: rawPayload,
-            enumerable: false,
-            configurable: true,
-          });
+          ctx.projectionExecutionRoot = undefined;
           return finalized;
         },
         // Node / source-read failures stay rejected so the pull loop can
@@ -566,7 +578,7 @@ export function executeSubscription(
   try {
     variableValues = subscriptionVariableValues(schema, ctx);
     args =
-      field != null
+      field != null && node.needsArgumentValues !== false
         ? getArgumentValues(field, node.fieldNode, variableValues)
         : Object.create(null);
     info = buildSubscribeInfoStub(schema, node, ctx, variableValues);

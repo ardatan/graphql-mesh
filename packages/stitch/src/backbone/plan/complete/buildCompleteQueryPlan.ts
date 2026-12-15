@@ -5,7 +5,6 @@ import { preparePlanDocuments } from '../../preparePlanDocuments.js';
 import { planAllowsInPlaceWireProjection } from '../../project/inPlaceWire.js';
 import {
   andRunIf,
-  collectVariableDefaults,
   flattenConditionsToRunIf,
   isNeverRunIf,
   negateRunIf,
@@ -50,6 +49,7 @@ import { stampReuseSelections } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
 import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
 import { stampExecuteFacts } from '../stampExecuteFacts.js';
+import { compileVariableCoercers } from '../variableCoercers.js';
 import {
   assignRunIfDeep,
   collectRootFieldNodesPreservingSkipInclude,
@@ -343,15 +343,20 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
 
   const root = stages.reduce<PlanDraftNode>((node, stage) => stage(node, planCtx), rootRaw);
   const plan = compileQueryPlanExecution(root);
+  const operation = stampOperation(planCtx);
+  const hasClientVariables = (operation.variableDefinitions?.length ?? 0) > 0;
   return {
-    operation: stampOperation(planCtx),
+    operation,
     fragments: stampFragments(planCtx),
     plan,
     entityReusePlanIndex: buildEntityReusePlanIndex(root),
     allowsInPlaceWireProjection: planAllowsInPlaceWireProjection(root),
     publishRootFields: stampPublishRootFields(planCtx),
     finalizeRootFields: stampFinalizeRootFields(planCtx),
-    variableDefaults: collectVariableDefaults(stampOperation(planCtx), planCtx.schema),
+    hasClientVariables,
+    variableCoercers: hasClientVariables
+      ? compileVariableCoercers(planCtx.schema, operation)
+      : undefined,
     incomplete: planCtx.incompleteReasons.size > 0,
     incompleteReasons: planCtx.incompleteReasons,
   };

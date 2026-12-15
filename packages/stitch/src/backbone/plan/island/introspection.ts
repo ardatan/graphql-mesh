@@ -69,7 +69,7 @@ function stampIslandDocument(
   return {
     ...node,
     document,
-    variableNames: [...usedVars],
+    variableNames: usedVars.size === 0 ? undefined : [...usedVars],
   };
 }
 

@@ -74,16 +74,20 @@ function clientVariableNames(
   used: Set<string>,
   mergeVariableName: string,
   contextNames: ReadonlySet<string>,
-): string[] {
+): string[] | undefined {
+  const defs = operation.variableDefinitions;
+  if (defs == null || defs.length === 0) {
+    return undefined;
+  }
   const names: string[] = [];
-  for (const def of operation.variableDefinitions ?? []) {
+  for (const def of defs) {
     const name = def.variable.name.value;
     if (!used.has(name) || name === mergeVariableName || contextNames.has(name)) {
       continue;
     }
     names.push(name);
   }
-  return names;
+  return names.length === 0 ? undefined : names;
 }
 
 /**

@@ -363,7 +363,7 @@ export function projectObjectWithPlan(
    */
   objectFromSubgraph = false,
 ): Record<string, any> | null {
-  const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableDefaults);
+  const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableCoercers);
   const objectIsSubgraph = objectFromSubgraph || hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL);
   if (ctx.inPlaceWire && !ctx.trackPaths && isPlainObject(value)) {
     const inPlace = projectObjectInPlace(

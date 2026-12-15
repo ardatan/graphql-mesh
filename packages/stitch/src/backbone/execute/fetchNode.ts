@@ -29,7 +29,6 @@ import {
   resolveToJsonSelectionsNeedFieldArgs,
 } from '../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
-import { ensureVariableValue } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
@@ -77,7 +76,6 @@ import {
   stampConcreteTypename,
   stampSubschema,
 } from './mergeResults.js';
-import { nodeVariableValue } from './nodeVariableValue.js';
 import { planHasActiveConcreteResolveToWrite } from './resolveTo/activeConcreteNode.js';
 import {
   coerceProjectedResolveToLeaf,
@@ -93,7 +91,7 @@ import {
   ensureUsedVariableValues,
   isLeafOutputType,
   markLocalRootLeafKey,
-  shouldForwardRawNodeVariable,
+  pickClientVariables,
   unwrapNullabilityAliases,
 } from './variables.js';
 
@@ -239,14 +237,14 @@ export function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
+    // Plan stamps needsFieldArgs; fall back to runtime detect when absent.
     const needsFieldArgs =
-      templatesNeedFieldArgs(sourceArgTemplates) ||
-      resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection);
+      node.resolveToWrite?.needsFieldArgs ??
+      (templatesNeedFieldArgs(sourceArgTemplates) ||
+        resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection) ||
+        (argsFromFieldArgs != null && Object.keys(argsFromFieldArgs).length > 0));
     let fieldArgs: Record<string, any> = {};
-    if (
-      clientFieldNode &&
-      ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || needsFieldArgs)
-    ) {
+    if (clientFieldNode && needsFieldArgs) {
       let gatewayField: { type: any; args?: any } | undefined;
       if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
         gatewayField = declaringType.getFields()[clientFieldNode.name.value];
@@ -255,9 +253,9 @@ export function executeFetchNode(
         // Match Island / transform-root: apply operation-variable defaults
         // before reading client field args for `{args.*}`.
         ensureUsedVariableValues(
-          node.resolveToWrite?.usedVariableNames ?? node.usedVariableNames ?? [],
+          node.resolveToWrite?.usedVariableNames ?? node.usedVariableNames,
           ctx.variableValues,
-          ctx.variableDefaults,
+          ctx.variableCoercers,
         );
         fieldArgs = getArgumentValues(
           gatewayField as any,
@@ -667,14 +665,15 @@ export function executeFetchNode(
       const nodeSubschema = node.subschema;
       const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-      ensureUsedVariableValues(node.variableNames ?? [], ctx.variableValues, ctx.variableDefaults);
-      const args = fieldDef
-        ? getArgumentValues(
-            fieldDef,
-            rootFieldNode,
-            asGetArgumentValuesVariables(ctx.variableValues),
-          )
-        : {};
+      let args: Record<string, any> = {};
+      if (node.needsArgumentValues !== false && fieldDef) {
+        ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+        args = getArgumentValues(
+          fieldDef,
+          rootFieldNode,
+          asGetArgumentValuesVariables(ctx.variableValues),
+        );
+      }
       const info = {
         schema: ctx.schema,
         parentType: rootType,
@@ -716,30 +715,11 @@ export function executeFetchNode(
         }),
       );
     }
+    // Same bind rules as Island / merge hops: ensure used names, then pick wire.
     let variables: Record<string, any> | undefined;
     if (node.variableNames?.length) {
-      variables = Object.create(null);
-      for (const name of node.variableNames) {
-        ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
-        if (!shouldForwardRawNodeVariable(ctx, name)) {
-          continue;
-        }
-        // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
-        if (
-          Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-          ctx.variableValues[name] !== undefined
-        ) {
-          // Prefer wire/source for subgraph JSON (enum names); coerced for
-          // non-plain runtime objects (Upload-like scalars).
-          const wire = ctx.wireVariableValues;
-          variables[name] = nodeVariableValue(
-            wire != null && Object.prototype.hasOwnProperty.call(wire, name)
-              ? wire[name]
-              : undefined,
-            ctx.variableValues[name],
-          );
-        }
-      }
+      ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+      variables = pickClientVariables(node.variableNames, ctx);
     }
 
     const request: ExecutionRequest = {
@@ -955,9 +935,9 @@ export function executeFetchNode(
   }
 
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
-    const keyFields = node.mergeKeyNames ?? [];
+    const keyFields = node.mergeKeyNames;
     // Explicit null-keys from a prior node: skip without SATISFIABILITY_ERROR.
-    if (keyFields.length && parentHasNullMergeKey(primary.parent, keyFields)) {
+    if (keyFields?.length && parentHasNullMergeKey(primary.parent, keyFields)) {
       return;
     }
     // Unresolvable leftover (bio needing email): do not call merge with
@@ -972,7 +952,7 @@ export function executeFetchNode(
         primary.gatewayPath,
         mergedTypeInfo,
         node.leafKeySelection,
-        node.mergeKeyNames ?? [],
+        keyFields,
       )
     ) {
       return;

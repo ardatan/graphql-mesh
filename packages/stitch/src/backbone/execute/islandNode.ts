@@ -19,7 +19,12 @@ import { awaitMaybePromises } from './executors.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { mergeRootValues } from './mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
-import { ensureUsedVariableValues, isLeafOutputType, markLocalRootLeafKey } from './variables.js';
+import {
+  ensureUsedVariableValues,
+  isLeafOutputType,
+  markLocalRootLeafKey,
+  pickClientVariables,
+} from './variables.js';
 
 const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 
@@ -92,7 +97,7 @@ export function executeIslandNode(
       () =>
         createDefaultExecutor(ctx.schema)({
           document: miniDoc,
-          variables: ctx.variableValues,
+          variables: pickClientVariables(node.variableNames, ctx),
           context: ctx.contextValue,
           rootValue: ctx.rootValue,
         }) as MaybePromise<ExecutionResult>,
@@ -116,12 +121,18 @@ export function executeIslandNode(
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const isRootIsland = parentType === rootType;
   const resolve = (isRootIsland ? getOriginalRootResolve(field) : undefined) ?? field.resolve;
-  ensureUsedVariableValues(node.usedVariableNames ?? [], ctx.variableValues, ctx.variableDefaults);
-  const args = getArgumentValues(
-    field,
-    node.fieldNode,
-    asGetArgumentValuesVariables(ctx.variableValues),
-  );
+  // Plan stamp: skip getArgumentValues when the field has no AST args and no
+  // schema defaults. Absent stamp (undefined) keeps the classic path.
+  let args: Record<string, any> = Object.create(null);
+  if (node.needsArgumentValues !== false) {
+    ensureUsedVariableValues(node.usedVariableNames, ctx.variableValues, ctx.variableCoercers);
+    args = getArgumentValues(
+      field,
+      node.fieldNode,
+      asGetArgumentValuesVariables(ctx.variableValues),
+    );
+  }
+  // needsArgumentValues === false → empty args (no defaults / no AST args).
 
   const flattenPaths = node.flattenPaths;
 

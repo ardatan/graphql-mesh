@@ -8,11 +8,12 @@ import { emptyQueryPlanExecution } from './compileQueryPlan.js';
 import { buildCompleteQueryPlan } from './plan/complete/buildCompleteQueryPlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
+import { detectPassthroughSubschema } from './plan/passthrough.js';
 import { buildProjectionPlan } from './plan/projection/build.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
+import { compileVariableCoercers } from './plan/variableCoercers.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
-import { collectVariableDefaults } from './runIf.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';
@@ -40,12 +41,14 @@ export function buildQueryPlan(
 ): QueryPlan {
   const stitchingInfo = getStitchingInfo(schema);
 
+  const hasClientVariables = (operation.variableDefinitions?.length ?? 0) > 0;
   if (!stitchingInfo) {
     return {
       operation,
       fragments,
       plan: emptyQueryPlanExecution(),
-      variableDefaults: collectVariableDefaults(operation, schema),
+      hasClientVariables,
+      variableCoercers: hasClientVariables ? compileVariableCoercers(schema, operation) : undefined,
       projection: buildProjectionPlan(schema, operation, fragments),
       incomplete: true,
       incompleteReasons: new Set(['Schema is not a stitched schema']),
@@ -105,10 +108,29 @@ export function buildQueryPlan(
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
     plan.fragments = fragments;
+    // Client operation is the source of truth for the dual-bag fast path.
+    plan.hasClientVariables = hasClientVariables;
+    if (!hasClientVariables) {
+      plan.variableCoercers = undefined;
+    }
     // Client operation projection (not the pubsub-injected planning document).
     plan.projection = buildProjectionPlan(schema, operation, fragments);
+    // Stamp after projection: eligibility needs identity-projection + complete plan.
+    if (!plan.incomplete) {
+      const passthroughSubschema = detectPassthroughSubschema(
+        schema,
+        plan.plan,
+        operation,
+        plan.projection,
+      );
+      if (passthroughSubschema != null) {
+        plan.passthrough = { subschema: passthroughSubschema };
+      }
+    }
     if (preparedPublish.publish) {
       plan.publish = preparedPublish.publish;
+      // Pubsub publish needs stitch execute; never passthrough the raw hop.
+      plan.passthrough = undefined;
     }
     return plan;
   } catch (err) {
@@ -128,7 +150,8 @@ export function buildQueryPlan(
       operation,
       fragments,
       plan: emptyQueryPlanExecution(),
-      variableDefaults: collectVariableDefaults(operation, schema),
+      hasClientVariables,
+      variableCoercers: hasClientVariables ? compileVariableCoercers(schema, operation) : undefined,
       ...(projection ? { projection } : {}),
       incomplete: true,
       incompleteReasons: incompleteReasons.size ? incompleteReasons : new Set([reason]),

@@ -8,7 +8,7 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
-import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
+import { evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
 import { collectEntitiesAtPath as collectEntitiesAtPathImport } from './entitiesAtPath.js';
@@ -25,9 +25,8 @@ import { errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
-import { nodeVariableValue } from './nodeVariableValue.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
-import { mergeVariableName, shouldForwardRawNodeVariable } from './variables.js';
+import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 const collectEntitiesAtPath = collectEntitiesAtPathImport;
@@ -257,22 +256,10 @@ export function bindMergeNodeVariables(
   if (!clientVariableNames?.length) {
     return variables;
   }
-  for (const name of clientVariableNames) {
-    ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
-    if (!shouldForwardRawNodeVariable(ctx, name)) {
-      continue;
-    }
-    // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
-    if (
-      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      const wire = ctx.wireVariableValues;
-      variables[name] = nodeVariableValue(
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-        ctx.variableValues[name],
-      );
-    }
+  ensureUsedVariableValues(clientVariableNames, ctx.variableValues, ctx.variableCoercers);
+  const clientVars = pickClientVariables(clientVariableNames, ctx);
+  if (clientVars != null) {
+    Object.assign(variables, clientVars);
   }
   return variables;
 }
@@ -349,7 +336,7 @@ export function executeBatchFetchNode(
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (node.resolveToBatch) {
-    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableDefaults)) {
+    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableCoercers)) {
       return;
     }
     return executeResolveToBatchFetch(node, ctx);
@@ -358,7 +345,7 @@ export function executeBatchFetchNode(
     return;
   }
   const activeAliases = node.aliases.filter(a =>
-    evaluateRunIf(a.runIf ?? node.runIf, ctx.variableValues, ctx.variableDefaults),
+    evaluateRunIf(a.runIf ?? node.runIf, ctx.variableValues, ctx.variableCoercers),
   );
   if (!activeAliases.length) {
     return;

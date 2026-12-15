@@ -7,8 +7,14 @@ import {
 } from '@graphql-tools/delegate';
 import type { ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import type { BackboneExecutionContext, StitchDelegatedDocument } from '../types.js';
+import {
+  EMPTY_ARRAY,
+  type BackboneExecutionContext,
+  type StitchDelegatedDocument,
+} from '../types.js';
 import { getSubschemaExecutor } from './executors.js';
+import { nodeVariableValue } from './nodeVariableValue.js';
+import { nodeWireValue, shouldForwardRawNodeVariable } from './variables.js';
 
 function removeOverlappingAliases(result: any): any {
   if (result != null) {
@@ -32,11 +38,63 @@ function removeOverlappingAliases(result: any): any {
 }
 
 /**
+ * Bind only the plan-stamped source-document variables. Priority is resolved
+ * into one wire + one runtime value, then {@link nodeVariableValue} writes
+ * `variables[name]` once (wire preferred; Upload-like falls back to runtime).
+ * Returns undefined when there is nothing to bind (no empty-object allocate).
+ */
+function bindDelegatedVariables(
+  stamp: StitchDelegatedDocument,
+  args: Record<string, unknown>,
+  ctx: BackboneExecutionContext,
+): Record<string, unknown> | undefined {
+  const binds = stamp.sourceVariableBinds;
+  if (binds == null || binds.length === 0) {
+    return undefined;
+  }
+
+  const variables: Record<string, unknown> = Object.create(null);
+  let wrote = false;
+
+  for (const bind of binds) {
+    const { name, argName } = bind;
+    const fromArg =
+      argName != null &&
+      Object.prototype.hasOwnProperty.call(args, argName) &&
+      args[argName] !== undefined;
+
+    if (!fromArg && !shouldForwardRawNodeVariable(ctx, name)) {
+      continue;
+    }
+
+    let wireVal = nodeWireValue(ctx, name);
+    let runtimeVal: unknown;
+    if (fromArg) {
+      if (wireVal === undefined) {
+        wireVal = nodeWireValue(ctx, argName!);
+      }
+      runtimeVal = args[argName!];
+    } else if (
+      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
+      ctx.variableValues[name] !== undefined
+    ) {
+      runtimeVal = ctx.variableValues[name];
+    }
+
+    const value = nodeVariableValue(wireVal, runtimeVal);
+    if (value !== undefined) {
+      variables[name] = value;
+      wrote = true;
+    }
+  }
+  return wrote ? variables : undefined;
+}
+
+/**
  * Execute a plan-time delegated document. The gateway document is prepared at
- * plan time. Request transforms run here with the real argument values and a
- * fresh transformationContexts array per call, then the subgraph executor runs
- * the transformed document. Result transforms stay at execute because they
- * depend on the response.
+ * plan time. Request transforms run here with the real argument values, then
+ * the subgraph executor runs the transformed document. Result transforms stay
+ * at execute because they depend on the response.
  */
 export function executeDelegatedDocument(
   stamp: StitchDelegatedDocument,
@@ -46,18 +104,16 @@ export function executeDelegatedDocument(
   info: GraphQLResolveInfo,
   returnType: unknown,
 ): MaybePromise<unknown> {
-  const variables: Record<string, unknown> = { ...ctx.variableValues };
-  for (const [argName, variableName] of Object.entries(stamp.sourceArgVariables)) {
-    if (Object.prototype.hasOwnProperty.call(args, argName) && args[argName] !== undefined) {
-      variables[variableName] = args[argName];
-    }
-  }
+  const variables = bindDelegatedVariables(stamp, args, ctx);
   const schema = (subschema.transformedSchema ?? subschema.schema) as GraphQLSchema;
-  const transforms = (subschema.transforms ?? []).slice().reverse();
-  // Fresh per call so concurrent resolveTo parents sharing a stamp cannot race.
-  const transformationContexts = transforms.map(
-    () => Object.create(null) as Record<string, unknown>,
-  );
+  const rawTransforms = subschema.transforms;
+  const hasTransforms = rawTransforms != null && rawTransforms.length > 0;
+  // Non-empty: copy then reverse so the subschema array is not mutated.
+  // Empty: skip reverse/slice; shared EMPTY_ARRAY only for the tools API field.
+  const transforms = hasTransforms ? rawTransforms.slice().reverse() : undefined;
+  const transformationContexts = hasTransforms
+    ? transforms!.map(() => Object.create(null) as Record<string, unknown>)
+    : undefined;
   const rootValue = subschema.rootValue ?? ctx.rootValue;
   const delegationContext = {
     subschema,
@@ -68,7 +124,7 @@ export function executeDelegatedDocument(
     context: ctx.contextValue,
     info,
     returnType,
-    transforms: subschema.transforms ?? [],
+    transforms: hasTransforms ? rawTransforms : EMPTY_ARRAY,
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;
@@ -80,14 +136,16 @@ export function executeDelegatedDocument(
     rootValue,
     operationType: ctx.operation.operation,
   };
-  for (let index = 0; index < transforms.length; index++) {
-    const transform = transforms[index];
-    if (transform?.transformRequest) {
-      request = transform.transformRequest(
-        request,
-        delegationContext,
-        transformationContexts[index]!,
-      );
+  if (transforms != null) {
+    for (let index = 0; index < transforms.length; index++) {
+      const transform = transforms[index];
+      if (transform?.transformRequest) {
+        request = transform.transformRequest(
+          request,
+          delegationContext,
+          transformationContexts![index]!,
+        );
+      }
     }
   }
   // Same last step as Transformer.transformRequest.
@@ -106,14 +164,16 @@ export function executeDelegatedDocument(
       }),
     result => {
       let next = result as any;
-      for (let index = transforms.length - 1; index >= 0; index--) {
-        const transform = transforms[index];
-        if (transform?.transformResult) {
-          next = transform.transformResult(
-            next,
-            delegationContext,
-            transformationContexts[index]!,
-          );
+      if (transforms != null) {
+        for (let index = transforms.length - 1; index >= 0; index--) {
+          const transform = transforms[index];
+          if (transform?.transformResult) {
+            next = transform.transformResult(
+              next,
+              delegationContext,
+              transformationContexts![index]!,
+            );
+          }
         }
       }
       if (overlappingAliases) {

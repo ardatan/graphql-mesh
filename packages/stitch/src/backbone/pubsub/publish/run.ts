@@ -84,7 +84,7 @@ export function mutationRootWouldNullWhole(ctx: BackboneExecutionContext): boole
   const stamped = ctx.publishRootFields;
   if (stamped != null) {
     for (const field of stamped) {
-      if (!evaluateRunIf(field.gate, ctx.variableValues, ctx.variableDefaults)) {
+      if (!evaluateRunIf(field.gate, ctx.variableValues, ctx.variableCoercers)) {
         continue;
       }
       const hasFieldError = ctx.errors.some(e => {

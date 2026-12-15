@@ -276,9 +276,7 @@ export function withFoldDependencyMeta(
             child.id ??
             ownCompletes[0] ??
             (collapsed.nodes.length === 1 ? completesIds[0] : undefined),
-          completesIds: childCompletes?.length
-            ? (childCompletes as string[])
-            : child.completesIds,
+          completesIds: childCompletes?.length ? (childCompletes as string[]) : child.completesIds,
           dependsOn: i === 0 && dependsOn != null ? dependsOn : child.dependsOn,
         };
       }),

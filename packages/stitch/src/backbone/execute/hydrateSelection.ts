@@ -9,6 +9,7 @@ import {
   type GraphQLSchema,
   type SelectionNode,
 } from 'graphql';
+import type { QueryPlanVariableCoercers } from '../plan/variableCoercers.js';
 import { evaluateRunIf } from '../runIf.js';
 import type { StitchHydrateSelection, StitchRunIf } from '../types.js';
 
@@ -56,14 +57,14 @@ export function collectHydrateFields(
   concreteType: GraphQLObjectType | GraphQLInterfaceType,
   schema: GraphQLSchema,
   variableValues: { readonly [name: string]: unknown },
-  variableDefaults: { readonly [name: string]: unknown } | undefined,
+  variableCoercers: QueryPlanVariableCoercers | undefined,
   compositeOnly: boolean,
 ): StitchHydrateSelection[] {
   const into = new Map<string, StitchHydrateSelection>();
   const visited = new Set<string>();
   const walk = (selections: readonly StitchHydrateSelection[]): void => {
     for (const selection of selections) {
-      if (!evaluateRunIf(selection.gate, variableValues, variableDefaults)) {
+      if (!evaluateRunIf(selection.gate, variableValues, variableCoercers)) {
         continue;
       }
       if (selection.kind === 'fragment') {

@@ -117,14 +117,14 @@ export function tryExecuteEntitiesBatch(
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
   // Hoist once per node — was recomputed for every parent.
-  const keyFields = node.mergeKeyNames ?? [];
+  const keyFields = node.mergeKeyNames;
   const keyFn = entry.key;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
   let anyUnsatisfiable = false;
   for (let i = 0; i < parents.length; i++) {
-    if (keyFields.length) {
+    if (keyFields?.length) {
       const keyState = classifyParentMergeKeys(parents[i]!, keyFields);
       // Explicit null-keys (prior node returned null entity): skip silently.
       if (keyState === 'nullKey') {
@@ -144,7 +144,7 @@ export function tryExecuteEntitiesBatch(
             parentGatewayPaths[i] ?? node.flattenPaths?.[0] ?? [],
             mergedTypeInfo,
             node.leafKeySelection,
-            node.mergeKeyNames ?? [],
+            keyFields,
           )
         ) {
           parentKeyIndex[i] = -1;

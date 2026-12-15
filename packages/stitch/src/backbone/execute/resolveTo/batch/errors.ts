@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { relocatedError } from '@graphql-tools/utils';
-import { errorPathSuffixUnder } from '../../../executeQueryPlan.js';
+import { errorPathSuffixUnder } from '../../errors.js';
 
 /**
  * Like harvestEmbeddedErrors, but always repaths GraphQLError leaves to the

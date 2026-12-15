@@ -5,9 +5,6 @@
  */
 export const RUNTIME_TYPENAME = Symbol.for('graphql-tools.stitch.runtimeTypename');
 
-/** Published subscription envelope / execute rootValue for projection info. */
-export const EXECUTION_ROOT = Symbol.for('graphql-tools.stitch.executionRoot');
-
 /** Concrete type from the private stamp only (ignores aliased `__typename` strings). */
 export function readStoredRuntimeTypename(value: Record<string, unknown>): string | undefined {
   const stamped = (value as Record<PropertyKey, unknown>)[RUNTIME_TYPENAME];

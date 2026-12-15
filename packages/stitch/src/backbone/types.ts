@@ -11,6 +11,7 @@ import type {
 import type { Subschema } from '@graphql-tools/delegate';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
+import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 
 export type PathSegment = string | number;
 
@@ -148,6 +149,13 @@ export interface StitchContextAliasTemplate {
   groupedDefinitionSites: StitchContextAliasRewriteSite[];
 }
 
+/** One source-document variable to bind at execute for a delegated hop. */
+export interface StitchDelegatedVariableBind {
+  name: string;
+  /** Field argument that feeds this variable before request transforms. */
+  argName?: string;
+}
+
 export interface StitchDelegatedDocument {
   /**
    * Prepared gateway document before request transforms. Execute runs
@@ -163,7 +171,15 @@ export interface StitchDelegatedDocument {
   argVariables: Record<string, string>;
   /** Argument names on {@link sourceDocument}, before request transforms rename them. */
   sourceArgVariables: Record<string, string>;
-  variableNames: string[];
+  /**
+   * Plan-time bind list for {@link sourceDocument} variables. Each entry is one
+   * execute write: optional {@link StitchDelegatedVariableBind.argName} means
+   * the runtime field arg is the coerced/runtime source (wire still preferred).
+   * Omitted when the source document has no variables.
+   */
+  sourceVariableBinds?: readonly StitchDelegatedVariableBind[];
+  /** Omitted when the prepared source document has no variables. */
+  variableNames?: string[];
 }
 
 export interface StitchHydrateSelection {
@@ -366,6 +382,11 @@ export type PlanDraftNode =
        */
       usedVariableNames?: readonly string[];
       /**
+       * Root / transform Fetch: true when {@link rootField} needs
+       * `getArgumentValues` (AST args or schema defaults).
+       */
+      needsArgumentValues?: boolean;
+      /**
        * Node ids whose results may already cover this entity selection.
        * Execute may copy by representation hash and skip HTTP.
        */
@@ -410,6 +431,11 @@ export type PlanDraftNode =
          * Execute fills defaults without re-walking the AST.
          */
         usedVariableNames?: readonly string[];
+        /**
+         * True when execute must run `getArgumentValues` on
+         * {@link clientFieldNode} (`{args.*}` templates / argsFromFieldArgs).
+         */
+        needsFieldArgs?: boolean;
         resultPath?: string;
         /** JSONSelection applied to the subgraph payload before write-back. */
         resultSelection?: string;
@@ -497,6 +523,11 @@ export type PlanDraftNode =
          * Execute fills defaults without re-walking the AST.
          */
         usedVariableNames?: readonly string[];
+        /**
+         * True when execute must run `getArgumentValues` on
+         * {@link clientFieldNode} for additionalArgs / `$args` selections.
+         */
+        needsFieldArgs?: boolean;
         parentTypeName?: string;
         /** Source root type name (for rebuilding abstract `result` wrappers). */
         sourceTypeName?: string;
@@ -532,6 +563,11 @@ export type PlanDraftNode =
        * Execute fills defaults without re-walking the AST.
        */
       usedVariableNames?: readonly string[];
+      /**
+       * True when execute must run `getArgumentValues` (AST args or schema
+       * argument defaults). False skips coerce/bind for this Island.
+       */
+      needsArgumentValues?: boolean;
       /** Plan-time introspection document for `__schema` / `__type`. */
       document?: DocumentNode;
       variableNames?: readonly string[];
@@ -571,6 +607,11 @@ export type PlanDraftNode =
       kind: 'Subscription';
       parentTypeName: string;
       fieldNode: FieldNode;
+      /**
+       * True when subscribe must run `getArgumentValues` (topic `{args.*}` /
+       * AST args / schema defaults).
+       */
+      needsArgumentValues?: boolean;
       responseKey: string;
       /** Topic template (Mesh string interpolator). */
       pubsubTopic: string;
@@ -590,10 +631,16 @@ export type PlanDraftNode =
 /** Shared empty fragments map (incomplete plans / stub ResolveInfo). */
 export const EMPTY_FRAGMENTS: Record<string, FragmentDefinitionNode> = Object.freeze({});
 
+/** Shared frozen empty array for plan/execute read-only fallbacks (no alloc). */
+export const EMPTY_ARRAY: readonly never[] = Object.freeze([]) as readonly never[];
+
+/** Shared frozen null-prototype empty object for read-only execute fallbacks. */
+export const EMPTY_OBJECT: Readonly<Record<string, never>> = Object.freeze(Object.create(null));
+
 /** Shared empty Parallel root for incomplete / collapsed-empty plans. */
 export const EMPTY_PARALLEL: Extract<PlanDraftNode, { kind: 'Parallel' }> = Object.freeze({
   kind: 'Parallel',
-  nodes: Object.freeze([]) as readonly PlanDraftNode[] as PlanDraftNode[],
+  nodes: EMPTY_ARRAY as readonly PlanDraftNode[] as PlanDraftNode[],
 });
 
 /**
@@ -693,10 +740,24 @@ export interface QueryPlan {
     }
   >;
   /**
-   * Operation variable defaults from the document AST. Execute fills a missing
-   * variable into `variableValues` on first read (Condition / runIf / node args).
+   * True when the client operation declares at least one variable.
+   * Execute skips dual-bag / lazy coerce / serialize-back when false.
+   * Hop-generated variables (merge keys, context args, resolveTo binds) still run.
    */
-  variableDefaults?: Record<string, any>;
+  hasClientVariables?: boolean;
+  /**
+   * Plan-time: entire operation is root Fetch(es) to one transform-free
+   * subschema (no merge / resolveTo / Island / publish). Direct executor
+   * (`request.info == null`) may forward the client document as-is.
+   */
+  passthrough?: { subschema: Subschema };
+  /**
+   * Plan-time per-variable coercers (default / non-null / input parse). The
+   * direct executor path runs each coercer once on first variable read.
+   * Defaults live only here; execute does not keep a separate defaults map.
+   * Absent when {@link hasClientVariables} is false.
+   */
+  variableCoercers?: QueryPlanVariableCoercers;
   /**
    * Mutation `@pubsubPublish` descriptor (topic/selection/key inject). Execute
    * fires an injected publisher callback then strips injected aliases.
@@ -730,9 +791,10 @@ export interface BackboneExecutionContext {
   fragments: Record<string, FragmentDefinitionNode>;
   variableValues: Record<string, any>;
   /**
-   * Explicit client/wire values for raw subgraph nodes (GQL17 `sources[].value`).
-   * Islands / local resolvers use {@link variableValues} (coerced). When absent,
-   * raw nodes fall back to `variableValues`.
+   * Flat client/wire values for raw subgraph nodes. Set from `params.variables`,
+   * `request.variables`, or GraphQL 16 serialize-back. When this map is absent,
+   * nodes read GraphQL 17 {@link variableSources} directly. Islands / local
+   * resolvers use {@link variableValues} (coerced).
    */
   wireVariableValues?: Record<string, any>;
   /**
@@ -740,14 +802,8 @@ export interface BackboneExecutionContext {
    * executor path). Absent on GraphQL 16 and when the caller already coerced.
    */
   variableSources?: Record<string, unknown>;
-  /**
-   * Names the client actually supplied (GQL17 `sources` with own `value`,
-   * including null). Raw node binders forward these; plan defaults without a
-   * client value stay off the wire so subgraphs see AST defaults.
-   */
-  suppliedVariableNames?: ReadonlySet<string>;
-  /** From {@link QueryPlan.variableDefaults}; used by on-demand fill. */
-  variableDefaults?: Record<string, any>;
+  /** From {@link QueryPlan.variableCoercers}; on-demand default / coerce fill. */
+  variableCoercers?: QueryPlanVariableCoercers;
   contextValue: any;
   rootValue: any;
   signal?: AbortSignal;
@@ -784,13 +840,20 @@ export interface BackboneExecutionContext {
    */
   wireFinalResult?: boolean;
   /**
-   * When set with {@link wireFinalResult}, finalize runs client projection once
-   * (node/projection fusion) so the executor does not walk the tree again.
+   * When set, finalize runs client projection once (execute/projection fusion)
+   * so the executor does not walk the tree again or rebuild variable bags.
    */
   wireProjection?: {
     projection: ProjectionPlan;
     inPlace: boolean;
+    /** Root-proxy path: keep local Island leaves for graphql-js. */
+    preserveLocalRootLeaves: boolean;
   };
+  /**
+   * Subscription events: published envelope for projection resolveType /
+   * function fields. Set on the event path before {@link finalizeRootResult}.
+   */
+  projectionExecutionRoot?: unknown;
   /**
    * Contextual nodes may shallow-fork a shared parent so distinct context groups
    * do not leak writes. Ordinary merges into the source must also reach every

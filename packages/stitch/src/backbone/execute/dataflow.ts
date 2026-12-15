@@ -44,7 +44,7 @@ export function runOneNode(
   node: ExecutableNode,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableDefaults)) {
+  if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableCoercers)) {
     return;
   }
   if (node.kind === 'BatchFetch') {
@@ -105,7 +105,7 @@ export function runSameKeyRootFetches(
 ): MaybePromise<void> {
   // Grouped shared-root path bypasses executeNode's runIf check; filter here.
   const runnable = fetches.filter(child =>
-    evaluateRunIf(child.runIf, ctx.variableValues, ctx.variableDefaults),
+    evaluateRunIf(child.runIf, ctx.variableValues, ctx.variableCoercers),
   );
   if (!runnable.length) {
     return;

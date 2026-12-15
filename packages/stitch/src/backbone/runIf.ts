@@ -1,11 +1,5 @@
-import {
-  isInputType,
-  typeFromAST,
-  valueFromAST,
-  valueFromASTUntyped,
-  type GraphQLSchema,
-  type OperationDefinitionNode,
-} from 'graphql';
+import { coerceLazyVariableValue } from './lazyVariables.js';
+import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 import {
   EMPTY_PARALLEL,
   type PlanDraftNode,
@@ -14,72 +8,40 @@ import {
 } from './types.js';
 
 /**
- * Operation variable defaults from the document AST (plan-time). Execute fills
- * a missing name into the live `variableValues` map on first read.
- * When `schema` is provided, defaults are coerced with their declared input
- * types (e.g. a scalar default for a list type becomes a single-element list).
- */
-export function collectVariableDefaults(
-  operation: OperationDefinitionNode,
-  schema?: GraphQLSchema,
-): Record<string, any> | undefined {
-  let defaults: Record<string, any> | undefined;
-  for (const def of operation.variableDefinitions ?? []) {
-    if (def.defaultValue == null) {
-      continue;
-    }
-    if (!defaults) {
-      // Prototype-safe so names like `__proto__` stay data properties.
-      defaults = Object.create(null);
-    }
-    const name = def.variable.name.value;
-    if (schema != null) {
-      const inputType = typeFromAST(schema, def.type);
-      if (inputType != null && isInputType(inputType)) {
-        try {
-          defaults[name] = valueFromAST(def.defaultValue, inputType, defaults);
-          continue;
-        } catch {
-          // Fall through to untyped coercion.
-        }
-      }
-    }
-    defaults[name] = valueFromASTUntyped(def.defaultValue, defaults);
-  }
-  return defaults;
-}
-
-/**
- * Resolve one variable, writing a plan default into `variableValues` once when
- * the name is missing/undefined. Own-property checks only — inherited values
- * must not override defaults; explicit `false` / `null` remain valid.
- * Yoga `undefined` ghosts may remain on the map; node-bind skips them via
- * `hasOwnProperty && !== undefined` (no delete here).
+ * Resolve one variable on first read. Lazy bags apply the plan-compiled
+ * coercer (including defaults). Non-lazy bags (already coerced upstream) use
+ * the same coercer only to fill an omitted default once.
  */
 export function ensureVariableValue(
   variableValues: Record<string, any>,
   name: string,
-  defaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
 ): any {
+  // Direct executor: coerce this name once, then read the cached value.
+  coerceLazyVariableValue(variableValues, name);
   if (Object.prototype.hasOwnProperty.call(variableValues, name)) {
     const own = variableValues[name];
     if (own !== undefined) {
       return own;
     }
   }
-  if (defaults != null && Object.prototype.hasOwnProperty.call(defaults, name)) {
-    const fallback = defaults[name];
-    // Own data property — plain assignment would hit inherited setters for
-    // names like `__proto__` and never store the default on the map.
-    Object.defineProperty(variableValues, name, {
-      value: fallback,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-    return fallback;
+  const coercer = variableCoercers?.get(name);
+  if (coercer == null) {
+    return undefined;
   }
-  return undefined;
+  const result = coercer.coerce(undefined);
+  if (result.ok === false || result.value === undefined) {
+    return undefined;
+  }
+  // Own data property — plain assignment would hit inherited setters for
+  // names like `__proto__` and never store the default on the map.
+  Object.defineProperty(variableValues, name, {
+    value: result.value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  return result.value;
 }
 
 /**
@@ -293,17 +255,19 @@ export function simplifyRunIf(dnf: StitchRunIf | undefined): StitchRunIf | undef
 export function evaluateRunIf(
   runIf: StitchRunIf | StitchRunIfClause[] | undefined,
   variableValues: Record<string, any> | undefined,
-  variableDefaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
 ): boolean {
   const dnf = asRunIfDnf(runIf);
   if (!dnf?.length) {
     return true;
   }
-  const vars = variableValues ?? {};
+  // Mutable bag: ensureVariableValue may fill a default onto the map. Do not
+  // share frozen EMPTY_OBJECT here.
+  const vars = variableValues ?? Object.create(null);
   for (const and of dnf) {
     let ok = true;
     for (const c of and) {
-      const value = ensureVariableValue(vars, c.variable, variableDefaults);
+      const value = ensureVariableValue(vars, c.variable, variableCoercers);
       if ((value === true) !== c.equals) {
         ok = false;
         break;

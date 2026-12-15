@@ -22,11 +22,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
-import {
-  COERCED_VARIABLE_VALUES,
-  LOCAL_ROOT_LEAF_KEYS,
-  WIRE_ALREADY_PROJECTED,
-} from './symbols.js';
+import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
@@ -159,15 +155,8 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       result.errors = clientErrors as any;
     }
   }
-  // Handoff execute's coerced bag for projection (avoid a second parseValue).
-  Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
-    value: ctx.variableValues,
-    enumerable: false,
-    configurable: true,
-    writable: true,
-  });
-
-  // Wire fusion: project once here so the executor skips a second tree walk.
+  // Client projection runs here with the same variable bag execute used.
+  // No result-symbol handoff: publish flush also happens in executeQueryPlan.
   const wireProjection = ctx.wireProjection;
   if (wireProjection != null && result.data != null && typeof result.data === 'object') {
     projectDataToOperation(
@@ -177,18 +166,12 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       ctx.variableValues,
       result,
       ctx.contextValue,
-      false,
-      ctx.rootValue,
+      wireProjection.preserveLocalRootLeaves,
+      ctx.projectionExecutionRoot ?? ctx.rootValue,
       wireProjection.projection,
-      ctx.variableDefaults,
+      ctx.variableCoercers,
       wireProjection.inPlace,
     );
-    Object.defineProperty(result, WIRE_ALREADY_PROJECTED, {
-      value: true,
-      enumerable: false,
-      configurable: true,
-      writable: true,
-    });
   }
 
   return result;

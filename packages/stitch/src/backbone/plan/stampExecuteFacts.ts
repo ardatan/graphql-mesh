@@ -1,6 +1,15 @@
-import { Kind, type SelectionSetNode } from 'graphql';
+import {
+  isInterfaceType,
+  isObjectType,
+  Kind,
+  type FieldNode,
+  type GraphQLSchema,
+  type SelectionSetNode,
+} from 'graphql';
 import type { PlanDraftNode } from '../types.js';
+import { templatesNeedFieldArgs } from './resolveTo/arg/index.js';
 import type { PlanCtx } from './resolveTo/deps.js';
+import { resolveToJsonSelectionsNeedFieldArgs } from './resolveTo/jsonSelection/index.js';
 import { mergeKeyNamesFromSelection } from './selection/mergeKeys.js';
 import { collectUsedVariableNames } from './selection/usedVariables.js';
 
@@ -26,8 +35,11 @@ function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
   return true;
 }
 
-function usedNames(node: Parameters<typeof collectUsedVariableNames>[0]): readonly string[] {
-  return [...collectUsedVariableNames(node)];
+function usedNames(
+  node: Parameters<typeof collectUsedVariableNames>[0],
+): readonly string[] | undefined {
+  const names = collectUsedVariableNames(node);
+  return names.size === 0 ? undefined : [...names];
 }
 
 function selectedNames(selectionSet: SelectionSetNode): string[] {
@@ -54,9 +66,12 @@ function mergeKeysFor(
   planCtx: PlanCtx,
   subschema: Extract<PlanDraftNode, { kind: 'Fetch' }>['subschema'],
   entityTypeName: string | undefined,
-): { mergeKeyNames: string[]; allMergeKeyNames: string[] } {
+): {
+  mergeKeyNames: string[] | undefined;
+  allMergeKeyNames: string[] | undefined;
+} {
   if (entityTypeName == null) {
-    return { mergeKeyNames: [], allMergeKeyNames: [] };
+    return { mergeKeyNames: undefined, allMergeKeyNames: undefined };
   }
   const merged = planCtx.stitchingInfo.mergedTypes[entityTypeName];
   const mergeKeyNames = mergeKeyNamesFromSelection(merged?.selectionSets.get(subschema));
@@ -68,12 +83,69 @@ function mergeKeysFor(
       }
     }
   }
-  return { mergeKeyNames, allMergeKeyNames: [...all] };
+  return {
+    mergeKeyNames: mergeKeyNames.length === 0 ? undefined : mergeKeyNames,
+    allMergeKeyNames: all.size === 0 ? undefined : [...all],
+  };
+}
+
+/**
+ * True when execute must call `getArgumentValues`: AST carries args, or the
+ * schema field has an argument default that graphql-js would fill in.
+ */
+export function fieldNeedsArgumentValues(
+  schema: GraphQLSchema,
+  parentTypeName: string,
+  fieldNode: FieldNode,
+): boolean {
+  if (fieldNode.arguments?.length) {
+    return true;
+  }
+  const parent = schema.getType(parentTypeName);
+  if (parent == null || (!isObjectType(parent) && !isInterfaceType(parent))) {
+    return false;
+  }
+  const field = parent.getFields()[fieldNode.name.value];
+  if (field?.args == null || field.args.length === 0) {
+    return false;
+  }
+  for (const arg of field.args) {
+    if (arg.defaultValue !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveToNeedsFieldArgs(
+  write: NonNullable<Extract<PlanDraftNode, { kind: 'Fetch' }>['resolveToWrite']>,
+): boolean {
+  if (write.argsFromFieldArgs != null && Object.keys(write.argsFromFieldArgs).length > 0) {
+    return true;
+  }
+  if (templatesNeedFieldArgs(write.sourceArgTemplates)) {
+    return true;
+  }
+  return resolveToJsonSelectionsNeedFieldArgs(write.sourceArgsJsonSelection, write.resultSelection);
+}
+
+function resolveToBatchNeedsFieldArgs(
+  batch: NonNullable<Extract<PlanDraftNode, { kind: 'BatchFetch' }>['resolveToBatch']>,
+): boolean {
+  if (templatesNeedFieldArgs(batch.additionalArgTemplates)) {
+    return true;
+  }
+  return resolveToJsonSelectionsNeedFieldArgs(
+    batch.sourceArgsJsonSelection,
+    batch.additionalArgsJsonSelection,
+    batch.resultSelection,
+  );
 }
 
 /**
  * Stamp facts execute used to recompute from node AST: used variable names,
- * leaf-only selections, and merge-key field names. Runs after coalesce.
+ * leaf-only selections, merge-key field names, and arg/variable fast-path flags.
+ * Runs after coalesce.
  */
 export function stampExecuteFacts(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
@@ -90,11 +162,24 @@ export function stampExecuteFacts(root: PlanDraftNode, planCtx: PlanCtx): PlanDr
     return {
       ...root,
       usedVariableNames: usedNames(root.fieldNode),
+      needsArgumentValues: fieldNeedsArgumentValues(
+        planCtx.schema,
+        root.parentTypeName,
+        root.fieldNode,
+      ),
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
     };
   }
   if (root.kind === 'Subscription') {
-    return root.continue ? { ...root, continue: stampExecuteFacts(root.continue, planCtx) } : root;
+    return {
+      ...root,
+      needsArgumentValues: fieldNeedsArgumentValues(
+        planCtx.schema,
+        root.parentTypeName,
+        root.fieldNode,
+      ),
+      continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
+    };
   }
   if (root.kind === 'Fetch') {
     const clientFieldNode = root.resolveToWrite?.clientFieldNode;
@@ -104,16 +189,28 @@ export function stampExecuteFacts(root: PlanDraftNode, planCtx: PlanCtx): PlanDr
         : {
             ...root.resolveToWrite,
             usedVariableNames: clientFieldNode ? usedNames(clientFieldNode) : undefined,
+            needsFieldArgs: resolveToNeedsFieldArgs(root.resolveToWrite),
           };
     const keys = mergeKeysFor(planCtx, root.subschema, root.entityTypeName);
+    const rootField = root.rootField;
+    const rootTypeName =
+      planCtx.operation.operation === 'mutation'
+        ? (planCtx.schema.getMutationType()?.name ?? 'Mutation')
+        : planCtx.operation.operation === 'subscription'
+          ? (planCtx.schema.getSubscriptionType()?.name ?? 'Subscription')
+          : (planCtx.schema.getQueryType()?.name ?? 'Query');
     return {
       ...root,
       leafOnly: root.entityTypeName ? isLeafOnlySelection(root.selectionSet) : root.leafOnly,
       selectedFieldNames: selectedNames(root.selectionSet),
-      rootTopResponseKeys: rootTopKeys(root.rootField?.selectionSet),
+      rootTopResponseKeys: rootTopKeys(rootField?.selectionSet),
       usedVariableNames: clientFieldNode ? usedNames(clientFieldNode) : root.usedVariableNames,
       mergeKeyNames: keys.mergeKeyNames,
       allMergeKeyNames: keys.allMergeKeyNames,
+      needsArgumentValues:
+        rootField != null
+          ? fieldNeedsArgumentValues(planCtx.schema, rootTypeName, rootField)
+          : undefined,
       resolveToWrite,
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
     };
@@ -139,6 +236,7 @@ export function stampExecuteFacts(root: PlanDraftNode, planCtx: PlanCtx): PlanDr
               usedVariableNames: clientFieldNode
                 ? usedNames(clientFieldNode)
                 : root.resolveToBatch.usedVariableNames,
+              needsFieldArgs: resolveToBatchNeedsFieldArgs(root.resolveToBatch),
             },
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,
     };

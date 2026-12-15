@@ -3,14 +3,6 @@ import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
-  deepSetPath,
-  ensureUsedVariableValues,
-  maybeAbortMutationAfterNullifiedRoot,
-  mergeRootValues,
-  parentMatchesIslandType,
-  responsePathFromSegments,
-} from '../../../executeQueryPlan.js';
-import {
   evaluateResolveToArgValue,
   templatesNeedFieldArgs,
 } from '../../../plan/resolveTo/arg/index.js';
@@ -21,17 +13,17 @@ import {
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../../../types.js';
-import { collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport } from '../../entitiesAtPath.js';
+import { deepSetPath } from '../../batchFetchNode.js';
+import { collectEntitiesWithAncestorsAtPath } from '../../entitiesAtPath.js';
+import { maybeAbortMutationAfterNullifiedRoot, responsePathFromSegments } from '../../errors.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
+import { parentMatchesIslandType } from '../../islandNode.js';
+import { mergeRootValues } from '../../mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
+import { ensureUsedVariableValues } from '../../variables.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
 import { runResolveToBatchGroup } from './runGroup.js';
 import type { BatchArgGroup, ResolveToBatchParent } from './types.js';
-
-// Capture from entitiesAtPath directly (not executeQueryPlan barrel): capturing
-// the re-export during the dataflow <-> resolveTo cycle leaves the binding
-// undefined under CJS/Jest.
-const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 
 /**
  * `@resolveTo` keysArg/keyField batch: one subgraph root-field call for all
@@ -140,15 +132,17 @@ export function executeResolveToBatchFetch(
   };
 
   const clientFieldNode = batch.clientFieldNode;
-  const templates = additionalArgTemplates ?? {};
-  const templateEntries = Object.entries(templates);
+  const templates = additionalArgTemplates;
+  const templateEntries = templates != null ? Object.entries(templates) : [];
+  // Plan stamps needsFieldArgs; fall back to runtime detect when absent.
   const needsFieldArgs =
-    templatesNeedFieldArgs(templates) ||
-    resolveToJsonSelectionsNeedFieldArgs(
-      sourceArgsJsonSelection,
-      additionalArgsJsonSelection,
-      resultSelection,
-    );
+    batch.needsFieldArgs ??
+    (templatesNeedFieldArgs(templates) ||
+      resolveToJsonSelectionsNeedFieldArgs(
+        sourceArgsJsonSelection,
+        additionalArgsJsonSelection,
+        resultSelection,
+      ));
   let fieldArgs: Record<string, any> = {};
   let gatewayFieldType: GraphQLOutputType | undefined;
   if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
@@ -161,11 +155,7 @@ export function executeResolveToBatchFetch(
       gatewayField = declaringType.getFields()[clientFieldNode.name.value];
     }
     if (gatewayField) {
-      ensureUsedVariableValues(
-        batch.usedVariableNames ?? [],
-        ctx.variableValues,
-        ctx.variableDefaults,
-      );
+      ensureUsedVariableValues(batch.usedVariableNames, ctx.variableValues, ctx.variableCoercers);
       fieldArgs = getArgumentValues(
         gatewayField as any,
         clientFieldNode,

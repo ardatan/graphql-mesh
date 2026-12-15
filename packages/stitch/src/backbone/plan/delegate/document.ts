@@ -13,24 +13,27 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import type { PlanDraftNode, StitchDelegatedDocument } from '../../types.js';
+import { EMPTY_ARRAY, type PlanDraftNode, type StitchDelegatedDocument } from '../../types.js';
 import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 
 function targetSchemaOf(subschema: Subschema) {
   return subschema.transformedSchema ?? subschema.schema;
 }
 
-function argNames(subschema: Subschema, operation: OperationTypeNode, fieldName: string): string[] {
+function argNames(
+  subschema: Subschema,
+  operation: OperationTypeNode,
+  fieldName: string,
+): string[] | undefined {
   const schema = targetSchemaOf(subschema);
   const root = getDefinedRootType(schema, operation);
-  return root.getFields()[fieldName]?.args.map(arg => arg.name) ?? [];
+  const args = root.getFields()[fieldName]?.args;
+  if (args == null || args.length === 0) {
+    return undefined;
+  }
+  return args.map(arg => arg.name);
 }
 
-/**
- * Plan-time prepare only. Request transforms and finalize run at execute with
- * real args, context, and a fresh transformationContexts array per call so
- * concurrent resolveTo parents cannot race shared transform state.
- */
 export function compileDelegatedDocument(
   planCtx: PlanCtx,
   subschema: Subschema,
@@ -41,8 +44,11 @@ export function compileDelegatedDocument(
 ): StitchDelegatedDocument | undefined {
   const schema = targetSchemaOf(subschema);
   const args: Record<string, unknown> = Object.create(null);
-  for (const name of argNames(subschema, operation, fieldName)) {
-    args[name] = null;
+  const names = argNames(subschema, operation, fieldName);
+  if (names != null) {
+    for (const name of names) {
+      args[name] = null;
+    }
   }
   const info = {
     schema: planCtx.schema,
@@ -81,6 +87,7 @@ export function compileDelegatedDocument(
       }
     }
   }
+  const rawTransforms = subschema.transforms;
   const delegationContext = {
     subschema,
     subschemaConfig: subschema,
@@ -90,7 +97,7 @@ export function compileDelegatedDocument(
     context: planCtx.context,
     info,
     returnType: getDefinedRootType(schema, operation).getFields()[fieldName]?.type,
-    transforms: subschema.transforms ?? [],
+    transforms: rawTransforms == null || rawTransforms.length === 0 ? EMPTY_ARRAY : rawTransforms,
     transformedSchema: schema,
     skipTypeMerging: true,
   } as DelegationContext<any>;
@@ -100,7 +107,6 @@ export function compileDelegatedDocument(
   );
   const sourceArgVariables: Record<string, string> = {};
   if (sourceOperation?.kind === Kind.OPERATION_DEFINITION) {
-    // prepareGatewayDocument can insert `__typename` before the delegated field.
     const sourceField =
       sourceOperation.selectionSet.selections.find(
         selection => selection.kind === Kind.FIELD && selection.name.value === fieldName,
@@ -109,25 +115,52 @@ export function compileDelegatedDocument(
         selection => selection.kind === Kind.FIELD && (selection.arguments?.length ?? 0) > 0,
       );
     if (sourceField?.kind === Kind.FIELD) {
-      for (const argument of sourceField.arguments ?? []) {
-        if (argument.value.kind === Kind.VARIABLE) {
-          sourceArgVariables[argument.name.value] = argument.value.name.value;
+      const sourceArgs = sourceField.arguments;
+      if (sourceArgs != null) {
+        for (const argument of sourceArgs) {
+          if (argument.value.kind === Kind.VARIABLE) {
+            sourceArgVariables[argument.name.value] = argument.value.name.value;
+          }
         }
       }
     }
   }
+  const sourceVariableBinds = (() => {
+    const defs =
+      sourceOperation?.kind === Kind.OPERATION_DEFINITION
+        ? sourceOperation.variableDefinitions
+        : undefined;
+    if (defs == null || defs.length === 0) {
+      return undefined;
+    }
+    const argNameByVariable = new Map<string, string>();
+    for (const [argName, variableName] of Object.entries(sourceArgVariables)) {
+      argNameByVariable.set(variableName, argName);
+    }
+    return defs.map(definition => {
+      const name = definition.variable.name.value;
+      const argName = argNameByVariable.get(name);
+      return argName != null ? { name, argName } : { name };
+    });
+  })();
+  const variableNames = (() => {
+    const defs =
+      sourceOperation?.kind === Kind.OPERATION_DEFINITION
+        ? sourceOperation.variableDefinitions
+        : undefined;
+    if (defs == null || defs.length === 0) {
+      return undefined;
+    }
+    return defs.map(definition => definition.variable.name.value);
+  })();
   return {
     document: sourceDocument,
     sourceDocument,
-    // transformResult unwraps by the delegation field name, which is the
-    // gateway field passed to delegateToSchema, not the first subgraph selection.
     fieldName,
     argVariables,
     sourceArgVariables,
-    variableNames: (sourceOperation?.kind === Kind.OPERATION_DEFINITION
-      ? (sourceOperation.variableDefinitions ?? [])
-      : []
-    ).map(definition => definition.variable.name.value),
+    ...(sourceVariableBinds != null ? { sourceVariableBinds } : {}),
+    ...(variableNames != null ? { variableNames } : {}),
   };
 }
 
