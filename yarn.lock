@@ -868,6 +868,22 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@aws-sdk/core@npm:^3.981.4":
+  version: 3.981.4
+  resolution: "@aws-sdk/core@npm:3.981.4"
+  dependencies:
+    "@aws-sdk/types": "npm:^3.975.2"
+    "@aws-sdk/xml-builder": "npm:^3.972.45"
+    "@aws/lambda-invoke-store": "npm:^0.3.0"
+    "@smithy/core": "npm:^3.42.0"
+    "@smithy/signature-v4": "npm:^5.7.6"
+    "@smithy/types": "npm:^4.21.0"
+    bowser: "npm:^2.11.0"
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/1309afb2945e4da559e65c5cc805c5066cdc9d77c4359044930d6fdf01ff438556294a3993d4cedd9d4ace5f8360d4d339244bd16daf7986b646df4e1fe7e2b0
+  languageName: node
+  linkType: hard
+
 "@aws-sdk/credential-provider-cognito-identity@npm:^3.972.86":
   version: 3.972.86
   resolution: "@aws-sdk/credential-provider-cognito-identity@npm:3.972.86"
@@ -1267,13 +1283,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@aws-sdk/util-format-url@npm:^3.972.63":
-  version: 3.972.63
-  resolution: "@aws-sdk/util-format-url@npm:3.972.63"
+"@aws-sdk/util-format-url@npm:^3.972.64":
+  version: 3.972.64
+  resolution: "@aws-sdk/util-format-url@npm:3.972.64"
   dependencies:
-    "@aws-sdk/core": "npm:^3.981.3"
+    "@aws-sdk/core": "npm:^3.981.4"
     tslib: "npm:^2.6.2"
-  checksum: 10c0/b203f838047fa720cd6a3082fc4ccedfee3504be946e220cefcea04678a7cbe68f296929a3a1ca8115f976c30faab25d563365974755e543c0b4366992f8219d
+  checksum: 10c0/7677c646f79bee04c198325f01f958fa7b32f67ab3078448c41f52cca0f8101127934cb039e6ed98fd89e0db1f1e4ea9ede2d6b0797ed4c0cd1cc5b49a89db04
   languageName: node
   linkType: hard
 
@@ -1303,6 +1319,16 @@ __metadata:
     "@smithy/types": "npm:^4.21.0"
     tslib: "npm:^2.6.2"
   checksum: 10c0/8610d4553fffd039378b6100f07ec97aea931cd101fc57a020bdb7b368c4545edcacd935502a82bd7379653dd21cfdecf32980b8733ee6ec0435a7b736e9a919
+  languageName: node
+  linkType: hard
+
+"@aws-sdk/xml-builder@npm:^3.972.45":
+  version: 3.972.45
+  resolution: "@aws-sdk/xml-builder@npm:3.972.45"
+  dependencies:
+    "@smithy/types": "npm:^4.21.0"
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/be679670638c6e5e22f30b21a2adbce0a45667bbe2a4547c43cd692ec0ba050c4e22cdd33269257060651fe9f79b9973824b48ca2079b67e4c9e0d2740ccb66f
   languageName: node
   linkType: hard
 
@@ -8449,7 +8475,7 @@ __metadata:
   dependencies:
     "@aws-crypto/sha256-js": "npm:^6.0.0"
     "@aws-sdk/credential-providers": "npm:^3.1187.0"
-    "@aws-sdk/util-format-url": "npm:^3.972.63"
+    "@aws-sdk/util-format-url": "npm:^3.972.64"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.3"
