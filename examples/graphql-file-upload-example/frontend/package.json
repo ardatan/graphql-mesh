@@ -8,11 +8,11 @@
     "test": "react-scripts test"
   },
   "dependencies": {
-    "@apollo/client": "4.3.9",
+    "@apollo/client": "4.3.10",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.14",
+    "@testing-library/user-event": "14.6.15",
     "apollo-upload-client": "20.0.0",
     "graphql": "17.1.0",
     "react": "19.3.1",
@@ -24,7 +24,7 @@
   "devDependencies": {
     "@types/apollo-upload-client": "20.0.0",
     "@types/jest": "30.0.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "typescript": "^7.0.2"

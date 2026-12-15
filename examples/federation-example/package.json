@@ -23,7 +23,7 @@
   },
   "devDependencies": {
     "@apollo/server": "5.5.4",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "apollo-server-caching": "3.3.0",
     "concurrently": "10.1.0",
     "delay-cli": "3.0.0",

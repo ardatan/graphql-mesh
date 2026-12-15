@@ -21,15 +21,15 @@
     "react-icons": "^5.7.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@theguild/tailwind-config": "0.6.4",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "19.3.3",
     "cross-env": "10.1.0",
     "eslint": "10.16.0",
     "eslint-config-next": "16.5.1",
     "pagefind": "1.6.0",
-    "postcss": "8.5.34",
+    "postcss": "8.5.35",
     "postcss-import": "17.0.1",
     "postcss-lightningcss": "1.1.2",
     "tailwindcss": "3.4.19",
