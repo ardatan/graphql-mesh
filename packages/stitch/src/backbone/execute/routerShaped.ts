@@ -23,10 +23,9 @@ import {
   OperationTypeNode,
   type SelectionSetNode,
 } from 'graphql';
-import { getDefinedRootType } from '@graphql-tools/utils';
-import type { ExecutionResult } from '@graphql-tools/utils';
-import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
-import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
+import { getDefinedRootType, type ExecutionResult } from '@graphql-tools/utils';
+import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { getRepresentationIdentity } from '../representationIdentity.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
@@ -41,8 +40,13 @@ import { registerReuseProducer, tryReuseEntityIntoParent } from './entityReuse.j
 import { locateRootFieldErrors } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
-import { leanMergeEntityIntoParent, leanStampRootValue } from './leanWire.js';
+import { leanStampRootValue } from './leanWire.js';
 import { ensureUsedVariableValues, pickClientVariables } from './variables.js';
+
+/** Stamp subschema on the merged object (wire projection fromSubgraph). */
+function stampEntity(parent: Record<string, any>, subschema: Subschema): void {
+  (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
+}
 
 function entityTypeIsConcreteObject(ctx: BackboneExecutionContext, typeName: string): boolean {
   const t = ctx.schema.getType(typeName);
@@ -407,7 +411,8 @@ function runEntityFetch(
         if (ki < 0) continue;
         const entity = entities[ki];
         if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
-        leanMergeEntityIntoParent(parents[i]!, entity as Record<string, any>, node.subschema);
+        routerDeepMerge(parents[i], entity);
+        stampEntity(parents[i]!, node.subschema);
         produced.push(parents[i]!);
       }
       registerReuseProducer(ctx, node.id, produced);
@@ -524,11 +529,8 @@ function runBatchFetch(
           if (ki < 0) continue;
           const entity = entities[prep.keyOffset + ki];
           if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
-          leanMergeEntityIntoParent(
-            prep.parents[i]!,
-            entity as Record<string, any>,
-            node.subschema,
-          );
+          routerDeepMerge(prep.parents[i], entity);
+          stampEntity(prep.parents[i]!, node.subschema);
           produced.push(prep.parents[i]!);
         }
       }
