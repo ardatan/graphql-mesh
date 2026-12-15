@@ -2,7 +2,7 @@
   "name": "@e2e/federation-subgraph-defer",
   "private": true,
   "dependencies": {
-    "@apollo/subgraph": "^2.17.0",
+    "@apollo/subgraph": "^2.17.1",
     "@graphql-hive/gateway": "^3.1.0",
     "@graphql-yoga/plugin-defer-stream": "^4.2.0",
     "graphql": "^17.1.0",

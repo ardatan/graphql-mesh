@@ -14,7 +14,7 @@
     "start-reviews": "ts-node-dev src/services/reviews.ts"
   },
   "dependencies": {
-    "@apollo/subgraph": "^2.14.2",
+    "@apollo/subgraph": "^2.17.1",
     "@graphql-tools/federation": "workspace:*",
     "@types/node": "^26.6.12",
     "@types/wait-on": "^5.3.1",

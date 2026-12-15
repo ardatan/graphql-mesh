@@ -38,8 +38,8 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@apollo/subgraph": "^2.17.0",
-    "@dataplan/pg": "^1.2.2",
+    "@apollo/subgraph": "^2.17.1",
+    "@dataplan/pg": "^1.3.0",
     "@graphql-mesh/string-interpolation": "^0.6.3",
     "@graphql-mesh/transport-common": "^2.0.4",
     "@graphql-mesh/utils": "^0.108.3",
@@ -48,7 +48,7 @@
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "dataloader": "^2.2.2",
-    "grafast": "^1.2.0",
+    "grafast": "^1.3.0",
     "graphile-config": "^1.1.3",
     "mysql2": "^3.26.6",
     "pg": "^8.23.1",
