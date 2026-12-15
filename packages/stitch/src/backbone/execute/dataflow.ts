@@ -215,8 +215,13 @@ export function executeDataflowPlan(
   if (!nodes.length) {
     return;
   }
-  if (!nodes.every(h => h.id != null && h.dependsOn != null)) {
-    throw new Error('Stitch plan nodes missing id/dependsOn; annotateFetchDeps required');
+  // Root / no-pred nodes leave `dependsOn` undefined (no empty-array alloc).
+  // Execution still needs plan ids; waits come from `execution.dependencies`.
+  if (!nodes.every(h => h.id != null)) {
+    throw new Error('Stitch plan nodes missing id; annotateFetchDeps required');
+  }
+  if (execution.dependencies.waits.length !== nodes.length) {
+    throw new Error('Stitch plan dependencies/waits length mismatch; annotateFetchDeps required');
   }
 
   const n = nodes.length;
