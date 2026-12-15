@@ -17,6 +17,7 @@ import { markNullEntityKeys } from './entityBatch.js';
 import {
   beginEntityReuseNode,
   entityReuseAllowed,
+  registerReuseProducer,
   rememberEntityForReuse,
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseNode,
@@ -109,7 +110,7 @@ export function executeCompiledBatchFetch(
       const phase = beginEntityReuseNode(ctx, nodeSubschema, a.entityTypeName);
       begunTypes.push(a.entityTypeName);
       rememberEntities = phase.remember;
-      if (phase.tryReuse) {
+      if (phase.tryReuse || (node.reuseFrom?.length ?? 0) > 0) {
         parents = parents.filter(
           p =>
             !tryReuseEntityIntoParent(
@@ -120,9 +121,24 @@ export function executeCompiledBatchFetch(
               a.selectionSet,
               undefined,
               a.reuseSelection,
+              node.reuseFrom,
             ),
         );
       }
+    } else if (parents.length && (node.reuseFrom?.length ?? 0) > 0) {
+      parents = parents.filter(
+        p =>
+          !tryReuseEntityIntoParent(
+            ctx,
+            nodeSubschema,
+            a.entityTypeName,
+            p,
+            a.selectionSet,
+            undefined,
+            a.reuseSelection,
+            node.reuseFrom,
+          ),
+      );
     }
     if (!parents.length) {
       prepared.push({
@@ -243,6 +259,7 @@ export function executeCompiledBatchFetch(
             rememberEntityForReuse(ctx, nodeSubschema, prep.entityTypeName, prep.parents[i]!);
           }
         }
+        registerReuseProducer(ctx, node.id, prep.parents);
       }
     },
     err => {

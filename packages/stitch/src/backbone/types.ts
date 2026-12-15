@@ -841,6 +841,12 @@ export interface BackboneExecutionContext {
    */
   entityReuseNodeSeen?: Map<string, number>;
   /**
+   * Objects produced by completed plan nodes, keyed by node id. Used for
+   * plan-stamped {@link QueryPlanNode} `reuseFrom` copy (Router sources/copy)
+   * without hashing into {@link entityByRepHash}.
+   */
+  reuseProducersById?: Map<string, Array<Record<string, any>>>;
+  /**
    * Direct backbone executor (`request.info` absent): final result is the wire
    * projection. Skip deep ExternalObject annotate/stamp on that path; entity
    * hash reuse stays on so request counts do not regress.

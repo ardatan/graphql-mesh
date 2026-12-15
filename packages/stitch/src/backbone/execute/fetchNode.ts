@@ -51,6 +51,7 @@ import {
 import {
   beginEntityReuseNode,
   entityReuseAllowed,
+  registerReuseProducer,
   rememberEntityForReuse,
   representationHash,
   seedEntityReuseFromRootValue,
@@ -643,6 +644,19 @@ export function executeFetchNode(
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
+          // Plan-stamped reuseFrom producers (Router sources): register root objects.
+          const produced: Array<Record<string, any>> = [];
+          const rootVal = ctx.data[responseKey];
+          if (Array.isArray(rootVal)) {
+            for (const item of rootVal) {
+              if (item != null && typeof item === 'object' && !Array.isArray(item)) {
+                produced.push(item);
+              }
+            }
+          } else if (rootVal != null && typeof rootVal === 'object') {
+            produced.push(rootVal);
+          }
+          registerReuseProducer(ctx, node.id, produced);
         }
       } else if (errors.length && !(responseKey in ctx.data)) {
         // Subgraph down / errors-only result: expose null for the root key
@@ -795,7 +809,12 @@ export function executeFetchNode(
   if (opts?.forceRememberReuse) {
     reusePhase.remember = true;
   }
-  if (reusePhase.tryReuse && !opts?.forceRememberReuse) {
+  // Plan-stamped reuseFrom runs even when hash tryReuse is off (leanWire).
+  // Contextual identity is never passed here.
+  if (
+    !opts?.forceRememberReuse &&
+    (reusePhase.tryReuse || (node.reuseFrom?.length ?? 0) > 0)
+  ) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(
@@ -806,6 +825,7 @@ export function executeFetchNode(
           node.selectionSet,
           undefined,
           node.reuseSelection,
+          node.reuseFrom,
         ),
     );
     if (!parentsWithPaths.length) {
@@ -1002,6 +1022,7 @@ export function executeFetchNode(
           return;
         }
         const entity = resolverResult as Record<string, any>;
+        const mergedParents: Array<Record<string, any>> = [];
         for (const { parent: p } of siblings) {
           mergeEntityIntoParent(
             p,
@@ -1012,10 +1033,12 @@ export function executeFetchNode(
             node.selectionSet,
             node.stitchKeyInjects,
           );
+          mergedParents.push(p);
           if (reusePhase.remember) {
             rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
           }
         }
+        registerReuseProducer(ctx, node.id, mergedParents);
       },
       err => {
         // Subschema down / reject: keep parent object and record field errors

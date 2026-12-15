@@ -160,8 +160,8 @@ export function entityReuseAllowed(ctx: BackboneExecutionContext): boolean {
   if (ctx.errors.length) {
     return false;
   }
-  // Lean wire still allows presence/hash reuse — provides-on-interface and
-  // similar plans need tryReuse even when entityNodeCount < 2.
+  // Lean wire still allows presence tryReuse (provides-on-interface). Hash
+  // remember/seed is skipped separately in rememberEntityForReuse when lean.
   return true;
 }
 
@@ -544,6 +544,11 @@ export function rememberEntityForReuse(
   if (!entityReuseAllowed(ctx)) {
     return;
   }
+  // Cut2: lean wire uses plan-stamped reuseFrom producers instead of the hash
+  // store. Presence tryReuse stays on. Kill with MESH_EXP_LEAN_HASH=1.
+  if (ctx.leanWire === true && process.env.MESH_EXP_LEAN_HASH !== '1') {
+    return;
+  }
   if (!shouldRememberForPlan(ctx, nodeSubschema, entityTypeName, source)) {
     return;
   }
@@ -624,8 +629,108 @@ export function seedEntityReuseFromRootValue(
 }
 
 /**
+ * Record objects a completed plan node produced so later `reuseFrom` can copy
+ * without the hash store (Router entityReuse.sources shape).
+ */
+export function registerReuseProducer(
+  ctx: BackboneExecutionContext,
+  nodeId: string | undefined,
+  objects: ReadonlyArray<Record<string, any>>,
+): void {
+  if (nodeId == null || !objects.length) {
+    return;
+  }
+  if (process.env.MESH_EXP_REUSEFROM_OFF === '1') {
+    return;
+  }
+  let map = ctx.reuseProducersById;
+  if (map == null) {
+    map = new Map();
+    ctx.reuseProducersById = map;
+  }
+  let list = map.get(nodeId);
+  if (list == null) {
+    list = [];
+    map.set(nodeId, list);
+  }
+  for (const obj of objects) {
+    list.push(obj);
+  }
+}
+
+function entityKeyForReuse(obj: Record<string, any>): string | number | undefined {
+  if (obj.id != null) {
+    return obj.id;
+  }
+  if (obj.upc != null) {
+    return obj.upc;
+  }
+  return undefined;
+}
+
+/**
+ * Plan-stamped sources/copy: copy from objects registered under `reuseFrom`
+ * node ids when type + key match and the reuse selection is satisfied.
+ */
+export function tryReuseFromPlanSources(
+  ctx: BackboneExecutionContext,
+  parent: Record<string, any>,
+  reuseFrom: readonly string[] | undefined,
+  reuseSelection: StitchReuseSelection | undefined,
+): boolean {
+  if (process.env.MESH_EXP_REUSEFROM_OFF === '1') {
+    return false;
+  }
+  if (!reuseFrom?.length || reuseSelection == null) {
+    return false;
+  }
+  if (ctx.errors.length) {
+    return false;
+  }
+  if (reuseSelectionSatisfiedBy(parent, reuseSelection, ctx.schema)) {
+    return true;
+  }
+  const producers = ctx.reuseProducersById;
+  if (producers == null || producers.size === 0) {
+    return false;
+  }
+  const parentType = parent.__typename;
+  const parentKey = entityKeyForReuse(parent);
+  if (parentKey == null) {
+    return false;
+  }
+  for (const id of reuseFrom) {
+    const sources = producers.get(id);
+    if (!sources?.length) {
+      continue;
+    }
+    for (const source of sources) {
+      if (
+        parentType != null &&
+        source.__typename != null &&
+        source.__typename !== parentType
+      ) {
+        continue;
+      }
+      if (entityKeyForReuse(source) !== parentKey) {
+        continue;
+      }
+      if (!reuseSelectionSatisfiedBy(source, reuseSelection, ctx.schema)) {
+        continue;
+      }
+      copyReuseSelection(parent, source, reuseSelection, ctx.schema);
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Copy reused fields onto parent when a prior node already produced the same
  * representation with the needed leaves. Returns true when parent is complete.
+ *
+ * Prefers plan-stamped {@link reuseFrom} producers (Router sources/copy), then
+ * the hash store / presence shortcuts.
  */
 export function tryReuseEntityIntoParent(
   ctx: BackboneExecutionContext,
@@ -635,11 +740,16 @@ export function tryReuseEntityIntoParent(
   _selectionSet: SelectionSetNode,
   contextIdentity?: string | null,
   reuseSelection?: StitchReuseSelection,
+  reuseFrom?: readonly string[],
 ): boolean {
   if (reuseSelection == null) {
     return false;
   }
   const hasContextIdentity = contextIdentity != null && contextIdentity !== '';
+  // Plan-stamped copy is not safe across context groups.
+  if (!hasContextIdentity && tryReuseFromPlanSources(ctx, parent, reuseFrom, reuseSelection)) {
+    return true;
+  }
   if (!entityReuseAllowed(ctx) || !ctx.entityByRepHash?.size) {
     // Fall back: parent already has the needed selection from an earlier merge.
     // Contextual nodes must not reuse on presence alone — a prior node may have

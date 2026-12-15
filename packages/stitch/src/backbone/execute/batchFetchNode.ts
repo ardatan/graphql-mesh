@@ -17,6 +17,7 @@ import {
   batchedKeyIdentity,
   beginEntityReuseNode,
   entityReuseAllowed,
+  registerReuseProducer,
   rememberEntityForReuse,
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseNode,
@@ -399,7 +400,7 @@ export function executeBatchFetchNode(
         const phase = beginEntityReuseNode(ctx, node.subschema, a.entityTypeName);
         begunTypes.push(a.entityTypeName);
         rememberEntities = phase.remember;
-        if (phase.tryReuse) {
+        if (phase.tryReuse || (node.reuseFrom?.length ?? 0) > 0) {
           parents = parents.filter(
             p =>
               !tryReuseEntityIntoParent(
@@ -410,9 +411,25 @@ export function executeBatchFetchNode(
                 a.selectionSet,
                 undefined,
                 a.reuseSelection,
+                node.reuseFrom,
               ),
           );
         }
+      } else if (parents.length && (node.reuseFrom?.length ?? 0) > 0) {
+        // Hash reuse off but plan-stamped sources still apply.
+        parents = parents.filter(
+          p =>
+            !tryReuseEntityIntoParent(
+              ctx,
+              node.subschema,
+              a.entityTypeName,
+              p,
+              a.selectionSet,
+              undefined,
+              a.reuseSelection,
+              node.reuseFrom,
+            ),
+        );
       }
       const aliasIndex = node.aliases.findIndex(alias => alias.alias === a.alias);
       if (!parents.length) {
@@ -535,6 +552,7 @@ export function executeBatchFetchNode(
                 rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
               }
             }
+            registerReuseProducer(ctx, node.id, prep.parents);
           }
         },
         err => {
