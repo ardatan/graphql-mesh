@@ -3,7 +3,7 @@ import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/util
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
-import { createEntityReuseStore, type EntityReusePlanIndex } from './execute/entityReuse.js';
+import type { EntityReusePlanIndex } from './execute/entityReuse.js';
 import { getSubschemaExecutor } from './execute/executors.js';
 import { planEnablesLeanWire } from './execute/leanWire.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
@@ -147,9 +147,9 @@ export function executeQueryPlan(
     signal: request.signal,
     data: {},
     errors: [],
-    // Always allocate: hash reuse / presence short-circuit stay available on
-    // lean wire (provides-on-interface). Store stays tiny when unused.
-    entityByRepHash: createEntityReuseStore(),
+    // Lazy: rememberEntityForReuse allocates on first write. All-thin
+    // Router-shaped clears this and uses plan-stamped reuseFrom only.
+    entityByRepHash: undefined,
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
     leanWire,

@@ -546,8 +546,12 @@ function runBatchFetch(
   );
 }
 
-function runNode(ctx: BackboneExecutionContext, node: QueryPlanNode): MaybePromise<void> {
-  if (nodeUsesThinRunner(node, ctx)) {
+function runNode(
+  ctx: BackboneExecutionContext,
+  node: QueryPlanNode,
+  thinRunner: boolean,
+): MaybePromise<void> {
+  if (thinRunner) {
     if (node.kind === 'Fetch') {
       return node.rootField ? runRootFetch(ctx, node) : runEntityFetch(ctx, node);
     }
@@ -592,6 +596,8 @@ export function executeRouterShapedSelection(
     (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL] = true;
   }
   const nodes = execution.nodes;
+  // Precompute thin vs classic once (avoids getType / merge-entry probes per hop).
+  const thin = nodes.map(n => nodeUsesThinRunner(n, ctx));
   const waits = execution.dependencies.waits.slice();
   const dependents = execution.dependencies.dependents;
   let running = 0;
@@ -606,7 +612,7 @@ export function executeRouterShapedSelection(
   const start = (index: number) => {
     let result: MaybePromise<void>;
     try {
-      result = runNode(ctx, nodes[index]!);
+      result = runNode(ctx, nodes[index]!, thin[index]!);
     } catch (e) {
       syncError = e;
       return;

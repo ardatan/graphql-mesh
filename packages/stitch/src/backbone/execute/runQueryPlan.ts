@@ -142,6 +142,7 @@ export function executeQueryPlanSelection(
     // All-thin plans: skip hash remember store + plain-bag stamps (reuseFrom).
     if (execution.nodes.every(n => nodeUsesThinRunner(n, ctx))) {
       ctx.leanWire = true;
+      ctx.entityByRepHash = undefined;
     }
     return executeRouterShapedSelection(execution, ctx);
   }
