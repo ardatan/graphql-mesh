@@ -540,16 +540,29 @@ export function rememberEntityForReuse(
   contextIdentity?: string | null,
   /** `seed` = root/island result; `entity` = after an entity node (default). */
   source: 'seed' | 'entity' = 'entity',
+  /** Prefetch must seed hash even on leanWire so nested tryReuse skips HTTP. */
+  force?: boolean,
 ): void {
   if (!entityReuseAllowed(ctx)) {
     return;
   }
   // Cut2: lean wire uses plan-stamped reuseFrom producers instead of the hash
   // store. Presence tryReuse stays on. Kill with MESH_EXP_LEAN_HASH=1.
-  if (ctx.leanWire === true && process.env.MESH_EXP_LEAN_HASH !== '1') {
+  // Prefetch still seeds the hash store (force) so the real lean node can
+  // tryReuse nested parents without a second inventory HTTP.
+  if (
+    ctx.leanWire === true &&
+    process.env.MESH_EXP_LEAN_HASH !== '1' &&
+    force !== true
+  ) {
     return;
   }
-  if (!shouldRememberForPlan(ctx, nodeSubschema, entityTypeName, source)) {
+  // Prefetch force-remember must seed even when the plan hint would skip a
+  // normal entity remember (count edge cases); the real node reads this store.
+  if (
+    force !== true &&
+    !shouldRememberForPlan(ctx, nodeSubschema, entityTypeName, source)
+  ) {
     return;
   }
   const leaf = representationLeaf(parent, nodeSubschema, entityTypeName, contextIdentity);

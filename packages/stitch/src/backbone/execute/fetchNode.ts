@@ -892,7 +892,15 @@ export function executeFetchNode(
         for (const parent of parents) {
           stampSubschema(parent, node.subschema, undefined, ctx.wireFinalResult === true);
           if (reusePhase.remember) {
-            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parent);
+            rememberEntityForReuse(
+              ctx,
+              node.subschema,
+              node.entityTypeName!,
+              parent,
+              undefined,
+              'entity',
+              opts?.forceRememberReuse === true,
+            );
           }
         }
       },
@@ -1035,7 +1043,15 @@ export function executeFetchNode(
           );
           mergedParents.push(p);
           if (reusePhase.remember) {
-            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
+            rememberEntityForReuse(
+              ctx,
+              node.subschema,
+              node.entityTypeName!,
+              p,
+              undefined,
+              'entity',
+              opts?.forceRememberReuse === true,
+            );
           }
         }
         registerReuseProducer(ctx, node.id, mergedParents);

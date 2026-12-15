@@ -52,9 +52,13 @@ import {
 } from './entityReuse.js';
 import { locateRootFieldErrors as locateRootFieldErrorsImport } from './errors.js';
 import { getSubschemaExecutor as getSubschemaExecutorImport } from './executors.js';
-import { executeFetchNode as executeFetchNodeImport } from './fetchNode.js';
+import {
+  executeFetchNode as executeFetchNodeImport,
+  prefetchEntityFetch as prefetchEntityFetchImport,
+} from './fetchNode.js';
 import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
 import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
+import { prefetchPlanFor as prefetchPlanForImport } from './prefetchSchedule.js';
 import {
   ensureUsedVariableValues as ensureUsedVariableValuesImport,
   pickClientVariables as pickClientVariablesImport,
@@ -74,8 +78,10 @@ const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 const locateRootFieldErrors = locateRootFieldErrorsImport;
 const getSubschemaExecutor = getSubschemaExecutorImport;
 const executeFetchNode = executeFetchNodeImport;
+const prefetchEntityFetch = prefetchEntityFetchImport;
 const executeIslandNode = executeIslandNodeImport;
 const leanStampRootValue = leanStampRootValueImport;
+const prefetchPlanFor = prefetchPlanForImport;
 const ensureUsedVariableValues = ensureUsedVariableValuesImport;
 const pickClientVariables = pickClientVariablesImport;
 
@@ -614,6 +620,7 @@ function runNode(
 /**
  * Run a syncTopo selection with the Router-shaped Kahn schedule.
  * Thin Fetch/BatchFetch when eligible; classic runners otherwise.
+ * Honors prefetchDependsOn (same as classic Kahn) so inventory can overlap reviews.
  */
 export function executeRouterShapedSelection(
   execution: QueryPlanNodes,
@@ -633,19 +640,92 @@ export function executeRouterShapedSelection(
       : nodes.map(n => nodeUsesThinRunner(n, ctx));
   const waits = execution.dependencies.waits.slice();
   const dependents = execution.dependencies.dependents;
+  const prefetch = prefetchPlanFor(execution);
+  const prefetchWaits = prefetch ? prefetch.waits.slice() : null;
+  // 0 = idle/skipped, 1 = finished, 2 = in flight
+  const prefetchDone = prefetch ? new Uint8Array(nodes.length) : null;
+  // 0 = not started, 1 = finished, 2 = in flight
+  const nodeDone = new Uint8Array(nodes.length);
   let running = 0;
   let deferred: { resolve: () => void; reject: (e: unknown) => void } | undefined;
   let syncError: unknown;
 
+  const settleIfIdle = () => {
+    if (!running) deferred?.resolve();
+  };
+
+  const startPrefetch = (index: number) => {
+    if (!prefetch || !prefetchWaits || !prefetchDone) return;
+    if (prefetchDone[index] !== 0 || nodeDone[index] !== 0) return;
+    if (prefetchWaits[index]! > 0) return;
+    const node = nodes[index]!;
+    if (node.kind !== 'Fetch') {
+      prefetchDone[index] = 1;
+      return;
+    }
+    prefetchDone[index] = 2;
+    let result: MaybePromise<void>;
+    try {
+      result = prefetchEntityFetch(node, ctx);
+    } catch (e) {
+      syncError = e;
+      return;
+    }
+    if (!isPromise(result)) {
+      prefetchDone[index] = 1;
+      if (waits[index] === 0) start(index);
+      return;
+    }
+    running++;
+    result.then(
+      () => {
+        prefetchDone[index] = 1;
+        running--;
+        if (waits[index] === 0) start(index);
+        settleIfIdle();
+      },
+      e => {
+        syncError = e;
+        deferred?.reject(e);
+      },
+    );
+  };
+
   const release = (index: number) => {
+    nodeDone[index] = 1;
     for (const dep of dependents[index]!) {
       if (--waits[dep]! === 0) start(dep);
     }
+    if (prefetch && prefetchWaits) {
+      for (const d of prefetch.release[index]!) {
+        if (--prefetchWaits[d]! === 0) startPrefetch(d);
+      }
+    }
   };
+
   const start = (index: number) => {
+    if (nodeDone[index] !== 0) return;
+    // Prefer finishing an in-flight prefetch before the real node so the
+    // reuse cache is warm (and we never double-fetch the same entities).
+    if (prefetchDone && prefetchDone[index] === 2) return;
+    // Real node supersedes an idle prefetch for this index.
+    if (prefetchDone && prefetchDone[index] === 0) {
+      prefetchDone[index] = 1;
+    }
+    nodeDone[index] = 2;
     let result: MaybePromise<void>;
     try {
-      result = runNode(ctx, nodes[index]!, thin[index]!);
+      const node = nodes[index]!;
+      // After a completed prefetch, run classic Fetch so hash tryReuse (seeded
+      // by prefetch) can skip the second inventory HTTP — thin runner path was
+      // still re-fetching nested Product parents over Hive GW HTTP.
+      result =
+        prefetchDone?.[index] === 1 &&
+        node.kind === 'Fetch' &&
+        node.prefetchDependsOn != null &&
+        node.prefetchDependsOn.length > 0
+          ? executeFetchNode(node, ctx)
+          : runNode(ctx, node, thin[index]!);
     } catch (e) {
       syncError = e;
       return;
@@ -659,7 +739,7 @@ export function executeRouterShapedSelection(
       () => {
         running--;
         release(index);
-        if (!running) deferred?.resolve();
+        settleIfIdle();
       },
       e => {
         syncError = e;
@@ -673,6 +753,11 @@ export function executeRouterShapedSelection(
     if (waits[i] === 0) ready.push(i);
   }
   for (const i of ready) start(i);
+  if (prefetch) {
+    for (const i of prefetch.indices) {
+      if (prefetchWaits![i] === 0) startPrefetch(i);
+    }
+  }
   if (syncError) throw syncError;
   if (running) {
     return new Promise<void>((resolve, reject) => {
