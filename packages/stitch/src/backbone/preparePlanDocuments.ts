@@ -266,8 +266,9 @@ function providedLeafFilterFor(
 
 /**
  * Hive QP strips selections to what the target subgraph can resolve - at plan
- * time. Recurse into nested selections; inject `__typename` for later entity
- * matching. Fragment spreads become inline fragments when the type exists.
+ * time. Recurse into nested selections; inject `__typename` only under abstract
+ * parents (concrete types rely on gateway stamp). Same-type fragment spreads /
+ * untyped inlines expand in place instead of nested `... on Type` wrappers.
  *
  * When a field is absent from the subgraph but `fieldNodesByField` lists key
  * deps that *are* present (e.g. Book.author @resolveTo -> authorId), those deps
@@ -617,7 +618,24 @@ export function filterSelectionSetForSubschema(
         fieldNodesByField,
         provided && on === typeName ? provided : undefined,
       );
-      if (filtered.selections.length) {
+      if (!filtered.selections.length) {
+        continue;
+      }
+      // Same-type / untyped inline with no directives: expand in place so we
+      // do not emit nested `... on Review { ... }` under an already-Review parent
+      // (Router keeps shared fragments / flat fields instead).
+      if ((!sel.typeCondition || on === typeName) && !(sel.directives && sel.directives.length)) {
+        for (const s of filtered.selections) {
+          if (s.kind === Kind.FIELD) {
+            if (s.name.value === '__typename') {
+              hasTypename = true;
+            }
+            pushField(s);
+          } else {
+            next.push(s);
+          }
+        }
+      } else {
         next.push({ ...sel, selectionSet: filtered });
       }
       continue;
@@ -639,19 +657,42 @@ export function filterSelectionSetForSubschema(
         fieldNodesByField,
         provided && on === typeName ? provided : undefined,
       );
-      if (filtered.selections.length) {
+      if (!filtered.selections.length) {
+        continue;
+      }
+      const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+      // Same-type spread with no directives: expand in place (avoids rewriting
+      // `...Review` as `... on Review { ... }` under Review).
+      if (on === typeName && directives.length === 0) {
+        for (const s of filtered.selections) {
+          if (s.kind === Kind.FIELD) {
+            if (s.name.value === '__typename') {
+              hasTypename = true;
+            }
+            pushField(s);
+          } else {
+            next.push(s);
+          }
+        }
+      } else {
         next.push({
           kind: Kind.INLINE_FRAGMENT,
           typeCondition: {
             kind: Kind.NAMED_TYPE,
             name: { kind: Kind.NAME, value: on },
           },
+          directives: directives.length ? directives : undefined,
           selectionSet: filtered,
         });
       }
     }
   }
-  if (!hasTypename) {
+  // Concrete object parents already have a known runtime type (typed entity
+  // arm or field return). Auto-injecting `__typename` on every nested object
+  // bloats subgraph docs (~20 typenames vs Router ~3 on this fixture). Abstract
+  // parents still need it for discrimination; gateway merge stamps concrete
+  // typenames when the subgraph omits them.
+  if (!hasTypename && !isObjectType(type)) {
     next.unshift(TYPENAME_FIELD);
   }
   return { kind: Kind.SELECTION_SET, selections: next };

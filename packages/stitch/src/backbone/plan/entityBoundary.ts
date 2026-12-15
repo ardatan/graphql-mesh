@@ -21,6 +21,36 @@ import { mergeKeyFieldForInjection } from './selection/mergeKeyInject.js';
 import { selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
 import { selectionSetOf, TYPENAME_FIELD } from './selection/setBasics.js';
 
+/**
+ * True when `typeName` is fetched as an entity from more than one subgraph.
+ * Single-subgraph types (e.g. Review on REVIEWS only) do not need subgraph
+ * `__typename` leaves in lean docs — the gateway stamps concrete typenames.
+ * Cross-subgraph entities (User, Product) still need them for representations.
+ */
+function entityNeedsSubgraphTypename(
+  typeName: string,
+  stitchingInfo: StitchingInfo | undefined,
+): boolean {
+  if (!stitchingInfo) {
+    return true;
+  }
+  const merged = stitchingInfo.mergedTypes[typeName];
+  if (!merged) {
+    return false;
+  }
+  const targets = merged.targetSubschemas;
+  if (targets == null) {
+    return false;
+  }
+  if (typeof (targets as { size?: number }).size === 'number') {
+    return (targets as { size: number }).size > 0;
+  }
+  if (Array.isArray(targets)) {
+    return targets.length > 0;
+  }
+  return false;
+}
+
 /** Merge-key field names for a concrete/abstract type from stitching info. */
 export function mergeKeyNamesForType(
   typeName: string,
@@ -440,7 +470,7 @@ export function shallowEntityBoundarySelections(
       }
       kept.push(mergeKeyFieldForInjection(keyNode, ss(), planCtx.fragments));
     }
-    if (!hasTypename) {
+    if (!hasTypename && entityNeedsSubgraphTypename(typeName, stitchingInfo)) {
       kept.unshift(TYPENAME_FIELD);
     }
   } else if (type && isUnionType(type)) {
@@ -754,7 +784,14 @@ export function shallowMergedNestedSelections(
       }
     }
     if (
-      !selectionSetHasUnaliasedField(ss(), '__typename', parentTypeName, schema, planCtx.fragments)
+      !selectionSetHasUnaliasedField(
+        ss(),
+        '__typename',
+        parentTypeName,
+        schema,
+        planCtx.fragments,
+      ) &&
+      entityNeedsSubgraphTypename(parentTypeName, stitchingInfo)
     ) {
       next.unshift(TYPENAME_FIELD);
     }
