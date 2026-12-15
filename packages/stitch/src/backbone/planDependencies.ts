@@ -11,8 +11,9 @@ function nodeCompletesIds(node: ScheduledNode): string[] {
   return node.id ? [node.id] : [];
 }
 
-function nodeDependsOn(node: ScheduledNode): string[] {
-  return node.dependsOn ?? [];
+function nodeDependsOn(node: ScheduledNode): readonly string[] | undefined {
+  const deps = node.dependsOn;
+  return deps != null && deps.length > 0 ? deps : undefined;
 }
 
 /**
@@ -97,17 +98,20 @@ export function buildQueryPlanDependencies(nodes: ScheduledNode[]): QueryPlanDep
   const dependents: number[][] = Array.from({ length: n }, () => []);
   for (let i = 0; i < n; i++) {
     const preds = new Set<number>();
-    for (const dep of nodeDependsOn(nodes[i]!)) {
-      const j = idOwner.get(dep);
-      if (j == null) {
-        throw new Error(
-          `Stitch plan node ${nodeCompletesIds(nodes[i]!).join(',')} depends on unknown id ${dep}`,
-        );
+    const deps = nodeDependsOn(nodes[i]!);
+    if (deps != null) {
+      for (const dep of deps) {
+        const j = idOwner.get(dep);
+        if (j == null) {
+          throw new Error(
+            `Stitch plan node ${nodeCompletesIds(nodes[i]!).join(',')} depends on unknown id ${dep}`,
+          );
+        }
+        if (j === i) {
+          throw new Error(`Stitch plan node depends on itself (${dep}); dependencies would cycle`);
+        }
+        preds.add(j);
       }
-      if (j === i) {
-        throw new Error(`Stitch plan node depends on itself (${dep}); dependencies would cycle`);
-      }
-      preds.add(j);
     }
     waits[i] = preds.size;
     for (const j of preds) {

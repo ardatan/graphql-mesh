@@ -66,10 +66,13 @@ function prefetchPlanFor(execution: QueryPlanNodes): PrefetchPlan | null {
     }
     // Prefetch must start strictly earlier than the real node.
     const fullPreds = new Set<number>();
-    for (const dep of node.dependsOn ?? []) {
-      const j = idOwner.get(dep);
-      if (j != null && j !== i) {
-        fullPreds.add(j);
+    const dependsOn = node.dependsOn;
+    if (dependsOn != null) {
+      for (const dep of dependsOn) {
+        const j = idOwner.get(dep);
+        if (j != null && j !== i) {
+          fullPreds.add(j);
+        }
       }
     }
     if (preds.size >= fullPreds.size) {

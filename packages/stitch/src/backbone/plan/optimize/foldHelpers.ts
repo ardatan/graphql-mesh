@@ -155,8 +155,8 @@ export function earliestNodeWave(
   node: { dependsOn?: string[] },
   waveById: Map<string, number>,
 ): number {
-  const deps = node.dependsOn ?? [];
-  if (!deps.length) {
+  const deps = node.dependsOn;
+  if (deps == null || deps.length === 0) {
     return 0;
   }
   let w = 0;
@@ -197,8 +197,11 @@ export function buildCompletesWaveMap(root: PlanDraftNode): {
     const h = byId.get(id);
     let w = 0;
     if (h) {
-      for (const d of h.dependsOn ?? []) {
-        w = Math.max(w, waveOf(d) + 1);
+      const deps = h.dependsOn;
+      if (deps != null) {
+        for (const d of deps) {
+          w = Math.max(w, waveOf(d) + 1);
+        }
       }
     }
     visiting.delete(id);
@@ -271,8 +274,11 @@ export function foldGroupWouldCreateDependsOnCycle(
     if (!node) {
       continue;
     }
-    for (const d of node.dependsOn ?? []) {
-      stack.push(d);
+    const nodeDeps = node.dependsOn;
+    if (nodeDeps != null) {
+      for (const d of nodeDeps) {
+        stack.push(d);
+      }
     }
   }
   return false;

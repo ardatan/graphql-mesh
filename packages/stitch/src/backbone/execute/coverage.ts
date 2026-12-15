@@ -62,7 +62,11 @@ function collectSource(
       if (node.typed) {
         continue;
       }
-      const inner = collectSource(node.children ?? [], variableValues);
+      const children = node.children;
+      if (children == null) {
+        continue;
+      }
+      const inner = collectSource(children, variableValues);
       if (!inner) {
         return null;
       }
@@ -118,7 +122,7 @@ export function coverageSelectionCovers(
       continue;
     }
     if (node.kind === 'inline') {
-      if (!coverageSelectionCovers(source, node.children ?? [], variableValues)) {
+      if (!coverageSelectionCovers(source, node.children, variableValues)) {
         return false;
       }
       continue;

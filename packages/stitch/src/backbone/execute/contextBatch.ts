@@ -174,7 +174,11 @@ export function tryExecuteEntitiesBatchWithContext(
     // explicit relocated error on every matched parent path.
     const missing = new GraphQLError(`No batched merge entry for contextual Fetch on ${typeName}`);
     let matched = 0;
-    for (const path of node.flattenPaths ?? []) {
+    const missingPaths = node.flattenPaths;
+    if (missingPaths == null) {
+      return undefined;
+    }
+    for (const path of missingPaths) {
       for (const locatedEntity of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {
         if (!matchEntityParent(locatedEntity.entity, typeName, ctx.schema)) {
           continue;
@@ -199,7 +203,10 @@ export function tryExecuteEntitiesBatchWithContext(
   /** First context groupKey seen for each entity object identity. */
   const seenContextByEntity = new Map<Record<string, any>, string>();
   let matchedEntityCount = 0;
-  const flattenPaths = node.flattenPaths ?? [];
+  const flattenPaths = node.flattenPaths;
+  if (flattenPaths == null || flattenPaths.length === 0) {
+    return undefined;
+  }
   for (let pathIndex = 0; pathIndex < flattenPaths.length; pathIndex++) {
     const path = flattenPaths[pathIndex]!;
     for (const locatedEntity of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {

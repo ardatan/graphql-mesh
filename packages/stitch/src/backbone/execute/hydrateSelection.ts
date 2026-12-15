@@ -77,7 +77,10 @@ export function collectHydrateFields(
         if (!fragmentApplies(schema, selection.typeCondition, concreteType)) {
           continue;
         }
-        walk(selection.children ?? []);
+        const children = selection.children;
+        if (children != null) {
+          walk(children);
+        }
         continue;
       }
       if (compositeOnly && !selection.composite) {
@@ -124,9 +127,20 @@ function selectionFromSelection(node: StitchHydrateSelection): SelectionNode | u
       directives: directivesFromGate(node.gate),
       selectionSet: {
         kind: Kind.SELECTION_SET,
-        selections: (node.children ?? [])
-          .map(selectionFromSelection)
-          .filter((sel): sel is SelectionNode => sel != null),
+        selections: (() => {
+          const children = node.children;
+          if (children == null || children.length === 0) {
+            return [];
+          }
+          const out: SelectionNode[] = [];
+          for (let i = 0; i < children.length; i++) {
+            const sel = selectionFromSelection(children[i]!);
+            if (sel != null) {
+              out.push(sel);
+            }
+          }
+          return out;
+        })(),
       },
     };
   }

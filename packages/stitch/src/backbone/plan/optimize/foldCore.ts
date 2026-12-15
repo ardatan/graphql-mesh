@@ -606,8 +606,16 @@ function nodeEligibleForCrossWaveSubgraphSink(node: FoldableEntityNode, planCtx:
 export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   const subKey = makeSubschemaKeyFn();
-  const depsKey = (node: FoldableEntityNode): string =>
-    [...(node.dependsOn ?? [])].sort().join('\0');
+  const depsKey = (node: FoldableEntityNode): string => {
+    const deps = node.dependsOn;
+    if (deps == null || deps.length === 0) {
+      return '';
+    }
+    if (deps.length === 1) {
+      return deps[0]!;
+    }
+    return [...deps].sort().join('\0');
+  };
 
   // Pass 1: exact ready-set (never delays independent chains).
   const next = foldEntityNodesByKey(

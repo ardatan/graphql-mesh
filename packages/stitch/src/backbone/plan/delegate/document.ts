@@ -81,9 +81,12 @@ export function compileDelegatedDocument(
   const field = operationDefinition.selectionSet.selections[0];
   const argVariables: Record<string, string> = {};
   if (field?.kind === Kind.FIELD) {
-    for (const argument of field.arguments ?? []) {
-      if (argument.value.kind === Kind.VARIABLE) {
-        argVariables[argument.name.value] = argument.value.name.value;
+    const fieldArgs = field.arguments;
+    if (fieldArgs != null) {
+      for (const argument of fieldArgs) {
+        if (argument.value.kind === Kind.VARIABLE) {
+          argVariables[argument.name.value] = argument.value.name.value;
+        }
       }
     }
   }

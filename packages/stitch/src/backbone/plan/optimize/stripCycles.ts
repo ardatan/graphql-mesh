@@ -34,7 +34,10 @@ export function stripDependsOnCycles(root: PlanDraftNode, _planCtx: PlanCtx): Pl
   // Mutable adjacency: i waits on j.
   const preds: number[][] = nodes.map(() => []);
   for (let i = 0; i < nodes.length; i++) {
-    const deps = nodes[i]!.dependsOn ?? [];
+    const deps = nodes[i]!.dependsOn;
+    if (deps == null || deps.length === 0) {
+      continue;
+    }
     const seen = new Set<number>();
     for (const d of deps) {
       const j = idOwner.get(d);

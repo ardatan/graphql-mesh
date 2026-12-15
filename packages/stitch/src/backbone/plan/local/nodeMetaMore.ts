@@ -103,17 +103,21 @@ export function localFieldNodeMergeWouldCreateDependsOnCycle(
   if (!groupIds.size) {
     return false;
   }
-  const aDeps = a.dependsOn ?? [];
-  const bDeps = b.dependsOn ?? [];
+  const aDeps = a.dependsOn;
+  const bDeps = b.dependsOn;
   // Direct: either node waits on the other's completion id.
-  for (const d of aDeps) {
-    if (bIds.includes(d)) {
-      return true;
+  if (aDeps != null) {
+    for (const d of aDeps) {
+      if (bIds.includes(d)) {
+        return true;
+      }
     }
   }
-  for (const d of bDeps) {
-    if (aIds.includes(d)) {
-      return true;
+  if (bDeps != null) {
+    for (const d of bDeps) {
+      if (aIds.includes(d)) {
+        return true;
+      }
     }
   }
   if (!nodeByCompletesId?.size) {
@@ -121,14 +125,18 @@ export function localFieldNodeMergeWouldCreateDependsOnCycle(
   }
   // Transitive: outside wait → … → group member (A→X→B when merging A+B).
   const outsideDeps = new Set<string>();
-  for (const d of aDeps) {
-    if (!groupIds.has(d)) {
-      outsideDeps.add(d);
+  if (aDeps != null) {
+    for (const d of aDeps) {
+      if (!groupIds.has(d)) {
+        outsideDeps.add(d);
+      }
     }
   }
-  for (const d of bDeps) {
-    if (!groupIds.has(d)) {
-      outsideDeps.add(d);
+  if (bDeps != null) {
+    for (const d of bDeps) {
+      if (!groupIds.has(d)) {
+        outsideDeps.add(d);
+      }
     }
   }
   if (!outsideDeps.size) {
@@ -149,8 +157,11 @@ export function localFieldNodeMergeWouldCreateDependsOnCycle(
     if (!node) {
       continue;
     }
-    for (const d of node.dependsOn ?? []) {
-      stack.push(d);
+    const nodeDeps = node.dependsOn;
+    if (nodeDeps != null) {
+      for (const d of nodeDeps) {
+        stack.push(d);
+      }
     }
   }
   return false;

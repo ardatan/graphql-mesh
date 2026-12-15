@@ -122,16 +122,20 @@ export function annotateEntityReuse(root: PlanDraftNode, _planCtx: PlanCtx): Pla
     );
     const seen = new Set<string>();
     const out: string[] = [];
-    const stack = [...(node.dependsOn ?? [])];
+    const seedDeps = node.dependsOn;
+    const stack = seedDeps != null && seedDeps.length > 0 ? [...seedDeps] : [];
     while (stack.length) {
       const id = stack.pop()!;
       if (seen.has(id) || selfIds.has(id)) continue;
       seen.add(id);
       const src = byId.get(id);
       if (!src || src === node) continue;
-      for (const d of src.dependsOn ?? []) {
-        if (!selfIds.has(d)) {
-          stack.push(d);
+      const srcDeps = src.dependsOn;
+      if (srcDeps != null) {
+        for (const d of srcDeps) {
+          if (!selfIds.has(d)) {
+            stack.push(d);
+          }
         }
       }
       if (src.kind === 'Fetch' && src.entityTypeName === node.entityTypeName) {
@@ -179,7 +183,8 @@ export function annotateEntityReuse(root: PlanDraftNode, _planCtx: PlanCtx): Pla
       const selfIds = new Set(
         node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
       );
-      const deps = new Set(node.dependsOn ?? []);
+      const seed = node.dependsOn;
+      const deps = seed != null && seed.length > 0 ? new Set(seed) : new Set<string>();
       for (const id of reuseFrom) {
         if (!selfIds.has(id)) {
           deps.add(id);

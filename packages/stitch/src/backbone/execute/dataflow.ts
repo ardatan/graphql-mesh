@@ -33,11 +33,39 @@ export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): 
   if (!node.entityTypeName) {
     return null;
   }
-  return JSON.stringify(node.flattenPaths ?? null);
+  const paths = node.flattenPaths;
+  return paths == null ? 'null' : JSON.stringify(paths);
 }
 
-export function selectedEntityFields(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): Set<string> {
-  return new Set(node.selectedFieldNames ?? []);
+const EMPTY_FIELD_SET: ReadonlySet<string> = new Set();
+
+export function selectedEntityFields(
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): ReadonlySet<string> {
+  const names = node.selectedFieldNames;
+  if (names == null || names.length === 0) {
+    return EMPTY_FIELD_SET;
+  }
+  return new Set(names);
+}
+
+/** True when two selected-field name lists share any name (no Set allocate). */
+export function selectedFieldsOverlap(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a == null || b == null || a.length === 0 || b.length === 0) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const name = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      if (b[j] === name) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function runOneNode(
@@ -373,14 +401,12 @@ export function executeDataflowPlan(
         for (const group of entityByPath.values()) {
           let overlapping = false;
           if (group.length > 1) {
-            const fieldSets = group.map(g => selectedEntityFields(g.node));
-            outer: for (let i = 0; i < fieldSets.length; i++) {
-              for (let j = i + 1; j < fieldSets.length; j++) {
-                for (const name of fieldSets[i]!) {
-                  if (fieldSets[j]!.has(name)) {
-                    overlapping = true;
-                    break outer;
-                  }
+            outer: for (let i = 0; i < group.length; i++) {
+              const a = group[i]!.node.selectedFieldNames;
+              for (let j = i + 1; j < group.length; j++) {
+                if (selectedFieldsOverlap(a, group[j]!.node.selectedFieldNames)) {
+                  overlapping = true;
+                  break outer;
                 }
               }
             }

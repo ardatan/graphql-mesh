@@ -118,7 +118,11 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
         missingKeys.add(key);
       }
     }
-    for (const depId of node.dependsOn ?? []) {
+    const nodeDependsOn = node.dependsOn;
+    if (nodeDependsOn == null) {
+      return node;
+    }
+    for (const depId of nodeDependsOn) {
       const src = byId.get(depId);
       if (src?.kind === 'Fetch' && src.rootField) {
         const name = src.rootField.name.value;
@@ -136,8 +140,8 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
     if (!prefetchDeps.length) {
       return node;
     }
-    const fullDeps = node.dependsOn ?? [];
-    if (prefetchDeps.length >= fullDeps.length) {
+    const fullDeps = node.dependsOn;
+    if (fullDeps == null || prefetchDeps.length >= fullDeps.length) {
       return node;
     }
     return {

@@ -92,21 +92,24 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     : { ...ctx.data };
   let nullWhole = false;
 
-  for (const field of ctx.finalizeRootFields ?? []) {
-    const responseKey = field.responseKey;
-    const hasFieldError = ctx.errors.some(e => {
-      const path = (e as GraphQLError).path;
-      return !path?.length || path[0] === responseKey;
-    });
-    const missing = !(responseKey in data) || data[responseKey] === undefined;
-    if (missing && hasFieldError) {
-      if (!field.nullable) {
+  const finalizeRootFields = ctx.finalizeRootFields;
+  if (finalizeRootFields != null) {
+    for (const field of finalizeRootFields) {
+      const responseKey = field.responseKey;
+      const hasFieldError = ctx.errors.some(e => {
+        const path = (e as GraphQLError).path;
+        return !path?.length || path[0] === responseKey;
+      });
+      const missing = !(responseKey in data) || data[responseKey] === undefined;
+      if (missing && hasFieldError) {
+        if (!field.nullable) {
+          nullWhole = true;
+        } else {
+          data[responseKey] = null;
+        }
+      } else if (data[responseKey] === null && !field.nullable) {
         nullWhole = true;
-      } else {
-        data[responseKey] = null;
       }
-    } else if (data[responseKey] === null && !field.nullable) {
-      nullWhole = true;
     }
   }
 
