@@ -28,24 +28,56 @@ import {
 import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
-import { getRepresentationIdentity } from '../representationIdentity.js';
-import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import {
+  getBatchedMergeEntry as getBatchedMergeEntryImport,
+  mergeArgsFromKeys as mergeArgsFromKeysImport,
+} from '../mergeEntry.js';
+import { getRepresentationIdentity as getRepresentationIdentityImport } from '../representationIdentity.js';
+import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
   QueryPlanNode,
   QueryPlanNodes,
 } from '../types.js';
-import { bindMergeNodeVariables, executeBatchFetchNode, matchEntityParent } from './batchFetchNode.js';
-import { runOneNode } from './dataflow.js';
-import { registerReuseProducer, tryReuseEntityIntoParent } from './entityReuse.js';
-import { locateRootFieldErrors } from './errors.js';
-import { getSubschemaExecutor } from './executors.js';
-import { executeFetchNode } from './fetchNode.js';
-import { executeIslandNode } from './islandNode.js';
-import { leanStampRootValue } from './leanWire.js';
-import { ensureUsedVariableValues, pickClientVariables } from './variables.js';
+import {
+  bindMergeNodeVariables as bindMergeNodeVariablesImport,
+  executeBatchFetchNode as executeBatchFetchNodeImport,
+  matchEntityParent as matchEntityParentImport,
+} from './batchFetchNode.js';
+import { runOneNode as runOneNodeImport } from './dataflow.js';
+import {
+  registerReuseProducer as registerReuseProducerImport,
+  tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
+} from './entityReuse.js';
+import { locateRootFieldErrors as locateRootFieldErrorsImport } from './errors.js';
+import { getSubschemaExecutor as getSubschemaExecutorImport } from './executors.js';
+import { executeFetchNode as executeFetchNodeImport } from './fetchNode.js';
+import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
+import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
+import {
+  ensureUsedVariableValues as ensureUsedVariableValuesImport,
+  pickClientVariables as pickClientVariablesImport,
+} from './variables.js';
+
+// Capture live ESM bindings once (vitest export-getter tax on sticky hot path).
+const getBatchedMergeEntry = getBatchedMergeEntryImport;
+const mergeArgsFromKeys = mergeArgsFromKeysImport;
+const getRepresentationIdentity = getRepresentationIdentityImport;
+const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
+const bindMergeNodeVariables = bindMergeNodeVariablesImport;
+const executeBatchFetchNode = executeBatchFetchNodeImport;
+const matchEntityParent = matchEntityParentImport;
+const runOneNode = runOneNodeImport;
+const registerReuseProducer = registerReuseProducerImport;
+const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const locateRootFieldErrors = locateRootFieldErrorsImport;
+const getSubschemaExecutor = getSubschemaExecutorImport;
+const executeFetchNode = executeFetchNodeImport;
+const executeIslandNode = executeIslandNodeImport;
+const leanStampRootValue = leanStampRootValueImport;
+const ensureUsedVariableValues = ensureUsedVariableValuesImport;
+const pickClientVariables = pickClientVariablesImport;
 
 /** Stamp subschema on the merged object (wire projection fromSubgraph). */
 function stampEntity(parent: Record<string, any>, subschema: Subschema): void {
