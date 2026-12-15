@@ -414,7 +414,7 @@ export function mergeEntityIntoParent(
   nodeSelectionSet?: SelectionSetNode,
   stitchKeyInjects?: readonly StitchKeyInject[],
 ): void {
-  // Lean wire + concrete entity: Router-shaped single-pass assign. Abstract
+  // Lean wire + concrete entity: lean-schedule single-pass assign. Abstract
   // (interface/union) parents keep classic merge for typename / shareable-list.
   if (ctx?.leanWire === true) {
     const typeName =

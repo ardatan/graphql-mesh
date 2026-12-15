@@ -1,5 +1,5 @@
 /**
- * Lean wire execute mode — Router-shaped hot path for plain federation plans.
+ * Lean wire execute mode - plan-stamped hot path for plain federation plans.
  *
  * When enabled (wire final result + in-place projection + no cross-node entity
  * reuse):
@@ -18,7 +18,7 @@ import { planCanCrossEntityReuse } from './entityReuse.js';
 
 /** Plan qualifies for lean wire execute (structural, not a perf flag). */
 export function planEnablesLeanWire(plan: QueryPlan): boolean {
-  // A/B kill switch — same binary baseline.
+  // A/B kill switch - same binary baseline.
   if (process.env.MESH_EXP_LEAN_OFF === '1') {
     return false;
   }
@@ -39,7 +39,7 @@ export function planEnablesLeanWire(plan: QueryPlan): boolean {
 }
 
 /**
- * Assign entity hop fields into parent — single pass, no annotate / field maps.
+ * Assign entity hop fields into parent - single pass, no annotate / field maps.
  * Keeps OBJECT_SUBSCHEMA so wire projection can tell subgraph leaves apart.
  * Typename resolution matches {@link resolveMergedTypename} (concrete wins over
  * interface from a later hop).
@@ -70,7 +70,7 @@ export function leanMergeEntityIntoParent(
       continue;
     }
     // Shareable lists: keep parent list when lengths match and only typenames
-    // differ (classic mergeEntityValuesInPlace policy) — assign otherwise.
+    // differ (classic mergeEntityValuesInPlace policy) - assign otherwise.
     if (Array.isArray(prior) && Array.isArray(next) && prior.length === next.length) {
       let onlyTypenameConflict = true;
       for (let i = 0; i < prior.length; i++) {

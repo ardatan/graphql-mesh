@@ -20,7 +20,7 @@ function nodeCompletesIds(node: QueryPlanNodes['nodes'][number]): string[] {
 
 /**
  * Build (and cache) the prefetch wait/release graph for a syncTopo selection.
- * Shared by classic Kahn and Router-shaped schedules so inventory can HTTP after
+ * Shared by classic Kahn and lean schedules so inventory can HTTP after
  * root producers while nested-path barriers are still outstanding.
  */
 export function prefetchPlanFor(execution: QueryPlanNodes): PrefetchPlan | null {

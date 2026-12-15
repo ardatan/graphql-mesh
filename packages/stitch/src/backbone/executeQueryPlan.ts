@@ -148,7 +148,7 @@ export function executeQueryPlan(
     data: {},
     errors: [],
     // Lazy: rememberEntityForReuse allocates on first write. All-thin
-    // Router-shaped clears this and uses plan-stamped reuseFrom only.
+    // Lean schedule clears this and uses plan-stamped reuseFrom only.
     entityByRepHash: undefined,
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,

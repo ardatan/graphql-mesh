@@ -318,7 +318,7 @@ export function shallowEntityBoundarySelections(
         pathForChildren.includes(nestedReturnName) &&
         // Self-recursive entities (many-plans Node.n*: Node) must keep the full
         // client tree; cutting them to keys drops shareable f* leaves. Mutual
-        // cycles (Review↔Product) still take Router-shaped reentry below.
+        // cycles (Review↔Product) still take lean-schedule reentry below.
         !entityTypeIsSelfRecursive(nestedReturnName, schema, stitchingInfo)
       ) {
         // Reentering an entity already on the hop path (User under me.reviews.author).

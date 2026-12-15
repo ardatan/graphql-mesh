@@ -1,20 +1,20 @@
 /**
- * Production Router-shaped execute body (Hive router-runtime executor.ts algorithms).
+ * Lean schedule execute for syncTopo plans (plan-stamped hot path).
  *
- * Kahn schedule from Mesh dependsOn for syncTopo plans. Eligible Fetch/BatchFetch
- * hops run the thin flatten/deepMerge/reuseFrom path; Island / resolveTo /
- * fromContext / runIf / interface-union / non-batched merge fall through to
- * classic node runners on the same schedule (controlled per-node fallback).
+ * Kahn schedule from Mesh dependsOn. Eligible Fetch/BatchFetch hops run the
+ * thin flatten/deepMerge/reuseFrom path; Island / resolveTo / fromContext /
+ * runIf / interface-union / non-batched merge fall through to classic node
+ * runners on the same schedule (controlled per-node fallback).
  *
- * All-thin plans (`ctx.leanWire`): Exp-style plain bag — one root
- * OBJECT_SUBSCHEMA stamp so wire projection threads fromSubgraph without
- * per-object writes/deletes.
+ * All-thin plans (`ctx.leanWire`): plain bag with one root OBJECT_SUBSCHEMA
+ * stamp so wire projection threads fromSubgraph without per-object
+ * writes/deletes.
  *
- * Ported algorithms:
- * - Kahn schedule from Mesh dependsOn (waits / dependents)
+ * Schedule pieces:
+ * - Kahn from Mesh dependsOn (waits / dependents)
  * - mutable-path flatten walk (Field segments + list auto-expand)
  * - in-place deepMerge into the data bag
- * - plan-stamped reuseFrom → copy leaves from earlier producers
+ * - plan-stamped reuseFrom -> copy leaves from earlier producers
  */
 import {
   getNamedType,
@@ -92,7 +92,7 @@ function stampEntity(parent: Record<string, any>, subschema: Subschema): void {
 
 function entityTypeIsConcreteObject(ctx: BackboneExecutionContext, typeName: string): boolean {
   const t = ctx.schema.getType(typeName);
-  // Object only — interface/union entity hops stay on classic Cast path.
+  // Object only - interface/union entity hops stay on classic Cast path.
   return isObjectType(t) && !isUnionType(t);
 }
 
@@ -111,7 +111,7 @@ function rootFieldReturnsAbstract(
   }
 }
 
-/** Router deepMerge (executor.ts) — mutates target in place. */
+/** In-place deepMerge into the data bag. */
 export function routerDeepMerge(target: any, source: any): any {
   if (source == null || target === source) {
     return target ?? source;
@@ -140,7 +140,7 @@ export function routerDeepMerge(target: any, source: any): any {
   return target;
 }
 
-/** Router traverseFlattenPath Field/List subset. */
+/** Flatten walk over Field/List path segments. */
 export function traverseFlattenPath(
   current: unknown,
   path: PathSegment[],
@@ -207,11 +207,11 @@ function collectAtPaths(
 }
 
 /**
- * Plan-level gate: Router-shaped Kahn schedule owns this selection.
+ * Plan-level gate: lean schedule owns this syncTopo selection.
  * Per-node thin vs classic is decided by {@link nodeUsesThinRunner}.
  * Abstract roots stay on classic syncTopo (type-error nullification fidelity).
  */
-export function planEnablesRouterShaped(
+export function planEnablesLeanSchedule(
   execution: QueryPlanNodes,
   ctx: BackboneExecutionContext,
 ): boolean {
@@ -309,7 +309,7 @@ function pushResultErrors(
   }
 }
 
-/** Shared empty hop vars — avoid per-root `Object.create(null)` alloc. */
+/** Shared empty hop vars - avoid per-root `Object.create(null)` alloc. */
 const EMPTY_HOP_VARIABLES: Record<string, any> = Object.create(null);
 
 function hopVariables(
@@ -347,7 +347,7 @@ function runRootFetch(
         pushResultErrors(ctx, result.errors as GraphQLError[], node.rootField!);
       }
       if (result.data && typeof result.data === 'object') {
-        // All-thin: plain merge — bag stamp set once in executeRouterShapedSelection.
+        // All-thin: plain merge - bag stamp set once in executeLeanScheduleSelection.
         const payload =
           ctx.leanWire === true ? result.data : leanStampRootValue(result.data, node.subschema);
         routerDeepMerge(ctx.data, payload);
@@ -618,18 +618,18 @@ function runNode(
 }
 
 /**
- * Run a syncTopo selection with the Router-shaped Kahn schedule.
+ * Run a syncTopo selection with the lean Kahn schedule.
  * Thin Fetch/BatchFetch when eligible; classic runners otherwise.
  * Honors prefetchDependsOn (same as classic Kahn) so inventory can overlap reviews.
  */
-export function executeRouterShapedSelection(
+export function executeLeanScheduleSelection(
   execution: QueryPlanNodes,
   ctx: BackboneExecutionContext,
   /** Precomputed thin flags from {@link executeQueryPlanSelection}; recomputed when omitted. */
   thinFlags?: readonly boolean[],
 ): MaybePromise<void> {
   // Exp-style plain bag: one root stamp; projection threads fromSubgraph.
-  // Only when every hop is thin (leanWire) — mixed Island plans keep stamps.
+  // Only when every hop is thin (leanWire) - mixed Island plans keep stamps.
   if (ctx.leanWire === true && (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL] === undefined) {
     (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL] = true;
   }
@@ -717,7 +717,7 @@ export function executeRouterShapedSelection(
     try {
       const node = nodes[index]!;
       // After a completed prefetch, run classic Fetch so hash tryReuse (seeded
-      // by prefetch) can skip the second inventory HTTP — thin runner path was
+      // by prefetch) can skip the second inventory HTTP - thin runner path was
       // still re-fetching nested Product parents over Hive GW HTTP.
       result =
         prefetchDone?.[index] === 1 &&

@@ -853,7 +853,7 @@ export interface BackboneExecutionContext {
    */
   wireFinalResult?: boolean;
   /**
-   * Router-shaped lean wire execute: no entity-reuse store, identity unwrap when
+   * Lean-schedule lean wire execute: no entity-reuse store, identity unwrap when
    * alias-free, compiled flatten collect, lean entity merge. Set when the plan
    * cannot cross-node reuse and allows in-place wire projection.
    */

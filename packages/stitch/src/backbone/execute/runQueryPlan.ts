@@ -7,10 +7,10 @@ import { runOneNode } from './dataflow.js';
 import { executeFetchNode, prefetchEntityFetch } from './fetchNode.js';
 import { prefetchPlanFor } from './prefetchSchedule.js';
 import {
-  executeRouterShapedSelection,
+  executeLeanScheduleSelection,
   nodeUsesThinRunner,
-  planEnablesRouterShaped,
-} from './routerShaped.js';
+  planEnablesLeanSchedule,
+} from './leanSchedule.js';
 
 const runnersBySelection = new WeakMap<
   QueryPlanNodes,
@@ -59,9 +59,9 @@ export function executeQueryPlanSelection(
   if (execution.mode !== 'syncTopo') {
     return undefined;
   }
-  // Router-shaped Kahn schedule: thin Fetch/BatchFetch when eligible; classic
+  // Lean schedule: thin Fetch/BatchFetch when eligible; classic
   // runners for Island / resolveTo / fromContext on the same schedule.
-  if (planEnablesRouterShaped(execution, ctx)) {
+  if (planEnablesLeanSchedule(execution, ctx)) {
     // One thin[] pass shared with the schedule (avoid every()+map double probes).
     const thinFlags = execution.nodes.map(n => nodeUsesThinRunner(n, ctx));
     let allThin = true;
@@ -81,7 +81,7 @@ export function executeQueryPlanSelection(
         ctx.entityByRepHash = undefined;
       }
     }
-    return executeRouterShapedSelection(execution, ctx, thinFlags);
+    return executeLeanScheduleSelection(execution, ctx, thinFlags);
   }
   const runners = runnersFor(execution);
   const waits = execution.dependencies.waits.slice();
