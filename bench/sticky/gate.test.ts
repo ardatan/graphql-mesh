@@ -63,6 +63,26 @@ describe('bench sticky gate', () => {
         { key: 'Hive GW w/ Stitching / Hive GW w/ Router QP (node)', value: 2 },
       ]);
     });
+
+    it('matches Stitching (classic) as the Stitching / Apollo sticky cell', () => {
+      const ratios = stickyRatiosFromRows([
+        row('Stitching (classic)', 200),
+        row('Apollo Gateway', 100),
+        row('Router QP (no entity reuse)', 90),
+        row('Router QP', 100),
+        row('Stitching (backbone)', 95),
+      ]);
+      expect(ratios).toEqual(
+        expect.arrayContaining([
+          { key: 'Stitching / Apollo (node)', value: 2 },
+          { key: 'Stitching (backbone) / Router QP (node)', value: 0.95 },
+        ]),
+      );
+      // no-reuse Router QP must not become the sticky denominator
+      expect(ratios.find(r => r.key === 'Stitching (backbone) / Router QP (node)')!.value).toBe(
+        0.95,
+      );
+    });
   });
 
   describe('aggregateStickyRatios', () => {

@@ -52,6 +52,7 @@ describe('Federation', () => {
   let stitchedSchema: GraphQLSchema;
   let backboneExecutor: Executor;
   let routerQpExecutor: Executor;
+  let routerQpNoReuseExecutor: Executor;
 
   beforeAll(async () => {
     const supergraphSdl = await composeLocalSchemas(services);
@@ -111,29 +112,36 @@ describe('Federation', () => {
     // In-process Hive Router query planner + execute (same local subgraphs /
     // same fixture as Stitching (backbone); no HTTP). Uses the workspace-pinned
     // @graphql-hive/router-runtime (-> @graphql-hive/router-query-planner).
-    // Entity reuse matches Mesh stitch/backbone (always on for queries) so sticky
-    // Mesh vs Router QP ratios compare fair runtimes (Gateway #2816).
+    // Sticky fair-compare (`Router QP`) uses ENTITY_REUSE_ENABLED so reuse
+    // matches Mesh stitch/backbone (Gateway #2816). A second lane without reuse
+    // mirrors Gateway's plain Hive Router Runtime cell (not sticky-gated).
     const subgraphExecutors: Record<string, Executor> = Object.fromEntries(
       Object.entries(services).map(([name, schema]) => [name, createDefaultExecutor(schema)]),
     );
-    const handleUnifiedGraph = createUnifiedGraphHandler({
-      entityReuse: ENTITY_REUSE_ENABLED,
+    const unifiedGraph = buildSchema(supergraphSdl, {
+      assumeValid: true,
+      assumeValidSDL: true,
     });
-    const { executor: routerExecutor } = await handleUnifiedGraph({
-      unifiedGraph: buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true }),
-      getUnifiedGraphSDL: () => supergraphSdl,
-      onSubgraphExecute(subgraphName, executionRequest) {
-        const executor = subgraphExecutors[subgraphName.toLowerCase()];
-        if (!executor) {
-          throw new Error(`Service ${subgraphName} not found`);
-        }
-        return executor(executionRequest);
-      },
-    });
-    if (!routerExecutor) {
-      throw new Error('unifiedGraphHandler did not return an executor');
+    async function loadRouterExecutor(entityReuse: boolean): Promise<Executor> {
+      const handleUnifiedGraph = createUnifiedGraphHandler({ entityReuse });
+      const { executor } = await handleUnifiedGraph({
+        unifiedGraph,
+        getUnifiedGraphSDL: () => supergraphSdl,
+        onSubgraphExecute(subgraphName, executionRequest) {
+          const run = subgraphExecutors[subgraphName.toLowerCase()];
+          if (!run) {
+            throw new Error(`Service ${subgraphName} not found`);
+          }
+          return run(executionRequest);
+        },
+      });
+      if (!executor) {
+        throw new Error('unifiedGraphHandler did not return an executor');
+      }
+      return executor;
     }
-    routerQpExecutor = routerExecutor;
+    routerQpNoReuseExecutor = await loadRouterExecutor(false);
+    routerQpExecutor = await loadRouterExecutor(ENTITY_REUSE_ENABLED);
   });
 
   // Only if you want to see the latency that the gateway adds
@@ -177,7 +185,8 @@ describe('Federation', () => {
           },
         ),
       ),
-      bench('Stitching', () =>
+      // graphql-js execute + root proxies (outer completeValue walk)
+      bench('Stitching (classic)', () =>
         handleMaybePromise(
           () =>
             normalizedExecutor({
@@ -205,7 +214,21 @@ describe('Federation', () => {
           },
         ),
       ),
-      // Hive Router query planner execute path (in-process; same fixture/assert).
+      // Hive Router QP without entity reuse (Gateway "Hive Router Runtime" peer).
+      bench('Router QP (no entity reuse)', () =>
+        handleMaybePromise(
+          () =>
+            routerQpNoReuseExecutor({
+              document: parsedQuery,
+              operationName,
+              context: {},
+            }),
+          response => {
+            expect(response).toEqual(result);
+          },
+        ),
+      ),
+      // Sticky fair-compare lane: entity reuse on (matches Mesh stitch/backbone).
       bench('Router QP', () =>
         handleMaybePromise(
           () =>

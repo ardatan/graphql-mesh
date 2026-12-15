@@ -32,7 +32,7 @@ export default defineConfig({
     globals: true, // leftoverStack (e2e tenv) registers afterAll
     server: { deps: { inline } },
     // CI runs BENCH_DURATION=30s (+5s warmup) per cell. federation.bench now
-    // compares 4 cells in one test (~140s wall), so keep headroom above that.
+    // compares 5 cells in one test (~175s wall), so keep headroom above that.
     hookTimeout: 120_000,
     testTimeout: 300_000,
     // Vitest 5: benchmark reporters/outputJson were removed; use top-level reporters.

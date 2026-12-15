@@ -105,8 +105,10 @@ export type GateResult = {
 export const NAME_ALIASES: Record<string, string[]> = {
   'Hive GW w/ Stitching': ['Hive GW w/ Stitching', 'Hive Gateway w/ Tools'],
   'Hive GW w/ Router QP': ['Hive GW w/ Router QP', 'Hive Gateway w/ Hive Router Query Planner'],
-  Stitching: ['Stitching'],
+  // Classic normalizedExecutor lane; keep pre-rename "Stitching" for master baselines.
+  Stitching: ['Stitching (classic)', 'Stitching'],
   'Stitching (backbone)': ['Stitching (backbone)'],
+  // Fair sticky peer (entity reuse on). Do not alias the no-reuse lane here.
   'Router QP': ['Router QP'],
   'Apollo Gateway': ['Apollo Gateway'],
 };
