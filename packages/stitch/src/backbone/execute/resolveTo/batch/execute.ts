@@ -21,9 +21,7 @@ import {
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../../../types.js';
-import {
-  collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
-} from '../../entitiesAtPath.js';
+import { collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport } from '../../entitiesAtPath.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
