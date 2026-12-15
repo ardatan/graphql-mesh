@@ -3,7 +3,7 @@ import { createDefaultExecutor, OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/d
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { compileQueryPlanNodes } from '../../src/backbone/compileQueryPlan.js';
-import { executeDataflowPlan } from '../../src/backbone/executeQueryPlan.js';
+import { executeDataflowPlan } from '../../src/backbone/execute/dataflow.js';
 import { buildQueryPlan } from '../../src/backbone/index.js';
 import type { BackboneExecutionContext, PlanDraftNode } from '../../src/backbone/types.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';

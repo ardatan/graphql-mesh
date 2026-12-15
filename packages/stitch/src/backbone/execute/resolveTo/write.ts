@@ -9,14 +9,11 @@ import {
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import {
-  annotateValue,
-  isGraphQLErrorLike,
-  stampConcreteTypename,
-} from '../../executeQueryPlan.js';
-import {
   applyResolveToJsonSelection,
   isResolveToDottedResultSelection,
 } from '../../plan/resolveTo/jsonSelection/index.js';
+import { isGraphQLErrorLike } from '../errors.js';
+import { annotateValue, stampConcreteTypename } from '../mergeResults.js';
 
 /**
  * Return type for `@resolveTo` nodes that call `delegateToSchema` with a

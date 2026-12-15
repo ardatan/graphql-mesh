@@ -27,19 +27,20 @@ import {
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
 import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
-import { executeDataflowPlan, finalizeRootResult } from '../../executeQueryPlan.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
   QueryPlanNodes,
   QueryPlanSubscriptionNode,
 } from '../../types.js';
+import { executeDataflowPlan } from '../dataflow.js';
 import {
   hydrateEventPayload,
   isTypeResolutionError,
   prepareEventParentsForContinue,
   stampEventTypename,
 } from '../hydrateEventPayload.js';
+import { finalizeRootResult } from '../mergeResults.js';
 import { parseResolveToResultSegments } from './write.js';
 
 type SubscriptionNode = QueryPlanSubscriptionNode;

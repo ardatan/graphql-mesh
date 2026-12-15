@@ -32,26 +32,6 @@ function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): Gr
 
 const EMPTY_ENTITY_REUSE_INDEX: EntityReusePlanIndex = new Map();
 
-export { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
-export { isLeafOutputType } from './execute/variables.js';
-export { stampConcreteTypename } from './execute/mergeResults.js';
-export { responsePathFromSegments } from './execute/errors.js';
-export { errorPathSuffixUnder } from './execute/errors.js';
-export { isGraphQLErrorLike } from './execute/errors.js';
-export { errorFromFetchThrow } from './execute/errors.js';
-export { maybeAbortMutationAfterNullifiedRoot } from './execute/errors.js';
-export { finalizeRootResult } from './execute/mergeResults.js';
-export { annotateValue } from './execute/mergeResults.js';
-export { mergeRootValues } from './execute/mergeResults.js';
-export { collectUsedVariableNames } from './plan/selection/usedVariables.js';
-export { ensureUsedVariableValues } from './execute/variables.js';
-export { collectEntitiesAtPathWithPaths } from './execute/entitiesAtPath.js';
-export { collectEntitiesWithAncestorsAtPath } from './execute/entitiesAtPath.js';
-export { executeDataflowPlan } from './execute/dataflow.js';
-export { parentMatchesIslandType } from './execute/islandNode.js';
-export { deepSetPath } from './execute/batchFetchNode.js';
-export { buildDualVariableBags } from './execute/variables.js';
-
 /**
  * If a lazy variable coerce failed while the plan ran, turn that into a
  * request error (`{ errors }` + HTTP 400) and drop `data`. Lazy coerce stores

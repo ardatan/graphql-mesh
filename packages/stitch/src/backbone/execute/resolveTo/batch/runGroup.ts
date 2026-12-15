@@ -10,18 +10,18 @@ import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
-  deepSetPath,
-  errorFromFetchThrow,
-  isGraphQLErrorLike,
-  maybeAbortMutationAfterNullifiedRoot,
-  responsePathFromSegments,
-} from '../../../executeQueryPlan.js';
-import {
   applyResolveToJsonSelection,
   resolveToJsonSourceArgsUsesBatch,
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import type { BackboneExecutionContext } from '../../../types.js';
+import { deepSetPath } from '../../batchFetchNode.js';
 import { executeDelegatedDocument } from '../../delegateDocument.js';
+import {
+  errorFromFetchThrow,
+  isGraphQLErrorLike,
+  maybeAbortMutationAfterNullifiedRoot,
+  responsePathFromSegments,
+} from '../../errors.js';
 import { resolveToNodeReturnType } from '../write.js';
 import { clonePlainBatchArgs, jsonBatchParentIdentity } from './identity.js';
 import { mapResolveToBatchResults } from './mapResults.js';

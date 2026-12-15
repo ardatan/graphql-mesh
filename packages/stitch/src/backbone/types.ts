@@ -611,7 +611,7 @@ export type PlanDraftNode =
 export const EMPTY_FRAGMENTS: Record<string, FragmentDefinitionNode> = Object.freeze({});
 
 /** Shared frozen empty array for plan/execute read-only fallbacks (no alloc). */
-export const EMPTY_ARRAY: readonly never[] = Object.freeze([]);
+export const EMPTY_ARRAY: readonly never[] = Object.freeze([]) as readonly never[];
 
 /** Shared frozen null-prototype empty object for read-only execute fallbacks. */
 export const EMPTY_OBJECT: Readonly<Record<string, never>> = Object.freeze(Object.create(null));

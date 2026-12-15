@@ -3,15 +3,6 @@ import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
-  collectEntitiesWithAncestorsAtPath,
-  deepSetPath,
-  ensureUsedVariableValues,
-  maybeAbortMutationAfterNullifiedRoot,
-  mergeRootValues,
-  parentMatchesIslandType,
-  responsePathFromSegments,
-} from '../../../executeQueryPlan.js';
-import {
   evaluateResolveToArgValue,
   templatesNeedFieldArgs,
 } from '../../../plan/resolveTo/arg/index.js';
@@ -22,8 +13,14 @@ import {
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../../../planResolvedFields.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../../../types.js';
+import { deepSetPath } from '../../batchFetchNode.js';
+import { collectEntitiesWithAncestorsAtPath } from '../../entitiesAtPath.js';
+import { maybeAbortMutationAfterNullifiedRoot, responsePathFromSegments } from '../../errors.js';
 import { defineDataProperty } from '../../hydrateEventPayload.js';
+import { parentMatchesIslandType } from '../../islandNode.js';
+import { mergeRootValues } from '../../mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from '../../typeGuards.js';
+import { ensureUsedVariableValues } from '../../variables.js';
 import { clonePlainBatchArgs, deepGetPath, jsonBatchParentIdentity } from './identity.js';
 import { runResolveToBatchGroup } from './runGroup.js';
 import type { BatchArgGroup, ResolveToBatchParent } from './types.js';

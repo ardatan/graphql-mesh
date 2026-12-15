@@ -3,9 +3,11 @@ import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { nodeVariableValue } from '../../src/backbone/execute/nodeVariableValue.js';
-import { buildDualVariableBags } from '../../src/backbone/executeQueryPlan.js';
+import {
+  buildDualVariableBags,
+  wireValuesFromCoerced,
+} from '../../src/backbone/execute/variables.js';
 import { getBackboneExecutorBySchema } from '../../src/backbone/index.js';
-import { wireValuesFromCoerced } from '../../src/backbone/rootProxyingResolvers.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 
 /**

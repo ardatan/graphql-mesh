@@ -19,11 +19,8 @@ import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
-import { wireValuesFromCoerced } from './execute/variables.js';
 import { executor } from './executor.js';
 import { EMPTY_FRAGMENTS } from './types.js';
-
-export { wireValuesFromCoerced };
 
 /** Schemas that already have root proxying installed (no schema mutation). */
 const schemasWithRootProxying = new WeakSet<GraphQLSchema>();
