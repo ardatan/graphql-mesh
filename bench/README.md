@@ -33,6 +33,12 @@ runs set `BENCH_STICKY_REPEATS=2` and gate on the **mean** of the two same-job s
   Gateway `e2e/federation-example/federation-example.bench.ts`. When `ENTITY_REUSE_ENABLED`, the
   Router QP process sets `HIVE_ROUTER_RUNTIME_ENTITY_REUSE=1` (Gateway #2816); Stitching already
   runs Mesh entity reuse.
+- `bench/federation/raw-forward.bench.ts` compares regular stitching with `requestRawResponse` for
+  one subgraph returning 6 KB, 600 KB and 6 MB catalogs. Both paths use the HTTP executor with an
+  in-memory fetch and produce UTF-8 bytes. Before timing, the suite checks that only the forwarding
+  path uses the lazy serializer and both return the exact expected body in one fetch. Run just this
+  comparison with `yarn bench raw-forward --reporter=verbose` after building. The CI summary lists
+  each pair alongside the existing benchmarks. These rows do not change the regression thresholds.
 
 ## Sticky gate
 

@@ -9,8 +9,10 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import type { ExecutionResult } from '@graphql-tools/utils';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
+import type { RawForwardFetch } from './rawForward/index.js';
 
 export type PathSegment = string | number;
 
@@ -533,6 +535,8 @@ export interface BackboneExecutionContext {
    * First hop skips try-reuse (cache empty); last hop skips remember.
    */
   entityReuseHopSeen?: Map<string, number>;
+  rawForwardFetch?: RawForwardFetch;
+  rawForwardResult?: ExecutionResult;
   /**
    * Direct backbone executor (`request.info` absent): final result is the wire
    * projection. Skip deep ExternalObject annotate/stamp on that path; entity

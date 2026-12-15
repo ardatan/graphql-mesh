@@ -15,6 +15,7 @@ import {
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
+import { requestRawResponse } from '@graphql-tools/executor-common';
 import {
   asGetArgumentValuesVariables as asGetArgumentValuesVariablesImport,
   getDefinedRootType as getDefinedRootTypeImport,
@@ -30,6 +31,7 @@ import {
   resolveToJsonSelectionsNeedFieldArgs,
 } from '../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
+import { verifiedResult } from '../rawForward/index.js';
 import { ensureVariableValue } from '../runIf.js';
 import { parentWithStitchKeysAsFields, stampStitchKeyAliases } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
@@ -709,7 +711,7 @@ export function executeFetchNode(
 
     // Plan prebuilds documents (both @skip/@include Condition branches).
     // Execute only selects the hop and binds variables — never rebuilds docs.
-    const document = node.document;
+    const document = ctx.rawForwardFetch?.document ?? node.document;
     if (!document) {
       return writeRootThrowFailure(
         new GraphQLError(`Missing prebuilt document for root field ${rootFieldNode.name.value}`, {
@@ -754,9 +756,14 @@ export function executeFetchNode(
       subgraphName: node.subschema.name,
     };
 
+    if (ctx.rawForwardFetch) requestRawResponse(request);
     return handleMaybePromise(
       () => executor(request) as MaybePromise<ExecutionResult>,
       (result: ExecutionResult) => {
+        if (ctx.rawForwardFetch) {
+          ctx.rawForwardResult = verifiedResult(ctx.rawForwardFetch.shape, result);
+          if (ctx.rawForwardResult) return;
+        }
         const located = result.errors?.length ? (result.errors as GraphQLError[]) : [];
         if (result.data && responseKey in result.data) {
           writeRootResult(result.data[responseKey], located);

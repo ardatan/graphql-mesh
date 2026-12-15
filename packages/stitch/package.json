@@ -57,6 +57,7 @@
     "@graphql-tools/batch-execute": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
     "@graphql-tools/executor": "^4.1.10",
+    "@graphql-tools/executor-common": "workspace:*",
     "@graphql-tools/merge": "^10.0.10",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/utils": "^13.2.3",
@@ -67,6 +68,7 @@
   "devDependencies": {
     "@apollo/client": "^4.3.10",
     "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-tools/executor-http": "workspace:*",
     "@graphql-tools/mock": "^10.1.5",
     "array-shuffle": "4.1.0",
     "dataloader": "^2.2.3",

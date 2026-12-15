@@ -3,6 +3,7 @@ import { LegacyLogger, Logger } from '@graphql-hive/logger';
 import { type YamlConfig } from '@graphql-mesh/types';
 import { getInContextSDK, RESOLVE_TO_DIRECTIVE_DEF } from '@graphql-mesh/utils';
 import { type SubschemaConfig } from '@graphql-tools/delegate';
+import { requestRawResponse } from '@graphql-tools/executor-common';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
 import { mergeTypeDefs } from '@graphql-tools/merge';
 import { getBackboneExecutorBySchema, getStitchingInfo } from '@graphql-tools/stitch';
@@ -109,6 +110,7 @@ export const handleFederationSupergraph = function ({
   subgraphDefer,
   handleProgressiveOverride,
   additionalTypeDefs: additionalTypeDefsFromConfig = [],
+  rawForward,
   additionalResolvers: additionalResolversFromConfig = [],
   // no logger was provided, use a muted logger for consistency across plugin hooks
   log: rootLog = new Logger({ level: false }),
@@ -225,9 +227,14 @@ export const handleFederationSupergraph = function ({
   // @pubsubPublish: attach STITCH_PUBLISH_RESULT; plan/execute owns inject,
   // publish, and strip. Do not mapSchema Mutation fields.
   // getBackboneExecutorBySchema is memoize1 and always returns an Executor.
+  const backbone = getBackboneExecutorBySchema(executableUnifiedGraph);
   const executor = wrapExecutorWithPubsubPublish(
     executableUnifiedGraph,
-    getBackboneExecutorBySchema(executableUnifiedGraph),
+    rawForward &&
+      !additionalResolvers.length &&
+      !executableUnifiedGraph.getDirective('pubsubPublish')
+      ? request => backbone(requestRawResponse({ ...request }))
+      : backbone,
   );
 
   return {

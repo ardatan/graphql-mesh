@@ -1,4 +1,5 @@
 import { type GraphQLError, type GraphQLSchema } from 'graphql';
+import { wantsRawResponse } from '@graphql-tools/executor-common';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
@@ -11,6 +12,7 @@ import { COERCED_VARIABLE_VALUES } from './execute/symbols.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
 import { runStitchPlanPublish } from './pubsub/publish/run.js';
+import { rawForwardFetch } from './rawForward/index.js';
 import type { BackboneExecutionContext, StitchPlan, StitchPlanNode } from './types.js';
 
 function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
@@ -124,6 +126,8 @@ export function executeStitchPlan(
     entityByRepHash: new Map(),
     entityReusePlanIndex: entityReuseIndexFor(plan.root),
     wireFinalResult,
+    rawForwardFetch:
+      wireFinalResult && wantsRawResponse(request) ? rawForwardFetch(schema, plan) : undefined,
     // Fuse client projection into finalize on the wire query/mutation path
     // (one tree walk). Subscriptions project per-event in the executor map.
     wireProjection:
@@ -164,7 +168,7 @@ export function executeStitchPlan(
     () =>
       handleMaybePromise(
         () => runStitchPlanPublish(plan, ctx, request),
-        () => finalizeRootResult(ctx),
+        () => ctx.rawForwardResult ?? finalizeRootResult(ctx),
       ),
     undefined,
     () => {
