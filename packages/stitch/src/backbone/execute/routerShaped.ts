@@ -618,6 +618,8 @@ function runNode(
 export function executeRouterShapedSelection(
   execution: QueryPlanNodes,
   ctx: BackboneExecutionContext,
+  /** Precomputed thin flags from {@link executeQueryPlanSelection}; recomputed when omitted. */
+  thinFlags?: readonly boolean[],
 ): MaybePromise<void> {
   // Exp-style plain bag: one root stamp; projection threads fromSubgraph.
   // Only when every hop is thin (leanWire) — mixed Island plans keep stamps.
@@ -625,8 +627,10 @@ export function executeRouterShapedSelection(
     (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL] = true;
   }
   const nodes = execution.nodes;
-  // Precompute thin vs classic once (avoids getType / merge-entry probes per hop).
-  const thin = nodes.map(n => nodeUsesThinRunner(n, ctx));
+  const thin =
+    thinFlags != null && thinFlags.length === nodes.length
+      ? thinFlags
+      : nodes.map(n => nodeUsesThinRunner(n, ctx));
   const waits = execution.dependencies.waits.slice();
   const dependents = execution.dependencies.dependents;
   let running = 0;

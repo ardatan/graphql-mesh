@@ -139,12 +139,20 @@ export function executeQueryPlanSelection(
   // Router-shaped Kahn schedule: thin Fetch/BatchFetch when eligible; classic
   // runners for Island / resolveTo / fromContext on the same schedule.
   if (planEnablesRouterShaped(execution, ctx)) {
-    // All-thin plans: skip hash remember store + plain-bag stamps (reuseFrom).
-    if (execution.nodes.every(n => nodeUsesThinRunner(n, ctx))) {
+    // One thin[] pass shared with the schedule (avoid every()+map double probes).
+    const thinFlags = execution.nodes.map(n => nodeUsesThinRunner(n, ctx));
+    let allThin = true;
+    for (let i = 0; i < thinFlags.length; i++) {
+      if (!thinFlags[i]) {
+        allThin = false;
+        break;
+      }
+    }
+    if (allThin) {
       ctx.leanWire = true;
       ctx.entityByRepHash = undefined;
     }
-    return executeRouterShapedSelection(execution, ctx);
+    return executeRouterShapedSelection(execution, ctx, thinFlags);
   }
   const runners = runnersFor(execution);
   const waits = execution.dependencies.waits.slice();
