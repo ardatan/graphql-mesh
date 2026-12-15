@@ -4,11 +4,16 @@ import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-help
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
+import { getSubschemaExecutor } from './execute/executors.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
 import { executeSubscription } from './execute/resolveTo/subscription.js';
 import { executeQueryPlanSelection } from './execute/runQueryPlan.js';
 import { buildDualVariableBags } from './execute/variables.js';
 import { lazyVariableErrors } from './lazyVariables.js';
+import {
+  pickUsedRequestVariables,
+  usedVariableNamesForDocument,
+} from './plan/passthrough.js';
 import { completedDataForQueryPlanPublish } from './projectResult.js';
 import { flushQueryPlanPublish, runQueryPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue } from './runIf.js';
@@ -52,6 +57,61 @@ export function executeQueryPlan(
   plan: QueryPlan,
   request: ExecutionRequest,
 ): MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>> {
+  // Direct executor only: one transform-free subschema owns the whole op.
+  // Forward the client document + used wire variables (no hop bind /
+  // projection / publish). Root-proxy (`request.info`) keeps stitch execute.
+  if (plan.passthrough != null && request.info == null) {
+    const subschema = plan.passthrough.subschema;
+    const contextValue =
+      request.context != null && typeof request.context === 'object'
+        ? request.context
+        : Object.create(null);
+    // Same lifecycle as the normal path so Island wrappers see HYDRATED after.
+    setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
+    const used = usedVariableNamesForDocument(request.document, plan.operation);
+    // Request-error parity: coerce used vars with stitch messages / HTTP 400.
+    // Unused invalid keys stay omitted (lazy product). On success, hop still
+    // gets the original wire values, not the coerced bag.
+    if (plan.hasClientVariables !== false) {
+      const bags = buildDualVariableBags(schema, plan.operation, request, plan.variableCoercers);
+      if (bags.ok === false) {
+        setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+        return { errors: stampVariableCoercionRequestErrors(bags.errors) };
+      }
+      for (const name of used) {
+        ensureVariableValue(bags.coerced, name, plan.variableCoercers);
+      }
+      const failed = lazyCoercionRequestError(bags.coerced);
+      if (failed != null) {
+        setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+        return failed;
+      }
+    }
+    const variables = pickUsedRequestVariables(request.variables, used);
+    const executor = getSubschemaExecutor(subschema, contextValue);
+    return handleMaybePromise(
+      () =>
+        executor({
+          document: request.document,
+          variables,
+          context: request.context,
+          rootValue: subschema.rootValue ?? request.rootValue,
+          operationName: request.operationName ?? plan.operation.name?.value,
+          operationType: plan.operation.operation,
+          signal: request.signal,
+          extensions: request.extensions,
+          subgraphName: subschema.name,
+        }) as MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>>,
+      result => result,
+      err => {
+        throw err;
+      },
+      () => {
+        setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+      },
+    );
+  }
+
   // Live coerced map for local getArgumentValues; wire bag for raw hops.
   // No client variable definitions: empty bags (hop-generated vars still bind).
   // `info.variableValues` means upstream already coerced. Otherwise each raw

@@ -8,6 +8,7 @@ import { emptyQueryPlanExecution } from './compileQueryPlan.js';
 import { buildCompleteQueryPlan } from './plan/complete/buildCompleteQueryPlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
+import { detectPassthroughSubschema } from './plan/passthrough.js';
 import { buildProjectionPlan } from './plan/projection/build.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { compileVariableCoercers } from './plan/variableCoercers.js';
@@ -114,8 +115,22 @@ export function buildQueryPlan(
     }
     // Client operation projection (not the pubsub-injected planning document).
     plan.projection = buildProjectionPlan(schema, operation, fragments);
+    // Stamp after projection: eligibility needs identity-projection + complete plan.
+    if (!plan.incomplete) {
+      const passthroughSubschema = detectPassthroughSubschema(
+        schema,
+        plan.plan,
+        operation,
+        plan.projection,
+      );
+      if (passthroughSubschema != null) {
+        plan.passthrough = { subschema: passthroughSubschema };
+      }
+    }
     if (preparedPublish.publish) {
       plan.publish = preparedPublish.publish;
+      // Pubsub publish needs stitch execute; never passthrough the raw hop.
+      plan.passthrough = undefined;
     }
     return plan;
   } catch (err) {

@@ -9414,4 +9414,203 @@ describe('backbone plan quality', () => {
       ),
     ).toBe(true);
   });
+
+  describe('single-subschema passthrough', () => {
+    it('stamps passthrough and forwards the client document on direct execute', async () => {
+      const documents: unknown[] = [];
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+            ping(id: ID!): String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+            ping: (_: unknown, { id }: { id: string }) => `pong:${id}`,
+          },
+        },
+      });
+      let hopCount = 0;
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async req => {
+              hopCount += 1;
+              documents.push(req.document);
+              return createDefaultExecutor(remote)(req);
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query PassthroughQ($id: ID!) {
+          hello
+          ping(id: $id)
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incomplete).toBe(false);
+      expect(plan.passthrough).toBeDefined();
+      expect(plan.passthrough?.subschema.schema).toBe(remote);
+
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { id: '7' },
+        context: {},
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({ hello: 'world', ping: 'pong:7' });
+      // One subgraph call with the original client document (not a rewritten hop doc).
+      expect(hopCount).toBe(1);
+      expect(documents[0]).toBe(document);
+    });
+
+    it('does not passthrough when root-proxy info is present', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+          }
+        `,
+        resolvers: { Query: { hello: () => 'world' } },
+      });
+      let hopCount = 0;
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async req => {
+              hopCount += 1;
+              return createDefaultExecutor(remote)(req);
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          hello
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+
+      const result = await executeQueryPlan(schema, plan, {
+        document,
+        variables: {},
+        context: {},
+        info: {
+          schema,
+          operation: document.definitions[0],
+          variableValues: {},
+        } as any,
+      });
+      expect((result as ExecutionResult).data).toEqual({ hello: 'world' });
+      // Root-proxy path keeps stitch execute (may still be one hop, but not
+      // the passthrough shortcut that requires info == null).
+      expect(hopCount).toBeGreaterThanOrEqual(1);
+      // Re-run direct: still works and uses passthrough.
+      hopCount = 0;
+      const direct = await executeQueryPlan(schema, plan, {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect((direct as ExecutionResult).data).toEqual({ hello: 'world' });
+      expect(hopCount).toBe(1);
+    });
+
+    it('does not stamp passthrough when a second subschema is required', () => {
+      const document = parse(/* GraphQL */ `
+        {
+          userById(id: "1") {
+            email
+            chirps {
+              text
+            }
+          }
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incomplete).toBe(false);
+      expect(plan.passthrough).toBeUndefined();
+    });
+
+    it('does not stamp passthrough for mutations or non-null projection fields', () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String!
+          }
+          type Mutation {
+            setHello(v: String): String
+          }
+        `,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: { setHello: (_: unknown, { v }: { v?: string }) => v ?? null },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: remote, executor: createDefaultExecutor(remote) }],
+      });
+      const queryPlan = buildQueryPlan(
+        schema,
+        parse(`{ hello }`).definitions[0] as any,
+        {},
+        undefined,
+      );
+      // Non-null output needs gateway projection (null bubbling).
+      expect(queryPlan.passthrough).toBeUndefined();
+
+      const mutationPlan = buildQueryPlan(
+        schema,
+        parse(`mutation { setHello(v: "x") }`).definitions[0] as any,
+        {},
+        undefined,
+      );
+      expect(mutationPlan.passthrough).toBeUndefined();
+    });
+
+    it('forwards only used variables on the passthrough hop', async () => {
+      let seenVariables: Record<string, unknown> | undefined;
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            ping(n: Int): String
+          }
+        `,
+        resolvers: { Query: { ping: () => 'pong' } },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async req => {
+              seenVariables = req.variables as Record<string, unknown> | undefined;
+              return createDefaultExecutor(remote)(req);
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query ($n: Int, $unused: Int) {
+          ping(n: $n)
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { n: 1, unused: 'bad' },
+        context: {},
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({ ping: 'pong' });
+      expect(seenVariables).toEqual({ n: 1 });
+      expect(seenVariables).not.toHaveProperty('unused');
+    });
+  });
 });

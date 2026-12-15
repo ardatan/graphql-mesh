@@ -750,6 +750,12 @@ export interface QueryPlan {
    */
   hasClientVariables?: boolean;
   /**
+   * Plan-time: entire operation is root Fetch(es) to one transform-free
+   * subschema (no merge / resolveTo / Island / publish). Direct executor
+   * (`request.info == null`) may forward the client document as-is.
+   */
+  passthrough?: { subschema: Subschema };
+  /**
    * Plan-time per-variable coercers (default / non-null / input parse). The
    * direct executor path runs each coercer once on first variable read.
    * Defaults live only here; execute does not keep a separate defaults map.
