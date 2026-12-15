@@ -1,5 +1,5 @@
 import { Kind, type DocumentNode, type GraphQLSchema } from 'graphql';
-import { getRawResponseBytes } from '@graphql-tools/executor-common';
+import { getRawResponseBytes, textDecoder } from '@graphql-tools/executor-common';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import type { StitchPlan } from '../types.js';
@@ -50,11 +50,9 @@ export function isRawForwardResult(result: ExecutionResult) {
   return forwarded.has(result);
 }
 
-let textDecoder: TextDecoder | undefined;
 // The response body. Still reads as the JSON text when something treats it as a string.
 class RawForwardBody extends Uint8Array {
   override toString(): string {
-    textDecoder ||= new TextDecoder();
     return textDecoder.decode(this);
   }
 }
@@ -82,10 +80,11 @@ function createRawForwardResult(rawResult: ExecutionResult, rawBody: Uint8Array)
     });
     return data;
   }
+  const readData = () => settle(rawResult.data);
   Object.defineProperty(result, 'data', {
     enumerable: true,
     configurable: true,
-    get: () => settle(rawResult.data),
+    get: readData,
     set: settle,
   });
   Object.defineProperty(result, 'stringify', {
@@ -97,10 +96,17 @@ function createRawForwardResult(rawResult: ExecutionResult, rawBody: Uint8Array)
         body &&
         target === result &&
         result.errors === undefined &&
-        result.extensions === undefined &&
-        Object.keys(result).length === 1
+        result.extensions === undefined
       ) {
-        return body;
+        // Plugins can delete or redefine data without invoking the setter.
+        // Check the getter without reading it or allocating a list of keys.
+        const data = Object.getOwnPropertyDescriptor(result, 'data');
+        if (data?.enumerable && data.get === readData) {
+          for (const key in result) {
+            if (key !== 'data') return JSON.stringify(target);
+          }
+          return body;
+        }
       }
       return JSON.stringify(target);
     },

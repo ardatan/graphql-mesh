@@ -125,6 +125,11 @@ function number(int: boolean): boolean {
   if (c === 48) {
     digits = 1;
     c = b[++i]!;
+    // json-bigint-patch parses bare -0 as 0n, which GraphQL 16 rejects.
+    // Leave that decision to ordinary execution. -0.5 and -0e0 stay numbers.
+    if (negative && c !== 46 && c !== 101 && c !== 69) {
+      return false;
+    }
   } else if (c >= 49 && c <= 57) {
     do {
       digits++;

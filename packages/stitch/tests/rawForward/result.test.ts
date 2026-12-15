@@ -62,3 +62,16 @@ it('preserves errors from the same fetch', async () => {
   expect(result.stringify).toBeUndefined();
   expect(result.errors?.[0]?.message).toBe('broken');
 });
+
+it('serializes a replacement data property even when a plugin bypasses the setter', async () => {
+  const { result } = await run();
+  Object.defineProperty(result, 'data', { value: { product: null }, enumerable: true });
+  expect(result.stringify?.(result)).toBe('{"data":{"product":null}}');
+});
+
+it('keeps extra result fields when a plugin deletes data', async () => {
+  const { result } = await run();
+  delete result.data;
+  Object.assign(result, { label: 'updated' });
+  expect(result.stringify?.(result)).toBe('{"label":"updated"}');
+});
