@@ -1,4 +1,11 @@
-import { Kind, print, type FieldNode, type SelectionNode, type SelectionSetNode } from 'graphql';
+import {
+  Kind,
+  print,
+  type DirectiveNode,
+  type FieldNode,
+  type SelectionNode,
+  type SelectionSetNode,
+} from 'graphql';
 import { fieldToSelectionNestingSkipInclude } from './runIfGates.js';
 
 export const TYPENAME_FIELD = Object.freeze<FieldNode>({
@@ -27,13 +34,53 @@ export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode
   return selectionSetOf([TYPENAME_FIELD, ...selectionSet.selections]);
 }
 
-/** Stable gate fingerprint so differently gated same-key fields stay distinct. */
-export function fieldGateKey(field: FieldNode): string {
-  const dirs = field.directives;
+/**
+ * Cheap gate fingerprint (no AST `print` on the common @include/@skip path).
+ * Distinguishes independently gated same-key fields without plan-time print tax.
+ */
+export function directivesGateKey(dirs: readonly DirectiveNode[] | undefined): string {
   if (dirs == null || dirs.length === 0) {
     return '';
   }
-  return dirs.map(d => print(d)).join(' ');
+  let out = '';
+  for (let i = 0; i < dirs.length; i++) {
+    const d = dirs[i]!;
+    if (i) {
+      out += ' ';
+    }
+    out += d.name.value;
+    const args = d.arguments;
+    if (args == null) {
+      continue;
+    }
+    for (const a of args) {
+      out += `:${a.name.value}=`;
+      const v = a.value;
+      switch (v.kind) {
+        case Kind.VARIABLE:
+          out += `$${v.name.value}`;
+          break;
+        case Kind.BOOLEAN:
+          out += v.value ? 'true' : 'false';
+          break;
+        case Kind.INT:
+        case Kind.FLOAT:
+        case Kind.STRING:
+        case Kind.ENUM:
+          out += String(v.value);
+          break;
+        default:
+          // Rare non-scalar gate args.
+          out += print(v);
+      }
+    }
+  }
+  return out;
+}
+
+/** Stable gate fingerprint so differently gated same-key fields stay distinct. */
+export function fieldGateKey(field: FieldNode): string {
+  return directivesGateKey(field.directives);
 }
 
 function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel: FieldNode): void {

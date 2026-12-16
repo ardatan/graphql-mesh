@@ -1,12 +1,7 @@
-import {
-  Kind,
-  print,
-  type DirectiveNode,
-  type SelectionNode,
-  type SelectionSetNode,
-} from 'graphql';
+import { Kind, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
 import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { directivesGateKey } from '../selection/setBasics.js';
 import { subschemaObjectId } from './fetchKeys.js';
 
 type PathSeg = string | number;
@@ -53,14 +48,22 @@ function isSkipInclude(dirs: readonly DirectiveNode[] | undefined): boolean {
   return false;
 }
 
-function directiveGateKey(dirs: readonly DirectiveNode[] | undefined): string {
-  if (dirs == null || dirs.length === 0) {
-    return '';
+/** Ungated field walk — path descent does not need gate fingerprints. */
+function plainFieldSelections(
+  selectionSet: SelectionSetNode,
+): Array<Extract<SelectionNode, { kind: 'Field' }>> {
+  const out: Array<Extract<SelectionNode, { kind: 'Field' }>> = [];
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      out.push(sel);
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      out.push(...plainFieldSelections(sel.selectionSet));
+    }
   }
-  return dirs.map(d => print(d)).join(' ');
+  return out;
 }
 
-function fieldSelections(
+function gatedFieldSelections(
   selectionSet: SelectionSetNode,
   inheritedGated = false,
   inheritedGateKey = '',
@@ -70,20 +73,41 @@ function fieldSelections(
     if (sel.kind === Kind.FIELD) {
       const fieldGated = isSkipInclude(sel.directives);
       const gated = inheritedGated || fieldGated;
-      const gateKey = gated ? inheritedGateKey || directiveGateKey(sel.directives) : '';
+      const gateKey = gated ? inheritedGateKey || directivesGateKey(sel.directives) : '';
       out.push({ field: sel, gated, gateKey });
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
       const fragGated = isSkipInclude(sel.directives);
       out.push(
-        ...fieldSelections(
+        ...gatedFieldSelections(
           sel.selectionSet,
           inheritedGated || fragGated,
-          inheritedGateKey || (fragGated ? directiveGateKey(sel.directives) : ''),
+          inheritedGateKey || (fragGated ? directivesGateKey(sel.directives) : ''),
         ),
       );
     }
   }
   return out;
+}
+
+function selectionHasSkipInclude(selectionSet: SelectionSetNode): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (isSkipInclude(sel.directives)) {
+        return true;
+      }
+      if (sel.selectionSet != null && selectionHasSkipInclude(sel.selectionSet)) {
+        return true;
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (isSkipInclude(sel.directives)) {
+        return true;
+      }
+      if (selectionHasSkipInclude(sel.selectionSet)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function selectionAtPath(selectionSet: SelectionSetNode, path: PathSeg[]): SelectionSetNode | null {
@@ -96,7 +120,7 @@ function selectionAtPath(selectionSet: SelectionSetNode, path: PathSeg[]): Selec
       return null;
     }
     let next: SelectionSetNode | null = null;
-    for (const { field } of fieldSelections(current)) {
+    for (const field of plainFieldSelections(current)) {
       const key = field.alias?.value ?? field.name.value;
       if (key === seg) {
         next = field.selectionSet ?? null;
@@ -108,19 +132,55 @@ function selectionAtPath(selectionSet: SelectionSetNode, path: PathSeg[]): Selec
   return current;
 }
 
+/** Cover check without gate accounting (common sticky plan path). */
+function selectionCoversPlain(have: SelectionSetNode, needed: SelectionSetNode): boolean {
+  const haveFields = plainFieldSelections(have);
+  for (const need of plainFieldSelections(needed)) {
+    if (need.name.value === '__typename') {
+      continue;
+    }
+    const key = need.alias?.value ?? need.name.value;
+    let match: typeof need | undefined;
+    for (const h of haveFields) {
+      const hk = h.alias?.value ?? h.name.value;
+      if (hk === key) {
+        match = h;
+        break;
+      }
+    }
+    if (match == null) {
+      return false;
+    }
+    if (need.selectionSet != null) {
+      if (
+        match.selectionSet == null ||
+        !selectionCoversPlain(match.selectionSet, need.selectionSet)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /**
  * Producer `have` covers needed fields only when gated producer selections
  * also gate the consumer the same way. A gated producer field must not cover
  * an unconditional consumer need (variable may disable the producer).
  */
 function selectionCovers(have: SelectionSetNode, needed: SelectionSetNode): boolean {
-  for (const need of fieldSelections(needed)) {
+  // Hot path: no @skip/@include anywhere → skip gate fingerprint work.
+  if (!selectionHasSkipInclude(have) && !selectionHasSkipInclude(needed)) {
+    return selectionCoversPlain(have, needed);
+  }
+  const haveFields = gatedFieldSelections(have);
+  for (const need of gatedFieldSelections(needed)) {
     if (need.field.name.value === '__typename') {
       continue;
     }
     const key = need.field.alias?.value ?? need.field.name.value;
     let match: FieldSel | undefined;
-    for (const h of fieldSelections(have)) {
+    for (const h of haveFields) {
       const hk = h.field.alias?.value ?? h.field.name.value;
       if (hk === key) {
         match = h;

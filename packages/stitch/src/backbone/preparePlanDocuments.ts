@@ -7,7 +7,6 @@ import {
   isObjectType,
   isUnionType,
   Kind,
-  print,
   visit,
   type DirectiveNode,
   type DocumentNode,
@@ -30,21 +29,13 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
-import { flattenSameTypeSelections } from './plan/selection/setBasics.js';
+import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
 import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
   name: { kind: Kind.NAME, value: '__typename' },
 };
-
-function fieldGateKey(field: FieldNode): string {
-  const dirs = field.directives;
-  if (dirs == null || dirs.length === 0) {
-    return '';
-  }
-  return dirs.map(d => print(d)).join(' ');
-}
 
 function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel: FieldNode): void {
   const responseKey = sel.alias?.value ?? sel.name.value;

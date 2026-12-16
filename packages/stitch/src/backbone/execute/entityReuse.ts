@@ -702,6 +702,8 @@ export function tryReuseFromPlanSources(
     return false;
   }
   const parentType = parent.__typename;
+  // Cheap prefilter before representationKeyParts on each source (sticky hot path).
+  const parentFastKey = parent.id ?? parent.upc;
   for (const id of reuseFrom) {
     const sources = producers.get(id);
     if (!sources?.length) {
@@ -710,6 +712,12 @@ export function tryReuseFromPlanSources(
     for (const source of sources) {
       if (parentType != null && source.__typename != null && source.__typename !== parentType) {
         continue;
+      }
+      if (parentFastKey != null) {
+        const sourceFastKey = source.id ?? source.upc;
+        if (sourceFastKey != null && sourceFastKey !== parentFastKey) {
+          continue;
+        }
       }
       const sourceParts = representationKeyParts(source, nodeSubschema, entityTypeName);
       if (
