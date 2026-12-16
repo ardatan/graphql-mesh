@@ -96,7 +96,8 @@ export interface HTTPExecutorOptions {
   /**
    * Additional headers to include when querying the original schema
    */
-  headers?: HeadersConfig | ((executorRequest?: ExecutionRequest) => HeadersConfig);
+  headers?:
+    HeadersConfig | ((executorRequest?: ExecutionRequest) => HeadersConfig | null | undefined);
   /**
    * HTTP method to use when querying the original schema.x
    * @default 'POST'
@@ -207,6 +208,18 @@ export interface HTTPExecutorOptions {
 }
 
 export type HeadersConfig = Record<string, string>;
+
+function assignHeaders(
+  target: Record<string, any>,
+  source: HeadersConfig | null | undefined,
+): void {
+  if (source == null) {
+    return;
+  }
+  for (const name of Object.keys(source)) {
+    target[name.toLowerCase()] = source[name];
+  }
+}
 
 export interface InflightRequestOptions {
   url: string;
@@ -333,18 +346,19 @@ export function buildHTTPExecutor(
 
     const headers: Record<string, any> = { accept };
 
-    if (options?.headers) {
+    const optionHeaders = options?.headers;
+    if (optionHeaders) {
       isCustomHeader = true;
-      Object.assign(
+      assignHeaders(
         headers,
-        typeof options?.headers === 'function' ? options.headers(request) : options?.headers,
+        typeof optionHeaders === 'function' ? optionHeaders(request) : optionHeaders,
       );
     }
 
     if (request.extensions?.headers) {
       isCustomHeader = true;
       // Keep headers on the original request so APQ fallback / retry still see them.
-      Object.assign(headers, request.extensions.headers);
+      assignHeaders(headers, request.extensions.headers as HeadersConfig);
     }
 
     const signals: AbortSignal[] = [];
