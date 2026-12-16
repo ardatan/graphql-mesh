@@ -91,8 +91,9 @@ function wireFieldPubSub(
     next = {
       ...next,
       resolve(root, args, context, info) {
+        // One non-consuming parent lookup for both publish and operation projections.
         const { topicRoot, thisValue } = splitSubscribeSource
-          ? getPubSubResolveSource(root, context)
+          ? getPubSubResolveSource(root, context, info)
           : { topicRoot: root, thisValue: root };
         return handleMaybePromise(
           () => originalResolve(root, args, context, info),

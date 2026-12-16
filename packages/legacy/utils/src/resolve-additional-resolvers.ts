@@ -335,8 +335,11 @@ export function mapPubSubPayload(
  * Primitive bus payloads travel in a privately provenance-tracked bag (WeakSet of
  * objects this module created — never classify by a spoofable property/symbol on
  * an incoming event). Object bus payloads are yielded raw so class instances and
- * `info.rootValue` keep the real event; setup parent is remembered per subscription
- * context (or a FIFO delivery queue when context is missing).
+ * `info.rootValue` keep the real event. Setup parent is remembered per subscription
+ * (`context` and/or `info.operation`) and read without consuming, so publish+operation
+ * on the same field share one parent. Genuine bags received back from the bus are
+ * unwrapped before yield so a prior delivery cannot supply another subscription's
+ * `$this` / payload.
  */
 export type PubSubEventBag = {
   readonly parent: unknown;
@@ -345,13 +348,13 @@ export type PubSubEventBag = {
 
 /** Only bags created by {@link createPubSubEventBag}. */
 const pubSubCreatedBags = new WeakSet<object>();
-/** Prefer: one setup parent per GraphQL subscription `context` object. */
+/** Setup parent per GraphQL subscription `context` object. */
 const pubSubSetupParentByContext = new WeakMap<object, unknown>();
 /**
- * Fallback when `context` is missing: FIFO parents per shared event object so
- * concurrent subscribers still get their own setup parent in notify order.
+ * Fallback / concurrent key when documents are distinct: setup parent per
+ * `info.operation` AST node from the subscribe call.
  */
-const pubSubSetupParentQueues = new WeakMap<object, unknown[]>();
+const pubSubSetupParentByOperation = new WeakMap<object, unknown>();
 
 export function isPubSubEventBag(value: unknown): value is PubSubEventBag {
   return value != null && typeof value === 'object' && pubSubCreatedBags.has(value);
@@ -366,30 +369,31 @@ function createPubSubEventBag(parent: unknown, payload: unknown): PubSubEventBag
   return bag;
 }
 
-function rememberSetupParent(context: unknown, setupParent: unknown, payload: unknown) {
+function rememberSetupParent(
+  context: unknown,
+  info: GraphQLResolveInfo | undefined,
+  setupParent: unknown,
+) {
   if (context !== null && typeof context === 'object') {
     pubSubSetupParentByContext.set(context, setupParent);
-    return;
   }
-  if (payload !== null && typeof payload === 'object') {
-    let queue = pubSubSetupParentQueues.get(payload);
-    if (!queue) {
-      queue = [];
-      pubSubSetupParentQueues.set(payload, queue);
-    }
-    queue.push(setupParent);
+  const operation = info?.operation;
+  if (operation != null && typeof operation === 'object') {
+    pubSubSetupParentByOperation.set(operation, setupParent);
   }
 }
 
-function takeSetupParent(context: unknown, event: unknown): unknown {
+function lookupSetupParent(context: unknown, info?: GraphQLResolveInfo): unknown {
   if (context !== null && typeof context === 'object' && pubSubSetupParentByContext.has(context)) {
     return pubSubSetupParentByContext.get(context);
   }
-  if (event !== null && typeof event === 'object') {
-    const queue = pubSubSetupParentQueues.get(event);
-    if (queue?.length) {
-      return queue.shift();
-    }
+  const operation = info?.operation;
+  if (
+    operation != null &&
+    typeof operation === 'object' &&
+    pubSubSetupParentByOperation.has(operation)
+  ) {
+    return pubSubSetupParentByOperation.get(operation);
   }
   return {};
 }
@@ -404,8 +408,17 @@ export type PubSubResolveSource = {
  * Split a subscription-root `@pubsubOperation` resolve source into bus payload /
  * setup parent / topic root. Ordinary nested fields must not call this — use the
  * GraphQL parent argument as `$this` instead.
+ *
+ * Only bags created by *this* subscribe delivery (still in {@link pubSubCreatedBags}
+ * and not yet unwrapped on the bus) are treated as envelopes. Callers must pass the
+ * same `context` / `info` used at subscribe time so `$this` is stable across nested
+ * publish+operation resolves (no consuming queue).
  */
-export function getPubSubResolveSource(event: unknown, context?: unknown): PubSubResolveSource {
+export function getPubSubResolveSource(
+  event: unknown,
+  context?: unknown,
+  info?: GraphQLResolveInfo,
+): PubSubResolveSource {
   if (isPubSubEventBag(event)) {
     return {
       payload: event.payload,
@@ -415,7 +428,7 @@ export function getPubSubResolveSource(event: unknown, context?: unknown): PubSu
   }
   return {
     payload: event,
-    thisValue: takeSetupParent(context, event),
+    thisValue: lookupSetupParent(context, info),
     topicRoot: event,
   };
 }
@@ -471,7 +484,9 @@ export function getResolverForPubSubOperation(
 
   return {
     // Object events stay raw (class instances / info.rootValue). Setup parent is
-    // bound via context or a FIFO queue. Primitives use a privately tracked bag.
+    // bound to context and/or info.operation (read-only). Primitives use a privately
+    // tracked bag. Incoming bags from the bus are unwrapped so a prior delivery
+    // cannot override this subscription's parent/payload.
     subscribe: (
       root: any,
       args: Record<string, any>,
@@ -479,21 +494,28 @@ export function getResolverForPubSubOperation(
       info: GraphQLResolveInfo,
     ) => {
       const setupParent = root ?? {};
+      rememberSetupParent(context, info, setupParent);
       return handleMaybePromise(
         () => subscribeFn(root, args, context, info),
         iterator =>
           mapAsyncIterator(iterator, (payload: unknown) => {
-            if (payload !== null && typeof payload === 'object') {
-              rememberSetupParent(context, setupParent, payload);
-              return payload;
+            // A republished primitive bag must not keep the *sender's* parent.
+            const event = isPubSubEventBag(payload) ? payload.payload : payload;
+            if (event !== null && typeof event === 'object') {
+              return event;
             }
-            return createPubSubEventBag(setupParent, payload);
+            return createPubSubEventBag(setupParent, event);
           }),
       );
     },
-    resolve: (event: unknown, args?: Record<string, any>, context?: unknown) => {
+    resolve: (
+      event: unknown,
+      args?: Record<string, any>,
+      context?: unknown,
+      info?: GraphQLResolveInfo,
+    ) => {
       const { payload, thisValue } = useSubscribeParent
-        ? getPubSubResolveSource(event, context)
+        ? getPubSubResolveSource(event, context, info)
         : { payload: event, thisValue: event ?? {} };
       return mapPubSubPayload(payload, {
         selection: opts.selection,
@@ -582,11 +604,7 @@ export function resolveAdditionalResolversWithoutImport(
             );
           },
           resolve: (payload, ...args) =>
-            resolve(
-              payload[additionalResolver.targetFieldName],
-              // @ts-expect-error in case the resolver args expand, we're ready to pass
-              ...args,
-            ),
+            resolve(payload[additionalResolver.targetFieldName], ...args),
         },
       },
     };
