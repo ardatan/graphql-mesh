@@ -441,12 +441,18 @@ describe('buildSubgraphSchema pubsub option', () => {
 
       type Mutation {
         updateProduct(id: ID!, name: String!): Product!
-          @pubsubPublish(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title: name }")
+          @pubsubPublish(
+            pubsubTopic: "product_updated.{$args.id}"
+            selection: "{ id title: name matchedArg: $args.id }"
+          )
       }
 
       type Subscription {
         productUpdated(id: ID!): ProductPayload!
-          @pubsubOperation(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title }")
+          @pubsubOperation(
+            pubsubTopic: "product_updated.{$args.id}"
+            selection: "{ id title matchedArg }"
+          )
       }
 
       type Product {
@@ -457,6 +463,7 @@ describe('buildSubgraphSchema pubsub option', () => {
       type ProductPayload {
         id: ID!
         title: String!
+        matchedArg: ID
       }
     `;
 
@@ -480,6 +487,7 @@ describe('buildSubgraphSchema pubsub option', () => {
           productUpdated(id: "42") {
             id
             title
+            matchedArg
           }
         }
       `),
@@ -508,7 +516,118 @@ describe('buildSubgraphSchema pubsub option', () => {
     const next = await nextPromise;
     expect(next.done).toBe(false);
     expect(next.value.data).toEqual({
-      productUpdated: { id: '42', title: 'Lamp' },
+      productUpdated: { id: '42', title: 'Lamp', matchedArg: '42' },
+    });
+  }, 15_000);
+
+  it('binds $this to GraphQL parent on publish selection, not the field result', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        wrap: Wrapper!
+      }
+
+      type Wrapper {
+        updateProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(
+            pubsubTopic: "nested_product.{$args.id}"
+            selection: "{ id title: name parentKey: $this.key matchedArg: $args.id }"
+          )
+      }
+
+      type Subscription {
+        nestedProduct(id: ID!): NestedPayload!
+          @pubsubOperation(
+            pubsubTopic: "nested_product.{$args.id}"
+            selection: "{ id title parentKey matchedArg }"
+          )
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+
+      type NestedPayload {
+        id: ID!
+        title: String!
+        parentKey: String
+        matchedArg: ID
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            wrap: () => ({ key: 'parent-1' }),
+          },
+          Wrapper: {
+            updateProduct: (_parent, { id, name }) => ({ id, name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          nestedProduct(id: "7") {
+            id
+            title
+            parentKey
+            matchedArg
+          }
+        }
+      `),
+    });
+    expect(Symbol.asyncIterator in Object(subResult)).toBe(true);
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          wrap {
+            updateProduct(id: "7", name: "Chair") {
+              id
+              name
+            }
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+    expect(mutation.data).toEqual({
+      wrap: { updateProduct: { id: '7', name: 'Chair' } },
+    });
+
+    const next = await nextPromise;
+    expect(next.done).toBe(false);
+    expect(next.value.data).toEqual({
+      nestedProduct: {
+        id: '7',
+        title: 'Chair',
+        parentKey: 'parent-1',
+        matchedArg: '7',
+      },
     });
   }, 15_000);
 

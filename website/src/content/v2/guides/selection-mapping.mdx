@@ -234,6 +234,31 @@ types. See [Protobuf / gRPC](/v2/protocols/protobuf) / [Thrift](/v2/protocols/th
   `@transport` + a neo4j `@link` for the subgraph; mapping lives in Neo4j's own Cypher / filter
   args. Page: [Neo4j](/v2/protocols/neo4j).
 
+## PubSub (`@pubsubPublish` / `@pubsubOperation` `selection`)
+
+<DirectiveRef name="pubsubPublish" /> and <DirectiveRef name="pubsubOperation" /> take an optional
+`selection` in the **same Connect JSONSelection language** as `@connect`:
+
+| Binder / form            | Meaning                                                               |
+| ------------------------ | --------------------------------------------------------------------- |
+| Bare paths / `$` / `$.x` | Bus payload (subscribe) or field result (publish): the selection root |
+| `$this`                  | GraphQL parent of the annotated field (not the payload/result)        |
+| `$args`                  | Arguments on that field                                               |
+
+```graphql
+type Mutation {
+  updateProduct(id: ID!, name: String!): Product!
+    @pubsubPublish(
+      pubsubTopic: "product_updated.{$args.id}"
+      selection: "{ id title: name matchedArg: $args.id }"
+    )
+}
+```
+
+Bare `{ id title: name }` reads the mutation result. `$args.id` is the field argument (also valid in
+`pubsubTopic` as `{$args.id}`). Use `$this` paths only for the GraphQL parent. Full EDFS walkthrough:
+[Event-Driven Federated Subscriptions](/v2/guides/subscriptions/edfs#jsonselection-selection-same-language-as-connect).
+
 ## Conventions that help
 
 1. One root field you already queried is a good entry point; read its directive top to bottom.

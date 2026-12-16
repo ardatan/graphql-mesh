@@ -53,12 +53,13 @@ extend schema
 
 directive @pubsubOperation(
   pubsubTopic: String!
+  selection: String
   filterBy: String
   result: String
   subgraph: String
 ) on FIELD_DEFINITION
 
-directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
 
 type Product @key(fields: "id") {
   id: ID!
@@ -180,6 +181,39 @@ type Subscription {
 }
 ```
 
+## JSONSelection `selection` (same language as `@connect`)
+
+Optional `selection` on `@pubsubPublish` and `@pubsubOperation` uses the same Connect JSONSelection
+dialect as [`@connect`](/v2/guides/selection-mapping#connect-http-selection--url--body):
+
+| Binder / form            | Reads                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------- |
+| Bare paths / `$` / `$.x` | Bus payload (`@pubsubOperation`) or field result (`@pubsubPublish`): the **selection root** |
+| `$this` / `$this.x`      | GraphQL **parent** of the annotated field (same as `@connect`), **not** the payload/result  |
+| `$args` / `$args.x`      | Arguments on the annotated field (also used in `pubsubTopic` templates as `{$args.id}`)     |
+
+Bare `{ id name }` copies those keys from the payload/result. Use `$this` only when you need a
+parent field (for example a nested object field's owner). On Subscription-root and Mutation-root
+fields the parent is usually empty, so prefer bare paths for payload keys.
+
+```graphql
+type Mutation {
+  updateProduct(id: ID!, name: String!): Product!
+    @pubsubPublish(
+      pubsubTopic: "product_updated.{$args.id}"
+      selection: "{ id title: name matchedArg: $args.id }"
+    )
+}
+
+type Subscription {
+  productUpdated(id: ID!): ProductPayload!
+    @pubsubOperation(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title }")
+}
+```
+
+If an older schema used `$this.foo` to mean a key on the bus payload or field result, replace it
+with bare `foo` or `$.foo`. Keep `$this` paths only for GraphQL parent fields.
+
 ## @pubsubOperation
 
 `@pubsubOperation` goes on a field of the `Subscription` root type. Each time an event arrives on
@@ -188,6 +222,7 @@ type Subscription {
 | Argument      | Meaning                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pubsubTopic` | Topic to listen on. `{$args.id}`, `{$context.*}`, `{$env.*}`, and `{$request.headers.*}` are interpolated ([Variables and methods](/v2/guides/interpolation)) |
+| `selection`   | Optional Connect JSONSelection: root = bus payload, `$this` = GraphQL parent, `$args` = field args ([Selection mapping](/v2/guides/selection-mapping))        |
 | `filterBy`    | JavaScript expression with `root` (the payload), `args`, `context`, `info`. Only `true` lets an event pass                                                    |
 | `result`      | Path into the payload that becomes the field value. Applied by Hive Gateway and by `buildSubgraphSchema`                                                      |
 | `subgraph`    | Name stamp added by loaders; hand-written SDL can omit it                                                                                                     |
@@ -200,6 +235,7 @@ is published on `pubsubTopic`, then returned to the caller as usual.
 | Argument      | Meaning                                                                                                                                                        |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pubsubTopic` | Topic to publish on. `{$args.id}`, `{$context.*}`, `{$env.*}`, and `{$request.headers.*}` are interpolated ([Variables and methods](/v2/guides/interpolation)) |
+| `selection`   | Optional Connect JSONSelection: root = field result, `$this` = GraphQL parent, `$args` = field args ([Selection mapping](/v2/guides/selection-mapping))        |
 
 Where it runs changes what is published:
 

@@ -310,6 +310,8 @@ export function mapPubSubPayload(
   opts: {
     selection?: string;
     valuesFromResults?: (result: any) => any;
+    /** GraphQL parent for `$this` (same as `@connect`). Defaults to `{}`. */
+    thisValue?: unknown;
     args?: Record<string, any>;
     context?: unknown;
     env?: Record<string, string | undefined>;
@@ -317,6 +319,7 @@ export function mapPubSubPayload(
 ): unknown {
   if (opts.selection) {
     return applyPubSubSelection(opts.selection, payload, {
+      thisValue: opts.thisValue,
       args: opts.args,
       context: opts.context,
       env: opts.env ?? process.env,
@@ -368,10 +371,14 @@ export function getResolverForPubSubOperation(
 
   return {
     subscribe: subscribeFn,
+    // Subscription-root parent is the operation rootValue. GraphQL rebinds
+    // resolve's first argument (and often info.rootValue) to the bus payload,
+    // so `$this` must not read that payload: use `{}` like a typical root parent.
     resolve: (payload: any, args?: Record<string, any>, context?: unknown) =>
       mapPubSubPayload(payload, {
         selection: opts.selection,
         valuesFromResults: resolveFromResults,
+        thisValue: {},
         args,
         context,
         env: process.env,

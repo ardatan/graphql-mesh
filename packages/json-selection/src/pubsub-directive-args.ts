@@ -51,22 +51,27 @@ function defaultPubSubEnv(): Record<string, string | undefined> {
   return typeof process !== 'undefined' ? (process.env as Record<string, string | undefined>) : {};
 }
 
+export type PubSubSelectionOpts = {
+  /**
+   * GraphQL parent (`root` from the field resolver), same as `@connect` `$this`.
+   * Defaults to `{}` when omitted (typical Subscription / Mutation root parent).
+   */
+  thisValue?: unknown;
+  args?: Record<string, any> | null;
+  context?: unknown;
+  env?: Record<string, string | undefined>;
+};
+
 /**
  * JSONSelection extras for pubsub `selection` (publish payload or subscribe
- * resolve): `$args`, `$this` = payload, `$env`, `$context`.
+ * resolve). Selection root (`$` / bare paths) is the bus payload / field result.
+ * `$this` is the GraphQL parent, matching `@connect` (not the payload).
  */
-export function pubSubSelectionExtras(
-  payload: unknown,
-  opts: {
-    args?: Record<string, any> | null;
-    context?: unknown;
-    env?: Record<string, string | undefined>;
-  } = {},
-): JSONSelectionExtras {
+export function pubSubSelectionExtras(opts: PubSubSelectionOpts = {}): JSONSelectionExtras {
   return {
     vars: {
       args: opts.args ?? {},
-      thisValue: payload,
+      thisValue: opts.thisValue ?? {},
       env: opts.env ?? defaultPubSubEnv(),
       context: opts.context,
     },
@@ -77,11 +82,7 @@ export function pubSubSelectionExtras(
 export function applyPubSubSelection(
   selection: string,
   payload: unknown,
-  opts?: {
-    args?: Record<string, any> | null;
-    context?: unknown;
-    env?: Record<string, string | undefined>;
-  },
+  opts?: PubSubSelectionOpts,
 ): unknown {
-  return applySelection(selection, payload, pubSubSelectionExtras(payload, opts));
+  return applySelection(selection, payload, pubSubSelectionExtras(opts));
 }

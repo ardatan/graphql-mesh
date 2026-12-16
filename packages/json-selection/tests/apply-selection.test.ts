@@ -444,12 +444,34 @@ describe('toPubSubTopicKey', () => {
 });
 
 describe('applyPubSubSelection', () => {
-  it('maps payload with shared pubsub vars ($args / $this)', () => {
-    const extras = pubSubSelectionExtras({ id: '1', name: 'Lamp' }, { args: { id: '1' } });
+  it('maps payload with bare paths and $args; $this is GraphQL parent not payload', () => {
+    const payload = { id: '1', name: 'Lamp' };
+    const parent = { tenantId: 'acme', role: 'admin' };
+    const extras = pubSubSelectionExtras({
+      thisValue: parent,
+      args: { id: '1' },
+    });
     expect(extras.vars?.args).toEqual({ id: '1' });
-    expect(extras.vars?.thisValue).toEqual({ id: '1', name: 'Lamp' });
+    expect(extras.vars?.thisValue).toEqual(parent);
     expect(
-      applyPubSubSelection('{ id title: name }', { id: '1', name: 'Lamp' }, { args: { id: '1' } }),
+      applyPubSubSelection('{ id title: name }', payload, {
+        thisValue: parent,
+        args: { id: '1' },
+      }),
     ).toEqual({ id: '1', title: 'Lamp' });
+    expect(
+      applyPubSubSelection('{ id tenant: $this.tenantId argId: $args.id }', payload, {
+        thisValue: parent,
+        args: { id: '1' },
+      }),
+    ).toEqual({ id: '1', tenant: 'acme', argId: '1' });
+  });
+
+  it('defaults $this to {} when GraphQL parent is omitted', () => {
+    const extras = pubSubSelectionExtras({ args: { id: '1' } });
+    expect(extras.vars?.thisValue).toEqual({});
+    expect(
+      applyPubSubSelection('{ id missing: $this.x }', { id: '1' }, { args: { id: '1' } }),
+    ).toEqual({ id: '1', missing: undefined });
   });
 });

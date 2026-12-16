@@ -101,6 +101,7 @@ function wireFieldPubSub(
               }
               const published = pub.selection
                 ? applyPubSubSelection(pub.selection, payload, {
+                    thisValue: root,
                     args,
                     context,
                     env: resolverData.env,
