@@ -135,21 +135,25 @@ With a broker, an external service can publish the same key stub. The wire name 
 nats pub shop:product_added '{"id":"7"}'
 ```
 
-### Pick one field of the payload with `result`
+### Pick one field of the payload with `result` or `selection: "product"`
 
-When the publisher wraps the entity, point `result` at it. The gateway reads the path from the
-payload before it resolves the selection:
+When the publisher wraps the entity, project that one path. Legacy `result` and JSONSelection
+`selection` with a **single unbraced path** do the same job (this is not a `{ ... }` mapping block):
 
 ```graphql
 type Subscription {
   # Payload: { "source": "erp", "product": { "id": "42" } }
   productAdded: Product! @pubsubOperation(pubsubTopic: "product_added", result: "product")
+  # Prefer selection when writing new SDL (same single-path projection, no braces)
+  productAddedSelection: Product!
+    @pubsubOperation(pubsubTopic: "product_added", selection: "product")
 }
 ```
 
-Both Hive Gateway and `buildSubgraphSchema` apply `result`. Keep the envelope when `result` is set
-(for example publish `{ "product": { "id": "42" } }` for `result: "product"`). For an unwrapped
-entity payload, omit `result` so the published object is the field value.
+Both Hive Gateway and `buildSubgraphSchema` apply `result` and `selection`. Keep the envelope when
+either is set (for example publish `{ "product": { "id": "42" } }` for `product`). For an unwrapped
+entity payload, omit both so the published object is the field value. For multi-field reshaping use
+a braced mapping block such as `selection: "{ id title: name }"`.
 
 ## Dynamic topic: `productUpdated`
 
@@ -184,23 +188,23 @@ type Subscription {
 ## JSONSelection `selection` (same language as `@connect`)
 
 Optional `selection` on `@pubsubPublish` and `@pubsubOperation` uses the same Connect JSONSelection
-dialect as [`@connect`](/v2/guides/selection-mapping#connect-http-selection--url--body):
+dialect as [`@connect`](/v2/guides/selection-mapping#connect-http-selection--url--body). Write
+multi-field maps inside `{ ... }` braces (Connect object mapping). A path with no braces is a
+single-value projection, not a mapping block.
 
-| Binder / form            | Reads                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------- |
-| Bare paths / `$` / `$.x` | Bus payload (`@pubsubOperation`) or field result (`@pubsubPublish`): the **selection root** |
-| `$this` / `$this.x`      | GraphQL **parent** of the annotated field (same as `@connect`), **not** the payload/result  |
-| `$args` / `$args.x`      | Arguments on the annotated field (also used in `pubsubTopic` templates as `{$args.id}`)     |
-
-Bare `{ id name }` copies those keys from the payload/result. Use `$this` only when you need a
-parent field (for example a nested object field's owner). On Subscription-root and Mutation-root
-fields the parent is usually empty, so prefer bare paths for payload keys.
+| Form                    | Meaning                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `{ id title: name }`    | Mapping block: build an object from the selection root (payload or field result)           |
+| `product` / `$.product` | Single path: return that one value from the root (same idea as legacy `result: "product"`) |
+| `$this` / `$this.x`     | GraphQL **parent** of the annotated field (same as `@connect`), **not** the payload/result |
+| `$args` / `$args.x`     | Arguments on the annotated field (also used in `pubsubTopic` templates as `{$args.id}`)    |
 
 ```graphql
 type Mutation {
   updateProduct(id: ID!, name: String!): Product!
     @pubsubPublish(
       pubsubTopic: "product_updated.{$args.id}"
+      # Mapping block: wrap multi-field maps in { ... }
       selection: "{ id title: name matchedArg: $args.id }"
     )
 }
@@ -208,11 +212,15 @@ type Mutation {
 type Subscription {
   productUpdated(id: ID!): ProductPayload!
     @pubsubOperation(pubsubTopic: "product_updated.{$args.id}", selection: "{ id title }")
+  # Envelope payload: { "product": { "id": "42" } } -> project one path (no braces)
+  productFromEnvelope: Product!
+    @pubsubOperation(pubsubTopic: "product_envelope", selection: "product")
 }
 ```
 
 If an older schema used `$this.foo` to mean a key on the bus payload or field result, replace it
-with bare `foo` or `$.foo`. Keep `$this` paths only for GraphQL parent fields.
+with `foo` inside a `{ ... }` mapping block (or `$.foo` as a single path). Keep `$this` paths only
+for GraphQL parent fields.
 
 ## @pubsubOperation
 
