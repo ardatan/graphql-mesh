@@ -36,7 +36,7 @@ describe('breakDirectConnectCycles', () => {
     expect(user).toBeTruthy();
     const friendsTypeName = user.getFields().friends.type.toString();
     expect(friendsTypeName).toContain('User_friends');
-    expect(friendsTypeName.replace(/[!\[\]]/g, '')).not.toBe('User');
+    expect(friendsTypeName.replace(/[![\]]/g, '')).not.toBe('User');
     expect(schema.getType('User_friends')).toBeTruthy();
 
     const sdl = printSchemaWithDirectives(schema);
@@ -79,9 +79,78 @@ describe('breakDirectConnectCycles', () => {
       node
         .getFields()
         .next.type.toString()
-        .replace(/[!\[\]]/g, ''),
+        .replace(/[![\]]/g, ''),
     ).toBe('Node');
     expect(schema.getType('Node_next')).toBeFalsy();
+  });
+
+  it('keeps User.parent: User when parentId enables an entity stub', async () => {
+    const userParentSchema = {
+      $id: 'https://example.com/user-parent.json',
+      title: 'User',
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string' },
+        parentId: { type: 'string' },
+        parent: { $ref: 'https://example.com/user-parent.json' },
+      },
+    };
+
+    const schema = await loadGraphQLSchemaFromJSONSchemas('users', {
+      endpoint: 'http://localhost:3000',
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'user',
+          path: '/users/{args.id}',
+          method: 'GET',
+          responseSchema: userParentSchema as any,
+        },
+      ],
+    });
+
+    const user = schema.getType('User') as any;
+    expect(
+      user
+        .getFields()
+        .parent.type.toString()
+        .replace(/[![\]]/g, ''),
+    ).toBe('User');
+    expect(schema.getType('User_parent')).toBeFalsy();
+
+    const sdl = printSchemaWithDirectives(schema);
+    // Entity stub, not an embedded nest / wrapper selection.
+    expect(sdl).toMatch(/parent:\s*\{\s*__typename:/);
+    expect(sdl).not.toMatch(/type User_parent/);
+  });
+
+  it('skips rewrite when the field has meshEntityRef', async () => {
+    const { SchemaComposer } = await import('graphql-compose');
+    const { breakDirectConnectCycles } = await import('../src/breakDirectConnectCycles.js');
+
+    const sc = new SchemaComposer();
+    sc.createObjectTC({
+      name: 'User',
+      fields: {
+        id: 'String',
+        name: 'String',
+        managerId: 'String',
+        manager: {
+          type: () => '[User]',
+          extensions: { meshEntityRef: { id: 'managerId' } },
+        },
+      },
+    });
+
+    expect(breakDirectConnectCycles(sc)).toBe(0);
+    const user = sc.getOTC('User');
+    const managerType = String(
+      (user.getField('manager').type as { getTypeName?: () => string }).getTypeName?.() ??
+        user.getField('manager').type,
+    );
+    expect(managerType.replace(/[![\]]/g, '')).toBe('User');
+    expect(sc.isObjectType('User_manager')).toBe(false);
   });
 
   it('allocates a distinct wrapper name when User_friends already exists', async () => {
@@ -113,7 +182,7 @@ describe('breakDirectConnectCycles', () => {
     const friendsTypeName = user
       .getFields()
       .friends.type.toString()
-      .replace(/[!\[\]]/g, '');
+      .replace(/[![\]]/g, '');
     // Must not steal the unrelated User_friends { code } type.
     expect(friendsTypeName).not.toBe('User_friends');
     expect(friendsTypeName).toMatch(/^User_friends\d+$/);

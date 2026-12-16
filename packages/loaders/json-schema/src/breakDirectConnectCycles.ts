@@ -9,7 +9,9 @@ import {
   type ObjectTypeComposerFieldConfig,
   type SchemaComposer,
 } from 'graphql-compose';
+import { inferEntityRefFromParentFkNames } from '@graphql-mesh/fusion-composition';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
+import { getMeshEntityKeyFields, getMeshEntityRef, isMeshEntityType } from './entityRefs.js';
 
 const ROOT_TYPE_NAMES = new Set(['Query', 'Mutation', 'Subscription']);
 
@@ -178,6 +180,37 @@ function collectLeafFields(
 }
 
 /**
+ * Entity-backed self-links emit a stub on the target type (which has the
+ * by-key connector). Wrapping would retarget the stub at a wrapper with no
+ * `@connect`, so skip explicit `meshEntityRef` and inferred FK stubs.
+ */
+function isEntityBackedSelfRef(
+  otc: ObjectTypeComposer,
+  typeName: string,
+  fieldName: string,
+  field: ObjectTypeComposerFieldConfig<any, any>,
+): boolean {
+  const extRef = (field.extensions as { meshEntityRef?: Record<string, string> } | undefined)
+    ?.meshEntityRef;
+  if (extRef && Object.keys(extRef).length) {
+    return true;
+  }
+  if (getMeshEntityRef(typeName, fieldName)) {
+    return true;
+  }
+  if (!isMeshEntityType(typeName)) {
+    return false;
+  }
+  const keyFields = getMeshEntityKeyFields(typeName) || ['id'];
+  const parentLeafNames = otc.getFieldNames().filter(name => {
+    if (name.startsWith('__')) return false;
+    return isLeafOutputTC(resolveFieldType(otc.getField(name)));
+  });
+  const inferred = inferEntityRefFromParentFkNames(parentLeafNames, fieldName, keyFields);
+  return !!(inferred && Object.keys(inferred).length);
+}
+
+/**
  * Direct self-refs (`User.friends: [User]`) hit Mesh `buildSelectionForType`
  * cycle/`visited` omit — parent `@connect(selection:)` then has no nest for
  * that field.
@@ -209,6 +242,11 @@ export function breakDirectConnectCycles(schemaComposer: SchemaComposer): number
 
       // Replacing with a non-implementing wrapper would break interface field contracts.
       if (implementsInterfaceWithField(otc, fieldName)) {
+        continue;
+      }
+
+      // Entity stubs do not inline the target tree; wrapping would drop the connector.
+      if (isEntityBackedSelfRef(otc, typeName, fieldName, field)) {
         continue;
       }
 

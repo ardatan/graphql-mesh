@@ -204,12 +204,10 @@ export function addExecutionDirectivesToComposer(
   };
   const pendingLinks: PendingLinks[] = [];
 
-  // Before selection emit: break direct self-refs that would hit the cycle /
-  // `visited` omit limit into scalar-leaf wrapper types.
-  breakDirectConnectCycles(schemaComposer);
-
   // Pass 0: register GET-by-key return types as entity-resolvable so later
   // selections can emit `field: { id: fieldId }` stubs instead of huge trees.
+  // Runs before cycle break so entity-backed self-refs (meshEntityRef / FK stub)
+  // can be skipped instead of rewritten to a wrapper with no connector.
   for (const operationConfig of operations) {
     if (!('path' in operationConfig) || !operationConfig.path) {
       continue;
@@ -228,6 +226,10 @@ export function addExecutionDirectivesToComposer(
     const field = rootTypeComposer.getField(fieldName);
     registerEntityTypeFromGetPath(getNamedType(field.type.getType()), String(operationConfig.path));
   }
+
+  // Before selection emit: break direct self-refs that would hit the cycle /
+  // `visited` omit limit into scalar-leaf wrapper types.
+  breakDirectConnectCycles(schemaComposer);
 
   const handleLinkMap = (
     linkMap: Record<string, JSONSchemaLinkConfig>,
