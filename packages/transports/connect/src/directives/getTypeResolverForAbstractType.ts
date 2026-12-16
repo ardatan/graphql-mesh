@@ -1,12 +1,73 @@
 import {
+  defaultFieldResolver,
   getNullableType,
   GraphQLError,
   isAbstractType,
+  isNonNullType,
   type GraphQLObjectType,
   type GraphQLResolveInfo,
   type GraphQLTypeResolver,
 } from 'graphql';
 import { getConnectArgsFromNode } from './connect.js';
+
+/**
+ * Marks transport-installed resolvers that still read `root[fieldName]` so
+ * open-union required-field checks do not treat them as independent of the payload.
+ * Identity-based (not function name) so application resolvers may reuse names.
+ */
+export const MESH_PAYLOAD_READING_RESOLVER = Symbol.for(
+  '@graphql-mesh/transport-connect.payloadReadingResolver',
+);
+
+export function markPayloadReadingResolver<T extends (...args: any[]) => any>(resolve: T): T {
+  (resolve as { [MESH_PAYLOAD_READING_RESOLVER]?: true })[MESH_PAYLOAD_READING_RESOLVER] = true;
+  return resolve;
+}
+
+function fieldResolvedIndependently(field: {
+  resolve?: unknown;
+  astNode?: unknown;
+  extensions?: unknown;
+}): boolean {
+  if (getConnectArgsFromNode(field as any)?.length) {
+    return true;
+  }
+  const resolve = field.resolve;
+  if (typeof resolve !== 'function') {
+    return false;
+  }
+  const name = (resolve as { name?: string }).name;
+  // defaultFieldResolver and marked payload readers still require parent keys.
+  if (
+    resolve === defaultFieldResolver ||
+    name === 'defaultFieldResolver' ||
+    MESH_PAYLOAD_READING_RESOLVER in (resolve as object)
+  ) {
+    return false;
+  }
+  // Genuine application resolvers run after type selection.
+  return true;
+}
+
+/**
+ * True when every payload-backed NonNull GraphQL field has a non-null value.
+ * Key presence alone is not enough: `{ name: null }` must not satisfy `name: String!`.
+ * Fields with their own `@connect` or a non-default field resolver are skipped.
+ */
+function payloadHasRequiredFields(
+  possibleType: GraphQLObjectType,
+  data: Record<string, unknown>,
+): boolean {
+  for (const [fieldName, field] of Object.entries(possibleType.getFields())) {
+    if (!isNonNullType(field.type) || fieldResolvedIndependently(field as any)) {
+      continue;
+    }
+    if (!(fieldName in data) || data[fieldName] == null) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Marks Mesh-installed abstract `resolveType` callbacks so
@@ -235,6 +296,12 @@ export function getTypeResolverForAbstractType({
       }
       const typeName = possibleType.name;
       if (dataKeys != null) {
+        // Open oneOf payloads may carry extra keys that match another member's
+        // optional fields. Never pick a member that is missing a NonNull field
+        // (#10198 / CodeRabbit: extra-key scoring must not beat the valid member).
+        if (!payloadHasRequiredFields(possibleType, data as Record<string, unknown>)) {
+          continue;
+        }
         const typeFields = Object.keys(possibleType.getFields());
         if (
           dataKeys.length <= typeFields.length &&

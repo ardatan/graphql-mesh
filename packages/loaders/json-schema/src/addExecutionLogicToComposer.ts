@@ -37,6 +37,7 @@ import {
   applyStaticQueryParamArgDefaults,
   bakeEnumRootSelection,
   bakeInputBodySelection,
+  bakePlainUnionEnumSelection,
   buildConnectHttpArgs,
   buildDiscriminatorTypenameSelection,
   buildSelectionForType,
@@ -823,9 +824,9 @@ ${operationConfig.description || ''}
       return type;
     },
     [MapperKind.OBJECT_FIELD]: (fieldConfig, _fieldName, typeName) =>
-      finalizeConnectorsField(fieldConfig, typeName),
+      finalizeConnectorsField(fieldConfig, typeName, selectionLimit),
     [MapperKind.INTERFACE_FIELD]: (fieldConfig, _fieldName, typeName) =>
-      finalizeConnectorsField(fieldConfig, typeName),
+      finalizeConnectorsField(fieldConfig, typeName, selectionLimit),
   });
   // Strip Mesh execution directives now that connect selections/paths carry the remap.
   schema = mapSchema(schema, {
@@ -902,6 +903,7 @@ ${operationConfig.description || ''}
 function finalizeConnectorsField(
   fieldConfig: GraphQLFieldConfig<any, any>,
   typeName: string,
+  selectionLimit?: ReturnType<typeof resolveConnectSelectionLimit>,
 ): GraphQLFieldConfig<any, any> {
   let next = fieldConfig;
   const ext = (next.extensions || {}) as { directives?: Record<string, any[]> };
@@ -941,9 +943,13 @@ function finalizeConnectorsField(
         nextConnect = { ...nextConnect, http };
       }
       if (typeof nextConnect.selection === 'string' && next.type) {
+        let selection = bakeEnumRootSelection(nextConnect.selection, next.type as any);
+        // Plain oneOf `$` → merged member selection when remapped enums need ->match
+        // (#10198). Runs after buildSchema so link fields are already attached.
+        selection = bakePlainUnionEnumSelection(selection, next.type as any, selectionLimit);
         nextConnect = {
           ...nextConnect,
-          selection: bakeEnumRootSelection(nextConnect.selection, next.type as any),
+          selection,
         };
       }
       return nextConnect;

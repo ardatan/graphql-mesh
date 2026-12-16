@@ -5,7 +5,7 @@ schema @source(name:"example_api_combined" http:{baseURL:"http://localhost:3000/
 directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
-type Query {"""Returns information about all employee cars""" getAllCars:[query_getAllCars_items] @connect(source:"example_api_combined" http:{GET:"/cars"} selection:"""model color features tags kind rating:rating->match([100, "_100"], [101, "_101"], [200, "_200"], [@, rating])""")}
+type Query {"""Returns information about all employee cars""" getAllCars:[query_getAllCars_items] @connect(source:"example_api_combined" http:{GET:"/cars"} selection:"""model color features tags kind rating:rating->match([100, "_100"], [101, "_101"], [200, "_200"], [@, @])""")}
 type query_getAllCars_items {"""The model of the car.""" model:String """The color of the car.""" color:String features:JSON """Arbitrary (string) tags describing an entity.""" tags:JSON kind:car_kind rating:car_rating} """The \`JSON\`
 scalar
 type represents JSON values as specified by [ECMA-404](http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-404.pdf)."""

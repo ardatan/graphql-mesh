@@ -308,7 +308,8 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
     return cur;
   }
   const parts = path.replace(/^\$\.?/, '').split('.');
-  let cur = root;
+  // Bare relative paths in object-literal match arms use `objectLitRoot` when set.
+  let cur = extras.objectLitRoot !== undefined ? extras.objectLitRoot : root;
   for (const part of parts) {
     if (cur == null) return undefined;
     cur = cur[part];
@@ -684,12 +685,26 @@ export function evalMatchMethod(
   extras: JSONSelectionExtras = {},
   vars?: JSONSelectionVars,
 ): any {
-  // Split top-level `[...]` groups (ignore brackets inside nested match args).
+  // Split top-level `[...]` groups (ignore brackets inside nested match args
+  // and inside quoted string keys such as `"[pending"`).
   const groups: string[] = [];
   let depth = 0;
   let start = -1;
   for (let i = 0; i < rawArgs.length; i++) {
     const ch = rawArgs[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < rawArgs.length) {
+        if (rawArgs[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (rawArgs[i] === quote) break;
+        i++;
+      }
+      continue;
+    }
     if (ch === '[') {
       if (depth === 0) start = i;
       depth++;
@@ -710,17 +725,87 @@ export function evalMatchMethod(
     const keyRaw = comma >= 0 ? inner.slice(0, comma).trim() : inner.trim();
     if (keyRaw === '@') {
       const valueRaw = comma >= 0 ? inner.slice(comma + 1).trim() : 'null';
-      fallback = valueRaw === '@' ? left : parseMatchValue(valueRaw, root, extras, vars);
+      // Missing left: omit for passthrough `@` and operand object projections
+      // (`{ id }`). Constant object defaults (`{ label: $("fallback") }`) and
+      // scalar defaults still evaluate.
+      if (left === undefined) {
+        if (valueRaw === '@') {
+          fallback = undefined;
+          continue;
+        }
+        if (valueRaw.startsWith('{') && !isConstantObjectMatchDefault(valueRaw)) {
+          fallback = undefined;
+          continue;
+        }
+        fallback = parseMatchValue(valueRaw, root, extras, vars);
+        continue;
+      }
+      if (valueRaw === '@') {
+        fallback = left;
+        continue;
+      }
+      // Object-literal arms against an object left (e.g. remapped nested input
+      // `settings->match([null, null], [@, { "postal-code": postal_code }])`)
+      // project bare fields from `left`, while `$` / `$.…` keep the enclosing
+      // selection root (same dual-binding as `->map`). Scalar discriminators
+      // (abstract-type / status) keep projecting entirely from `root`.
+      if (valueRaw.startsWith('{') && left !== null && typeof left === 'object') {
+        fallback = parseMatchValue(valueRaw, root, { ...extras, objectLitRoot: left }, vars);
+      } else {
+        fallback = parseMatchValue(valueRaw, root, extras, vars);
+      }
       continue;
     }
     if (comma < 0) continue;
     const key = parseMatchValue(keyRaw, root, extras, vars);
     const value = parseMatchValue(inner.slice(comma + 1).trim(), root, extras, vars);
-    if (Object.is(key, left) || key === left || String(key) === String(left)) {
+    if (matchArmKeyEquals(key, left)) {
       return value;
     }
   }
   return fallback;
+}
+
+/**
+ * True when an object-literal match default only uses `$("…")` / literals (no
+ * bare field paths). Missing-left omission applies to operand projections only.
+ */
+function isConstantObjectMatchDefault(valueRaw: string): boolean {
+  if (!valueRaw.startsWith('{') || !valueRaw.endsWith('}')) {
+    return false;
+  }
+  let scrubbed = valueRaw.slice(1, -1);
+  scrubbed = scrubbed.replace(/\$\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\)/g, ' ');
+  // Quoted field shorthands (`"id"`) are operand projections (tokenizer reads
+  // them as field names). Mark before scrubbing string literals / keys.
+  scrubbed = scrubbed.replace(
+    /(^|[,{]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?!\s*:)/g,
+    '$1__FIELD__',
+  );
+  scrubbed = scrubbed.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ');
+  scrubbed = scrubbed.replace(/\b(?:true|false|null)\b/g, ' ');
+  scrubbed = scrubbed.replace(/\b\d+(?:\.\d+)?\b/g, ' ');
+  // Enclosing-root paths (`$.name` / `$["x"]`) are safe when left is missing.
+  scrubbed = scrubbed.replace(/\$\.[A-Za-z_][\w.]*/g, ' ');
+  scrubbed = scrubbed.replace(/\$\[[^\]]+\]/g, ' ');
+  // Drop `key:` labels; leftover idents are bare field refs (operand projections).
+  scrubbed = scrubbed.replace(/[A-Za-z_][\w]*\s*:/g, ' ');
+  return !/[A-Za-z_$]/.test(scrubbed);
+}
+
+/**
+ * Match-arm key equality. Do **not** use `String(null) === "null"`: a present
+ * discriminator whose value is the string `"null"` must not hit the JSON-null arm
+ * (Architecture Finding on abstract oneOf spreads).
+ */
+function matchArmKeyEquals(key: unknown, left: unknown): boolean {
+  if (Object.is(key, left) || key === left) {
+    return true;
+  }
+  if (key == null || left == null) {
+    return false;
+  }
+  return String(key) === String(left);
 }
 
 function findTopLevelComma(inner: string): number {
@@ -747,6 +832,72 @@ function findTopLevelComma(inner: string): number {
   return -1;
 }
 
+/**
+ * Split `$.detail { id: raw }` / `$args.input { terms: … }` into path + object
+ * subselection. Returns null when there is no trailing `{…}` on a path.
+ */
+function splitPathAndObjectSubselection(raw: string): { path: string; sub: string } | null {
+  let depth = 0;
+  let braceAt = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < raw.length) {
+        if (raw[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (raw[i] === quote) break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '(' || ch === '[') {
+      depth++;
+      continue;
+    }
+    if (ch === ')' || ch === ']') {
+      depth--;
+      continue;
+    }
+    if (ch === '{' && depth === 0) {
+      braceAt = i;
+      break;
+    }
+  }
+  if (braceAt <= 0) return null;
+  const path = raw.slice(0, braceAt).trim();
+  const rest = raw.slice(braceAt).trim();
+  if (!path || !rest.startsWith('{') || !rest.endsWith('}')) return null;
+  if (!/^[@$A-Za-z_]/.test(path)) return null;
+  // Object-valued getters (`$->get("detail-key")`) may carry a NamedSelection.
+  // List/map/filter/slice/match chains keep trailing `{…}` out of this path
+  // (those use `->map(@->{…})` instead).
+  if (!isObjectValuedPathBeforeSubselection(path)) return null;
+  return { path, sub: rest.slice(1, -1).trim() };
+}
+
+/** Plain paths or `$…->get(…)` only (no map/filter/slice/match). */
+function isObjectValuedPathBeforeSubselection(path: string): boolean {
+  if (!path.includes('->')) {
+    return true;
+  }
+  const withoutGets = path.replace(
+    /->get\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\d+)\s*\)/g,
+    '',
+  );
+  return !withoutGets.includes('->');
+}
+
+function rewriteObjectLitStringDefaults(inner: string): string {
+  return inner.replace(
+    /:(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g,
+    (_m, sp: string, lit: string) => `:${sp}$(${lit})`,
+  );
+}
+
 function parseMatchValue(
   raw: string,
   root: any = {},
@@ -758,11 +909,29 @@ function parseMatchValue(
   // Rewrite string literals to `$("…")` so selection eval can resolve them.
   if (raw.startsWith('{') && raw.endsWith('}')) {
     const inner = raw.slice(1, -1).trim();
-    const rewritten = inner.replace(
-      /:(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g,
-      (_m, sp: string, lit: string) => `:${sp}$(${lit})`,
-    );
-    return evalSubSelection(rewritten, root, extras);
+    return evalSubSelection(rewriteObjectLitStringDefaults(inner), root, extras);
+  }
+  // Path with trailing NamedSelection (`$.detail { id: raw }`, `$args.input { … }`).
+  // Must run before bare `$args` / `evalPath`, which would drop the subselection.
+  const pathSub = splitPathAndObjectSubselection(raw);
+  if (pathSub) {
+    let value: any;
+    if (
+      vars &&
+      /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(pathSub.path)
+    ) {
+      value = evalConnectorsVarExpr(pathSub.path, vars);
+    } else {
+      value = evalPath(pathSub.path, root, extras);
+    }
+    if (value == null) {
+      return value;
+    }
+    return evalSubSelection(rewriteObjectLitStringDefaults(pathSub.sub), value, {
+      ...extras,
+      objectLitRoot: undefined,
+      at: undefined,
+    });
   }
   // Path/arg templates: `$args.x` / `$this.y` need the Connectors var map, not the
   // selection root (which is often `{}` for request-path matches).
@@ -820,7 +989,11 @@ function evalSubSelection(selection: string, root: any, extras: JSONSelectionExt
         ? root
         : evalPath(tokens[0].source, root, extras);
     if (tokens[0].sub) {
-      return evalSubSelection(tokens[0].sub, source, extras);
+      // Lone `$.child { id }` walks into `child`; clear objectLitRoot so bare
+      // fields resolve against that child (aliased nests already clear it).
+      return source == null
+        ? null
+        : evalSubSelection(tokens[0].sub, source, { ...extras, objectLitRoot: undefined });
     }
     return source;
   }
@@ -835,9 +1008,25 @@ function evalSubSelection(selection: string, root: any, extras: JSONSelectionExt
     }
     if (token.sub) {
       const source = token.source === '$' ? root : evalPath(token.source, root, extras);
-      result[token.alias] = evalSubSelection(token.sub, source, extras);
+      // Missing / null parent: omit the key (not `{ leaf: null }` from recursing).
+      // GraphQL default resolvers still yield null for the field; omitting keeps
+      // structural union resolveType from seeing phantom keys (#10198).
+      if (source == null) {
+        continue;
+      }
+      // Nested braces walk the child object; drop objectLitRoot so child fields
+      // resolve against `source` (not the match-arm left).
+      result[token.alias] = evalSubSelection(token.sub, source, {
+        ...extras,
+        objectLitRoot: undefined,
+      });
     } else {
-      result[token.alias] = evalPath(token.source, root, extras);
+      const value = evalPath(token.source, root, extras);
+      // Omit undefined leaves so merged oneOf selections do not stamp every
+      // member field onto every payload (breaks shape-based resolveType).
+      if (value !== undefined) {
+        result[token.alias] = value;
+      }
     }
   }
   return result;

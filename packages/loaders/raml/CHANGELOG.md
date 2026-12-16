@@ -91,6 +91,10 @@
   Replace imports of @graphql-mesh/transport-rest with @graphql-mesh/transport-connect. Subgraphs
   that need Apollo Router Connectors need Federation @link 2.14 and Router 2.15.0 or newer.
 
+  `format: date` inputs stay calendar date strings (`YYYY-MM-DD`). The previous transport-rest
+  rewrite to midnight UTC (`T00:00:00.000Z`) is not restored. Use `format: date-time` when the
+  upstream expects a DateTime.
+
 - [#10068](https://github.com/ardatan/graphql-mesh/pull/10068)
   [`02a1042`](https://github.com/ardatan/graphql-mesh/commit/02a1042ea6d9f95bff12f4b5e44b0b4802ad7e2f)
   Thanks [@ardatan](https://github.com/ardatan)! - Consistent $-prefixed interpolation, fallback
