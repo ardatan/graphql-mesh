@@ -140,10 +140,26 @@ export function compileDelegatedDocument(
     for (const [argName, variableName] of Object.entries(sourceArgVariables)) {
       argNameByVariable.set(variableName, argName);
     }
+    // Original client field args: only VARIABLE values count as client wire
+    // sources. Literals that became generated hop variables must not fall back
+    // to an unrelated same-named client variable at execute.
+    const clientVariableByArg = new Map<string, string>();
+    const originalArgs = fieldNode.arguments;
+    if (originalArgs != null) {
+      for (const argument of originalArgs) {
+        if (argument.value.kind === Kind.VARIABLE) {
+          clientVariableByArg.set(argument.name.value, argument.value.name.value);
+        }
+      }
+    }
     return defs.map(definition => {
       const name = definition.variable.name.value;
       const argName = argNameByVariable.get(name);
-      return argName != null ? { name, argName } : { name };
+      if (argName == null) {
+        return { name };
+      }
+      const clientVariableName = clientVariableByArg.get(argName);
+      return clientVariableName != null ? { name, argName, clientVariableName } : { name, argName };
     });
   })();
   const variableNames = (() => {

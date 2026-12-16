@@ -42,7 +42,9 @@ function compileEntityOnlyWalker(
     } else if (next != null && typeof next === 'object') {
       walk(next, depth + 1, out);
     } else if (
-      next == null &&
+      // Match classic collectEntityOnly: promote only a non-null scalar in the
+      // path. Never write `{}` over null / missing slots.
+      next != null &&
       typeof value === 'object' &&
       typeof segment === 'string' &&
       !isDangerousObjectKey(segment)
@@ -113,7 +115,9 @@ function compileWithPathsWalker(path: PathSegment[]) {
       walk(next, depth + 1, gatewayPath, out);
       gatewayPath.pop();
     } else if (
-      next == null &&
+      // Match classic collectEntityOnly: promote only a non-null scalar in the
+      // path. Never write `{}` over null / missing slots.
+      next != null &&
       typeof value === 'object' &&
       typeof segment === 'string' &&
       !isDangerousObjectKey(segment)

@@ -27,6 +27,11 @@ type Path = ReadonlyArray<string | number>;
 function resolveInputDefaultValue(
   field: { defaultValue?: unknown; default?: { value?: unknown; literal?: unknown } },
   inputType: GraphQLInputType,
+  /**
+   * Coerce `default.value` the same way as an explicit client value. Legacy
+   * `defaultValue` and `default.literal` are already internal values.
+   */
+  coerceValue?: (value: unknown) => unknown | typeof FAIL,
 ): unknown {
   if (field.defaultValue !== undefined) {
     return field.defaultValue;
@@ -36,6 +41,12 @@ function resolveInputDefaultValue(
     return undefined;
   }
   if ('value' in def && def.value !== undefined) {
+    if (coerceValue != null) {
+      const coerced = coerceValue(def.value);
+      if (coerced !== FAIL) {
+        return coerced;
+      }
+    }
     return def.value;
   }
   if (def.literal != null) {
@@ -163,13 +174,14 @@ function compileType(
     };
   } else if (isInputObjectType(type)) {
     const fields = Object.values(type.getFields()).map(field => {
-      const defaultValue = resolveInputDefaultValue(field, field.type);
+      const coerce = compileType(field.type, cache, onLeafError);
+      const defaultValue = resolveInputDefaultValue(field, field.type, value => coerce(value, []));
       return {
         name: field.name,
         required: isNonNullType(field.type) && defaultValue === undefined,
         hasDefault: defaultValue !== undefined,
         defaultValue,
-        coerce: compileType(field.type, cache, onLeafError),
+        coerce,
       };
     });
     const fieldNames = new Set(fields.map(field => field.name));

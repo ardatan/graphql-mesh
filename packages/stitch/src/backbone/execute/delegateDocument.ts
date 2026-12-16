@@ -57,28 +57,41 @@ function bindDelegatedVariables(
   let wrote = false;
 
   for (const bind of binds) {
-    const { name, argName } = bind;
+    const { name, argName, clientVariableName } = bind;
     const fromArg =
       argName != null &&
       Object.prototype.hasOwnProperty.call(args, argName) &&
       args[argName] !== undefined;
 
-    if (!fromArg && !shouldForwardRawNodeVariable(ctx, name)) {
+    if (
+      !fromArg &&
+      !shouldForwardRawNodeVariable(ctx, name) &&
+      (clientVariableName == null || !shouldForwardRawNodeVariable(ctx, clientVariableName))
+    ) {
       continue;
     }
 
     let wireVal = nodeWireValue(ctx, name);
+    // Only the stamped client variable is a wire fallback. Never use argName
+    // alone: a generated hop var with argName "id" must not pick up unrelated
+    // client `$id` when the argument was a literal.
+    if (wireVal === undefined && clientVariableName != null && clientVariableName !== name) {
+      wireVal = nodeWireValue(ctx, clientVariableName);
+    }
     let runtimeVal: unknown;
     if (fromArg) {
-      if (wireVal === undefined) {
-        wireVal = nodeWireValue(ctx, argName!);
-      }
       runtimeVal = args[argName!];
     } else if (
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
       ctx.variableValues[name] !== undefined
     ) {
       runtimeVal = ctx.variableValues[name];
+    } else if (
+      clientVariableName != null &&
+      Object.prototype.hasOwnProperty.call(ctx.variableValues, clientVariableName) &&
+      ctx.variableValues[clientVariableName] !== undefined
+    ) {
+      runtimeVal = ctx.variableValues[clientVariableName];
     }
 
     const value = nodeVariableValue(wireVal, runtimeVal);

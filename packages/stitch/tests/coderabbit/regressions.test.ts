@@ -577,4 +577,197 @@ describe('CodeRabbit stitch regressions', () => {
       expect(schema.extensions?.stitchingInfo).toBe(capturedStitchingInfo);
     });
   });
+
+  describe('post-10171 deferred follow-ups', () => {
+    it('shares compiled hydrate fragment bodies across spread occurrences', async () => {
+      const { compileHydrateSelection } =
+        await import('../../src/backbone/plan/hydrate/selection.js');
+      const doc = parse(/* GraphQL */ `
+        query {
+          ...A @include(if: $a)
+          ...A @include(if: $b)
+        }
+        fragment A on Query {
+          ...B
+          ...B
+        }
+        fragment B on Query {
+          hello
+        }
+      `);
+      const op = doc.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      const fragments: Record<string, any> = {};
+      for (const def of doc.definitions) {
+        if (def.kind === Kind.FRAGMENT_DEFINITION) {
+          fragments[def.name.value] = def;
+        }
+      }
+      const compiled = compileHydrateSelection(op.selectionSet.selections, fragments);
+      expect(compiled).toHaveLength(2);
+      const a0 = compiled[0]!;
+      const a1 = compiled[1]!;
+      expect(a0.fragName).toBe('A');
+      expect(a1.fragName).toBe('A');
+      expect(a0.children).toBe(a1.children);
+      const bSpreads = a0.children ?? [];
+      expect(bSpreads).toHaveLength(2);
+      expect(bSpreads[0]!.children).toBe(bSpreads[1]!.children);
+      expect(bSpreads[0]!.children?.[0]).toMatchObject({
+        kind: 'field',
+        fieldName: 'hello',
+      });
+    });
+
+    it('stamps clientVariableName only when the original arg was a variable', async () => {
+      const { compileDelegatedDocument } =
+        await import('../../src/backbone/plan/delegate/document.js');
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            lookup(id: ID): String
+            holder(id: ID): String
+          }
+        `,
+      });
+      const subschema = { schema, name: 's' } as any;
+      const fieldNode = parse(/* GraphQL */ `
+        query ($id: ID) {
+          lookup(id: "B")
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const lookup = fieldNode.selectionSet.selections[0] as FieldNode;
+      const planCtx = {
+        schema,
+        context: {},
+        fragments: {},
+        executeFragments: {},
+        stitchingInfo: { mergedTypes: {} },
+        operation: fieldNode,
+      } as any;
+      const stamp = compileDelegatedDocument(
+        planCtx,
+        subschema,
+        'query',
+        'lookup',
+        undefined,
+        lookup,
+      );
+      expect(stamp).toBeDefined();
+      const binds = stamp!.sourceVariableBinds ?? [];
+      const idBind = binds.find(b => b.argName === 'id');
+      expect(idBind).toBeDefined();
+      expect(idBind!.clientVariableName).toBeUndefined();
+
+      const holderOp = parse(/* GraphQL */ `
+        query ($id: ID) {
+          holder(id: $id)
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const holder = holderOp.selectionSet.selections[0] as FieldNode;
+      const holderStamp = compileDelegatedDocument(
+        { ...planCtx, operation: holderOp },
+        subschema,
+        'query',
+        'holder',
+        undefined,
+        holder,
+      );
+      const holderBind = (holderStamp!.sourceVariableBinds ?? []).find(b => b.argName === 'id');
+      expect(holderBind?.clientVariableName).toBe('id');
+    });
+
+    it('emits union reentry merge keys under member inline fragments', async () => {
+      const { shallowEntityBoundarySelections } =
+        await import('../../src/backbone/plan/entityBoundary.js');
+      const schema = buildSchema(/* GraphQL */ `
+        type Book {
+          id: ID!
+          title: String
+        }
+        type Magazine {
+          id: ID!
+          issue: Int
+        }
+        union Media = Book | Magazine
+        type Author {
+          id: ID!
+          works: Media
+        }
+        type Query {
+          author: Author
+        }
+      `);
+      const subschema = {
+        schema,
+        transformedSchema: schema,
+        merge: {
+          Book: { selectionSet: '{ id }' },
+          Magazine: { selectionSet: '{ id }' },
+          Author: { selectionSet: '{ id }' },
+        },
+      } as any;
+      const stitchingInfo = {
+        mergedTypes: {
+          Book: {
+            selectionSets: new Map([[subschema, parseSelectionSet('{ id }')]]),
+            targetSubschemas: [subschema],
+          },
+          Magazine: {
+            selectionSets: new Map([[subschema, parseSelectionSet('{ id }')]]),
+            targetSubschemas: [subschema],
+          },
+          Author: {
+            selectionSets: new Map([[subschema, parseSelectionSet('{ id }')]]),
+            targetSubschemas: [subschema],
+          },
+        },
+      } as unknown as StitchingInfo;
+      const planCtx = {
+        schema,
+        fragments: {},
+        stitchingInfo,
+      } as any;
+      const selectionSet = parseSelectionSet(/* GraphQL */ `
+        {
+          id
+          works {
+            ... on Book {
+              title
+            }
+            ... on Magazine {
+              issue
+            }
+          }
+        }
+      `);
+      const shaped = shallowEntityBoundarySelections(
+        selectionSet,
+        subschema,
+        'Author',
+        planCtx,
+        undefined,
+        ['Author'],
+        { backEdgeParentType: 'Author', allowProvidesSideExpand: false },
+      );
+      const printed = print(shaped);
+      expect(printed).toContain('... on Book');
+      expect(printed).toContain('... on Magazine');
+      // Keys survive under member fragments, not as bare union fields.
+      expect(printed).toMatch(/works\s*\{\s*__typename/);
+      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+id/);
+      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+id/);
+    });
+
+    it('does not write {} into null flatten slots', async () => {
+      const { compileFlattenCollector } =
+        await import('../../src/backbone/execute/flattenProgram.js');
+      const paths = [['left', 'id']] as any;
+      const collector = compileFlattenCollector(paths);
+      const data: Record<string, any> = { left: null };
+      const out: Array<Record<string, any>> = [];
+      collector.collect(data, out);
+      expect(data.left).toBeNull();
+      expect(out).toEqual([]);
+    });
+  });
 });

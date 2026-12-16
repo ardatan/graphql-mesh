@@ -13,14 +13,17 @@ function gateFrom(directives: FieldNode['directives']): StitchRunIf | 'omit' | u
 
 /**
  * Compile hydrate selections. Fragment spreads use a cycle stack only so a
- * second gated spread of the same fragment name stays in the tree. Literal
- * `@skip(if: true)` / `@include(if: false)` selections are dropped here
- * instead of stamping a synthetic `__stitch_omit` variable.
+ * second gated spread of the same fragment name stays in the tree. Named
+ * fragment bodies are compiled once and shared across spread wrappers (each
+ * spread keeps its own gate). Literal `@skip(if: true)` / `@include(if: false)`
+ * selections are dropped here instead of stamping a synthetic `__stitch_omit`
+ * variable.
  */
 function compileSelections(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
   stack: Set<string>,
+  bodyCache: Map<string, StitchHydrateSelection[]>,
 ): StitchHydrateSelection[] {
   const out: StitchHydrateSelection[] = [];
   for (const selection of selections) {
@@ -38,7 +41,7 @@ function compileSelections(
         composite: selection.selectionSet != null,
         arguments: selection.arguments,
         children: selection.selectionSet
-          ? compileSelections(selection.selectionSet.selections, fragments, stack)
+          ? compileSelections(selection.selectionSet.selections, fragments, stack, bodyCache)
           : undefined,
       });
       continue;
@@ -48,25 +51,39 @@ function compileSelections(
         kind: 'fragment',
         gate,
         typeCondition: selection.typeCondition?.name.value,
-        children: compileSelections(selection.selectionSet.selections, fragments, stack),
+        children: compileSelections(selection.selectionSet.selections, fragments, stack, bodyCache),
       });
       continue;
     }
-    if (stack.has(selection.name.value)) {
+    const fragName = selection.name.value;
+    if (stack.has(fragName)) {
       continue;
     }
-    const fragment = fragments[selection.name.value];
+    const fragment = fragments[fragName];
     if (fragment == null) {
       continue;
     }
-    const nextStack = new Set(stack);
-    nextStack.add(selection.name.value);
+    let children = bodyCache.get(fragName);
+    if (children == null) {
+      // Compile once per fragment name. Spec forbids circular spreads; the
+      // stack still guards self-recursion. Placeholder lets a circular peer
+      // reuse the same array while this body finishes.
+      children = [];
+      bodyCache.set(fragName, children);
+      const compiled = compileSelections(
+        fragment.selectionSet.selections,
+        fragments,
+        new Set([fragName]),
+        bodyCache,
+      );
+      children.push(...compiled);
+    }
     out.push({
       kind: 'fragment',
       gate,
-      fragName: selection.name.value,
+      fragName,
       typeCondition: fragment.typeCondition.name.value,
-      children: compileSelections(fragment.selectionSet.selections, fragments, nextStack),
+      children,
     });
   }
   return out;
@@ -76,7 +93,7 @@ export function compileHydrateSelection(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
 ): StitchHydrateSelection[] {
-  return compileSelections(selections, fragments, new Set());
+  return compileSelections(selections, fragments, new Set(), new Map());
 }
 
 export function stampHydrateSelections(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {

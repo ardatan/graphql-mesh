@@ -617,4 +617,49 @@ describe('variable coercion request errors', () => {
       'Variable "$f" has invalid value: Within OneOf Input Object type "Filter", exactly one field must be specified, and the value for that field must be non-null.',
     );
   });
+
+  test('invalid mutation variable rejects before any root resolver runs', async () => {
+    const order: string[] = [];
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                _empty: String
+              }
+              type Mutation {
+                first: String
+                second(n: Int!): String
+              }
+            `,
+            resolvers: {
+              Mutation: {
+                first: () => {
+                  order.push('first');
+                  return 'ok';
+                },
+                second: () => {
+                  order.push('second');
+                  return 'ok';
+                },
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        mutation ($n: Int!) {
+          first
+          second(n: $n)
+        }
+      `),
+      variables: { n: 'bad' },
+    })) as ExecutionResult;
+    expectRequestError(result);
+    expect(order).toEqual([]);
+    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n" has invalid value/);
+  });
 });
