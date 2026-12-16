@@ -1,6 +1,7 @@
 import { GraphQLError, OperationTypeNode } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { markNoFiles } from '@graphql-tools/executor-common';
 import { relocatedError } from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
@@ -258,15 +259,17 @@ export function tryExecuteEntitiesBatch(
   const executor = getSubschemaExecutor(nodeSubschema, ctx.contextValue);
   return handleMaybePromise(
     () =>
-      executor({
-        document: node.document!,
-        variables: args,
-        context: ctx.contextValue,
-        rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
-        operationType: OperationTypeNode.QUERY,
-        signal: ctx.signal,
-        subgraphName: nodeSubschema.name,
-      } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+      executor(
+        markNoFiles({
+          document: node.document!,
+          variables: args,
+          context: ctx.contextValue,
+          rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
+          operationType: OperationTypeNode.QUERY,
+          signal: ctx.signal,
+          subgraphName: nodeSubschema.name,
+        } satisfies ExecutionRequest),
+      ) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         // Remap batch merge-field paths (`_entities.1.title`) onto every parent

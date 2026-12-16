@@ -182,6 +182,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         context,
         info,
         skipTypeMerging,
+        noFiles: true,
         dataLoaderOptions: mergedTypeResolverOptions.dataLoaderOptions,
       });
     };
@@ -208,6 +209,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         context,
         info,
         skipTypeMerging,
+        noFiles: true,
       });
     };
   }

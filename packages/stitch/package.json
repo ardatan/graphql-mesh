@@ -57,6 +57,7 @@
     "@graphql-tools/batch-execute": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
     "@graphql-tools/executor": "^4.1.10",
+    "@graphql-tools/executor-common": "workspace:*",
     "@graphql-tools/merge": "^10.0.10",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/utils": "^13.2.3",

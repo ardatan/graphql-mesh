@@ -7,7 +7,7 @@ describe('markNoFiles', () => {
     expect(hasNoFiles(request)).toBe(false);
     expect(markNoFiles(request)).toBe(request);
     expect(hasNoFiles(request)).toBe(true);
-    // a new object is a different request; WeakMap does not follow spreads
+    // a new object is a different request; WeakSet does not follow spreads
     expect(hasNoFiles({ ...request })).toBe(false);
   });
 });

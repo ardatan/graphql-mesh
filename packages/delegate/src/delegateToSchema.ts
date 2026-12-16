@@ -13,6 +13,7 @@ import {
 } from 'graphql';
 import { getBatchingExecutor } from '@graphql-tools/batch-execute';
 import { executorFromSchema } from '@graphql-tools/executor';
+import { markNoFiles } from '@graphql-tools/executor-common';
 import {
   getDefinedRootType,
   getOperationASTFromRequest,
@@ -130,7 +131,12 @@ export function delegateRequest<
 
   const transformer = new Transformer<TContext>(delegationContext);
 
-  const processedRequest = transformer.transformRequest(options.request);
+  let processedRequest = transformer.transformRequest(options.request);
+  // Mark after transformRequest: that path spreads a new object and would drop a
+  // WeakSet mark set on the original request.
+  if (options.noFiles) {
+    processedRequest = markNoFiles(processedRequest);
+  }
 
   if (options.validateRequest) {
     validateRequest(delegationContext, processedRequest.document);

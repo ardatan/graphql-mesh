@@ -2,10 +2,11 @@ import type { ExecutionRequest } from '@graphql-tools/utils';
 
 /**
  * Execution requests that a caller has registered as having no file uploads in their
- * variables. Used by HTTP executors to skip the upload scan. A WeakMap keyed by request
- * identity, so the mark is not a property that clone/spread/assign can drop or overwrite.
+ * variables. Used by HTTP executors to skip the upload scan. A WeakSet keyed by request
+ * identity, so the mark is not a property that clone/spread/assign can drop or overwrite,
+ * and no boolean value needs storing.
  */
-const noFilesRequests = new WeakMap<ExecutionRequest, true>();
+const noFilesRequests = new WeakSet<ExecutionRequest>();
 
 /**
  * Registers `request` as having no file uploads in its variables, and returns it. Call this
@@ -13,7 +14,7 @@ const noFilesRequests = new WeakMap<ExecutionRequest, true>();
  * JSON) and knows they cannot hold a file.
  */
 export function markNoFiles<T extends ExecutionRequest>(request: T): T {
-  noFilesRequests.set(request, true);
+  noFilesRequests.add(request);
   return request;
 }
 

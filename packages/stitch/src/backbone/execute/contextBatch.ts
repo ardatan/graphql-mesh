@@ -1,6 +1,7 @@
 import { getNullableType, GraphQLError, isListType, OperationTypeNode } from 'graphql';
 import type { DocumentNode, GraphQLSchema, SelectionSetNode } from 'graphql';
 import { createDefaultExecutor, type Subschema } from '@graphql-tools/delegate';
+import { markNoFiles } from '@graphql-tools/executor-common';
 import { relocatedError } from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult, Executor } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
@@ -523,15 +524,17 @@ export function tryExecuteEntitiesBatchWithContext(
       });
       return handleMaybePromise(
         () =>
-          batchedExecutor({
-            document: aliased.document,
-            variables,
-            context: ctx.contextValue,
-            rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
-            operationType: OperationTypeNode.QUERY,
-            signal: ctx.signal,
-            subgraphName: nodeSubschema.name,
-          } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+          batchedExecutor(
+            markNoFiles({
+              document: aliased.document,
+              variables,
+              context: ctx.contextValue,
+              rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
+              operationType: OperationTypeNode.QUERY,
+              signal: ctx.signal,
+              subgraphName: nodeSubschema.name,
+            } satisfies ExecutionRequest),
+          ) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           const counts = prepared.map(p => p.keys.length);
           const unaliased = unaliasContextResult(
@@ -602,15 +605,17 @@ export function tryExecuteEntitiesBatchWithContext(
     jobs.push(
       handleMaybePromise(
         () =>
-          separateExecutor({
-            document,
-            variables,
-            context: ctx.contextValue,
-            rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
-            operationType: OperationTypeNode.QUERY,
-            signal: ctx.signal,
-            subgraphName: nodeSubschema.name,
-          } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+          separateExecutor(
+            markNoFiles({
+              document,
+              variables,
+              context: ctx.contextValue,
+              rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
+              operationType: OperationTypeNode.QUERY,
+              signal: ctx.signal,
+              subgraphName: nodeSubschema.name,
+            } satisfies ExecutionRequest),
+          ) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
             pushMappedContextBatchErrors(

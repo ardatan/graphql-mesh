@@ -26,6 +26,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
+import { markNoFiles } from '@graphql-tools/executor-common';
 import { getDefinedRootType, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
@@ -429,16 +430,18 @@ function runEntityFetch(
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   return handleMaybePromise(
     () =>
-      executor({
-        document: node.document!,
-        variables,
-        context: ctx.contextValue,
-        rootValue: node.subschema.rootValue ?? ctx.rootValue,
-        operationType: OperationTypeNode.QUERY,
-        operationName: ctx.operation.name?.value,
-        signal: ctx.signal,
-        subgraphName: node.subschema.name,
-      }) as MaybePromise<ExecutionResult>,
+      executor(
+        markNoFiles({
+          document: node.document!,
+          variables,
+          context: ctx.contextValue,
+          rootValue: node.subschema.rootValue ?? ctx.rootValue,
+          operationType: OperationTypeNode.QUERY,
+          operationName: ctx.operation.name?.value,
+          signal: ctx.signal,
+          subgraphName: node.subschema.name,
+        }),
+      ) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         pushResultErrors(ctx, result.errors as GraphQLError[]);
@@ -545,16 +548,18 @@ function runBatchFetch(
   const fieldName = mergeEntry.fieldName;
   return handleMaybePromise(
     () =>
-      executor({
-        document: node.document!,
-        variables,
-        context: ctx.contextValue,
-        rootValue: node.subschema.rootValue ?? ctx.rootValue,
-        operationType: OperationTypeNode.QUERY,
-        operationName: ctx.operation.name?.value,
-        signal: ctx.signal,
-        subgraphName: node.subschema.name,
-      }) as MaybePromise<ExecutionResult>,
+      executor(
+        markNoFiles({
+          document: node.document!,
+          variables,
+          context: ctx.contextValue,
+          rootValue: node.subschema.rootValue ?? ctx.rootValue,
+          operationType: OperationTypeNode.QUERY,
+          operationName: ctx.operation.name?.value,
+          signal: ctx.signal,
+          subgraphName: node.subschema.name,
+        }),
+      ) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         pushResultErrors(ctx, result.errors as GraphQLError[]);
