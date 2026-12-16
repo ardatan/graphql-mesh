@@ -668,24 +668,22 @@ export function registerReuseProducer(
 }
 
 /**
- * Cached: merge selection is a single `id` or `upc` field (common federation
- * @key). Safe to match plan-stamped reuse on that field alone.
+ * Cached: merge selection is a single top-level key field (no args). Safe to
+ * match plan-stamped reuse on that field alone — name is whatever @key /
+ * selectionSet declares (`id`, `upc`, `sku`, …), not a hardcoded whitelist.
  */
-const simpleIdUpcKeyBySubschema = new WeakMap<Subschema, Map<string, 'id' | 'upc' | null>>();
+const singleKeyFieldBySubschema = new WeakMap<Subschema, Map<string, string | null>>();
 
-function simpleIdUpcKeyField(
-  nodeSubschema: Subschema,
-  entityTypeName: string,
-): 'id' | 'upc' | null {
-  let byType = simpleIdUpcKeyBySubschema.get(nodeSubschema);
+function singleKeyFieldFromMerge(nodeSubschema: Subschema, entityTypeName: string): string | null {
+  let byType = singleKeyFieldBySubschema.get(nodeSubschema);
   if (byType == null) {
     byType = new Map();
-    simpleIdUpcKeyBySubschema.set(nodeSubschema, byType);
+    singleKeyFieldBySubschema.set(nodeSubschema, byType);
   }
   if (byType.has(entityTypeName)) {
     return byType.get(entityTypeName)!;
   }
-  let result: 'id' | 'upc' | null = null;
+  let result: string | null = null;
   const mergeConfig = nodeSubschema.merge?.[entityTypeName];
   const entryPoints = (
     mergeConfig as { entryPoints?: Array<{ selectionSet?: unknown }> } | undefined
@@ -703,8 +701,9 @@ function simpleIdUpcKeyField(
         fields.push(part);
       }
     }
-    if (fields.length === 1 && (fields[0] === 'id' || fields[0] === 'upc')) {
-      result = fields[0] as 'id' | 'upc';
+    // Reject composites and keyed fields with args (`sku(region:…)`).
+    if (fields.length === 1 && fields[0] && /^[A-Za-z_][A-Za-z0-9_]*$/.test(fields[0])) {
+      result = fields[0];
     }
   } else if (
     raw != null &&
@@ -712,14 +711,26 @@ function simpleIdUpcKeyField(
     (raw as { kind?: string }).kind === 'SelectionSet'
   ) {
     const fields: string[] = [];
-    for (const sel of (raw as { selections: Array<{ kind: string; name?: { value: string } }> })
-      .selections) {
+    for (const sel of (
+      raw as {
+        selections: Array<{
+          kind: string;
+          name?: { value: string };
+          arguments?: readonly unknown[];
+        }>;
+      }
+    ).selections) {
       if (sel.kind === 'Field' && sel.name && sel.name.value !== '__typename') {
+        // Field args mean the key is not a plain parent[field] read.
+        if (sel.arguments != null && sel.arguments.length > 0) {
+          byType.set(entityTypeName, null);
+          return null;
+        }
         fields.push(sel.name.value);
       }
     }
-    if (fields.length === 1 && (fields[0] === 'id' || fields[0] === 'upc')) {
-      result = fields[0] as 'id' | 'upc';
+    if (fields.length === 1 && fields[0]) {
+      result = fields[0];
     }
   }
   byType.set(entityTypeName, result);
@@ -729,9 +740,9 @@ function simpleIdUpcKeyField(
 /**
  * Plan-stamped sources/copy: copy from objects registered under `reuseFrom`
  * node ids when type + merge-key identity match and the reuse selection is
- * satisfied. Identity comes from {@link representationKeyParts} (not `id`/`upc`
- * alone) so composite keys and key-callback renames stay correct. Single-field
- * `id`/`upc` keys use a fast path that matches master sticky Hz.
+ * satisfied. Identity comes from {@link representationKeyParts} so composite
+ * keys and key-callback renames stay correct. A single plain key field from
+ * the merge selectionSet uses a fast path (read that field on parent/source).
  */
 export function tryReuseFromPlanSources(
   ctx: BackboneExecutionContext,
@@ -758,7 +769,7 @@ export function tryReuseFromPlanSources(
     return false;
   }
   const parentType = parent.__typename;
-  const simpleField = simpleIdUpcKeyField(nodeSubschema, entityTypeName);
+  const simpleField = singleKeyFieldFromMerge(nodeSubschema, entityTypeName);
   if (simpleField != null) {
     const parentKey = parent[simpleField];
     if (parentKey == null) {
