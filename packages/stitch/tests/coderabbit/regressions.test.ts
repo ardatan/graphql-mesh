@@ -1211,6 +1211,142 @@ describe('CodeRabbit stitch regressions', () => {
       expect(parent.price).toBe(20);
     });
 
+    it('does not treat raw single-field equality as identity when the key callback differs', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      // selectionSet is `{ sku }` but identity includes variant via key callback.
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            fieldName: '_entities',
+            key: (obj: { sku: string; variant?: string }) => ({
+              __typename: 'Product',
+              id: obj.sku,
+              variant: obj.variant ?? 'default',
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: {
+        __typename: string;
+        sku: string;
+        variant: string;
+        price?: number;
+      } = { __typename: 'Product', sku: 'S1', variant: 'b' };
+      const wrong = { __typename: 'Product', sku: 'S1', variant: 'a', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [wrong]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('declines plan-stamped reuse when multi entryPoints share a raw key namespace', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'products',
+        merge: {
+          Product: {
+            entryPoints: [
+              {
+                selectionSet: '{ upc }',
+                fieldName: 'productsByUpc',
+                key: (obj: { upc?: string }) => obj.upc,
+                argsFromKeys: (keys: readonly unknown[]) => ({ upcs: keys }),
+              },
+              {
+                selectionSet: '{ sku }',
+                fieldName: 'productsBySku',
+                key: (obj: { sku?: string }) => obj.sku,
+                argsFromKeys: (keys: readonly unknown[]) => ({ skus: keys }),
+              },
+            ],
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; sku: string; price?: number } = {
+        __typename: 'Product',
+        sku: '1',
+      };
+      const upcSource = { __typename: 'Product', upc: '1', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [upcSource]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('compares stamped merge keys, not aliased display values, on the prefilter', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const { STITCH_KEY_VALUES } = await import('../../src/backbone/stitchKeyAlias.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            fieldName: '_entities',
+            key: (obj: { sku: string }) => ({ __typename: 'Product', id: obj.sku }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      // Client selected `sku: name` — raw sku is display text; stamped key differs.
+      const parent: Record<string, any> = { __typename: 'Product', sku: 'Widget' };
+      Object.defineProperty(parent, STITCH_KEY_VALUES, {
+        value: { sku: 'SKU-B' },
+        enumerable: false,
+        configurable: true,
+      });
+      const wrong: Record<string, any> = {
+        __typename: 'Product',
+        sku: 'Widget',
+        price: 10,
+      };
+      Object.defineProperty(wrong, STITCH_KEY_VALUES, {
+        value: { sku: 'SKU-A' },
+        enumerable: false,
+        configurable: true,
+      });
+      const right: Record<string, any> = {
+        __typename: 'Product',
+        sku: 'Other',
+        price: 20,
+      };
+      Object.defineProperty(right, STITCH_KEY_VALUES, {
+        value: { sku: 'SKU-B' },
+        enumerable: false,
+        configurable: true,
+      });
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [wrong, right]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(true);
+      expect(parent.price).toBe(20);
+    });
+
     it('keeps independently gated same-key fields when flattening selections', async () => {
       const { flattenSameTypeSelections } =
         await import('../../src/backbone/plan/selection/setBasics.js');

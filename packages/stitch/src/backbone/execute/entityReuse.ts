@@ -225,7 +225,14 @@ export function representationKeyParts(
   if (entry) {
     // Always go through entry.key — a key callback may map parent.sku → {id},
     // so reading parent[learnedField] would collide unrelated entities.
-    const key = entry.key(keyedParent);
+    // Incomplete producers / rejecting callbacks must be a reuse miss, not a
+    // thrown error that aborts a valid destination parent lookup.
+    let key: any;
+    try {
+      key = entry.key(keyedParent);
+    } catch {
+      return null;
+    }
     if (key == null) {
       return null;
     }
@@ -270,11 +277,15 @@ export function representationKeyParts(
     }
   }
   if (typeof mergeConfig.key === 'function') {
-    const key = mergeConfig.key(keyedParent);
-    if (key == null) {
+    try {
+      const key = mergeConfig.key(keyedParent);
+      if (key == null) {
+        return null;
+      }
+      return { kind: 'key', identity: getRepresentationIdentity(key) };
+    } catch {
       return null;
     }
-    return { kind: 'key', identity: getRepresentationIdentity(key) };
   }
   return null;
 }
@@ -668,9 +679,10 @@ export function registerReuseProducer(
 }
 
 /**
- * Cached: merge selection is a single top-level key field (no args). Safe to
- * match plan-stamped reuse on that field alone — name is whatever @key /
- * selectionSet declares (`id`, `upc`, `sku`, …), not a hardcoded whitelist.
+ * Cached: merge selection is a single top-level key field (no args). Used only
+ * as a cheap prefilter before {@link representationKeyParts} — never as the
+ * sole identity check (key callbacks / stamped keys can disagree with raw
+ * parent[field]).
  */
 const singleKeyFieldBySubschema = new WeakMap<Subschema, Map<string, string | null>>();
 
@@ -688,7 +700,8 @@ function singleKeyFieldFromMerge(nodeSubschema: Subschema, entityTypeName: strin
   const entryPoints = (
     mergeConfig as { entryPoints?: Array<{ selectionSet?: unknown }> } | undefined
   )?.entryPoints;
-  // Multi-key entryPoints need full representation identity.
+  // Multi-key entryPoints need full representation identity (and plan-source
+  // reuse declines entirely — see tryReuseFromPlanSources).
   if (entryPoints != null && entryPoints.length > 1) {
     byType.set(entityTypeName, null);
     return null;
@@ -737,12 +750,19 @@ function singleKeyFieldFromMerge(nodeSubschema: Subschema, entityTypeName: strin
   return result;
 }
 
+function mergeHasAmbiguousEntryPoints(nodeSubschema: Subschema, entityTypeName: string): boolean {
+  const entryPoints = (
+    nodeSubschema.merge?.[entityTypeName] as { entryPoints?: readonly unknown[] } | undefined
+  )?.entryPoints;
+  return entryPoints != null && entryPoints.length > 1;
+}
+
 /**
  * Plan-stamped sources/copy: copy from objects registered under `reuseFrom`
  * node ids when type + merge-key identity match and the reuse selection is
- * satisfied. Identity comes from {@link representationKeyParts} so composite
- * keys and key-callback renames stay correct. A single plain key field from
- * the merge selectionSet uses a fast path (read that field on parent/source).
+ * satisfied. Identity always comes from {@link representationKeyParts}. A
+ * single plain key field is only a stamped-key prefilter so mismatched
+ * sources skip the callback; multi-entryPoint namespaces decline reuse.
  */
 export function tryReuseFromPlanSources(
   ctx: BackboneExecutionContext,
@@ -768,38 +788,20 @@ export function tryReuseFromPlanSources(
   if (producers == null || producers.size === 0) {
     return false;
   }
-  const parentType = parent.__typename;
-  const simpleField = singleKeyFieldFromMerge(nodeSubschema, entityTypeName);
-  if (simpleField != null) {
-    const parentKey = parent[simpleField];
-    if (parentKey == null) {
-      return false;
-    }
-    for (const id of reuseFrom) {
-      const sources = producers.get(id);
-      if (!sources?.length) {
-        continue;
-      }
-      for (const source of sources) {
-        if (parentType != null && source.__typename != null && source.__typename !== parentType) {
-          continue;
-        }
-        if (source[simpleField] !== parentKey) {
-          continue;
-        }
-        if (!reuseSelectionSatisfiedBy(source, reuseSelection, ctx.schema)) {
-          continue;
-        }
-        copyReuseSelection(parent, source, reuseSelection, ctx.schema);
-        return true;
-      }
-    }
+  // productsByUpc vs productsBySku can share a raw key value under composite
+  // batched identity — decline plan-source reuse when namespaces are ambiguous.
+  if (mergeHasAmbiguousEntryPoints(nodeSubschema, entityTypeName)) {
     return false;
   }
   const parentParts = representationKeyParts(parent, nodeSubschema, entityTypeName);
   if (parentParts == null) {
     return false;
   }
+  const parentType = parent.__typename;
+  const simpleField = singleKeyFieldFromMerge(nodeSubschema, entityTypeName);
+  const stampedParent = simpleField != null ? parentWithStitchKeysAsFields(parent) : null;
+  const parentFastKey =
+    simpleField != null && stampedParent != null ? stampedParent[simpleField] : undefined;
   for (const id of reuseFrom) {
     const sources = producers.get(id);
     if (!sources?.length) {
@@ -808,6 +810,12 @@ export function tryReuseFromPlanSources(
     for (const source of sources) {
       if (parentType != null && source.__typename != null && source.__typename !== parentType) {
         continue;
+      }
+      if (simpleField != null && parentFastKey != null) {
+        const stampedSource = parentWithStitchKeysAsFields(source);
+        if (stampedSource[simpleField] !== parentFastKey) {
+          continue;
+        }
       }
       const sourceParts = representationKeyParts(source, nodeSubschema, entityTypeName);
       if (
