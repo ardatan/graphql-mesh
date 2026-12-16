@@ -5,12 +5,12 @@ import { executeBatchFetchNode } from './batchFetchNode.js';
 import { executeCompiledBatchFetch, tryCompileBatchFetch } from './compiledBatch.js';
 import { runOneNode } from './dataflow.js';
 import { executeFetchNode, prefetchEntityFetch } from './fetchNode.js';
-import { prefetchPlanFor } from './prefetchSchedule.js';
 import {
   executeLeanScheduleSelection,
   nodeUsesThinRunner,
   planEnablesLeanSchedule,
 } from './leanSchedule.js';
+import { prefetchPlanFor } from './prefetchSchedule.js';
 
 const runnersBySelection = new WeakMap<
   QueryPlanNodes,
