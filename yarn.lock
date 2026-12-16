@@ -8666,7 +8666,7 @@ __metadata:
     get-tsconfig: "npm:^4.14.7"
     graphql: "npm:17.1.0"
     graphql-import-node: "npm:^0.0.5"
-    graphql-tag: "npm:^2.12.7"
+    graphql-tag: "npm:^2.13.0"
     graphql-ws: "npm:^6.4.1"
     graphql-yoga: "npm:^6.1.1"
     jiti: "npm:^2.7.0"
