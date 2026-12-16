@@ -8589,7 +8589,7 @@ __metadata:
     "@opentelemetry/api": "npm:^1.10.0"
     "@smithy/protocol-http": "npm:^5.6.2"
     "@smithy/signature-v4": "npm:^5.7.6"
-    "@types/ioredis-mock": "npm:8.2.8"
+    "@types/ioredis-mock": "npm:8.2.9"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
     ioredis: "npm:^6.1.1"
@@ -19404,12 +19404,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/ioredis-mock@npm:8.2.8":
-  version: 8.2.8
-  resolution: "@types/ioredis-mock@npm:8.2.8"
+"@types/ioredis-mock@npm:8.2.9":
+  version: 8.2.9
+  resolution: "@types/ioredis-mock@npm:8.2.9"
   peerDependencies:
-    ioredis: ^5
-  checksum: 10c0/af7a6546b2f43f4c8af4ef1deb453d1e436d901bd9e25d23b0e100b6170712ae38e72ca022fd12fa3616b4abe8ceee5a5b483db8774a99b3403ee3d2097fb9c6
+    ioredis: ^5 || ^6
+  checksum: 10c0/37e803ae251f92dd0de0c6885fdca37645e5a7ba0af8fd270d1eabc9b76508b6e4f78cc79074a53af9caab7112c1ab1a30603d5f2748b34eb3055a6dbd4eb2ce
   languageName: node
   linkType: hard
 
