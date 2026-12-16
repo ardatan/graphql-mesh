@@ -9612,5 +9612,69 @@ describe('backbone plan quality', () => {
       expect(seenVariables).toEqual({ n: 1 });
       expect(seenVariables).not.toHaveProperty('unused');
     });
+
+    it('locates thrown hop errors at each root field path', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+            ping: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+            ping: () => 'pong',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async () => {
+              throw new GraphQLError('The operation was aborted due to timeout', {
+                extensions: {
+                  code: 'GATEWAY_TIMEOUT',
+                  http: { status: 504 },
+                },
+              });
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          hello
+          alias: ping
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect(result.data).toEqual({ hello: null, alias: null });
+      expect(result.errors).toHaveLength(2);
+      expect(result.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            message: 'The operation was aborted due to timeout',
+            path: ['hello'],
+            extensions: expect.objectContaining({ code: 'GATEWAY_TIMEOUT' }),
+            locations: [
+              expect.objectContaining({ line: expect.any(Number), column: expect.any(Number) }),
+            ],
+          }),
+          expect.objectContaining({
+            message: 'The operation was aborted due to timeout',
+            path: ['alias'],
+            extensions: expect.objectContaining({ code: 'GATEWAY_TIMEOUT' }),
+          }),
+        ]),
+      );
+    });
   });
 });

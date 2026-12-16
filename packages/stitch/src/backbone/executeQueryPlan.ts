@@ -1,9 +1,10 @@
-import { GraphQLError, type GraphQLSchema } from 'graphql';
+import type { GraphQLError, GraphQLSchema } from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
+import { errorFromFetchThrow } from './execute/errors.js';
 import { getSubschemaExecutor } from './execute/executors.js';
 import { planEnablesLeanWire } from './execute/leanWire.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
@@ -102,14 +103,26 @@ export function executeQueryPlan(
         }) as MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>>,
       result => result,
       err => {
-        // Match classic Fetch transport failure: GraphQL result, not a rejection.
-        const graphQLError =
-          err instanceof GraphQLError
-            ? err
-            : new GraphQLError(err instanceof Error ? err.message : String(err), {
-                originalError: err instanceof Error ? err : undefined,
-              });
-        return { data: null, errors: [graphQLError] };
+        // Match classic root Fetch `writeRootThrowFailure`: locate at each
+        // root response key (lean remapping never runs on passthrough).
+        // Passthrough eligibility already excludes non-null roots, so field
+        // nulls are safe without gateway null bubbling.
+        const errors: GraphQLError[] = [];
+        const data: Record<string, null> = Object.create(null);
+        for (const node of plan.plan.nodes) {
+          if (node.kind !== 'Fetch' || node.rootField == null) {
+            continue;
+          }
+          const responseKey = node.rootField.alias?.value ?? node.rootField.name.value;
+          errors.push(errorFromFetchThrow(err, subschema, responseKey, node.rootField));
+          data[responseKey] = null;
+        }
+        if (errors.length === 0) {
+          // No stamped root fields (should not happen on eligible plans).
+          errors.push(errorFromFetchThrow(err, subschema, 'unknown'));
+          return { data: null, errors };
+        }
+        return { data, errors };
       },
       () => {
         setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
