@@ -1621,14 +1621,16 @@ export function buildSelectionForType(
     // Bare `$` drops enum `->match` arms after `@enum` is stripped.
     // Merge by top-level field block (brace-aware). Line-by-line dedupe would
     // drop subsequent `}` closers and corrupt nested selections. Shared nests
-    // (e.g. `detail { first }` ∪ `detail { second }`) merge recursively;
-    // conflicting remapped leaves prefer the non-transform form.
+    // merge recursively. Prefer remapped shared leaves only on plain open
+    // unions: status/discriminator paths keep first-wins so an Int member that
+    // landed first is not rewritten when a later enum shares the field.
+    const preferRemappedSharedLeaves = !statusExtras && !discTypename;
     const merged = new Map<string, string>();
     for (const member of members) {
       const part = buildSelectionForType(member, { ...nestedOpts, depth: depth + 1 });
       if (!part) continue;
       for (const [key, block] of extractTopLevelSelectionFields(part)) {
-        mergeUnionMemberFieldBlock(merged, key, block);
+        mergeUnionMemberFieldBlock(merged, key, block, preferRemappedSharedLeaves);
       }
     }
     const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
@@ -1655,7 +1657,7 @@ export function buildSelectionForType(
           });
           if (!part) continue;
           for (const [key, block] of extractTopLevelSelectionFields(part)) {
-            mergeUnionMemberFieldBlock(leafMerged, key, block);
+            mergeUnionMemberFieldBlock(leafMerged, key, block, preferRemappedSharedLeaves);
           }
         }
         const leafSelection = [
@@ -2069,33 +2071,40 @@ function isAbstractSpreadSelectionBlock(block: string): boolean {
 }
 
 /**
- * Body inside the outermost field `{ … }` subselection, or undefined if leaf.
- * Ignores braces inside quoted strings (enum JSON values like `"{a}"`).
+ * Index of a field-body `{` at paren/bracket depth 0 (skips quotes). Returns -1
+ * when the only braces sit inside `->match([...])` / call arguments.
  */
-function extractFieldSubselectionBody(block: string): string | undefined {
-  // Abstract spreads are atomic — never treat their match `{ … }` arms as a field body.
-  if (isAbstractSpreadSelectionBlock(block)) {
-    return undefined;
-  }
-  let open = -1;
+function indexOfFieldSubselectionBrace(block: string): number {
+  let depthParen = 0;
+  let depthBracket = 0;
   for (let i = 0; i < block.length; i++) {
     const ch = block[i];
     if (ch === '"' || ch === "'") {
       i = skipQuotedSelectionString(block, i);
       continue;
     }
-    if (ch === '{') {
-      open = i;
-      break;
+    if (ch === '(') depthParen++;
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1);
+    else if (ch === '[') depthBracket++;
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1);
+    else if (ch === '{' && depthParen === 0 && depthBracket === 0) {
+      return i;
     }
   }
-  if (open < 0) {
+  return -1;
+}
+
+/**
+ * Body inside the outermost field `{ … }` subselection, or undefined if leaf.
+ * Ignores braces inside quoted strings and inside `()` / `[]` (match args).
+ */
+function extractFieldSubselectionBody(block: string): string | undefined {
+  // Abstract spreads are atomic — never treat their match `{ … }` arms as a field body.
+  if (isAbstractSpreadSelectionBlock(block)) {
     return undefined;
   }
-  // Field subselection is `{ … }` immediately after the field/alias path — not
-  // braces that only appear later inside `->match([...])` string/object arms.
-  const before = block.slice(0, open).trimEnd();
-  if (/->\w*$/.test(before) || before.endsWith('(') || before.endsWith('[')) {
+  const open = indexOfFieldSubselectionBrace(block);
+  if (open < 0) {
     return undefined;
   }
   const close = findMatchingSelectionCloser(block, open);
@@ -2115,11 +2124,17 @@ function selectionBlockHasValueTransform(block: string): boolean {
 
 /**
  * Merge one member field block into a shared map for plain-union flatten.
- * Compatible nested selections merge recursively. Remapped enum leaves keep
- * their `->match(..., [@, @])` so sibling Int values still pass through.
- * Distinct abstract spreads stay whole (appended); never collapse to bare `...`.
+ * Compatible nested selections merge recursively. On plain open unions,
+ * remapped enum leaves win over bare (`->match(..., [@, @])` still passes
+ * non-matching Ints). Status/discriminator merges keep first-wins. Conflicting
+ * abstract spreads keep the first complete expression (never concatenate).
  */
-function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, block: string): void {
+function mergeUnionMemberFieldBlock(
+  merged: Map<string, string>,
+  key: string,
+  block: string,
+  preferRemappedSharedLeaves = true,
+): void {
   const existing = merged.get(key);
   if (!existing) {
     merged.set(key, block);
@@ -2128,13 +2143,13 @@ function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, bl
   if (normalizeSelectionBlock(existing) === normalizeSelectionBlock(block)) {
     return;
   }
-  // Abstract spreads are atomic units — keep both complete expressions.
+  // Abstract spreads are atomic: keep the first complete expression so a later
+  // nested union cannot overwrite a valid `__typename` via concatenated spreads.
   if (
     key === '...' ||
     isAbstractSpreadSelectionBlock(existing) ||
     isAbstractSpreadSelectionBlock(block)
   ) {
-    merged.set(key, `${existing}\n${block}`);
     return;
   }
   const existingBody = extractFieldSubselectionBody(existing);
@@ -2142,33 +2157,23 @@ function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, bl
   if (existingBody != null && incomingBody != null) {
     const nestedMerged = new Map<string, string>();
     for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(existingBody)) {
-      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferRemappedSharedLeaves);
     }
     for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(incomingBody)) {
-      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferRemappedSharedLeaves);
     }
-    let prefixEnd = existing.indexOf('{');
-    for (let i = 0; i < existing.length; i++) {
-      const ch = existing[i];
-      if (ch === '"' || ch === "'") {
-        i = skipQuotedSelectionString(existing, i);
-        continue;
-      }
-      if (ch === '{') {
-        prefixEnd = i;
-        break;
-      }
-    }
-    const prefix = existing.slice(0, prefixEnd).trimEnd();
+    const prefixEnd = indexOfFieldSubselectionBrace(existing);
+    const prefix = existing.slice(0, prefixEnd < 0 ? existing.length : prefixEnd).trimEnd();
     merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
+    return;
+  }
+  if (!preferRemappedSharedLeaves) {
+    // Status / discriminator: first-wins for remapped-vs-bare and other leaf conflicts.
     return;
   }
   const existingRemap = selectionBlockHasValueTransform(existing);
   const incomingRemap = selectionBlockHasValueTransform(block);
-  // Prefer remapped enum/`->match` with passthrough fallback over bare: non-matching
-  // values (e.g. Int sibling) still flow through `[@, @]`, while the enum member keeps
-  // its JSON→GQL mapping after `@enum` is stripped (Architecture Finding on #10198).
-  // Else keep existing (remapped wins, conflicting remaps keep first, bare/alias keep first).
+  // Plain open unions: prefer remapped enum/`->match` with passthrough over bare.
   if (!existingRemap && incomingRemap) {
     merged.set(key, block);
   }

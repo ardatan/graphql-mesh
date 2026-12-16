@@ -623,9 +623,47 @@ describe('Federation Connectors annotations', () => {
       new GraphQLUnionType({ name: 'SpreadParents', types: [A, B] }) as any,
       { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
     );
-    // Must not collapse conflicting nested abstract spreads to a bare `...` key.
+    // Keep the first complete nested abstract spread; never emit a bare `...` key.
     expect(selection).not.toMatch(/(?:^|\n)\s*\.\.\.\s*(?:\n|$)/);
     expect(selection).toMatch(/\.\.\.\s*\$\(/);
+    // Must not concatenate a second conflicting nested spread for the same field.
+    const spreadCount = (selection.match(/\.\.\.\s*\$\(/g) || []).length;
+    expect(spreadCount).toBe(1);
+  });
+
+  it('does not treat object braces inside match array args as field bodies (#10198)', () => {
+    const CodeA = new GraphQLEnumType({
+      name: 'ArrBraceCodeA',
+      values: {
+        A: { extensions: { directives: { enum: [{ value: [1, { b: 2 }] }] } } },
+      },
+    });
+    const Nested = new GraphQLObjectType({
+      name: 'ArrBraceNested',
+      fields: { first: { type: GraphQLString } },
+    });
+    const Left = new GraphQLObjectType({
+      name: 'ArrBraceLeft',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: CodeA },
+      },
+    });
+    const Right = new GraphQLObjectType({
+      name: 'ArrBraceRight',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: Nested },
+      },
+    });
+    const selection = buildSelectionForType(
+      new GraphQLUnionType({ name: 'ArrBraceCodes', types: [Left, Right] }) as any,
+      { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+    );
+    // Remapped enum must stay a complete `->match` expression (not rebuilt from a
+    // prefix that ended at the `{` inside `[1,{"b":2}]`).
+    expect(selection).toMatch(/code:\s*code->match\(/);
+    expect(selection).toContain('"b"');
   });
 
   it('does not treat quoted braces inside enum match arms as nested field bodies (#10198)', () => {

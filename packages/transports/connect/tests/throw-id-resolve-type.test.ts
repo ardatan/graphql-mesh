@@ -260,6 +260,24 @@ describe('abstract resolveType __throw_* discriminators', () => {
     expect(ab(payload, null as any, null as any, null as any)).toBe('AppResolveA');
   });
 
+  it('open oneOf: xmlScalarUnwrap still counts as payload-backed required (#10198)', () => {
+    const sdl = `
+      union Result = OpenA | OpenB
+      type OpenA { x: String! name: String! aux: String }
+      type OpenB { y: String! }
+      type Query { r: Result }
+    `;
+    const schema = processDirectives(buildSchema(sdl), {});
+    const OpenA = schema.getType('OpenA') as GraphQLObjectType;
+    const OpenB = schema.getType('OpenB') as GraphQLObjectType;
+    // processDirectives installs xmlScalarUnwrap on ordinary scalar fields.
+    expect(OpenA.getFields().name.resolve?.name).toBe('xmlScalarUnwrap');
+    const resolveType = getTypeResolverForAbstractType({ possibleTypes: [OpenA, OpenB] });
+    // Null-valued required `name` must still invalidate A despite xmlScalarUnwrap.
+    const payload = { x: 'extra', name: null, aux: 'extra', y: 'B' };
+    expect(resolveType(payload, null as any, null as any, null as any)).toBe('OpenB');
+  });
+
   it('open oneOf: extra keys do not beat a valid member missing required fields (#10198)', () => {
     const A = new GraphQLObjectType({
       name: 'OpenA',

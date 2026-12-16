@@ -711,11 +711,15 @@ export function evalMatchMethod(
     const keyRaw = comma >= 0 ? inner.slice(0, comma).trim() : inner.trim();
     if (keyRaw === '@') {
       const valueRaw = comma >= 0 ? inner.slice(comma + 1).trim() : 'null';
-      // Missing left: omit for passthrough `@` / object-literal projection so
-      // nested body fields stay absent. Explicit defaults (`$("x")`, literals)
-      // still evaluate — caller-authored mappings must keep their default arm.
+      // Missing left: omit for passthrough `@` and operand object projections
+      // (`{ id }`). Constant object defaults (`{ label: $("fallback") }`) and
+      // scalar defaults still evaluate.
       if (left === undefined) {
-        if (valueRaw === '@' || valueRaw.startsWith('{')) {
+        if (valueRaw === '@') {
+          fallback = undefined;
+          continue;
+        }
+        if (valueRaw.startsWith('{') && !isConstantObjectMatchDefault(valueRaw)) {
           fallback = undefined;
           continue;
         }
@@ -746,6 +750,24 @@ export function evalMatchMethod(
     }
   }
   return fallback;
+}
+
+/**
+ * True when an object-literal match default only uses `$("…")` / literals (no
+ * bare field paths). Missing-left omission applies to operand projections only.
+ */
+function isConstantObjectMatchDefault(valueRaw: string): boolean {
+  if (!valueRaw.startsWith('{') || !valueRaw.endsWith('}')) {
+    return false;
+  }
+  let scrubbed = valueRaw.slice(1, -1);
+  scrubbed = scrubbed.replace(/\$\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\)/g, ' ');
+  scrubbed = scrubbed.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ');
+  scrubbed = scrubbed.replace(/\b(?:true|false|null)\b/g, ' ');
+  scrubbed = scrubbed.replace(/\b\d+(?:\.\d+)?\b/g, ' ');
+  // Drop `key:` labels; leftover idents are bare field refs / `$` paths.
+  scrubbed = scrubbed.replace(/[A-Za-z_][\w]*\s*:/g, ' ');
+  return !/[A-Za-z_$]/.test(scrubbed);
 }
 
 /**

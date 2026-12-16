@@ -10,6 +10,9 @@ import {
 } from 'graphql';
 import { getConnectArgsFromNode } from './connect.js';
 
+/** Transport wrappers that still read `root[fieldName]` from the parent payload. */
+const PAYLOAD_READING_RESOLVER_NAMES = new Set(['xmlScalarUnwrap', 'xmlListPluralization']);
+
 function fieldResolvedIndependently(field: {
   resolve?: unknown;
   astNode?: unknown;
@@ -19,13 +22,20 @@ function fieldResolvedIndependently(field: {
     return true;
   }
   const resolve = field.resolve;
-  // Application / Mesh field resolvers run after type selection; they need not
-  // be present on the parent payload. Keep GraphQL's defaultFieldResolver in.
-  return (
-    typeof resolve === 'function' &&
-    resolve !== defaultFieldResolver &&
-    (resolve as { name?: string }).name !== 'defaultFieldResolver'
-  );
+  if (typeof resolve !== 'function') {
+    return false;
+  }
+  const name = (resolve as { name?: string }).name;
+  // defaultFieldResolver and XML/SOAP payload readers still require parent keys.
+  if (
+    resolve === defaultFieldResolver ||
+    name === 'defaultFieldResolver' ||
+    (name != null && PAYLOAD_READING_RESOLVER_NAMES.has(name))
+  ) {
+    return false;
+  }
+  // Genuine application resolvers run after type selection.
+  return true;
 }
 
 /**

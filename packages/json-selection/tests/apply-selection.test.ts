@@ -185,7 +185,10 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
   it('keeps explicit match defaults when the left value is missing', () => {
     const sel = 'label: missing->match([null, null], [@, $("fallback")])';
     expect(applySelection(sel, {}, extras)).toEqual({ label: 'fallback' });
-    // Object-literal / `@` arms still omit when left is absent.
+    // Constant object defaults still evaluate; operand projections / `@` omit.
+    expect(
+      applySelection('out: missing->match([@, { label: $("fallback") }])', {}, extras),
+    ).toEqual({ out: { label: 'fallback' } });
     expect(applySelection('n: missing->match([@, @])', {}, extras)).toStrictEqual({});
     expect(applySelection('n: missing->match([@, { id }])', {}, extras)).toStrictEqual({});
   });
