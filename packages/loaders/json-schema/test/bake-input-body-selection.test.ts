@@ -140,35 +140,29 @@ describe('bakeInputBodySelection', () => {
   });
 
   it('preserves null / omits missing / remaps nested enum via generated body (#10198)', () => {
-    // Remap via enum `.value`; nested object uses @resolveRootField for hyphenated keys.
-    const schema = buildSchema(/* GraphQL */ `
-      ${ResolveRootField}
-      enum TermsNested {
-        _0
-        _30
-        _60
-      }
-      input SettingsInput {
-        terms: TermsNested
-        postal_code: String @resolveRootField(field: "postal-code")
-      }
-      input OrderInput {
-        settings: SettingsInput
-      }
-      type Query {
-        _: Boolean
-      }
-    `);
-    // GraphQL SDL enums use name===value; override .value like the loader does.
-    const Terms = schema.getType('TermsNested') as GraphQLEnumType;
-    for (const [name, val] of [
-      ['_0', 0],
-      ['_30', 30],
-      ['_60', 60],
-    ] as const) {
-      (Terms.getValue(name) as { value: number }).value = val;
-    }
-    const inputType = schema.getType('OrderInput') as GraphQLInputObjectType;
+    // Nested remapped enum alone triggers hasRemap + wrapNullableObjectBodyField.
+    // (No @resolveRootField: that directive is compose-time only and stripped from
+    // published SDL after body bake; key-remap cases are covered by the tests above.)
+    const Terms = new GraphQLEnumType({
+      name: 'TermsNested',
+      values: {
+        _0: { value: 0 },
+        _30: { value: 30 },
+        _60: { value: 60 },
+      },
+    });
+    const Settings = new GraphQLInputObjectType({
+      name: 'SettingsInput',
+      fields: {
+        terms: { type: Terms },
+      },
+    });
+    const inputType = new GraphQLInputObjectType({
+      name: 'OrderInput',
+      fields: {
+        settings: { type: Settings },
+      },
+    });
     const args = [
       {
         name: 'input',
@@ -183,8 +177,9 @@ describe('bakeInputBodySelection', () => {
 
     const bakedBare = bakeInputBodySelection('$args.input', args);
     expect(bakedBare).toMatch(/settings:\s*settings->match\(\[null,\s*null\],\s*\[@,\s*\{/);
-    expect(bakedBare).toMatch(/terms:\s*terms->match\(/);
-    expect(bakedBare).toMatch(/"postal-code":\s*postal_code/);
+    expect(bakedBare).toMatch(
+      /terms:\s*terms->match\(\["_0",\s*0\],\s*\["_30",\s*30\],\s*\["_60",\s*60\],\s*\[@,\s*@\]\)/,
+    );
 
     // Strip `$args.input { … }` wrapper for applySelection against a plain object root.
     const nestedSel = bakedBare.replace(/^\$args\.input\s*\{\s*/, '').replace(/\s*\}\s*$/, '');
@@ -192,10 +187,8 @@ describe('bakeInputBodySelection', () => {
 
     expect(applySelection(nestedSel, { settings: null }, extras)).toEqual({ settings: null });
     expect(applySelection(nestedSel, {}, extras)).toStrictEqual({});
-    expect(
-      applySelection(nestedSel, { settings: { terms: '_30', postal_code: '123' } }, extras),
-    ).toEqual({
-      settings: { terms: 30, 'postal-code': '123' },
+    expect(applySelection(nestedSel, { settings: { terms: '_30' } }, extras)).toEqual({
+      settings: { terms: 30 },
     });
 
     const bakedBase = bakeInputBodySelection(
