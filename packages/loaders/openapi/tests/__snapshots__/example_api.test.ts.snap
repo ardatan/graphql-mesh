@@ -16,7 +16,7 @@ type address {"""The street a user lives in""" street:String """The city a user 
 scalar code @regexp(subgraph:"example_api" pattern:"^[^\\\\s]+(\\\\s[^\\\\s]+)*$") @typescript(subgraph:"example_api"
 type:"string")
 type query_getUsers_items_nomenclature {suborder:String family:String! familyCircular:familyObject genus:String species:String}
-type familyObject {family:String! familyCircular:familyObject_familyCircular} """Connect cycle wrapper for familyObject.familyCircular."""
+type familyObject {family:String! familyCircular:familyObject_familyCircular}
 type familyObject_familyCircular {family:String!} """A company is the employer of many users"""
 type company {"""The identifier of a company""" id:UUID """The legal name of a company""" name:String """The legal form of a company""" legalForm:String """The identifier of the user who is CEO of the company""" ceoUsername:String """The offices of a company""" offices:[address] """Allows to fetch the company's CEO user.""" ceoUser:user @connect(source:"example_api" http:{GET:"/users/{$this.ceoUsername}"} selection:"""username name address {street city} address2 {street city} employerId hobbies status nomenclature {suborder family familyCircular {family familyCircular {family}} genus species}""")} """A field whose value is a generic Universally Unique Identifier:https://en.wikipedia.org/wiki/Universally_unique_identifier."""
 scalar UUID """A car"""

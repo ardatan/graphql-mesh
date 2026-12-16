@@ -418,6 +418,34 @@ describe('filter + hoist Connectors selection integration', () => {
     expect(printed).not.toMatch(/selection:\s*"[^"]*\bsecret\b/);
   });
 
+  it('keeps unquoted ?? null operand with the alias when filtering the source field', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(source: "rest", http: { GET: "/user" }, selection: "secret: secret ?? null name")
+      }
+      type User {
+        secret: String
+        name: String
+      }
+    `);
+    const next = createFilterTransform({ filters: ['User.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    const printed = printSchemaWithDirectives(next);
+    expect(printed).toMatch(/selection:\s*"name"/);
+    expect(printed).not.toMatch(/\?\?/);
+    expect(printed).not.toMatch(/\bnull\b/);
+    expect(printed).not.toMatch(/selection:\s*"[^"]*\bsecret\b/);
+  });
+
   it('strips inaccessible descendants under a self-ref nest of the same type', () => {
     const schema = buildSchema(/* GraphQL */ `
       ${directives}

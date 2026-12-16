@@ -696,6 +696,15 @@ function splitTopLevelConnectSelectionBlocks(selection: string): string[] {
             i++;
             continue;
           }
+          // After `??` / `?!`, the next literal/ident is still part of the value
+          // (`secret: secret ?? null name` must keep `null` with the alias).
+          if (
+            /(?:\?\?|\?!)$/.test(afterColon) &&
+            /^(?:null|true|false|[A-Za-z_][A-Za-z0-9_]*|\d)/.test(rest)
+          ) {
+            i++;
+            continue;
+          }
           if (/^[A-Za-z_][A-Za-z0-9_]*(?:\s*[:{]|\s|$)/.test(rest)) {
             break;
           }
