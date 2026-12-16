@@ -65,10 +65,12 @@ function resolveInputDefaultValue(
 
 /**
  * Per-request copy so resolvers cannot mutate plan-held list/input defaults.
- * Plain data / arrays / `Date` / `Map` / `Set` are copied through one identity
- * map so cycles and shared refs stay shared within the copy. Opaque scalar
- * runtimes (custom class instances, method-bearing plain objects) keep
- * identity — `structuredClone` would drop their methods or throw.
+ * Plain data / arrays / base `Date` / `Map` / `Set` are copied through one
+ * identity map so cycles and shared refs stay shared within the copy. Opaque
+ * scalar runtimes (custom classes / Date|Map|Set subclasses, method-bearing
+ * plain objects) keep identity. Plain-object copies keep `Object.prototype`
+ * so scalar defaults stay compatible with `hasOwnProperty` etc.; GraphQL
+ * input-object coerce bags still use null-prototype separately.
  */
 function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown {
   if (value == null || typeof value !== 'object') {
@@ -89,12 +91,13 @@ function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
     const map = seen ?? new Map<object, unknown>();
-    if (value instanceof Date) {
+    // Only base built-ins: subclasses (RichDate extends Date) keep identity.
+    if (value instanceof Date && proto === Date.prototype) {
       const out = new Date(value.getTime());
       map.set(value, out);
       return out;
     }
-    if (value instanceof Map) {
+    if (value instanceof Map && proto === Map.prototype) {
       const out = new Map();
       map.set(value, out);
       for (const [key, entry] of value as Map<unknown, unknown>) {
@@ -102,7 +105,7 @@ function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown
       }
       return out;
     }
-    if (value instanceof Set) {
+    if (value instanceof Set && proto === Set.prototype) {
       const out = new Set();
       map.set(value, out);
       for (const entry of value as Set<unknown>) {
@@ -110,7 +113,7 @@ function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown
       }
       return out;
     }
-    // Custom class / host object: keep identity and register the share.
+    // Custom class / host object / built-in subclass: keep identity.
     map.set(value, value);
     return value;
   }
@@ -124,29 +127,13 @@ function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown
       return value;
     }
   }
-  const out: Record<string, unknown> = Object.create(null);
+  const out: Record<string, unknown> = {};
   const map = seen ?? new Map<object, unknown>();
   map.set(value, out);
   for (const key of keys) {
     out[key] = cloneDefaultValue(record[key], map);
   }
   return out;
-}
-
-/** True when `inputType` (after NonNull / List wrappers) is `target`. */
-function inputTypeRefersTo(inputType: GraphQLInputType, target: GraphQLInputType): boolean {
-  let current: GraphQLInputType = inputType;
-  for (;;) {
-    if (isNonNullType(current)) {
-      current = current.ofType;
-      continue;
-    }
-    if (isListType(current)) {
-      current = current.ofType;
-      continue;
-    }
-    return current === target;
-  }
 }
 
 export type VariableCoerceResult =
@@ -336,15 +323,11 @@ function compileType(
       entry.hasDefault = defaultValue !== undefined;
       entry.required = isNonNullType(field.type) && defaultValue === undefined;
     };
-    // Non-self-referential defaults first so a later recursive default can
-    // pick up sibling field defaults regardless of SDL / config field order.
-    for (let i = 0; i < fieldDefs.length; i++) {
-      if (!inputTypeRefersTo(fieldDefs[i]!.field.type, type)) {
-        finalizeFieldDefault(i);
-      }
-    }
-    for (let i = 0; i < fieldDefs.length; i++) {
-      if (inputTypeRefersTo(fieldDefs[i]!.field.type, type)) {
+    // Re-resolve every field up to depth N so sibling and indirect defaults
+    // (A → B → A) see each other regardless of declaration order. Defaults
+    // that terminate with explicit nulls converge; we do not chase cycles.
+    for (let pass = 0; pass < fieldDefs.length; pass++) {
+      for (let i = 0; i < fieldDefs.length; i++) {
         finalizeFieldDefault(i);
       }
     }

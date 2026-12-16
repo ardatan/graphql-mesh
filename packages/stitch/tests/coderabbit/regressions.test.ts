@@ -957,12 +957,19 @@ describe('CodeRabbit stitch regressions', () => {
           return this.label;
         }
       }
+      class RichDate extends Date {
+        read() {
+          return this.toISOString();
+        }
+      }
       const planDate = new Date('2020-01-02T00:00:00.000Z');
+      const planRich = new RichDate('2020-01-03T00:00:00.000Z');
       const planMap = new Map<string, unknown>([
         ['n', 1],
         ['ref', planDate],
       ]);
       const planOpaque = new OpaqueScalar('x');
+      const planPlain = { flag: true };
       const sharedBag = {
         when: planDate,
         again: planDate,
@@ -974,6 +981,8 @@ describe('CodeRabbit stitch regressions', () => {
           when: { type: Any, defaultValue: planDate },
           bag: { type: Any, defaultValue: planMap },
           opaque: { type: Any, defaultValue: planOpaque },
+          rich: { type: Any, defaultValue: planRich },
+          plain: { type: Any, defaultValue: planPlain },
           linked: { type: Any, defaultValue: sharedBag },
         }),
       });
@@ -1002,15 +1011,23 @@ describe('CodeRabbit stitch regressions', () => {
         when: Date;
         bag: Map<string, unknown>;
         opaque: OpaqueScalar;
+        rich: RichDate;
+        plain: { flag: boolean };
         linked: { when: Date; again: Date; nested: Map<string, unknown> };
       };
       expect(Object.prototype.toString.call(a.when)).toBe('[object Date]');
       expect(a.when).not.toBe(planDate);
       expect(typeof a.bag.get).toBe('function');
       expect(a.bag).not.toBe(planMap);
-      // Class instances keep identity (structuredClone would strip methods).
+      // Class instances / Date subclasses keep identity.
       expect(a.opaque).toBe(planOpaque);
       expect(a.opaque.read()).toBe('x');
+      expect(a.rich).toBe(planRich);
+      expect(a.rich.read()).toBe(planRich.toISOString());
+      // Plain-object scalar defaults keep Object.prototype (hasOwnProperty).
+      expect(a.plain).not.toBe(planPlain);
+      expect(Object.getPrototypeOf(a.plain)).toBe(Object.prototype);
+      expect(a.plain.hasOwnProperty('flag')).toBe(true);
       // Shared Date refs stay shared within one omit copy, including Map edges.
       expect(a.linked.when).toBe(a.linked.again);
       expect(a.linked.when).toBe(a.linked.nested.get('ref'));
@@ -1018,6 +1035,7 @@ describe('CodeRabbit stitch regressions', () => {
       a.when.setUTCFullYear(1999);
       a.bag.set('n', 99);
       a.linked.when.setUTCFullYear(1998);
+      a.plain.flag = false;
 
       const second = coercers.get('holder')!.coerce({});
       expect(second.ok).toBe(true);
@@ -1028,9 +1046,70 @@ describe('CodeRabbit stitch regressions', () => {
       expect(b.when.getTime()).toBe(planDate.getTime());
       expect(b.bag.get('n')).toBe(1);
       expect(b.opaque).toBe(planOpaque);
+      expect(b.rich).toBe(planRich);
+      expect(b.plain.flag).toBe(true);
       expect(b.linked.when.getTime()).toBe(planDate.getTime());
       expect(planDate.getUTCFullYear()).toBe(2020);
       expect(planMap.get('n')).toBe(1);
+      expect(planPlain.flag).toBe(true);
+    });
+
+    it('finalizes indirect cross-type input defaults after sibling deps', async () => {
+      if (versionInfo.major < 17) {
+        return;
+      }
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+      let NodeInput: GraphQLInputObjectType;
+      let BoxInput: GraphQLInputObjectType;
+      NodeInput = new GraphQLInputObjectType({
+        name: 'NodeInput',
+        fields: () => ({
+          next: {
+            type: NodeInput,
+            default: { value: { next: null, box: null } },
+          },
+          box: {
+            type: BoxInput,
+            default: { value: { node: { box: null } } },
+          },
+        }),
+      });
+      BoxInput = new GraphQLInputObjectType({
+        name: 'BoxInput',
+        fields: () => ({
+          node: { type: NodeInput },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: { node: { type: NodeInput } },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [NodeInput, BoxInput] });
+      const operation = parse(/* GraphQL */ `
+        query ($node: NodeInput) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const coercers = compileVariableCoercers(schema, operation)!;
+      const omitted = coercers.get('node')!.coerce({});
+      const explicit = coercers.get('node')!.coerce({ box: { node: { box: null } } });
+      expect(omitted.ok && explicit.ok).toBe(true);
+      if (!omitted.ok || !explicit.ok) {
+        return;
+      }
+      const fromDefault = omitted.value as {
+        next: unknown;
+        box: { node: { next: unknown; box: null } };
+      };
+      const fromExplicit = explicit.value as typeof fromDefault;
+      expect(fromDefault.box.node.next).toEqual({ next: null, box: null });
+      expect(fromExplicit.box.node.next).toEqual(fromDefault.box.node.next);
     });
 
     it('does not forward inherited Object.constructor as a wire value', async () => {
