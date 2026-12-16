@@ -631,6 +631,98 @@ describe('buildSubgraphSchema pubsub option', () => {
     });
   }, 15_000);
 
+  it('binds $this on subscribe selection to the operation rootValue, not the bus payload', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(name: String!): Product! @pubsubPublish(pubsubTopic: "product_with_tenant")
+      }
+
+      type Subscription {
+        productWithTenant: ProductWithTenant!
+          @pubsubOperation(
+            pubsubTopic: "product_with_tenant"
+            selection: "id name tenantId: $this.tenantId"
+          )
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+
+      type ProductWithTenant {
+        id: ID!
+        name: String!
+        tenantId: ID
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { name }) => ({ id: '9', name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productWithTenant {
+            id
+            name
+            tenantId
+          }
+        }
+      `),
+      rootValue: { tenantId: 'tenant-42' },
+    });
+    expect(Symbol.asyncIterator in Object(subResult)).toBe(true);
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(name: "Desk") {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+    expect(mutation.data).toEqual({
+      createProduct: { id: '9', name: 'Desk' },
+    });
+
+    const next = await nextPromise;
+    expect(next.done).toBe(false);
+    expect(next.value.data).toEqual({
+      productWithTenant: { id: '9', name: 'Desk', tenantId: 'tenant-42' },
+    });
+  }, 15_000);
+
   it('normalizes whole-string header topic lists to string keys', async () => {
     await using pubsub = new MemPubSub();
     const typeDefsWithHeaderTopic = /* GraphQL */ `

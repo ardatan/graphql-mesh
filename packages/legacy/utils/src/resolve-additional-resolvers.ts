@@ -331,6 +331,21 @@ export function mapPubSubPayload(
   return payload;
 }
 
+/** Carries subscribe-time GraphQL parent alongside each bus payload for `$this`. */
+type PubSubEventBag = {
+  __meshPubSubParent: unknown;
+  __meshPubSubPayload: unknown;
+};
+
+function isPubSubEventBag(value: unknown): value is PubSubEventBag {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    '__meshPubSubPayload' in value &&
+    '__meshPubSubParent' in value
+  );
+}
+
 export function getResolverForPubSubOperation(
   opts: PubSubOperationOptions,
   valuesFromResults?: (result: any) => any,
@@ -366,23 +381,41 @@ export function getResolverForPubSubOperation(
         `Error while parsing filterBy expression "${opts.filterBy}" in additional subscription resolver: ${e.message}`,
       );
     }
+    // Filter sees raw bus payloads; parent wrapping happens after.
     subscribeFn = withFilter(subscribeFn as any, filterFunction);
   }
 
   return {
-    subscribe: subscribeFn,
-    // Subscription-root parent is the operation rootValue. GraphQL rebinds
-    // resolve's first argument (and often info.rootValue) to the bus payload,
-    // so `$this` must not read that payload: use `{}` like a typical root parent.
-    resolve: (payload: any, args?: Record<string, any>, context?: unknown) =>
-      mapPubSubPayload(payload, {
+    // Attach the subscribe-time GraphQL parent to each event so resolve can bind
+    // `$this` without treating the bus payload as parent (GraphQL rebinds resolve's
+    // first argument to the event). Subscription-root parents are usually {};
+    // object-field `@pubsubOperation` gets the real parent from subscribe.
+    subscribe: (
+      root: any,
+      args: Record<string, any>,
+      context: MeshContext,
+      info: GraphQLResolveInfo,
+    ) =>
+      handleMaybePromise(
+        () => subscribeFn(root, args, context, info),
+        iterator =>
+          mapAsyncIterator(iterator, (payload: unknown): PubSubEventBag => ({
+            __meshPubSubParent: root ?? {},
+            __meshPubSubPayload: payload,
+          })),
+      ),
+    resolve: (event: unknown, args?: Record<string, any>, context?: unknown) => {
+      const payload = isPubSubEventBag(event) ? event.__meshPubSubPayload : event;
+      const thisValue = isPubSubEventBag(event) ? event.__meshPubSubParent : {};
+      return mapPubSubPayload(payload, {
         selection: opts.selection,
         valuesFromResults: resolveFromResults,
-        thisValue: {},
+        thisValue,
         args,
         context,
         env: process.env,
-      }),
+      });
+    },
   };
 }
 

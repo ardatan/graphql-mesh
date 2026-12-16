@@ -66,8 +66,11 @@ export function firePubSubPublish(
       injectCtx.typenameAlias,
       { schema, outputType, selections: clientSelections, fragments },
     );
+    // Topic templates keep the field result as Mesh `root` so {$root.*} / embedded
+    // lookups still route to the same topic as before this $this fix. JSONSelection
+    // `$this` is bound separately to the GraphQL parent (`thisValue`).
     const resolverData = {
-      root: thisValue,
+      root: materialized,
       args,
       context: request.context,
       env: process.env,

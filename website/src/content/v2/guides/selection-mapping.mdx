@@ -243,7 +243,7 @@ multi-field maps are unbraced field lists; `{ ... }` is only for nested object s
 | Form             | Meaning                                                                     |
 | ---------------- | --------------------------------------------------------------------------- |
 | `id title: name` | Multi-field map over the bus payload (subscribe) or field result (publish)  |
-| `product`        | Single path from that root                                                  |
+| `$.product`      | Single-path value projection from that root                                 |
 | `$.data.product` | Nested path from the root (`$`), same Connect form as `$.Envelope.Body....` |
 | `$this`          | GraphQL parent of the annotated field (not the payload/result)              |
 | `$args`          | Arguments on that field                                                     |
