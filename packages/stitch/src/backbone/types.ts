@@ -10,6 +10,7 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import type { EntityReuseStore } from './execute/entityReuse.js';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
 import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
@@ -821,7 +822,7 @@ export interface BackboneExecutionContext {
    * Nested maps avoid concatenating subschema+type into every Map key on the
    * remember/tryReuse hot path. Skipped for mutations / after errors.
    */
-  entityByRepHash?: import('./execute/entityReuse.js').EntityReuseStore;
+  entityByRepHash?: EntityReuseStore;
   /**
    * Plan-time entity-reuse consumers (subschema+type node counts and lean
    * snapshot keys). When set, remember/seed only runs when a later entity node

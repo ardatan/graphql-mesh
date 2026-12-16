@@ -610,8 +610,13 @@ export function executeFetchNode(
       if (value !== undefined) {
         const skipDeep = ctx.wireFinalResult === true;
         const unwrapped = unwrapNullabilityAliases(value);
-        let annotated: any;
-        annotated = annotateValue(unwrapped, errors, node.subschema, new WeakSet(), skipDeep);
+        const annotated: any = annotateValue(
+          unwrapped,
+          errors,
+          node.subschema,
+          new WeakSet(),
+          skipDeep,
+        );
         if (annotated != null) {
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
