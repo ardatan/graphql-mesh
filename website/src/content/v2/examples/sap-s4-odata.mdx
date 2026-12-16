@@ -1,0 +1,79 @@
+---
+description:
+  S/4HANA-like OData V4 product service -- parentheses entity keys, multipart batch, and CSRF as a
+  Gateway plugin (e2e fixture with mock-sap)
+---
+
+import { Callout } from '@theguild/components'
+import { ConceptRef } from '../../../components/v2-directive-ref'
+
+# S/4HANA-like OData product service
+
+<Callout type="info">
+  Supporting how-we-built narrative for strict OData V4 / SAP Gateway product APIs. The runnable
+  fixture lives under **`e2e/odata-sap-products`** in the Mesh repo (not `examples/`). TripPin
+  primer: [HTTP / REST](/v2/protocols/http-rest#odata-trippin). Microsoft Graph: [Microsoft
+  Graph](/v2/examples/microsoft-graph).
+</Callout>
+
+How we wire Mesh Compose + Hive Gateway to an S/4-style **API_PRODUCT** OData V4 service:
+
+| Concern                                       | Where                                                     |
+| --------------------------------------------- | --------------------------------------------------------- |
+| Parentheses entity keys (`Product('…')`)      | `entityKeyFormat: 'parentheses'` on `loadODataSubgraph`   |
+| Multipart `$batch` (CRLF, path-relative URLs) | `batch: 'multipart'` + `transport-connect`                |
+| CSRF for POST / `$batch`                      | `@graphql-mesh/plugin-sap-odata-csrf` (Gateway `onFetch`) |
+
+CSRF is **not** baked into `@omnigraph/odata` or `transport-connect`.
+
+## Compose
+
+```ts
+import { defineConfig } from '@graphql-mesh/compose-cli'
+import { loadODataSubgraph } from '@omnigraph/odata'
+
+export const composeConfig = defineConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadODataSubgraph('ProductService', {
+        endpoint: 'https://host/sap/opu/odata4/sap/api_product/srvd_a2x/sap/api_product/0001/',
+        entityKeyFormat: 'parentheses',
+        batch: 'multipart',
+        expandNavProps: true
+      })
+    }
+  ]
+})
+```
+
+Emitted entity lookup paths look like `/Product('{$args.Product}')` instead of the historical
+`/Product/{$args.Product}/` key-as-segment form.
+
+## Gateway CSRF plugin
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+import { useSapODataCsrf } from '@graphql-mesh/plugin-sap-odata-csrf'
+
+export const gatewayConfig = defineConfig({
+  plugins: () => [useSapODataCsrf()]
+})
+```
+
+The plugin fetches `X-CSRF-Token: Fetch` against the service root (or strips `/$batch` from the
+outgoing URL), then attaches the token and session cookies on mutating upstream calls.
+
+## Local mock / e2e
+
+No published Docker Hub image for mock-sap. The e2e spins up **`python:3.12-slim`** and
+`pip install mock-sap==0.23.0` (S/4-like product URLs, multipart `$batch`, CSRF).
+
+```sh
+yarn test:e2e e2e/odata-sap-products
+```
+
+Source:
+[`e2e/odata-sap-products`](https://github.com/ardatan/graphql-mesh/tree/master/e2e/odata-sap-products).
+
+Protocol background: <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> on
+[HTTP / REST](/v2/protocols/http-rest).

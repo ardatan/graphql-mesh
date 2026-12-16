@@ -28,3 +28,13 @@ export const composeConfig = defineConfig({
   ]
 })
 ```
+
+## S/4HANA-like product services
+
+Strict OData V4 / SAP Gateway product APIs often need parentheses entity keys (`Product('…')`),
+multipart `$batch`, and CSRF on mutating calls. CSRF is a **Hive Gateway / Mesh plugin**
+(`@graphql-mesh/plugin-sap-odata-csrf`), not part of the OData loader.
+
+Runnable e2e fixture:
+[`e2e/odata-sap-products`](https://github.com/ardatan/graphql-mesh/tree/master/e2e/odata-sap-products).
+Docs: [S/4HANA-like OData product service](/v2/examples/sap-s4-odata).
