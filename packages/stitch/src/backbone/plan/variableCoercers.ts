@@ -63,12 +63,38 @@ function resolveInputDefaultValue(
   return undefined;
 }
 
-/** Per-request copy so resolvers cannot mutate plan-held list/input defaults. */
+/**
+ * Per-request copy so resolvers cannot mutate plan-held list/input defaults.
+ * Plain data objects and arrays are deep-copied. Opaque scalar runtime values
+ * (class instances, method-bearing plain objects) keep identity —
+ * `structuredClone` would throw `DataCloneError` on those.
+ */
 function cloneDefaultValue(value: unknown): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
   }
-  return structuredClone(value);
+  if (Array.isArray(value)) {
+    return value.map(cloneDefaultValue);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  // Method-bearing plain objects are custom-scalar runtime values, not input
+  // bags. Keep identity so plan compile and request-time omit do not throw.
+  for (const key of keys) {
+    const child = record[key];
+    if (typeof child === 'function' || typeof child === 'symbol') {
+      return value;
+    }
+  }
+  const out: Record<string, unknown> = Object.create(null);
+  for (const key of keys) {
+    out[key] = cloneDefaultValue(record[key]);
+  }
+  return out;
 }
 
 export type VariableCoerceResult =
@@ -173,17 +199,26 @@ function compileType(
       return out;
     };
   } else if (isInputObjectType(type)) {
-    const fields = Object.values(type.getFields()).map(field => {
-      const coerce = compileType(field.type, cache, onLeafError);
-      const defaultValue = resolveInputDefaultValue(field, field.type, value => coerce(value, []));
-      return {
-        name: field.name,
-        required: isNonNullType(field.type) && defaultValue === undefined,
-        hasDefault: defaultValue !== undefined,
-        defaultValue,
-        coerce,
-      };
-    });
+    // Compile nested coercers first, then install `compiled`, then resolve
+    // defaults. Self-referencing fields must not coerce defaults through the
+    // FAIL placeholder returned while this type is still initializing.
+    const fieldDefs = Object.values(type.getFields()).map(field => ({
+      field,
+      coerce: compileType(field.type, cache, onLeafError),
+    }));
+    const fields: Array<{
+      name: string;
+      required: boolean;
+      hasDefault: boolean;
+      defaultValue: unknown;
+      coerce: ValueCoercer;
+    }> = fieldDefs.map(({ field, coerce }) => ({
+      name: field.name,
+      required: isNonNullType(field.type),
+      hasDefault: false,
+      defaultValue: undefined,
+      coerce,
+    }));
     const fieldNames = new Set(fields.map(field => field.name));
     const oneOf = type.isOneOf === true;
     const typeName = type.name;
@@ -240,6 +275,15 @@ function compileType(
       }
       return out;
     };
+
+    for (let i = 0; i < fieldDefs.length; i++) {
+      const { field, coerce } = fieldDefs[i]!;
+      const defaultValue = resolveInputDefaultValue(field, field.type, value => coerce(value, []));
+      const entry = fields[i]!;
+      entry.defaultValue = defaultValue;
+      entry.hasDefault = defaultValue !== undefined;
+      entry.required = isNonNullType(field.type) && defaultValue === undefined;
+    }
   } else if (isLeafType(type)) {
     const leaf = type;
     compiled = (value, path) => {

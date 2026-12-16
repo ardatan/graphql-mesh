@@ -30,6 +30,11 @@ import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 export function nodeWireValue(ctx: BackboneExecutionContext, name: string): unknown {
   const wire = ctx.wireVariableValues;
   if (wire != null) {
+    // Own-key only: plain `{}` wire maps inherit Object names (`constructor`,
+    // `toString`) that must not be treated as client input.
+    if (!Object.prototype.hasOwnProperty.call(wire, name)) {
+      return undefined;
+    }
     return wire[name];
   }
   const sources = ctx.variableSources;

@@ -769,5 +769,141 @@ describe('CodeRabbit stitch regressions', () => {
       expect(data.left).toBeNull();
       expect(out).toEqual([]);
     });
+
+    it('keeps opaque scalar defaults without structuredClone', async () => {
+      const {
+        GraphQLEnumType,
+        GraphQLInputObjectType,
+        GraphQLObjectType,
+        GraphQLScalarType,
+        GraphQLSchema,
+        GraphQLString,
+      } = await import('graphql');
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+
+      const opaqueInstances: Array<{ read: () => string }> = [];
+      const Opaque = new GraphQLScalarType({
+        name: 'Opaque',
+        serialize: value => value,
+        parseValue(value) {
+          if (typeof value === 'string') {
+            const runtime = { read: () => value };
+            opaqueInstances.push(runtime);
+            return runtime;
+          }
+          return value;
+        },
+      });
+      const Inner = new GraphQLInputObjectType({
+        name: 'Inner',
+        fields: () => ({
+          leaf: {
+            type: Opaque,
+            default: { value: 'x' },
+          },
+        }),
+      });
+      const Outer = new GraphQLInputObjectType({
+        name: 'Outer',
+        fields: () => ({
+          inner: {
+            type: Inner,
+            default: { value: {} },
+          },
+          bag: {
+            type: new GraphQLInputObjectType({
+              name: 'Bag',
+              fields: { n: { type: GraphQLString } },
+            }),
+            default: { value: { n: 'keep-mutable' } },
+          },
+        }),
+      });
+      const Mode = new GraphQLEnumType({
+        name: 'Mode',
+        values: {
+          EXTERNAL: { value: 'internal' },
+        },
+      });
+      const NodeInput: GraphQLInputObjectType = new GraphQLInputObjectType({
+        name: 'NodeInput',
+        fields: () => ({
+          mode: { type: Mode },
+          next: {
+            type: NodeInput,
+            default: { value: { mode: 'EXTERNAL', next: null } },
+          },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: {
+              outer: { type: Outer },
+              node: { type: NodeInput },
+            },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [Outer, NodeInput, Opaque, Mode] });
+      const operation = parse(/* GraphQL */ `
+        query ($outer: Outer, $node: NodeInput) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+
+      const coercers = compileVariableCoercers(schema, operation);
+      expect(coercers).toBeDefined();
+      expect(opaqueInstances).toHaveLength(1);
+      const firstOuter = coercers!.get('outer')!.coerce({});
+      const secondOuter = coercers!.get('outer')!.coerce({});
+      expect(firstOuter.ok && secondOuter.ok).toBe(true);
+      if (!firstOuter.ok || !secondOuter.ok) {
+        return;
+      }
+      const outer = firstOuter.value as {
+        inner: { leaf: { read: () => string } };
+        bag: { n: string };
+      };
+      const outerAgain = secondOuter.value as typeof outer;
+      expect(outer.inner.leaf.read()).toBe('x');
+      // Opaque scalar runtime identity is preserved across clones.
+      expect(outer.inner.leaf).toBe(opaqueInstances[0]);
+      expect(outerAgain.inner.leaf).toBe(opaqueInstances[0]);
+      // Plain input-object defaults stay request-isolated.
+      expect(outer.bag).toEqual({ n: 'keep-mutable' });
+      expect(outer.bag).not.toBe(outerAgain.bag);
+
+      const fromDefault = coercers.get('node')!.coerce({});
+      const explicitNext = coercers.get('node')!.coerce({
+        next: { mode: 'EXTERNAL', next: null },
+      });
+      expect(fromDefault.ok && explicitNext.ok).toBe(true);
+      if (!fromDefault.ok || !explicitNext.ok) {
+        return;
+      }
+      expect((fromDefault.value as { next: { mode: string } }).next.mode).toBe('internal');
+      expect((explicitNext.value as { next: { mode: string } }).next.mode).toBe('internal');
+    });
+
+    it('does not forward inherited Object.constructor as a wire value', async () => {
+      const { nodeWireValue, shouldForwardRawNodeVariable } =
+        await import('../../src/backbone/execute/variables.js');
+      const ctx = {
+        wireVariableValues: {},
+        variableValues: Object.create(null),
+      } as any;
+      expect(shouldForwardRawNodeVariable(ctx, 'constructor')).toBe(false);
+      expect(nodeWireValue(ctx, 'constructor')).toBeUndefined();
+      expect(shouldForwardRawNodeVariable(ctx, 'toString')).toBe(false);
+      expect(nodeWireValue(ctx, 'toString')).toBeUndefined();
+
+      ctx.wireVariableValues = { constructor: null };
+      expect(shouldForwardRawNodeVariable(ctx, 'constructor')).toBe(true);
+      expect(nodeWireValue(ctx, 'constructor')).toBeNull();
+    });
   });
 });

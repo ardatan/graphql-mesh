@@ -74,8 +74,14 @@ function bindDelegatedVariables(
     let wireVal = nodeWireValue(ctx, name);
     // Only the stamped client variable is a wire fallback. Never use argName
     // alone: a generated hop var with argName "id" must not pick up unrelated
-    // client `$id` when the argument was a literal.
-    if (wireVal === undefined && clientVariableName != null && clientVariableName !== name) {
+    // client `$id` when the argument was a literal. Require an own wire key so
+    // inherited Object names (`constructor`, `toString`) are not read as input.
+    if (
+      wireVal === undefined &&
+      clientVariableName != null &&
+      clientVariableName !== name &&
+      shouldForwardRawNodeVariable(ctx, clientVariableName)
+    ) {
       wireVal = nodeWireValue(ctx, clientVariableName);
     }
     let runtimeVal: unknown;
