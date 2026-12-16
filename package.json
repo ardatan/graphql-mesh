@@ -129,7 +129,7 @@
     "prettier": "3.10.2",
     "threads": "^1.7.0",
     "ts-jest": "29.4.12",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "8.4.2",
     "vitest": "5.1.2",
