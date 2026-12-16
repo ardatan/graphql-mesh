@@ -1303,24 +1303,54 @@ export function buildSelectionForType(
     // Merge by top-level field block (brace-aware). Line-by-line dedupe would
     // drop subsequent `}` closers and corrupt nested selections.
     const merged = new Map<string, string>();
+    const wrapperKeys = new Set<string>();
     for (const member of members) {
       const part = buildSelectionForType(member, { ...nestedOpts, depth: depth + 1 });
       if (!part) continue;
+      const memberFields =
+        isObjectType(member) || isInterfaceType(member) ? member.getFields() : {};
       for (const [key, block] of extractTopLevelSelectionFields(part)) {
         if (!merged.has(key)) {
           merged.set(key, block);
+          const mf = memberFields[key];
+          if (
+            mf &&
+            ((mf.extensions as { meshConnectCycleBroken?: boolean } | undefined)
+              ?.meshConnectCycleBroken === true ||
+              !!unwrapType(mf.type).extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT])
+          ) {
+            wrapperKeys.add(key);
+          }
         }
       }
     }
-    const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
-      .filter(Boolean)
-      .join('\n');
+    const typenamePrefix = statusExtras?.typenameSelection || discTypename || '';
+    const mergedSelection = [typenamePrefix, ...merged.values()].filter(Boolean).join('\n');
     if (compactSelectionLength(mergedSelection) > limit.maxLength) {
+      // Prefer dropping cycle-wrapper nests before typename-only / leavesOnly fallback
+      // so ordinary member fields that still fit stay mapped.
+      if (wrapperKeys.size) {
+        const withoutWrappers = [
+          typenamePrefix,
+          ...[...merged.entries()]
+            .filter(([key]) => !wrapperKeys.has(key))
+            .map(([, block]) => block),
+        ]
+          .filter(Boolean)
+          .join('\n');
+        if (
+          withoutWrappers &&
+          compactSelectionLength(withoutWrappers) <= limit.maxLength &&
+          withoutWrappers !== typenamePrefix
+        ) {
+          return withoutWrappers;
+        }
+      }
       // Prefer `__typename` bake alone over `$` so status unions stay Connectors-native
       // after `@statusCodeTypeName` is stripped (no Mesh runtime fallback).
       if (limit.overLimit === 'passthrough') {
         warnConnectSelectionPassthrough(limit, named.name);
-        return statusExtras?.typenameSelection || discTypename || '';
+        return typenamePrefix;
       }
       if (!leavesOnly) {
         const leafMerged = new Map<string, string>();
@@ -1335,21 +1365,16 @@ export function buildSelectionForType(
             if (!leafMerged.has(key)) leafMerged.set(key, block);
           }
         }
-        const leafSelection = [
-          statusExtras?.typenameSelection || discTypename,
-          ...leafMerged.values(),
-        ]
-          .filter(Boolean)
-          .join('\n');
+        const leafSelection = [typenamePrefix, ...leafMerged.values()].filter(Boolean).join('\n');
         if (
           leafSelection &&
           compactSelectionLength(leafSelection) <= limit.maxLength &&
-          leafSelection !== (statusExtras?.typenameSelection || discTypename || '')
+          leafSelection !== typenamePrefix
         ) {
           return leafSelection;
         }
       }
-      return statusExtras?.typenameSelection || discTypename || '';
+      return typenamePrefix;
     }
     return mergedSelection;
   }

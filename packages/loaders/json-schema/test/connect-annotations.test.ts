@@ -352,6 +352,66 @@ describe('Federation Connectors annotations', () => {
     },
   );
 
+  it.each(['leavesOnly', 'passthrough'] as const)(
+    '%s status-union maxLength drops wrapper nests before typename-only',
+    async overLimit => {
+      const { SchemaComposer } = await import('graphql-compose');
+      const { MESH_CONNECT_CYCLE_WRAPPER_EXT } = await import('../src/breakDirectConnectCycles.js');
+
+      const sc = new SchemaComposer();
+      sc.createObjectTC({
+        name: 'Ok_friends',
+        fields: { id: 'String', name: 'String', city: 'String', note: 'String' },
+        extensions: { [MESH_CONNECT_CYCLE_WRAPPER_EXT]: true },
+      });
+      const ok = sc.createObjectTC({
+        name: 'Ok',
+        fields: {
+          id: 'String',
+          message: 'String',
+          friends: {
+            type: '[Ok_friends]',
+            extensions: { meshConnectCycleBroken: true },
+          },
+        },
+      });
+      const err = sc.createObjectTC({
+        name: 'Err',
+        fields: {
+          id: 'String',
+          message: 'String',
+        },
+      });
+      const result = sc.createUnionTC({
+        name: 'Result',
+        types: [ok, err],
+        extensions: {
+          directives: {
+            statusCodeTypeName: [
+              { statusCode: 200, typeName: 'Ok' },
+              { statusCode: 400, typeName: 'Err' },
+            ],
+          },
+        },
+      });
+      const gqlResult = result.getType();
+      // Typename bake + `id` + `message` fit; adding friends nest tips the cap.
+      const withoutWrappers =
+        '__typename: $status->match([200, "Ok"], [400, "Err"], [@, "Ok"]) id message';
+      const withWrappers = `${withoutWrappers} friends { id name city note }`;
+      const maxLength = withoutWrappers.length + 5;
+      expect(withWrappers.replace(/\s+/g, ' ').trim().length).toBeGreaterThan(maxLength);
+
+      const selection = buildSelectionForType(gqlResult as any, {
+        limit: resolveConnectSelectionLimit({ maxLength, overLimit }),
+      });
+      expect(selection).toMatch(/__typename:/);
+      expect(selection).toMatch(/\bid\b/);
+      expect(selection).toMatch(/\bmessage\b/);
+      expect(selection).not.toMatch(/\bfriends\b/);
+    },
+  );
+
   it('connectSelection.overLimit leavesOnly keeps scalar leaves under maxLength', async () => {
     const deepSample: Record<string, unknown> = { id: '1', name: 'n' };
     for (let i = 0; i < 40; i++) {

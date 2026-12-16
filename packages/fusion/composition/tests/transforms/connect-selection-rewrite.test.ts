@@ -168,6 +168,120 @@ describe('filter + hoist Connectors selection integration', () => {
     ).toBe(0);
   });
 
+  it('cascades inaccessible when a type only has hidden wrapper fields left', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(source: "rest", http: { GET: "/user" }, selection: "secret friends { secret }")
+      }
+      type User {
+        secret: String
+        friends: [User_friends]
+      }
+      type User_friends {
+        secret: String
+      }
+    `);
+    (schema.getType('User_friends') as any).extensions = {
+      meshConnectCycleWrapper: true,
+      meshConnectCycleOf: 'User',
+    };
+    const next = createFilterTransform({ filters: ['User.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    expect(
+      getDirectiveExtensions(next.getType('User_friends') as any)?.inaccessible?.length,
+    ).toBeGreaterThan(0);
+    expect(
+      getDirectiveExtensions((next.getType('User') as any).getFields().friends)?.inaccessible
+        ?.length,
+    ).toBeGreaterThan(0);
+    expect(
+      getDirectiveExtensions(next.getType('User') as any)?.inaccessible?.length,
+    ).toBeGreaterThan(0);
+    expect(
+      getDirectiveExtensions((next.getType('Query') as any).getFields().user)?.inaccessible?.length,
+    ).toBeGreaterThan(0);
+    // Root types must stay visible to Federation.
+    expect(getDirectiveExtensions(next.getType('Query') as any)?.inaccessible?.length || 0).toBe(0);
+  });
+
+  it('strips inaccessible picks on a later sibling of the same return type', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        box: Box
+          @connect(
+            source: "rest"
+            http: { GET: "/box" }
+            selection: """
+            left {
+              id
+            }
+            right {
+              id
+              secret
+            }
+            """
+          )
+      }
+      type Box {
+        left: Shared
+        right: Shared
+      }
+      type Shared {
+        id: ID!
+        secret: String
+      }
+    `);
+    const next = createFilterTransform({ filters: ['Shared.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    const printed = printSchemaWithDirectives(next);
+    expect(printed).toMatch(/left\s*\{\s*id\s*\}/);
+    expect(printed).toMatch(/right\s*\{\s*id\s*\}/);
+    expect(printed).not.toMatch(/right\s*\{[^}]*\bsecret\b/);
+  });
+
+  it('splits same-line aliased picks so later public fields stay mapped', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(source: "rest", http: { GET: "/user" }, selection: "secret: secret name")
+      }
+      type User {
+        secret: String
+        name: String
+      }
+    `);
+    const next = createFilterTransform({ filters: ['User.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    const printed = printSchemaWithDirectives(next);
+    expect(printed).toMatch(/selection:\s*"name"/);
+    expect(printed).not.toMatch(/selection:\s*"[^"]*\bsecret\b/);
+  });
+
   it('nested strip keeps same-named fields on deeper unfiltered types', () => {
     const schema = buildSchema(/* GraphQL */ `
       ${directives}
