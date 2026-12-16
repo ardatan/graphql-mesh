@@ -1620,15 +1620,15 @@ export function buildSelectionForType(
     // Status / discriminator / abstract-fallback: merge member fields.
     // Bare `$` drops enum `->match` arms after `@enum` is stripped.
     // Merge by top-level field block (brace-aware). Line-by-line dedupe would
-    // drop subsequent `}` closers and corrupt nested selections.
+    // drop subsequent `}` closers and corrupt nested selections. Shared nests
+    // (e.g. `detail { first }` ∪ `detail { second }`) merge recursively;
+    // conflicting remapped leaves prefer the non-transform form.
     const merged = new Map<string, string>();
     for (const member of members) {
       const part = buildSelectionForType(member, { ...nestedOpts, depth: depth + 1 });
       if (!part) continue;
       for (const [key, block] of extractTopLevelSelectionFields(part)) {
-        if (!merged.has(key)) {
-          merged.set(key, block);
-        }
+        mergeUnionMemberFieldBlock(merged, key, block);
       }
     }
     const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
@@ -1655,7 +1655,7 @@ export function buildSelectionForType(
           });
           if (!part) continue;
           for (const [key, block] of extractTopLevelSelectionFields(part)) {
-            if (!leafMerged.has(key)) leafMerged.set(key, block);
+            mergeUnionMemberFieldBlock(leafMerged, key, block);
           }
         }
         const leafSelection = [
@@ -2013,6 +2013,79 @@ function rebuildSelectionLeavesOnly(
     opts.limit.visitBudgetExhausted = prevExhausted;
     opts.limit.softDepth = prevSoftDepth;
   }
+}
+
+/** Body inside the outermost `{ … }` of a field block, or undefined if leaf. */
+function extractFieldSubselectionBody(block: string): string | undefined {
+  const open = block.indexOf('{');
+  if (open < 0) {
+    return undefined;
+  }
+  let depth = 0;
+  for (let i = open; i < block.length; i++) {
+    const ch = block[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return block.slice(open + 1, i).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function normalizeSelectionBlock(block: string): string {
+  return block.replace(/\s+/g, ' ').trim();
+}
+
+function selectionBlockHasValueTransform(block: string): boolean {
+  return /->(?:match|map)\(/.test(block);
+}
+
+/**
+ * Merge one member field block into a shared map for plain-union flatten.
+ * Compatible nested selections merge recursively; remapped-vs-bare leaf
+ * conflicts prefer the bare form so a sibling member's raw value is not
+ * rewritten (Architecture Finding / outside-diff on #10198).
+ */
+function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, block: string): void {
+  const existing = merged.get(key);
+  if (!existing) {
+    merged.set(key, block);
+    return;
+  }
+  if (normalizeSelectionBlock(existing) === normalizeSelectionBlock(block)) {
+    return;
+  }
+  const existingBody = extractFieldSubselectionBody(existing);
+  const incomingBody = extractFieldSubselectionBody(block);
+  if (existingBody != null && incomingBody != null) {
+    const nestedMerged = new Map<string, string>();
+    for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(existingBody)) {
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
+    }
+    for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(incomingBody)) {
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
+    }
+    const prefix = existing.slice(0, existing.indexOf('{')).trimEnd();
+    merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
+    return;
+  }
+  const existingRemap = selectionBlockHasValueTransform(existing);
+  const incomingRemap = selectionBlockHasValueTransform(block);
+  if (existingRemap && !incomingRemap) {
+    merged.set(key, block);
+    return;
+  }
+  if (!existingRemap && incomingRemap) {
+    return;
+  }
+  if (existingRemap && incomingRemap) {
+    // Conflicting transforms: keep the GraphQL field name as a raw path.
+    merged.set(key, key);
+  }
+  // Else both bare/alias differ — keep first.
 }
 
 /**

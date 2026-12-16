@@ -174,6 +174,14 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     });
   });
 
+  it('clears objectLitRoot when a match arm enters a lone child path', () => {
+    // `$.child { id }` must read id from child, not from the match-arm left (`item`).
+    const sel = 'out: item->match([@, { $.child { id } }])';
+    expect(applySelection(sel, { item: { id: 1 }, child: { id: 2 } }, extras)).toEqual({
+      out: { id: 2 },
+    });
+  });
+
   it('match null arm does not treat string "null" as JSON null', () => {
     const sel =
       '... $(id ?? null)->match([null, { __typename: $("Error"), errorCode }], [@, { __typename: $("Customer"), id }])';

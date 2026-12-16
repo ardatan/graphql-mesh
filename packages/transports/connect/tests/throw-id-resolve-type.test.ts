@@ -207,6 +207,37 @@ describe('abstract resolveType __throw_* discriminators', () => {
     expect(union.resolveType).toBe(first);
   });
 
+  it('open oneOf: skips NonNull fields that have their own @connect (#10198)', () => {
+    const Foo = new GraphQLObjectType({
+      name: 'FooLink',
+      fields: { id: { type: GraphQLString } },
+    });
+    const A = new GraphQLObjectType({
+      name: 'ConnectA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        link: {
+          type: new GraphQLNonNull(Foo),
+          extensions: {
+            directives: {
+              connect: [{ source: 'S', http: { GET: '/foo' }, selection: 'id' }],
+            },
+          },
+        },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'ConnectB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    // Payload only has A's payload-backed required field; `link` is resolved later.
+    const payload = { x: 'v' };
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('ConnectA');
+  });
+
   it('open oneOf: extra keys do not beat a valid member missing required fields (#10198)', () => {
     const A = new GraphQLObjectType({
       name: 'OpenA',

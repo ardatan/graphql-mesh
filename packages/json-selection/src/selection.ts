@@ -854,7 +854,11 @@ function evalSubSelection(selection: string, root: any, extras: JSONSelectionExt
         ? root
         : evalPath(tokens[0].source, root, extras);
     if (tokens[0].sub) {
-      return source == null ? null : evalSubSelection(tokens[0].sub, source, extras);
+      // Lone `$.child { id }` walks into `child`; clear objectLitRoot so bare
+      // fields resolve against that child (aliased nests already clear it).
+      return source == null
+        ? null
+        : evalSubSelection(tokens[0].sub, source, { ...extras, objectLitRoot: undefined });
     }
     return source;
   }

@@ -499,6 +499,71 @@ describe('Federation Connectors annotations', () => {
     expect(selection).not.toContain('__typename: "WithDetail"');
   });
 
+  it('flat-merges shared nested fields from every open union member (#10198)', () => {
+    const DetailA = new GraphQLObjectType({
+      name: 'DetailA',
+      fields: { first: { type: GraphQLString } },
+    });
+    const DetailB = new GraphQLObjectType({
+      name: 'DetailB',
+      fields: { second: { type: GraphQLString } },
+    });
+    const A = new GraphQLObjectType({
+      name: 'NestedMergeA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        detail: { type: DetailA },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'NestedMergeB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+        detail: { type: DetailB },
+      },
+    });
+    const U = new GraphQLUnionType({ name: 'NestedMergeU', types: [A, B] });
+    const selection = buildSelectionForType(U as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    expect(selection).not.toMatch(/\.\.\.\s*\$\(/);
+    expect(selection).toMatch(/detail\s*\{/);
+    expect(selection).toMatch(/\bfirst\b/);
+    expect(selection).toMatch(/\bsecond\b/);
+  });
+
+  it('prefers bare shared leaf over remapped when open members conflict (#10198)', () => {
+    const CodeEnum = new GraphQLEnumType({
+      name: 'SharedCodeEnum',
+      values: {
+        _30: { value: 30, extensions: { directives: { enum: [{ value: '30' }] } } },
+      },
+    });
+    const A = new GraphQLObjectType({
+      name: 'RemapConflictA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: CodeEnum },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'RemapConflictB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: GraphQLInt },
+      },
+    });
+    const U = new GraphQLUnionType({ name: 'RemapConflictU', types: [A, B] });
+    const selection = buildSelectionForType(U as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    // First member would emit `code: code->match(...)`; prefer bare so B's int is not rewritten.
+    expect(selection).toMatch(/\bcode\b/);
+    expect(selection).not.toMatch(/code:\s*code->match/);
+  });
+
   it('does not emit abstract spreads when oneOf members allow additional properties (#10198)', () => {
     const Customer = new GraphQLObjectType({
       name: 'CustomerOpen',
