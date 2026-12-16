@@ -2795,9 +2795,11 @@ export function bakeInputBodySelection(
   if (trimmed.includes('{')) return body;
   const sub = buildInputBodySelection(inputArg.type);
   if (!sub) return body;
-  // Preserve whole-body null / omitted input: a bare `$args.input { … }` field
-  // projection turns absent/null into `{}` after enum leaf omission.
-  return `$args.input->match([null, null], [@, {\n${indentNestedSelection(sub)}\n}])`;
+  // Bare `$args.input { … }` remaps enum/date leaves for Connect runtimes. Do not
+  // wrap with `$args.input->match([null, null], [@, { … }])`: object-literal match
+  // arms are not bound to the match left on every runtime, which can POST `{}`.
+  // Whole-body null / omit presence for remapped input is deferred.
+  return `$args.input {\n${indentNestedSelection(sub)}\n}`;
 }
 
 /**
