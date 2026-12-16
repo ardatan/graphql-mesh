@@ -1638,22 +1638,42 @@ export function buildSelectionForType(
     // Nested closed unions under a flat-merge parent use `'flat'` so we never
     // concatenate foreign abstract spreads that stamp the wrong `__typename`.
     // Plain open unions prefer bare shared leaves so Int equal to an enum key
-    // is not rewritten. Status / discriminator merges keep first-wins so the
-    // first member's enum mapping is not wiped by a later bare scalar.
+    // is not rewritten. Status unions bind conflicting remaps per status code.
     const mergeExpand: boolean | 'flat' = expandPlainUnions === false ? false : 'flat';
     const preferBareSharedLeaves = !statusExtras && !discTypename;
-    const merged = new Map<string, string>();
-    for (const member of members) {
-      const part = buildSelectionForType(member, {
-        ...nestedOpts,
-        depth: depth + 1,
-        expandPlainUnions: mergeExpand,
-      });
-      if (!part) continue;
-      for (const [key, block] of extractTopLevelSelectionFields(part)) {
-        mergeUnionMemberFieldBlock(merged, key, block, preferBareSharedLeaves);
+    const statusMappings = statusExtras ? getStatusCodeTypeNameMappings(named) : [];
+    const buildMemberFieldMaps = (leafOnly: boolean) => {
+      const byMember: Array<{ typeName: string; fields: Map<string, string> }> = [];
+      for (const member of members) {
+        const part = buildSelectionForType(member, {
+          ...nestedOpts,
+          depth: depth + 1,
+          leavesOnly: leafOnly,
+          expandPlainUnions: mergeExpand,
+        });
+        if (!part) continue;
+        byMember.push({
+          typeName: member.name,
+          fields: new Map(extractTopLevelSelectionFields(part)),
+        });
       }
-    }
+      return byMember;
+    };
+    const mergeMemberMaps = (
+      byMember: Array<{ typeName: string; fields: Map<string, string> }>,
+    ): Map<string, string> => {
+      if (statusMappings.length) {
+        return mergeStatusUnionMemberFields(byMember, statusMappings);
+      }
+      const merged = new Map<string, string>();
+      for (const m of byMember) {
+        for (const [key, block] of m.fields) {
+          mergeUnionMemberFieldBlock(merged, key, block, preferBareSharedLeaves);
+        }
+      }
+      return merged;
+    };
+    const merged = mergeMemberMaps(buildMemberFieldMaps(false));
     const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
       .filter(Boolean)
       .join('\n');
@@ -1669,19 +1689,7 @@ export function buildSelectionForType(
         return statusExtras?.typenameSelection || discTypename || '';
       }
       if (!leavesOnly) {
-        const leafMerged = new Map<string, string>();
-        for (const member of members) {
-          const part = buildSelectionForType(member, {
-            ...nestedOpts,
-            depth: depth + 1,
-            leavesOnly: true,
-            expandPlainUnions: mergeExpand,
-          });
-          if (!part) continue;
-          for (const [key, block] of extractTopLevelSelectionFields(part)) {
-            mergeUnionMemberFieldBlock(leafMerged, key, block, preferBareSharedLeaves);
-          }
-        }
+        const leafMerged = mergeMemberMaps(buildMemberFieldMaps(true));
         const leafSelection = [
           statusExtras?.typenameSelection || discTypename,
           ...leafMerged.values(),
@@ -2142,6 +2150,127 @@ function normalizeSelectionBlock(block: string): string {
 
 function selectionBlockHasValueTransform(block: string): boolean {
   return /->(?:match|map)\(/.test(block);
+}
+
+/** RHS of `key: expr` (or the bare path when there is no colon). */
+function selectionFieldRhs(block: string): string {
+  let i = 0;
+  while (i < block.length && /\s/.test(block[i])) i++;
+  if (block[i] === '"' || block[i] === "'") {
+    i = skipQuotedSelectionString(block, i) + 1;
+  } else {
+    while (i < block.length && /[A-Za-z0-9_]/.test(block[i])) i++;
+  }
+  while (i < block.length && /\s/.test(block[i])) i++;
+  if (block[i] === ':') {
+    return block.slice(i + 1).trim();
+  }
+  return block.trim();
+}
+
+function statusCodeMatchKey(code: string): string {
+  const asNum = Number(code);
+  return Number.isFinite(asNum) && String(asNum) === code ? String(asNum) : JSON.stringify(code);
+}
+
+/**
+ * When status-union members disagree on a shared field (e.g. enum remap vs bare
+ * Int), bind each status code to that member's RHS so overlapping JSON values
+ * stay correct for every mapped member.
+ */
+function buildStatusAwareFieldBlock(
+  fieldKey: string,
+  byTypeName: Map<string, string>,
+  mappings: Array<{ statusCode: string; typeName: string }>,
+): string {
+  const blocks = [...byTypeName.values()];
+  if (blocks.length === 0) {
+    return fieldKey;
+  }
+  if (
+    blocks.length === 1 ||
+    blocks.every(b => normalizeSelectionBlock(b) === normalizeSelectionBlock(blocks[0]))
+  ) {
+    return blocks[0];
+  }
+  const arms: string[] = [];
+  let defaultRhs: string | undefined;
+  for (const m of mappings) {
+    const block = byTypeName.get(m.typeName);
+    if (!block) continue;
+    const rhs = selectionFieldRhs(block);
+    if (m.statusCode === 'default') {
+      defaultRhs = rhs;
+      continue;
+    }
+    arms.push(`[${statusCodeMatchKey(m.statusCode)}, ${rhs}]`);
+    if (defaultRhs == null) {
+      defaultRhs = rhs;
+    }
+  }
+  if (!arms.length) {
+    return blocks[0];
+  }
+  const fallback = defaultRhs ?? selectionFieldRhs(blocks[0]);
+  const lhs = /^[A-Za-z_][\w]*$/.test(fieldKey) ? fieldKey : JSON.stringify(fieldKey);
+  return `${lhs}: $status->match(${arms.join(', ')}, [@, ${fallback}])`;
+}
+
+/**
+ * Merge per-member field maps for a status-code union. Compatible nests merge
+ * recursively; conflicting leaf remaps become `$status->match` arms.
+ */
+function mergeStatusUnionMemberFields(
+  byMember: Array<{ typeName: string; fields: Map<string, string> }>,
+  mappings: Array<{ statusCode: string; typeName: string }>,
+): Map<string, string> {
+  const keys = new Set<string>();
+  for (const m of byMember) {
+    for (const key of m.fields.keys()) {
+      keys.add(key);
+    }
+  }
+  const merged = new Map<string, string>();
+  for (const key of keys) {
+    const byTypeName = new Map<string, string>();
+    for (const m of byMember) {
+      const block = m.fields.get(key);
+      if (block) {
+        byTypeName.set(m.typeName, block);
+      }
+    }
+    if (byTypeName.size === 0) continue;
+    const blocks = [...byTypeName.values()];
+    if (
+      blocks.length === 1 ||
+      blocks.every(b => normalizeSelectionBlock(b) === normalizeSelectionBlock(blocks[0]))
+    ) {
+      merged.set(key, blocks[0]);
+      continue;
+    }
+    const bodies = blocks.map(b => extractFieldSubselectionBody(b));
+    if (bodies.every(b => b != null)) {
+      const nestedByMember = byMember
+        .map(m => {
+          const block = m.fields.get(key);
+          if (!block) return null;
+          const body = extractFieldSubselectionBody(block);
+          if (body == null) return null;
+          return {
+            typeName: m.typeName,
+            fields: new Map(extractTopLevelSelectionFields(body)),
+          };
+        })
+        .filter((m): m is { typeName: string; fields: Map<string, string> } => m != null);
+      const nestedMerged = mergeStatusUnionMemberFields(nestedByMember, mappings);
+      const prefixEnd = indexOfFieldSubselectionBrace(blocks[0]);
+      const prefix = blocks[0].slice(0, prefixEnd < 0 ? blocks[0].length : prefixEnd).trimEnd();
+      merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
+      continue;
+    }
+    merged.set(key, buildStatusAwareFieldBlock(key, byTypeName, mappings));
+  }
+  return merged;
 }
 
 /**
@@ -2666,7 +2795,9 @@ export function bakeInputBodySelection(
   if (trimmed.includes('{')) return body;
   const sub = buildInputBodySelection(inputArg.type);
   if (!sub) return body;
-  return `$args.input { ${sub} }`;
+  // Preserve whole-body null / omitted input: a bare `$args.input { … }` field
+  // projection turns absent/null into `{}` after enum leaf omission.
+  return `$args.input->match([null, null], [@, {\n${indentNestedSelection(sub)}\n}])`;
 }
 
 /**

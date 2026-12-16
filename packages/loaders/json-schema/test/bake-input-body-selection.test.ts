@@ -99,8 +99,8 @@ describe('bakeInputBodySelection', () => {
         astNode: undefined,
       },
     ] as unknown as GraphQLArgument[];
-    expect(bakeInputBodySelection('$args.input', args)).toBe(
-      '$args.input { "product-name": product_name }',
+    expect(bakeInputBodySelection('$args.input', args)).toMatch(
+      /^\$args\.input->match\(\[null,\s*null\],\s*\[@,\s*\{\s*"product-name":\s*product_name\s*\}\]\)$/,
     );
   });
 
@@ -133,10 +133,46 @@ describe('bakeInputBodySelection', () => {
       },
     ] as unknown as GraphQLArgument[];
     const baked = bakeInputBodySelection('$args.input', args);
+    expect(baked).toMatch(/^\$args\.input->match\(\[null,\s*null\],\s*\[@,\s*\{/);
     expect(baked).toContain('name');
     expect(baked).toMatch(
       /terms:\s*terms->match\(\["_0",\s*0\],\s*\["_30",\s*30\],\s*\["_60",\s*60\],\s*\[@,\s*@\]\)/,
     );
+  });
+
+  it('preserves whole-body null / omits missing input when enum remaps bake (#10198)', () => {
+    const Terms = new GraphQLEnumType({
+      name: 'TermsBodyNull',
+      values: {
+        _30: { value: 30 },
+      },
+    });
+    const inputType = new GraphQLInputObjectType({
+      name: 'BodyNullInput',
+      fields: {
+        terms: { type: Terms },
+      },
+    });
+    const args = [
+      {
+        name: 'input',
+        type: inputType,
+        description: null,
+        defaultValue: undefined,
+        deprecationReason: null,
+        extensions: {},
+        astNode: undefined,
+      },
+    ] as unknown as GraphQLArgument[];
+    const baked = bakeInputBodySelection('$args.input', args)!;
+    expect(baked).toMatch(/^\$args\.input->match\(\[null,\s*null\],\s*\[@,\s*\{/);
+    // Evaluator: null stays null; missing omits (non-constant object arm).
+    const asField = `body: ${baked.replace(/^\$args\.input/, '$.input')}`;
+    expect(applySelection(asField, { input: null }, {})).toEqual({ body: null });
+    expect(applySelection(asField, {}, {})).toStrictEqual({});
+    expect(applySelection(asField, { input: { terms: '_30' } }, {})).toEqual({
+      body: { terms: 30 },
+    });
   });
 
   it('preserves null / omits missing / remaps nested enum via generated body (#10198)', () => {
@@ -176,13 +212,16 @@ describe('bakeInputBodySelection', () => {
     ] as unknown as GraphQLArgument[];
 
     const bakedBare = bakeInputBodySelection('$args.input', args);
+    expect(bakedBare).toMatch(/^\$args\.input->match\(\[null,\s*null\],\s*\[@,\s*\{/);
     expect(bakedBare).toMatch(/settings:\s*settings->match\(\[null,\s*null\],\s*\[@,\s*\{/);
     expect(bakedBare).toMatch(
       /terms:\s*terms->match\(\["_0",\s*0\],\s*\["_30",\s*30\],\s*\["_60",\s*60\],\s*\[@,\s*@\]\)/,
     );
 
-    // Strip `$args.input { … }` wrapper for applySelection against a plain object root.
-    const nestedSel = bakedBare.replace(/^\$args\.input\s*\{\s*/, '').replace(/\s*\}\s*$/, '');
+    // Strip whole-body null wrap + object braces for nested field applySelection.
+    const nestedSel = bakedBare
+      .replace(/^\$args\.input->match\(\[null,\s*null\],\s*\[@,\s*\{/, '')
+      .replace(/\}\]\)$/, '');
     const extras = {};
 
     expect(applySelection(nestedSel, { settings: null }, extras)).toEqual({ settings: null });

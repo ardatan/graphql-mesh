@@ -533,7 +533,7 @@ describe('Federation Connectors annotations', () => {
     expect(selection).toMatch(/\bsecond\b/);
   });
 
-  it('status unions keep first remapped leaf over later bare (first-wins) (#10198)', () => {
+  it('status unions bind remapped vs bare shared leaves per status code (#10198)', () => {
     const CodeEnum = new GraphQLEnumType({
       name: 'StatusSharedCode',
       values: {
@@ -570,10 +570,11 @@ describe('Federation Connectors annotations', () => {
       limit: resolveConnectSelectionLimit(),
       expandPlainUnions: true,
     });
-    // Status path: first member's enum remap must survive a later bare Int.
-    expect(selection).toMatch(/code:\s*code->match/);
-    expect(selection).toMatch(/\[@,\s*@\]/);
     expect(selection).toMatch(/__typename:\s*\$status->match/);
+    // Overlapping JSON 30: Ok remaps, Err stays Int, keyed by status.
+    expect(selection).toMatch(
+      /code:\s*\$status->match\(\s*\[200,\s*code->match\([\s\S]*?\[@,\s*@\]\)\s*\],\s*\[500,\s*code\]/,
+    );
   });
 
   it('prefers bare shared leaf over remapped enum on open flat-merge (#10198)', () => {
