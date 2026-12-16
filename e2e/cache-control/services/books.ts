@@ -28,11 +28,11 @@ startStandaloneServer(
 
           directive @cacheControl(
             maxAge: Int
-            scope: CacheControlScope
+            scope: CacheControlScope!
             inheritMaxAge: Boolean
           ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 
-          type Book @key(fields: "id") @cacheControl(maxAge: 10) {
+          type Book @key(fields: "id") @cacheControl(maxAge: 10, scope: PUBLIC) {
             id: ID!
             title: String!
             author: Author!

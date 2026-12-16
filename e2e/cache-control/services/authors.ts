@@ -29,11 +29,11 @@ createServer(
 
           directive @cacheControl(
             maxAge: Int
-            scope: CacheControlScope
+            scope: CacheControlScope!
             inheritMaxAge: Boolean
           ) on FIELD_DEFINITION | OBJECT | INTERFACE | UNION
 
-          type Author @key(fields: "id") @cacheControl(maxAge: 10) {
+          type Author @key(fields: "id") @cacheControl(maxAge: 10, scope: PUBLIC) {
             id: ID!
             name: String!
             age: Int

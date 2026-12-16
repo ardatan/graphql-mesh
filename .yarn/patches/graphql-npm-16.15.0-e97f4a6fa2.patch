@@ -1,0 +1,13 @@
+diff --git a/package.json b/package.json
+index bc7b5bc96720740a6fbe4db22011074d451ba5f0..2143ef4a88c09fe94986cd7049be20d2bbf1ecdb 100644
+--- a/package.json
++++ b/package.json
+@@ -4,7 +4,7 @@
+   "description": "A Query Language and Runtime which can target any service.",
+   "license": "MIT",
+   "main": "index",
+-  "module": "index.mjs",
++  "module": "index",
+   "typesVersions": {
+     ">=4.1.0": {
+       "*": [

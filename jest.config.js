@@ -147,6 +147,8 @@ const ESM_PACKAGES = [
   'wrap-ansi',
   'ansi-styles',
   'yargs-parser',
+  // @apollo/server@6 is ESM-only (no CJS dual build)
+  '@apollo/server',
 ];
 
 const sharedProjectConfig = {
