@@ -45,6 +45,8 @@ export type StitchPublishResultArgs = {
   operationName?: string | null;
   context: unknown;
   variableValues: Record<string, unknown>;
+  /** Operation rootValue for root-field `@pubsubPublish` `$this`. */
+  rootValue?: unknown;
 };
 
 export type StitchPublishResultFn = (args: StitchPublishResultArgs) => void | Promise<void>;

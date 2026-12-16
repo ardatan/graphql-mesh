@@ -990,6 +990,312 @@ describe('buildSubgraphSchema pubsub option', () => {
     expect(split.topicRoot).toBe('payload-1');
   }, 15_000);
 
+  it('keeps distinct $this for shared contextValue and the same object event', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(pubsubTopic: "shared_ctx_product")
+      }
+
+      type Subscription {
+        productWithTenant: ProductWithTenant!
+          @pubsubOperation(
+            pubsubTopic: "shared_ctx_product"
+            selection: "id name tenantId: $this.tenantId"
+          )
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+
+      type ProductWithTenant {
+        id: ID!
+        name: String!
+        tenantId: ID
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { id, name }) => ({ id, name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const sharedContext = { pubsub };
+    const document = parse(/* GraphQL */ `
+      subscription {
+        productWithTenant {
+          id
+          name
+          tenantId
+        }
+      }
+    `);
+
+    const subA = await subscribe({
+      schema,
+      document,
+      rootValue: { tenantId: 'tenant-A' },
+      contextValue: sharedContext,
+    });
+    const subB = await subscribe({
+      schema,
+      document,
+      rootValue: { tenantId: 'tenant-B' },
+      contextValue: sharedContext,
+    });
+    const iterA = (subA as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const iterB = (subB as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextA = iterA.next();
+    const nextB = iterB.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(id: "21", name: "SharedCtx") {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+
+    const [a, b] = await Promise.all([nextA, nextB]);
+    expect(a.value.data).toEqual({
+      productWithTenant: { id: '21', name: 'SharedCtx', tenantId: 'tenant-A' },
+    });
+    expect(b.value.data).toEqual({
+      productWithTenant: { id: '21', name: 'SharedCtx', tenantId: 'tenant-B' },
+    });
+  }, 15_000);
+
+  it('keeps distinct $this when reusing one parsed document without contextValue', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(pubsubTopic: "reused_doc_product")
+      }
+
+      type Subscription {
+        productWithTenant: ProductWithTenant!
+          @pubsubOperation(
+            pubsubTopic: "reused_doc_product"
+            selection: "id name tenantId: $this.tenantId"
+          )
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+
+      type ProductWithTenant {
+        id: ID!
+        name: String!
+        tenantId: ID
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { id, name }) => ({ id, name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const document = parse(/* GraphQL */ `
+      subscription {
+        productWithTenant {
+          id
+          name
+          tenantId
+        }
+      }
+    `);
+
+    const subA = await subscribe({
+      schema,
+      document,
+      rootValue: { tenantId: 'tenant-A' },
+    });
+    const subB = await subscribe({
+      schema,
+      document,
+      rootValue: { tenantId: 'tenant-B' },
+    });
+    const iterA = (subA as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const iterB = (subB as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextA = iterA.next();
+    const nextB = iterB.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(id: "22", name: "ReusedDoc") {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+
+    const [a, b] = await Promise.all([nextA, nextB]);
+    expect(a.value.data).toEqual({
+      productWithTenant: { id: '22', name: 'ReusedDoc', tenantId: 'tenant-A' },
+    });
+    expect(b.value.data).toEqual({
+      productWithTenant: { id: '22', name: 'ReusedDoc', tenantId: 'tenant-B' },
+    });
+  }, 15_000);
+
+  it('does not overwrite a live class-instance parent when a later subscribe fails', async () => {
+    await using pubsub = new MemPubSub();
+    class ProductEvent {
+      #id: string;
+      constructor(id: string) {
+        this.#id = id;
+      }
+      get id() {
+        return this.#id;
+      }
+    }
+    const live = getResolverForPubSubOperation({
+      pubsubTopic: 'live_parent',
+      pubsub,
+    });
+    const broken = getResolverForPubSubOperation({
+      pubsubTopic: 'live_parent',
+      pubsub: {
+        subscribe() {
+          throw new Error('adapter refused');
+        },
+      } as any,
+    });
+    // No context.pubsub so each resolver uses its opts.pubsub (live vs refused).
+    const sharedCtx = {};
+    const sharedOp = { kind: 'OperationDefinition' };
+
+    const liveIter = await live.subscribe(
+      { tenantId: 'live' },
+      {},
+      sharedCtx as any,
+      { operation: sharedOp } as any,
+    );
+    expect(() =>
+      broken.subscribe(
+        { tenantId: 'broken' },
+        {},
+        sharedCtx as any,
+        {
+          operation: sharedOp,
+        } as any,
+      ),
+    ).toThrow(/adapter refused/);
+
+    const liveNext = liveIter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await pubsub.publish('live_parent', new ProductEvent('30'));
+    const delivery = await liveNext;
+    expect(
+      getPubSubResolveSource(delivery.value, sharedCtx, { operation: sharedOp } as any),
+    ).toEqual({
+      payload: delivery.value,
+      thisValue: { tenantId: 'live' },
+      topicRoot: delivery.value,
+    });
+  }, 15_000);
+
+  it('applies filterBy to the payload of a republished bag', async () => {
+    await using pubsub = new MemPubSub();
+    const resolver = getResolverForPubSubOperation({
+      pubsubTopic: 'bag_filter',
+      pubsub,
+      filterBy: "root === 'keep-me'",
+    });
+    const senderOp = { kind: 'OperationDefinition' };
+    const receiverOp = { kind: 'OperationDefinition' };
+    const senderCtx = { pubsub };
+    const receiverCtx = { pubsub };
+
+    const senderIter = await resolver.subscribe(
+      { tenantId: 'sender' },
+      {},
+      senderCtx as any,
+      { operation: senderOp } as any,
+    );
+    const senderNext = senderIter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await pubsub.publish('bag_filter', 'keep-me');
+    const senderDelivery = await senderNext;
+    expect(isPubSubEventBag(senderDelivery.value)).toBe(true);
+
+    const receiverIter = await resolver.subscribe(
+      { tenantId: 'receiver' },
+      {},
+      receiverCtx as any,
+      { operation: receiverOp } as any,
+    );
+    const receiverNext = receiverIter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await pubsub.publish('bag_filter', senderDelivery.value);
+    const [receiverDelivery] = await Promise.all([receiverNext, senderIter.next()]);
+    expect(receiverDelivery.done).toBe(false);
+    expect(
+      getPubSubResolveSource(receiverDelivery.value, receiverCtx, {
+        operation: receiverOp,
+      } as any),
+    ).toEqual({
+      payload: 'keep-me',
+      thisValue: { tenantId: 'receiver' },
+      topicRoot: 'keep-me',
+    });
+  }, 15_000);
+
   it('shares subscribe parent between operation and publish when contextValue is missing', async () => {
     await using pubsub = new MemPubSub();
     const typeDefs = /* GraphQL */ `

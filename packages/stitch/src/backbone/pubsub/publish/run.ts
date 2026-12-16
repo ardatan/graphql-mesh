@@ -14,6 +14,7 @@ type PendingStitchPublish = {
   requestDocument: DocumentNode;
   operationName?: string | null;
   variableValues: Record<string, unknown>;
+  rootValue?: unknown;
 };
 
 /** Publish after client projection so rejected scalars never reach the broker. */
@@ -160,6 +161,7 @@ export function runQueryPlanPublish(
       requestDocument: request.document,
       operationName: request.operationName,
       variableValues: (ctx.variableValues ?? {}) as Record<string, unknown>,
+      rootValue: request.rootValue,
     });
   }
 
@@ -203,6 +205,7 @@ export function flushQueryPlanPublish(
         operationName: pending.operationName,
         context,
         variableValues: pending.variableValues,
+        rootValue: pending.rootValue,
       }),
     () => undefined,
   );
