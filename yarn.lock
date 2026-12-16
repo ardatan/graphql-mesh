@@ -5071,6 +5071,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/json-schema-connect-enum-null@workspace:e2e/json-schema-connect-enum-null":
+  version: 0.0.0-use.local
+  resolution: "@e2e/json-schema-connect-enum-null@workspace:e2e/json-schema-connect-enum-null"
+  dependencies:
+    "@graphql-hive/gateway": "npm:^3.1.0"
+    "@graphql-mesh/compose-cli": "workspace:*"
+    "@omnigraph/json-schema": "workspace:*"
+    fets: "npm:^0.8.14"
+    graphql: "npm:17.1.0"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/json-schema-fhir@workspace:e2e/json-schema-fhir":
   version: 0.0.0-use.local
   resolution: "@e2e/json-schema-fhir@workspace:e2e/json-schema-fhir"

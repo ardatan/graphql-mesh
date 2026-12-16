@@ -103,8 +103,8 @@ describe('bakeInputBodySelection', () => {
     );
   });
 
-  it('bakes GraphQL→JSON enum ->match into $args.input body (#10198)', () => {
-    // Remap via enum `.value` (JSON int), not `@enum(value:)` — same as loader bake path.
+  it('bakes GraphQL-to-JSON enum ->match into $args.input body (#10198)', () => {
+    // Remap via enum `.value` (JSON int), not `@enum(value:)`; same as loader bake path.
     const Terms = new GraphQLEnumType({
       name: 'Terms',
       values: {

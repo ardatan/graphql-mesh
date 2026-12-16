@@ -240,7 +240,7 @@ export function getEnumNameToJsonRemap(enumType: GraphQLEnumType): Array<[string
 }
 
 /**
- * `$args.foo` → `$args.foo->match(["GQL", json], …, [@, $args.foo])` when remapped.
+ * `$args.foo` -> `$args.foo->match(["GQL", json], ..., [@, $args.foo])` when remapped.
  * Path/header templates keep `[@, $args.foo]` so a missing arg still re-reads the path.
  */
 export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumType): string {
@@ -249,7 +249,7 @@ export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumT
     return argExpr;
   }
   // Use JSON literals (not `$()`) so path/header templates can eval `->match` after
-  // global `$("…")` literal expansion in `resolveTemplate`.
+  // global `$("...")` literal expansion in `resolveTemplate`.
   const arms = pairs
     .map(([gql, json]) => `[${JSON.stringify(gql)}, ${JSON.stringify(json)}]`)
     .join(', ');
@@ -257,7 +257,7 @@ export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumT
 }
 
 /**
- * Body / relative field expr: GraphQL enum name → JSON value via `->match`.
+ * Body / relative field expr: GraphQL enum name to JSON value via `->match`.
  * Fallback is `[@, @]` (passthrough). A bare field name fallback is a string literal.
  */
 export function wrapBodyFieldExprWithEnumMatch(
