@@ -1,11 +1,16 @@
 import {
   buildSchema,
   GraphQLDirective,
+  GraphQLEnumType,
+  GraphQLInputObjectType,
+  GraphQLObjectType,
+  GraphQLScalarType,
   GraphQLSchema,
   GraphQLString,
   Kind,
   parse,
   print,
+  versionInfo,
   type FieldNode,
   type OperationDefinitionNode,
 } from 'graphql';
@@ -575,6 +580,594 @@ describe('CodeRabbit stitch regressions', () => {
       });
       expect(capturedStitchingInfo).toBeDefined();
       expect(schema.extensions?.stitchingInfo).toBe(capturedStitchingInfo);
+    });
+  });
+
+  describe('post-10171 deferred follow-ups', () => {
+    it('shares compiled hydrate fragment bodies across spread occurrences', async () => {
+      const { compileHydrateSelection } =
+        await import('../../src/backbone/plan/hydrate/selection.js');
+      const doc = parse(/* GraphQL */ `
+        query {
+          ...A @include(if: $a)
+          ...A @include(if: $b)
+        }
+        fragment A on Query {
+          ...B
+          ...B
+        }
+        fragment B on Query {
+          hello
+        }
+      `);
+      const op = doc.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
+      const fragments: Record<string, any> = {};
+      for (const def of doc.definitions) {
+        if (def.kind === Kind.FRAGMENT_DEFINITION) {
+          fragments[def.name.value] = def;
+        }
+      }
+      const compiled = compileHydrateSelection(op.selectionSet.selections, fragments);
+      expect(compiled).toHaveLength(2);
+      const a0 = compiled[0]!;
+      const a1 = compiled[1]!;
+      expect(a0.fragName).toBe('A');
+      expect(a1.fragName).toBe('A');
+      // Each spread keeps its own @include gate; shared body alone is not enough.
+      expect(a0.gate).toEqual([[{ variable: 'a', equals: true }]]);
+      expect(a1.gate).toEqual([[{ variable: 'b', equals: true }]]);
+      expect(a0.children).toBe(a1.children);
+      const bSpreads = a0.children ?? [];
+      expect(bSpreads).toHaveLength(2);
+      expect(bSpreads[0]!.children).toBe(bSpreads[1]!.children);
+      expect(bSpreads[0]!.children?.[0]).toMatchObject({
+        kind: 'field',
+        fieldName: 'hello',
+      });
+    });
+
+    it('stamps clientVariableName only when the original arg was a variable', async () => {
+      const { compileDelegatedDocument } =
+        await import('../../src/backbone/plan/delegate/document.js');
+      const { executeDelegatedDocument } =
+        await import('../../src/backbone/execute/delegateDocument.js');
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            lookup(id: ID): String
+            holder(id: ID): String
+            sibling(id: ID): String
+          }
+        `,
+      });
+      const captured: Array<{ field: string; variables: Record<string, unknown> | undefined }> = [];
+      const subschema = {
+        schema,
+        name: 's',
+        executor: (request: { document: unknown; variables?: Record<string, unknown> }) => {
+          const printed = print(request.document as any);
+          const field = printed.includes('sibling')
+            ? 'sibling'
+            : printed.includes('holder')
+              ? 'holder'
+              : printed.includes('lookup')
+                ? 'lookup'
+                : 'unknown';
+          captured.push({ field, variables: request.variables });
+          return { data: { lookup: 'ok', holder: 'ok', sibling: 'ok' } };
+        },
+      } as any;
+      const fieldNode = parse(/* GraphQL */ `
+        query ($id: ID) {
+          lookup(id: "B")
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const lookup = fieldNode.selectionSet.selections[0] as FieldNode;
+      const planCtx = {
+        schema,
+        context: {},
+        fragments: {},
+        executeFragments: {},
+        stitchingInfo: { mergedTypes: {} },
+        operation: fieldNode,
+      } as any;
+      const stamp = compileDelegatedDocument(
+        planCtx,
+        subschema,
+        'query',
+        'lookup',
+        undefined,
+        lookup,
+      );
+      expect(stamp).toBeDefined();
+      const binds = stamp!.sourceVariableBinds ?? [];
+      const idBind = binds.find(b => b.argName === 'id');
+      expect(idBind).toBeDefined();
+      expect(idBind!.clientVariableName).toBeUndefined();
+
+      // Variable name must differ from arg name so stamping argName would fail.
+      const holderOp = parse(/* GraphQL */ `
+        query ($clientId: ID) {
+          holder(id: $clientId)
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const holder = holderOp.selectionSet.selections[0] as FieldNode;
+      const holderStamp = compileDelegatedDocument(
+        { ...planCtx, operation: holderOp },
+        subschema,
+        'query',
+        'holder',
+        undefined,
+        holder,
+      );
+      const holderBind = (holderStamp!.sourceVariableBinds ?? []).find(b => b.argName === 'id');
+      expect(holderBind?.clientVariableName).toBe('clientId');
+
+      const siblingOp = parse(/* GraphQL */ `
+        query ($id: ID) {
+          sibling(id: $id)
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const sibling = siblingOp.selectionSet.selections[0] as FieldNode;
+      const siblingStamp = compileDelegatedDocument(
+        { ...planCtx, operation: siblingOp },
+        subschema,
+        'query',
+        'sibling',
+        undefined,
+        sibling,
+      );
+
+      const info = {
+        schema,
+        fragments: {},
+        operation: fieldNode,
+        variableValues: { id: 'C', clientId: 'from-client' },
+        fieldNodes: [lookup],
+        fieldName: 'lookup',
+        returnType: schema.getQueryType()!.getFields().lookup.type,
+      } as any;
+      const ctx = {
+        operation: fieldNode,
+        contextValue: {},
+        variableValues: { id: 'C', clientId: 'from-client' },
+        wireVariableValues: { id: 'C', clientId: 'from-client' },
+        rootValue: undefined,
+      } as any;
+
+      captured.length = 0;
+      await executeDelegatedDocument(stamp!, subschema, { id: 'B' }, ctx, info, info.returnType);
+      await executeDelegatedDocument(
+        siblingStamp!,
+        subschema,
+        { id: 'ignored-when-wire' },
+        { ...ctx, operation: siblingOp },
+        { ...info, operation: siblingOp, fieldNodes: [sibling], fieldName: 'sibling' },
+        schema.getQueryType()!.getFields().sibling.type,
+      );
+      const lookupVars = captured.find(c => c.field === 'lookup')?.variables;
+      const siblingVars = captured.find(c => c.field === 'sibling')?.variables;
+      // Literal arg uses the execute arg value, not an unrelated client $id.
+      expect(lookupVars?.[idBind!.name]).toBe('B');
+      // Variable arg forwards the client variable (sibling uses $id → "C").
+      const siblingBind = (siblingStamp!.sourceVariableBinds ?? []).find(b => b.argName === 'id');
+      expect(siblingVars?.[siblingBind!.name]).toBe('C');
+    });
+
+    it('emits union reentry merge keys under member inline fragments', async () => {
+      const { shallowEntityBoundarySelections } =
+        await import('../../src/backbone/plan/entityBoundary.js');
+      const schema = buildSchema(/* GraphQL */ `
+        type Book {
+          id: ID!
+          title: String
+        }
+        type Magazine {
+          id: ID!
+          issue: Int
+        }
+        union Media = Book | Magazine
+        type Author {
+          id: ID!
+          works: Media
+        }
+        type Query {
+          author: Author
+        }
+      `);
+      const subschema = {
+        schema,
+        transformedSchema: schema,
+        merge: {
+          Book: { selectionSet: '{ id }' },
+          Magazine: { selectionSet: '{ id }' },
+          Author: { selectionSet: '{ id }' },
+        },
+      } as any;
+      const stitchingInfo = {
+        mergedTypes: {
+          Book: {
+            selectionSets: new Map([[subschema, parseSelectionSet('{ id }')]]),
+            targetSubschemas: [subschema],
+          },
+          Magazine: {
+            selectionSets: new Map([[subschema, parseSelectionSet('{ id }')]]),
+            targetSubschemas: [subschema],
+          },
+          Author: {
+            selectionSets: new Map([[subschema, parseSelectionSet('{ id }')]]),
+            targetSubschemas: [subschema],
+          },
+        },
+      } as unknown as StitchingInfo;
+      const planCtx = {
+        schema,
+        fragments: {},
+        stitchingInfo,
+      } as any;
+      const selectionSet = parseSelectionSet(/* GraphQL */ `
+        {
+          id
+          works {
+            ... on Book {
+              title
+            }
+            ... on Magazine {
+              issue
+            }
+          }
+        }
+      `);
+      const shaped = shallowEntityBoundarySelections(
+        selectionSet,
+        subschema,
+        'Author',
+        planCtx,
+        undefined,
+        ['Author'],
+        { backEdgeParentType: 'Author', allowProvidesSideExpand: false },
+      );
+      const printed = print(shaped);
+      expect(printed).toContain('... on Book');
+      expect(printed).toContain('... on Magazine');
+      // Keys survive under member fragments, not as bare union fields.
+      expect(printed).toMatch(/works\s*\{\s*__typename/);
+      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+id/);
+      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+id/);
+      const works = shaped.selections.find(
+        s => s.kind === Kind.FIELD && s.name.value === 'works',
+      ) as FieldNode | undefined;
+      expect(works?.selectionSet).toBeDefined();
+      const directUnderWorks = (works!.selectionSet!.selections ?? []).filter(
+        s => s.kind === Kind.FIELD,
+      ) as FieldNode[];
+      expect(directUnderWorks.map(f => f.name.value)).toEqual(['__typename']);
+    });
+
+    it('does not write {} into null flatten slots', async () => {
+      const { compileFlattenCollector } =
+        await import('../../src/backbone/execute/flattenProgram.js');
+      const paths = [['left', 'id']] as any;
+      const collector = compileFlattenCollector(paths);
+      const data: Record<string, any> = { left: null };
+      const out: Array<Record<string, any>> = [];
+      collector.collect(data, out);
+      expect(data.left).toBeNull();
+      expect(out).toEqual([]);
+    });
+
+    it('keeps opaque scalar defaults as plan-time constants', async () => {
+      // `default: { value }` is GraphQL 17-only; GraphQL 16 discards it.
+      if (versionInfo.major < 17) {
+        return;
+      }
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+
+      const opaqueInstances: Array<{ read: () => string }> = [];
+      const Opaque = new GraphQLScalarType({
+        name: 'Opaque',
+        serialize: value => value,
+        parseValue(value) {
+          if (typeof value === 'string') {
+            const runtime = { read: () => value };
+            opaqueInstances.push(runtime);
+            return runtime;
+          }
+          return value;
+        },
+      });
+      const Inner = new GraphQLInputObjectType({
+        name: 'Inner',
+        fields: () => ({
+          leaf: {
+            type: Opaque,
+            default: { value: 'x' },
+          },
+        }),
+      });
+      const Outer = new GraphQLInputObjectType({
+        name: 'Outer',
+        fields: () => ({
+          inner: {
+            type: Inner,
+            default: { value: {} },
+          },
+          bag: {
+            type: new GraphQLInputObjectType({
+              name: 'Bag',
+              fields: { n: { type: GraphQLString } },
+            }),
+            default: { value: { n: 'keep-mutable' } },
+          },
+        }),
+      });
+      const Mode = new GraphQLEnumType({
+        name: 'Mode',
+        values: {
+          EXTERNAL: { value: 'internal' },
+        },
+      });
+      // `next` before `mode`: recursive default must still see sibling defaults.
+      const NodeInput: GraphQLInputObjectType = new GraphQLInputObjectType({
+        name: 'NodeInput',
+        fields: () => ({
+          next: {
+            type: NodeInput,
+            default: { value: { next: null } },
+          },
+          mode: {
+            type: Mode,
+            default: { value: 'EXTERNAL' },
+          },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: {
+              outer: { type: Outer },
+              node: { type: NodeInput },
+            },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [Outer, NodeInput, Opaque, Mode] });
+      const operation = parse(/* GraphQL */ `
+        query ($outer: Outer, $node: NodeInput) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+
+      const coercers = compileVariableCoercers(schema, operation);
+      expect(coercers).toBeDefined();
+      // Multi-pass default finalize may coerce `default.value` more than once at
+      // plan time; the invariant is omit does not re-enter parseValue.
+      const afterCompile = opaqueInstances.length;
+      expect(afterCompile).toBeGreaterThanOrEqual(1);
+      const firstOuter = coercers!.get('outer')!.coerce({});
+      const secondOuter = coercers!.get('outer')!.coerce({});
+      expect(firstOuter.ok && secondOuter.ok).toBe(true);
+      if (!firstOuter.ok || !secondOuter.ok) {
+        return;
+      }
+      const outer = firstOuter.value as {
+        inner: { leaf: { read: () => string } };
+        bag: { n: string };
+      };
+      const outerAgain = secondOuter.value as typeof outer;
+      expect(outer.inner.leaf.read()).toBe('x');
+      // Defaults are schema constants: omit reuses plan-time values (no clone).
+      const planOpaque = opaqueInstances[afterCompile - 1];
+      expect(outer.inner.leaf).toBe(planOpaque);
+      expect(outerAgain.inner.leaf).toBe(planOpaque);
+      expect(opaqueInstances).toHaveLength(afterCompile);
+      expect(outer.bag).toEqual({ n: 'keep-mutable' });
+      expect(outer.bag).toBe(outerAgain.bag);
+
+      const fromDefault = coercers!.get('node')!.coerce({});
+      // Same shape as the recursive field default (`{ next: null }`) — sibling
+      // `mode` must still apply when that object is supplied explicitly.
+      const explicitNext = coercers!.get('node')!.coerce({ next: { next: null } });
+      expect(fromDefault.ok && explicitNext.ok).toBe(true);
+      if (!fromDefault.ok || !explicitNext.ok) {
+        return;
+      }
+      const defaulted = fromDefault.value as { mode: string; next: { mode: string; next: null } };
+      const explicit = explicitNext.value as typeof defaulted;
+      expect(defaulted.mode).toBe('internal');
+      expect(defaulted.next).toEqual({ mode: 'internal', next: null });
+      expect(explicit).toEqual(defaulted);
+    });
+
+    it('reuses schema default object identity on omit (no deep clone)', async () => {
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+      const Any = new GraphQLScalarType({
+        name: 'Any',
+        serialize: value => value,
+        parseValue: value => value,
+      });
+      class RichDate extends Date {
+        read() {
+          return this.toISOString();
+        }
+      }
+      const planDate = new Date('2020-01-02T00:00:00.000Z');
+      const planRich = new RichDate('2020-01-03T00:00:00.000Z');
+      const planMap = new Map<string, unknown>([['n', 1]]);
+      const planPlain = { flag: true };
+      const Holder = new GraphQLInputObjectType({
+        name: 'Holder',
+        fields: () => ({
+          when: { type: Any, defaultValue: planDate },
+          bag: { type: Any, defaultValue: planMap },
+          rich: { type: Any, defaultValue: planRich },
+          plain: { type: Any, defaultValue: planPlain },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: { holder: { type: Holder } },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [Holder, Any] });
+      const operation = parse(/* GraphQL */ `
+        query ($holder: Holder) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const coercers = compileVariableCoercers(schema, operation)!;
+      const first = coercers.get('holder')!.coerce({});
+      const second = coercers.get('holder')!.coerce({});
+      expect(first.ok && second.ok).toBe(true);
+      if (!first.ok || !second.ok) {
+        return;
+      }
+      const a = first.value as {
+        when: Date;
+        bag: Map<string, unknown>;
+        rich: RichDate;
+        plain: { flag: boolean };
+      };
+      const b = second.value as typeof a;
+      expect(a.when).toBe(planDate);
+      expect(a.bag).toBe(planMap);
+      expect(a.rich).toBe(planRich);
+      expect(a.rich.read()).toBe(planRich.toISOString());
+      expect(a.plain).toBe(planPlain);
+      expect(a.when).toBe(b.when);
+      expect(a.bag).toBe(b.bag);
+    });
+
+    it('finalizes nested cross-type defaults after the type graph is installed', async () => {
+      if (versionInfo.major < 17) {
+        return;
+      }
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+      let A: GraphQLInputObjectType;
+      let B: GraphQLInputObjectType;
+      A = new GraphQLInputObjectType({
+        name: 'A',
+        fields: () => ({
+          b: { type: B },
+          mode: { type: GraphQLString, defaultValue: 'internal' },
+        }),
+      });
+      B = new GraphQLInputObjectType({
+        name: 'B',
+        fields: () => ({
+          a: { type: A, default: { value: { b: null } } },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: { a: { type: A } },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [A, B] });
+      const operation = parse(/* GraphQL */ `
+        query ($a: A) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const coercers = compileVariableCoercers(schema, operation)!;
+      const omitted = coercers.get('a')!.coerce({ b: {} });
+      const explicit = coercers.get('a')!.coerce({ b: { a: { b: null } } });
+      expect(omitted.ok && explicit.ok).toBe(true);
+      if (!omitted.ok || !explicit.ok) {
+        return;
+      }
+      const fromOmitted = omitted.value as { b: { a: { b: null; mode?: string } }; mode: string };
+      const fromExplicit = explicit.value as typeof fromOmitted;
+      expect(fromOmitted.b.a.mode).toBe('internal');
+      expect(fromExplicit.b.a.mode).toBe('internal');
+    });
+
+    it('finalizes indirect cross-type input defaults after sibling deps', async () => {
+      if (versionInfo.major < 17) {
+        return;
+      }
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+      let NodeInput: GraphQLInputObjectType;
+      let BoxInput: GraphQLInputObjectType;
+      NodeInput = new GraphQLInputObjectType({
+        name: 'NodeInput',
+        fields: () => ({
+          next: {
+            type: NodeInput,
+            default: { value: { next: null, box: null } },
+          },
+          box: {
+            type: BoxInput,
+            default: { value: { node: { box: null } } },
+          },
+        }),
+      });
+      BoxInput = new GraphQLInputObjectType({
+        name: 'BoxInput',
+        fields: () => ({
+          node: { type: NodeInput },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: { node: { type: NodeInput } },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [NodeInput, BoxInput] });
+      const operation = parse(/* GraphQL */ `
+        query ($node: NodeInput) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const coercers = compileVariableCoercers(schema, operation)!;
+      const omitted = coercers.get('node')!.coerce({});
+      const explicit = coercers.get('node')!.coerce({ box: { node: { box: null } } });
+      expect(omitted.ok && explicit.ok).toBe(true);
+      if (!omitted.ok || !explicit.ok) {
+        return;
+      }
+      const fromDefault = omitted.value as {
+        next: unknown;
+        box: { node: { next: unknown; box: null } };
+      };
+      const fromExplicit = explicit.value as typeof fromDefault;
+      expect(fromDefault.box.node.next).toEqual({ next: null, box: null });
+      expect(fromExplicit.box.node.next).toEqual(fromDefault.box.node.next);
+    });
+
+    it('does not forward inherited Object.constructor as a wire value', async () => {
+      const { nodeWireValue, shouldForwardRawNodeVariable } =
+        await import('../../src/backbone/execute/variables.js');
+      const ctx = {
+        wireVariableValues: {},
+        variableValues: Object.create(null),
+      } as any;
+      expect(shouldForwardRawNodeVariable(ctx, 'constructor')).toBe(false);
+      expect(nodeWireValue(ctx, 'constructor')).toBeUndefined();
+      expect(shouldForwardRawNodeVariable(ctx, 'toString')).toBe(false);
+      expect(nodeWireValue(ctx, 'toString')).toBeUndefined();
+
+      ctx.wireVariableValues = { constructor: null };
+      expect(shouldForwardRawNodeVariable(ctx, 'constructor')).toBe(true);
+      expect(nodeWireValue(ctx, 'constructor')).toBeNull();
     });
   });
 });

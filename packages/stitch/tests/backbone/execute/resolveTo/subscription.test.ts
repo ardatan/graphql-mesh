@@ -2256,6 +2256,68 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
         errors: [{ message: expect.stringContaining('id') }],
       });
     });
+
+    it('rejects invalid directive variables before pubsub.subscribe', async () => {
+      let subscribed = false;
+      const pubsub = {
+        subscribe: () => {
+          subscribed = true;
+          return {
+            [Symbol.asyncIterator]: () => ({
+              next: async () => ({ done: true as const, value: undefined }),
+              return: async () => ({ done: true as const, value: undefined }),
+            }),
+          };
+        },
+      };
+      const products = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Product {
+            id: ID!
+            value: String
+          }
+          type Query {
+            _empty: String
+          }
+        `,
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: products, name: 'products' }],
+        typeDefs: [
+          RESOLVE_TO_TYPEDEFS,
+          /* GraphQL */ `
+            extend schema {
+              subscription: Subscription
+            }
+            type Subscription {
+              event: Product! @resolveTo(pubsubTopic: "t")
+            }
+          `,
+        ],
+      });
+      const result = await getBackboneExecutorBySchema(schema)({
+        document: parse(/* GraphQL */ `
+          subscription ($hide: Boolean!) {
+            event {
+              value @skip(if: $hide)
+            }
+          }
+        `),
+        variables: { hide: 'no' },
+        context: { pubsub },
+      });
+      expect(isAsyncIterable(result)).toBe(false);
+      expect(subscribed).toBe(false);
+      expect(result).toMatchObject({
+        errors: [
+          {
+            message: expect.stringContaining('Variable "$hide"'),
+            extensions: { http: { status: 400 } },
+          },
+        ],
+      });
+      expect('data' in (result as object)).toBe(false);
+    });
   });
 
   describe('nested gateway-local @resolveTo nodes on event payloads', () => {

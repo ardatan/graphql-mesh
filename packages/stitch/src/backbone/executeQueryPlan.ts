@@ -188,6 +188,22 @@ export function executeQueryPlan(
     );
   }
 
+  // Mutations: coerce every client variable before any root resolver runs so
+  // an invalid later arg cannot leave an earlier write committed.
+  if (plan.operation.operation === 'mutation' && plan.hasClientVariables !== false) {
+    const defs = plan.operation.variableDefinitions;
+    if (defs != null && defs.length > 0) {
+      for (const definition of defs) {
+        ensureVariableValue(variableValues, definition.variable.name.value, plan.variableCoercers);
+      }
+      const failed = lazyCoercionRequestError(variableValues);
+      if (failed != null) {
+        setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
+        return failed;
+      }
+    }
+  }
+
   const selected = selectQueryPlanExecution(plan, ctx);
   ctx.concreteNodes = selected.concreteNodes;
 

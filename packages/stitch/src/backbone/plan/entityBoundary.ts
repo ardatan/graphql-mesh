@@ -99,13 +99,36 @@ export function mergeKeyFieldNodesForType(
 
 /**
  * Keys-only selection for a nested entity under a reentry cut (Router QP
- * entityReuse stops the client tree here).
+ * entityReuse stops the client tree here). Unions cannot hold bare member
+ * key fields; emit each merged member's keys under `... on Member`.
  */
 function nestedEntityKeysOnlySelection(
   typeName: string,
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
 ): SelectionSetNode {
+  const type = schema.getType(typeName);
+  if (type && isUnionType(type)) {
+    const selections: SelectionNode[] = [TYPENAME_FIELD];
+    for (const pt of schema.getPossibleTypes(type)) {
+      if (!stitchingInfo.mergedTypes[pt.name]) {
+        continue;
+      }
+      const ptKeyNodes = mergeKeyFieldNodesForType(pt.name, schema, stitchingInfo);
+      if (!ptKeyNodes.length) {
+        continue;
+      }
+      selections.push({
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: pt.name },
+        },
+        selectionSet: selectionSetOf([TYPENAME_FIELD, ...ptKeyNodes]),
+      });
+    }
+    return selectionSetOf(selections);
+  }
   const keys = mergeKeyFieldNodesForType(typeName, schema, stitchingInfo);
   return selectionSetOf([TYPENAME_FIELD, ...keys]);
 }

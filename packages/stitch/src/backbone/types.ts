@@ -156,6 +156,12 @@ export interface StitchDelegatedVariableBind {
   name: string;
   /** Field argument that feeds this variable before request transforms. */
   argName?: string;
+  /**
+   * Client operation variable that supplies this argument when the original
+   * field argument was a variable. Omitted for literal / generated-only binds
+   * so execute does not treat an unrelated same-named client variable as wire.
+   */
+  clientVariableName?: string;
 }
 
 export interface StitchDelegatedDocument {
@@ -176,7 +182,9 @@ export interface StitchDelegatedDocument {
   /**
    * Plan-time bind list for {@link sourceDocument} variables. Each entry is one
    * execute write: optional {@link StitchDelegatedVariableBind.argName} means
-   * the runtime field arg is the coerced/runtime source (wire still preferred).
+   * the runtime field arg is the coerced/runtime source; optional
+   * {@link StitchDelegatedVariableBind.clientVariableName} is the only client
+   * wire name consulted when the bind name itself is absent from the wire bag.
    * Omitted when the source document has no variables.
    */
   sourceVariableBinds?: readonly StitchDelegatedVariableBind[];

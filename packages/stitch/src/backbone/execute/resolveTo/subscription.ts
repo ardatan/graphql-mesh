@@ -27,6 +27,7 @@ import {
 import { getStitchingInfo } from '../../../getStitchingInfo.js';
 import { variableValuesForSubscription } from '../../../variableValues.js';
 import { BackboneStatus, setBackboneStatus } from '../../backboneStatus.js';
+import { lazyVariableErrors } from '../../lazyVariables.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
@@ -543,6 +544,23 @@ function requestFailure(err: unknown, node: SubscriptionNode): ExecutionResult {
   return { data: null, errors: [error] };
 }
 
+/** Variable coercion request errors omit `data` so GraphQL over HTTP can 400. */
+function variableCoercionRequestFailure(errors: readonly GraphQLError[]): ExecutionResult {
+  for (const error of errors) {
+    const existingHttp = error.extensions?.http;
+    Object.defineProperty(error, 'extensions', {
+      value: {
+        ...error.extensions,
+        http: {
+          ...(existingHttp != null && typeof existingHttp === 'object' ? existingHttp : {}),
+          status: 400,
+        },
+      },
+    });
+  }
+  return { errors: [...errors] };
+}
+
 /**
  * Subscribe once, then per event write the payload under `responseKey`, run
  * {@link SubscriptionNode.continue} (entity Fetch/BatchFetch hydration), and
@@ -578,6 +596,12 @@ export function executeSubscription(
   let iter: AsyncIterator<unknown>;
   try {
     variableValues = subscriptionVariableValues(schema, ctx);
+    // Materialize used vars before opening the source. Invalid directive /
+    // argument variables must not reach pubsub.subscribe.
+    const coercionErrors = lazyVariableErrors(ctx.variableValues);
+    if (coercionErrors != null) {
+      return variableCoercionRequestFailure(coercionErrors);
+    }
     args =
       field != null && node.needsArgumentValues !== false
         ? getArgumentValues(field, node.fieldNode, variableValues)

@@ -27,6 +27,11 @@ type Path = ReadonlyArray<string | number>;
 function resolveInputDefaultValue(
   field: { defaultValue?: unknown; default?: { value?: unknown; literal?: unknown } },
   inputType: GraphQLInputType,
+  /**
+   * Coerce `default.value` the same way as an explicit client value. Legacy
+   * `defaultValue` and `default.literal` are already internal values.
+   */
+  coerceValue?: (value: unknown) => unknown | typeof FAIL,
 ): unknown {
   if (field.defaultValue !== undefined) {
     return field.defaultValue;
@@ -36,6 +41,12 @@ function resolveInputDefaultValue(
     return undefined;
   }
   if ('value' in def && def.value !== undefined) {
+    if (coerceValue != null) {
+      const coerced = coerceValue(def.value);
+      if (coerced !== FAIL) {
+        return coerced;
+      }
+    }
     return def.value;
   }
   if (def.literal != null) {
@@ -50,14 +61,6 @@ function resolveInputDefaultValue(
     }
   }
   return undefined;
-}
-
-/** Per-request copy so resolvers cannot mutate plan-held list/input defaults. */
-function cloneDefaultValue(value: unknown): unknown {
-  if (value == null || typeof value !== 'object') {
-    return value;
-  }
-  return structuredClone(value);
 }
 
 export type VariableCoerceResult =
@@ -118,10 +121,14 @@ function isObjectLike(value: unknown): value is Record<string, unknown> {
 
 type ValueCoercer = (value: unknown, path: Path) => unknown | typeof FAIL;
 
+/** One pass over an input object's field defaults (queued until the type graph is ready). */
+type DefaultFinalizer = { fieldCount: number; run: () => void };
+
 function compileType(
   type: GraphQLInputType,
   cache: Map<GraphQLInputType, ValueCoercer>,
   onLeafError: (message: string, path: Path) => void,
+  finalizeQueue: DefaultFinalizer[],
 ): ValueCoercer {
   const cached = cache.get(type);
   if (cached != null) {
@@ -133,7 +140,7 @@ function compileType(
   cache.set(type, (value, path) => compiled(value, path));
 
   if (isNonNullType(type)) {
-    const inner = compileType(type.ofType, cache, onLeafError);
+    const inner = compileType(type.ofType, cache, onLeafError, finalizeQueue);
     compiled = (value, path) => {
       if (value == null) {
         return FAIL;
@@ -141,7 +148,7 @@ function compileType(
       return inner(value, path);
     };
   } else if (isListType(type)) {
-    const item = compileType(type.ofType, cache, onLeafError);
+    const item = compileType(type.ofType, cache, onLeafError, finalizeQueue);
     compiled = (value, path) => {
       if (value == null) {
         return null;
@@ -162,16 +169,26 @@ function compileType(
       return out;
     };
   } else if (isInputObjectType(type)) {
-    const fields = Object.values(type.getFields()).map(field => {
-      const defaultValue = resolveInputDefaultValue(field, field.type);
-      return {
-        name: field.name,
-        required: isNonNullType(field.type) && defaultValue === undefined,
-        hasDefault: defaultValue !== undefined,
-        defaultValue,
-        coerce: compileType(field.type, cache, onLeafError),
-      };
-    });
+    // Compile nested coercers first, then install `compiled`. Field defaults
+    // are queued and finalized after the whole type graph is installed so a
+    // nested type does not coerce through a parent FAIL placeholder.
+    const fieldDefs = Object.values(type.getFields()).map(field => ({
+      field,
+      coerce: compileType(field.type, cache, onLeafError, finalizeQueue),
+    }));
+    const fields: Array<{
+      name: string;
+      required: boolean;
+      hasDefault: boolean;
+      defaultValue: unknown;
+      coerce: ValueCoercer;
+    }> = fieldDefs.map(({ field, coerce }) => ({
+      name: field.name,
+      required: isNonNullType(field.type),
+      hasDefault: false,
+      defaultValue: undefined,
+      coerce,
+    }));
     const fieldNames = new Set(fields.map(field => field.name));
     const oneOf = type.isOneOf === true;
     const typeName = type.name;
@@ -203,7 +220,9 @@ function compileType(
             return FAIL;
           }
           if (field.hasDefault) {
-            out[field.name] = cloneDefaultValue(field.defaultValue);
+            // Schema defaults are constants (same as typical graphql-js): do not
+            // deep-clone on omit. Resolvers must not mutate default objects.
+            out[field.name] = field.defaultValue;
           }
         } else {
           const coerced = field.coerce(fieldValue, [...path, field.name]);
@@ -228,6 +247,23 @@ function compileType(
       }
       return out;
     };
+
+    const finalizeFieldDefault = (i: number) => {
+      const { field, coerce } = fieldDefs[i]!;
+      const defaultValue = resolveInputDefaultValue(field, field.type, value => coerce(value, []));
+      const entry = fields[i]!;
+      entry.defaultValue = defaultValue;
+      entry.hasDefault = defaultValue !== undefined;
+      entry.required = isNonNullType(field.type) && defaultValue === undefined;
+    };
+    finalizeQueue.push({
+      fieldCount: fieldDefs.length,
+      run: () => {
+        for (let i = 0; i < fieldDefs.length; i++) {
+          finalizeFieldDefault(i);
+        }
+      },
+    });
   } else if (isLeafType(type)) {
     const leaf = type;
     compiled = (value, path) => {
@@ -374,7 +410,24 @@ export function compileVariableCoercers(
       lastLeafPath = path;
     };
     const typeCache = new Map<GraphQLInputType, ValueCoercer>();
-    const valueCoercer = compileType(inputType, typeCache, onLeafError);
+    const finalizeQueue: DefaultFinalizer[] = [];
+    const valueCoercer = compileType(inputType, typeCache, onLeafError, finalizeQueue);
+    // Revisit every compiled input object's defaults after all coercers are
+    // installed (nested types first see parents as FAIL placeholders). Multi
+    // pass covers sibling order and indirect A→B→A deps; null-terminated
+    // recursive defaults converge.
+    let finalizeBound = 0;
+    for (const entry of finalizeQueue) {
+      finalizeBound += entry.fieldCount;
+    }
+    if (finalizeBound === 0) {
+      finalizeBound = 1;
+    }
+    for (let pass = 0; pass < finalizeBound; pass++) {
+      for (const entry of finalizeQueue) {
+        entry.run();
+      }
+    }
     const toWire = compileToWire(inputType, wireCache);
 
     let hasDefault = false;
@@ -404,7 +457,7 @@ export function compileVariableCoercers(
       coerce(wireValue: unknown): VariableCoerceResult {
         if (wireValue === undefined) {
           if (hasDefault) {
-            return { ok: true, value: cloneDefaultValue(defaultValue) };
+            return { ok: true, value: defaultValue };
           }
           if (nonNull) {
             return {
