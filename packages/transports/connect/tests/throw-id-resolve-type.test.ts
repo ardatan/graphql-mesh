@@ -1,5 +1,6 @@
 import {
   buildSchema,
+  GraphQLNonNull,
   GraphQLObjectType,
   GraphQLString,
   GraphQLUnionType,
@@ -204,6 +205,37 @@ describe('abstract resolveType __throw_* discriminators', () => {
     const first = union.resolveType!;
     processDirectives(schema, { preserveExistingFieldResolvers: true });
     expect(union.resolveType).toBe(first);
+  });
+
+  it('open oneOf: extra keys do not beat a valid member missing required fields (#10198)', () => {
+    const A = new GraphQLObjectType({
+      name: 'OpenA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        name: { type: new GraphQLNonNull(GraphQLString) },
+        aux: { type: GraphQLString },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'OpenB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    // Valid only for B (A requires name). Extra keys match A's optional/required-but-present fields.
+    const payload = { x: 'extra', aux: 'extra', y: 'B' };
+
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('OpenB');
+
+    // Reversed member order must still prefer the valid member (not last-with-same-score).
+    const ba = getTypeResolverForAbstractType({ possibleTypes: [B, A] });
+    expect(ba(payload, null as any, null as any, null as any)).toBe('OpenB');
+
+    // Extra keys in the other direction: valid only for A.
+    const aOnly = { x: 'ok', name: 'n', y: 'extra' };
+    expect(ab(aOnly, null as any, null as any, null as any)).toBe('OpenA');
+    expect(ba(aOnly, null as any, null as any, null as any)).toBe('OpenA');
   });
 
   it('rebuilds generated resolveType when a member gains fields under preserveExisting', () => {

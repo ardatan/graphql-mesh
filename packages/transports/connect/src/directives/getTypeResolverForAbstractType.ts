@@ -2,11 +2,25 @@ import {
   getNullableType,
   GraphQLError,
   isAbstractType,
+  isNonNullType,
   type GraphQLObjectType,
   type GraphQLResolveInfo,
   type GraphQLTypeResolver,
 } from 'graphql';
 import { getConnectArgsFromNode } from './connect.js';
+
+/** True when every NonNull GraphQL field is present on the payload (key exists). */
+function payloadHasRequiredFields(
+  possibleType: GraphQLObjectType,
+  data: Record<string, unknown>,
+): boolean {
+  for (const [fieldName, field] of Object.entries(possibleType.getFields())) {
+    if (isNonNullType(field.type) && !(fieldName in data)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Marks Mesh-installed abstract `resolveType` callbacks so
@@ -235,6 +249,12 @@ export function getTypeResolverForAbstractType({
       }
       const typeName = possibleType.name;
       if (dataKeys != null) {
+        // Open oneOf payloads may carry extra keys that match another member's
+        // optional fields. Never pick a member that is missing a NonNull field
+        // (#10198 / CodeRabbit: extra-key scoring must not beat the valid member).
+        if (!payloadHasRequiredFields(possibleType, data as Record<string, unknown>)) {
+          continue;
+        }
         const typeFields = Object.keys(possibleType.getFields());
         if (
           dataKeys.length <= typeFields.length &&

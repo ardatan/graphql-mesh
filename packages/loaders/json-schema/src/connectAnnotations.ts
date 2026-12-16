@@ -1425,11 +1425,13 @@ export function buildPlainOneOfAbstractSelection(
   const bExclusive = Object.keys(bFields)
     .map(String)
     .filter(name => !(name in aFields));
-  // Only NonNull *scalar/enum* exclusives are sound presence discriminators.
-  // An optional exclusive is absent on valid payloads and would pick the
-  // wrong member. An object-valued exclusive must not be the match left:
-  // Hive projects object-literal arms against an object left, so member
-  // fields would be read from the discriminator object instead of `$`.
+  // Only NonNull *scalar/enum* exclusives (not lists/objects) are sound
+  // presence discriminators. Optional exclusives miss on valid payloads.
+  // Object- or list-valued exclusives must not be the match left: Hive
+  // projects object-literal arms against an object/array left (`typeof []`
+  // is `'object'`), so member fields would be read from the discriminator
+  // instead of `$`. `getNamedType` unwraps `[String]!` → String, so reject
+  // list wrappers before the named-type check.
   const pickRequiredExclusive = (
     exclusive: string[],
     fields: ReturnType<GraphQLObjectType['getFields']>,
@@ -1439,7 +1441,16 @@ export function buildPlainOneOfAbstractSelection(
       if (!isNonNullType(fieldType)) {
         return false;
       }
-      const named = getNamedType(fieldType);
+      // Unwrap NonNull wrappers only; reject list-valued exclusives even when
+      // the named type is scalar/enum (`[String]!` → getNamedType → String).
+      let inner: GraphQLOutputType = fieldType.ofType;
+      while (isNonNullType(inner)) {
+        inner = inner.ofType;
+      }
+      if (isListType(inner)) {
+        return false;
+      }
+      const named = getNamedType(inner);
       return isScalarType(named) || isEnumType(named);
     });
   const aKey = pickRequiredExclusive(aExclusive, aFields);

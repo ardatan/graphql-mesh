@@ -2,6 +2,7 @@ import {
   buildSchema,
   GraphQLEnumType,
   GraphQLInt,
+  GraphQLList,
   GraphQLNonNull,
   GraphQLObjectType,
   GraphQLString,
@@ -429,6 +430,40 @@ describe('Federation Connectors annotations', () => {
     );
     expect(selection).toMatch(/\berrorCode\b/);
     expect(selection).toContain('address {');
+  });
+
+  it('does not emit abstract spreads when the only exclusives are NonNull lists (#10198)', () => {
+    // `[String]!` unwraps to String via getNamedType; must still be rejected so
+    // Hive does not project member literals against the tags array left.
+    const Tagged = new GraphQLObjectType({
+      name: 'Tagged',
+      extensions: { additionalProperties: false },
+      fields: {
+        tags: { type: new GraphQLNonNull(new GraphQLList(GraphQLString)) },
+        title: { type: GraphQLString },
+      },
+    });
+    const Coded = new GraphQLObjectType({
+      name: 'Coded',
+      extensions: { additionalProperties: false },
+      fields: {
+        codes: { type: new GraphQLNonNull(new GraphQLList(GraphQLInt)) },
+        title: { type: GraphQLString },
+      },
+    });
+    const TaggedOrCoded = new GraphQLUnionType({
+      name: 'TaggedOrCoded',
+      types: [Tagged, Coded],
+    });
+    const selection = buildSelectionForType(TaggedOrCoded as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    expect(selection).not.toMatch(/\.\.\.\s*\$\(/);
+    expect(selection).not.toContain('__typename: "Tagged"');
+    expect(selection).not.toContain('__typename: "Coded"');
+    expect(selection).toMatch(/\btags\b/);
+    expect(selection).toMatch(/\bcodes\b/);
   });
 
   it('does not emit abstract spreads when oneOf members allow additional properties (#10198)', () => {
