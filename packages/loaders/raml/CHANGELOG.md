@@ -1,5 +1,13 @@
 # @omnigraph/raml
 
+## 0.113.4
+
+### Patch Changes
+
+- Updated dependencies
+  [[`0658641`](https://github.com/ardatan/graphql-mesh/commit/065864143f10f7545626f9e55afaaeb391ab6143)]:
+  - @omnigraph/json-schema@0.114.2
+
 ## 0.113.3
 
 ### Patch Changes

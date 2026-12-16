@@ -1,6 +1,6 @@
 {
   "name": "@omnigraph/json-schema",
-  "version": "0.114.1",
+  "version": "0.114.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -41,7 +41,7 @@
     "@graphql-mesh/fusion-composition": "^0.12.7",
     "@graphql-mesh/string-interpolation": "^0.6.4",
     "@graphql-mesh/transport-common": "^2.0.5",
-    "@graphql-mesh/transport-connect": "^0.14.0",
+    "@graphql-mesh/transport-connect": "^0.14.1",
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.4",
     "@graphql-tools/delegate": "^14.0.5",

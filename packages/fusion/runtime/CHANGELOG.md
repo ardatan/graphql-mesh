@@ -1,5 +1,14 @@
 # @graphql-mesh/fusion-runtime
 
+## 3.0.11
+
+### Patch Changes
+
+- Updated dependencies
+  [[`d1af83d`](https://github.com/ardatan/graphql-mesh/commit/d1af83dccf7c0c73a01939918977a2fa258595b4)]:
+  - @graphql-tools/stitch@12.0.10
+  - @graphql-tools/federation@6.0.11
+
 ## 3.0.10
 
 ### Patch Changes

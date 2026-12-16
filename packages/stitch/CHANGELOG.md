@@ -1,5 +1,16 @@
 # @graphql-tools/stitch
 
+## 12.0.10
+
+### Patch Changes
+
+- [#10219](https://github.com/ardatan/graphql-mesh/pull/10219)
+  [`d1af83d`](https://github.com/ardatan/graphql-mesh/commit/d1af83dccf7c0c73a01939918977a2fa258595b4)
+  Thanks [@ardatan](https://github.com/ardatan)! - Single-subgraph passthrough execute now locates
+  thrown hop errors (for example `GATEWAY_TIMEOUT` from upstream timeout / retry / demand-control)
+  at each root field `errors[].path`, and nulls those fields in `data`. Lean schedule remapping does
+  not run on the passthrough shortcut; the catch now matches classic root Fetch throw failure.
+
 ## 12.0.9
 
 ### Patch Changes
