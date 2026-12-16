@@ -1,12 +1,12 @@
-import { createTenv, type Compose, type Service } from '@e2e/tenv';
+import { createTenv, type Compose, type ServeRunner, type Service } from '@e2e/tenv';
 
 /**
  * End-to-end repro of https://github.com/ardatan/graphql-mesh/issues/10198
  * (json-schema 0.113 + transport-connect enum / null / date behaviour).
  *
- * Same Shop fixture for Hive Gateway and Apollo Router. Hive runs the full
- * issue queries (including plain oneOf ErrorResponse). Router currently cannot
- * load a Connectors field that returns a plain oneOf union (asserted below).
+ * Same Shop fixture on Hive Gateway and Apollo Router. Plain oneOf unions emit
+ * Connectors v0.4 abstract-type spreads (`__typename` + `->match`) so both runners
+ * can resolve Customer vs ErrorResponse.
  */
 describe('json-schema Connectors enum / null (#10198)', () => {
   jest.retryTimes(1);
@@ -33,17 +33,20 @@ describe('json-schema Connectors enum / null (#10198)', () => {
     return JSON.parse(line!.slice('POST_BODY '.length));
   }
 
-  it('composes enum ->match and expanded plain oneOf selection (not bare $)', () => {
+  it('composes abstract-type oneOf selection with enum ->match (not bare $)', () => {
     const sdl = composition.result;
     expect(sdl).toMatch(/terms:.*->match\(/);
     expect(sdl).toMatch(/\[@,\s*@\]/);
-    expect(sdl).toMatch(/addCustomer[\s\S]*?terms:[\s\S]*?->match\([\s\S]*?errorCode/);
+    // join__directive args may escape quotes in the printed SDL.
+    expect(sdl).toMatch(/__typename:\s*\\*"Customer\\*"/);
+    expect(sdl).toMatch(/__typename:\s*\\*"ErrorResponse\\*"/);
+    expect(sdl).toMatch(/\$\(id\s*\?\?\s*null\)->match\(/);
   });
 
-  describe('Hive Gateway', () => {
+  describe.each(['hive', 'apollo-router'] as ServeRunner[])('execute with %s', runner => {
     it('maps body enums, union branches, missing enum/object null, date passthrough', async () => {
       const { execute } = await serve({
-        runner: 'hive',
+        runner,
         supergraph: composition.output,
       });
 
@@ -117,7 +120,6 @@ describe('json-schema Connectors enum / null (#10198)', () => {
         since: '2026-12-16',
       });
 
-      // Plain oneOf ErrorResponse branch (exclusive fields vs Customer).
       const errMutation = await execute({
         query: /* GraphQL */ `
           mutation {
@@ -148,22 +150,6 @@ describe('json-schema Connectors enum / null (#10198)', () => {
         terms: 0,
         since: '2026-01-01',
       });
-    }, 120_000);
-  });
-
-  describe('Apollo Router', () => {
-    it('cannot load Connectors field returning plain oneOf union (parity gap)', async () => {
-      // Same composed supergraph as Hive. Router 2.19 Connectors expand/merge fails
-      // for CustomerOrError (union member "does not refer to an existing object");
-      // minimal `$` selection also rejects ("connect directives not yet supported on union").
-      await expect(
-        serve({
-          runner: 'apollo-router',
-          supergraph: composition.output,
-        }),
-      ).rejects.toThrow(
-        /Union type .*CustomerOrError.*does not refer to an existing object|connect directives not yet supported on union/i,
-      );
     }, 120_000);
   });
 });

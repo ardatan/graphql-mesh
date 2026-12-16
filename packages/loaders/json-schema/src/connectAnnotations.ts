@@ -11,6 +11,7 @@ import {
   type GraphQLEnumType,
   type GraphQLInputType,
   type GraphQLNamedOutputType,
+  type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLUnionType,
 } from 'graphql';
@@ -1274,6 +1275,83 @@ export function typeTreeHasRemappedEnum(
   return false;
 }
 
+/** Collapse a member selection into Apollo object-literal fields (comma-separated). */
+function selectionToObjectLitFields(selection: string): string {
+  return extractTopLevelSelectionFields(selection)
+    .map(([, block]) => block.replace(/\s*\n\s*/g, ' ').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+/**
+ * Connectors v0.4 abstract-type spread for plain oneOf unions (no OpenAPI
+ * discriminator / status map). Uses presence of an exclusive member field:
+ *
+ * `... $(id ?? null)->match([null, { __typename: "Error", … }], [@, { __typename: "Customer", … }])`
+ *
+ * Router requires literal `__typename` in every branch
+ * (https://www.apollographql.com/docs/graphos/connectors/mapping/abstract-types).
+ * Two object members with exclusive fields only; otherwise returns ''.
+ */
+export function buildPlainOneOfAbstractSelection(
+  unionType: GraphQLUnionType,
+  options: {
+    skipFields?: Set<string>;
+    depth?: number;
+    implementations?: ReadonlyArray<GraphQLOutputType>;
+    leavesOnly?: boolean;
+    limit?: ResolvedConnectSelectionLimit;
+    visited?: ReadonlySet<string>;
+  } = {},
+): string {
+  const members = unionType.getTypes();
+  if (members.length !== 2 || !members.every(isObjectType)) {
+    return '';
+  }
+  const [a, b] = members;
+  const aFields = a.getFields();
+  const bFields = b.getFields();
+  const aExclusive = Object.keys(aFields)
+    .map(String)
+    .filter(name => !(name in bFields));
+  const bExclusive = Object.keys(bFields)
+    .map(String)
+    .filter(name => !(name in aFields));
+  // Prefer a NonNull exclusive field as the presence discriminator.
+  const pickKey = (
+    exclusive: string[],
+    fields: ReturnType<GraphQLObjectType['getFields']>,
+  ): string | undefined =>
+    exclusive.find(name => isNonNullType(fields[name].type)) || exclusive[0];
+  const aKey = pickKey(aExclusive, aFields);
+  const bKey = pickKey(bExclusive, bFields);
+  if (!aKey && !bKey) {
+    return '';
+  }
+  const childOpts = {
+    skipFields: options.skipFields,
+    depth: (options.depth ?? 0) + 1,
+    implementations: options.implementations,
+    leavesOnly: options.leavesOnly,
+    limit: options.limit,
+    visited: options.visited,
+    // Member objects only - do not re-enter plain-union expand here.
+    expandPlainUnions: false,
+  };
+  const aBody = selectionToObjectLitFields(buildSelectionForType(a, childOpts));
+  const bBody = selectionToObjectLitFields(buildSelectionForType(b, childOpts));
+  if (!aBody || !bBody) {
+    return '';
+  }
+  const aLit = `{ __typename: ${JSON.stringify(a.name)}${aBody ? `, ${aBody}` : ''} }`;
+  const bLit = `{ __typename: ${JSON.stringify(b.name)}${bBody ? `, ${bBody}` : ''} }`;
+  // When `aKey` is present -> A; when null/missing -> B (and vice versa if only bKey).
+  if (aKey) {
+    return `... $(${aKey} ?? null)->match(\n  [null, ${bLit}],\n  [@, ${aLit}]\n)`;
+  }
+  return `... $(${bKey} ?? null)->match(\n  [null, ${aLit}],\n  [@, ${bLit}]\n)`;
+}
+
 /**
  * Build a Connectors selection that maps JSON fields with matching GraphQL names.
  * Skips fields that already have their own `@connect` (e.g. links).
@@ -1372,10 +1450,28 @@ export function buildSelectionForType(
     const discTypename = buildDiscriminatorTypenameSelection(named);
     if (!statusExtras && !discTypename && !expandPlainUnions) {
       // Plain oneOf: keep `$` during compose pass 1 (shape-based resolveType + links).
-      // Enum `->match` for these unions is applied later via bakePlainUnionEnumSelection.
+      // Abstract-type expand happens later via bakePlainUnionEnumSelection.
       return '';
     }
-    // Merge member fields (status, discriminator, or expandPlainUnions for #10198).
+    // Plain oneOf (#10198 / Router): prefer Connectors v0.4 abstract-type spread
+    // with literal `__typename` branches over a flat field merge.
+    if (!statusExtras && !discTypename && expandPlainUnions) {
+      const abstractSel = buildPlainOneOfAbstractSelection(named, {
+        ...nestedOpts,
+        depth,
+      });
+      if (abstractSel) {
+        if (compactSelectionLength(abstractSel) > limit.maxLength) {
+          if (limit.overLimit === 'passthrough') {
+            warnConnectSelectionPassthrough(limit, named.name);
+            return '';
+          }
+        } else {
+          return abstractSel;
+        }
+      }
+    }
+    // Status / discriminator / abstract-fallback: merge member fields.
     // Bare `$` drops enum `->match` arms after `@enum` is stripped.
     // Merge by top-level field block (brace-aware). Line-by-line dedupe would
     // drop subsequent `}` closers and corrupt nested selections.
@@ -2077,9 +2173,11 @@ export function bakeEnumRootSelection(selection: string, returnType: GraphQLOutp
 
 /**
  * After the schema is built (links attached), expand plain oneOf `$` selections
- * whose member trees contain remapped enums so response `->match` survives
- * `@enum` strip (#10198). Unions without remapped enums stay `$` for
- * shape-based resolveType.
+ * to Connectors v0.4 abstract-type spreads when possible (#10198).
+ *
+ * Always try when the return type is a plain multi-member union (not only when
+ * remapped enums exist): Router rejects bare `$` / flat merges on union returns.
+ * Falls back to `$` when no exclusive-field discriminator can be derived.
  */
 export function bakePlainUnionEnumSelection(
   selection: string,
@@ -2092,7 +2190,14 @@ export function bakePlainUnionEnumSelection(
   if (buildStatusUnionConnectExtras(named) || buildDiscriminatorTypenameSelection(named)) {
     return selection;
   }
-  if (!typeTreeHasRemappedEnum(named)) return selection;
+  // Prefer abstract-type spread; expandPlainUnions also falls back to flat merge
+  // when exclusive fields are missing (Hive-only path).
+  if (!typeTreeHasRemappedEnum(named)) {
+    const abstractOnly = buildPlainOneOfAbstractSelection(named, {
+      limit: limit ?? resolveConnectSelectionLimit(),
+    });
+    return abstractOnly || selection;
+  }
   const expanded = buildSelectionForType(named, {
     limit: limit ?? resolveConnectSelectionLimit(),
     expandPlainUnions: true,

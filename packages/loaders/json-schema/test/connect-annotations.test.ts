@@ -415,10 +415,13 @@ describe('Federation Connectors annotations', () => {
     });
     expect(selection).toBeTruthy();
     expect(selection).not.toBe('');
+    // Connectors v0.4 abstract-type spread (Router): literal __typename branches.
+    expect(selection).toMatch(/\.\.\.\s*\$\(id\s*\?\?\s*null\)->match\(/);
+    expect(selection).toContain('__typename: "Customer"');
+    expect(selection).toContain('__typename: "ErrorResponse"');
     expect(selection).toMatch(
       /terms:\s*terms->match\(\[0,\s*"_0"\],\s*\[30,\s*"_30"\],\s*\[60,\s*"_60"\],\s*\[@,\s*@\]\)/,
     );
-    expect(selection).toMatch(/\bid\b/);
     expect(selection).toMatch(/\berrorCode\b/);
     expect(selection).toContain('address {');
   });
