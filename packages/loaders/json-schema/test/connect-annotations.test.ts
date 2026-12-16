@@ -385,16 +385,17 @@ describe('Federation Connectors annotations', () => {
       const result = sc.createUnionTC({
         name: 'Result',
         types: [ok, err],
-        extensions: {
-          directives: {
-            statusCodeTypeName: [
-              { statusCode: 200, typeName: 'Ok' },
-              { statusCode: 400, typeName: 'Err' },
-            ],
-          },
-        },
       });
-      const gqlResult = result.getType();
+      const gqlResult = result.getType() as any;
+      gqlResult.extensions = {
+        ...(gqlResult.extensions || {}),
+        directives: {
+          statusCodeTypeName: [
+            { statusCode: 200, typeName: 'Ok' },
+            { statusCode: 400, typeName: 'Err' },
+          ],
+        },
+      };
       // Typename bake + `id` + `message` fit; adding friends nest tips the cap.
       const withoutWrappers =
         '__typename: $status->match([200, "Ok"], [400, "Err"], [@, "Ok"]) id message';
