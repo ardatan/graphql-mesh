@@ -668,10 +668,70 @@ export function registerReuseProducer(
 }
 
 /**
+ * Cached: merge selection is a single `id` or `upc` field (common federation
+ * @key). Safe to match plan-stamped reuse on that field alone.
+ */
+const simpleIdUpcKeyBySubschema = new WeakMap<Subschema, Map<string, 'id' | 'upc' | null>>();
+
+function simpleIdUpcKeyField(
+  nodeSubschema: Subschema,
+  entityTypeName: string,
+): 'id' | 'upc' | null {
+  let byType = simpleIdUpcKeyBySubschema.get(nodeSubschema);
+  if (byType == null) {
+    byType = new Map();
+    simpleIdUpcKeyBySubschema.set(nodeSubschema, byType);
+  }
+  if (byType.has(entityTypeName)) {
+    return byType.get(entityTypeName)!;
+  }
+  let result: 'id' | 'upc' | null = null;
+  const mergeConfig = nodeSubschema.merge?.[entityTypeName];
+  const entryPoints = (
+    mergeConfig as { entryPoints?: Array<{ selectionSet?: unknown }> } | undefined
+  )?.entryPoints;
+  // Multi-key entryPoints need full representation identity.
+  if (entryPoints != null && entryPoints.length > 1) {
+    byType.set(entityTypeName, null);
+    return null;
+  }
+  const raw = mergeConfig?.selectionSet ?? entryPoints?.[0]?.selectionSet;
+  if (typeof raw === 'string') {
+    const fields: string[] = [];
+    for (const part of raw.replace(/[{}]/g, ' ').split(/[\s,]+/)) {
+      if (part && part !== '__typename') {
+        fields.push(part);
+      }
+    }
+    if (fields.length === 1 && (fields[0] === 'id' || fields[0] === 'upc')) {
+      result = fields[0] as 'id' | 'upc';
+    }
+  } else if (
+    raw != null &&
+    typeof raw === 'object' &&
+    (raw as { kind?: string }).kind === 'SelectionSet'
+  ) {
+    const fields: string[] = [];
+    for (const sel of (raw as { selections: Array<{ kind: string; name?: { value: string } }> })
+      .selections) {
+      if (sel.kind === 'Field' && sel.name && sel.name.value !== '__typename') {
+        fields.push(sel.name.value);
+      }
+    }
+    if (fields.length === 1 && (fields[0] === 'id' || fields[0] === 'upc')) {
+      result = fields[0] as 'id' | 'upc';
+    }
+  }
+  byType.set(entityTypeName, result);
+  return result;
+}
+
+/**
  * Plan-stamped sources/copy: copy from objects registered under `reuseFrom`
  * node ids when type + merge-key identity match and the reuse selection is
  * satisfied. Identity comes from {@link representationKeyParts} (not `id`/`upc`
- * alone) so composite keys and key-callback renames stay correct.
+ * alone) so composite keys and key-callback renames stay correct. Single-field
+ * `id`/`upc` keys use a fast path that matches master sticky Hz.
  */
 export function tryReuseFromPlanSources(
   ctx: BackboneExecutionContext,
@@ -697,13 +757,38 @@ export function tryReuseFromPlanSources(
   if (producers == null || producers.size === 0) {
     return false;
   }
+  const parentType = parent.__typename;
+  const simpleField = simpleIdUpcKeyField(nodeSubschema, entityTypeName);
+  if (simpleField != null) {
+    const parentKey = parent[simpleField];
+    if (parentKey == null) {
+      return false;
+    }
+    for (const id of reuseFrom) {
+      const sources = producers.get(id);
+      if (!sources?.length) {
+        continue;
+      }
+      for (const source of sources) {
+        if (parentType != null && source.__typename != null && source.__typename !== parentType) {
+          continue;
+        }
+        if (source[simpleField] !== parentKey) {
+          continue;
+        }
+        if (!reuseSelectionSatisfiedBy(source, reuseSelection, ctx.schema)) {
+          continue;
+        }
+        copyReuseSelection(parent, source, reuseSelection, ctx.schema);
+        return true;
+      }
+    }
+    return false;
+  }
   const parentParts = representationKeyParts(parent, nodeSubschema, entityTypeName);
   if (parentParts == null) {
     return false;
   }
-  const parentType = parent.__typename;
-  // Cheap prefilter before representationKeyParts on each source (sticky hot path).
-  const parentFastKey = parent.id ?? parent.upc;
   for (const id of reuseFrom) {
     const sources = producers.get(id);
     if (!sources?.length) {
@@ -712,12 +797,6 @@ export function tryReuseFromPlanSources(
     for (const source of sources) {
       if (parentType != null && source.__typename != null && source.__typename !== parentType) {
         continue;
-      }
-      if (parentFastKey != null) {
-        const sourceFastKey = source.id ?? source.upc;
-        if (sourceFastKey != null && sourceFastKey !== parentFastKey) {
-          continue;
-        }
       }
       const sourceParts = representationKeyParts(source, nodeSubschema, entityTypeName);
       if (

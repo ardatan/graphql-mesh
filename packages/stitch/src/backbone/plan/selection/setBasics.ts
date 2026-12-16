@@ -1,12 +1,35 @@
 import {
   Kind,
-  print,
   type DirectiveNode,
   type FieldNode,
   type SelectionNode,
   type SelectionSetNode,
+  type ValueNode,
 } from 'graphql';
 import { fieldToSelectionNestingSkipInclude } from './runIfGates.js';
+
+/** Fingerprint a gate argument value without AST `print` (plan hot path). */
+function valueGateKey(v: ValueNode): string {
+  switch (v.kind) {
+    case Kind.VARIABLE:
+      return `$${v.name.value}`;
+    case Kind.BOOLEAN:
+      return v.value ? 'true' : 'false';
+    case Kind.INT:
+    case Kind.FLOAT:
+    case Kind.STRING:
+    case Kind.ENUM:
+      return String(v.value);
+    case Kind.NULL:
+      return 'null';
+    case Kind.LIST:
+      return `[${v.values.map(valueGateKey).join(',')}]`;
+    case Kind.OBJECT:
+      return `{${v.fields.map(f => `${f.name.value}:${valueGateKey(f.value)}`).join(',')}}`;
+    default:
+      return '?';
+  }
+}
 
 export const TYPENAME_FIELD = Object.freeze<FieldNode>({
   kind: Kind.FIELD,
@@ -54,25 +77,7 @@ export function directivesGateKey(dirs: readonly DirectiveNode[] | undefined): s
       continue;
     }
     for (const a of args) {
-      out += `:${a.name.value}=`;
-      const v = a.value;
-      switch (v.kind) {
-        case Kind.VARIABLE:
-          out += `$${v.name.value}`;
-          break;
-        case Kind.BOOLEAN:
-          out += v.value ? 'true' : 'false';
-          break;
-        case Kind.INT:
-        case Kind.FLOAT:
-        case Kind.STRING:
-        case Kind.ENUM:
-          out += String(v.value);
-          break;
-        default:
-          // Rare non-scalar gate args.
-          out += print(v);
-      }
+      out += `:${a.name.value}=${valueGateKey(a.value)}`;
     }
   }
   return out;
@@ -87,7 +92,11 @@ function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel:
   const responseKey = sel.alias?.value ?? sel.name.value;
   // Merge only when response key AND @include/@skip gates match. Otherwise a
   // later `name @include(if:$b)` would be dropped after `name @include(if:$a)`.
-  const key = `${responseKey}\0${fieldGateKey(sel)}`;
+  // Ungated fields keep the bare response key (master sticky plan path).
+  const key =
+    sel.directives != null && sel.directives.length > 0
+      ? `${responseKey}\0${fieldGateKey(sel)}`
+      : responseKey;
   const idx = seen.get(key);
   if (idx != null) {
     const prev = next[idx];

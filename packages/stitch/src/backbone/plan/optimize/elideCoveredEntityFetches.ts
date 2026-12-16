@@ -89,27 +89,6 @@ function gatedFieldSelections(
   return out;
 }
 
-function selectionHasSkipInclude(selectionSet: SelectionSetNode): boolean {
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (isSkipInclude(sel.directives)) {
-        return true;
-      }
-      if (sel.selectionSet != null && selectionHasSkipInclude(sel.selectionSet)) {
-        return true;
-      }
-    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (isSkipInclude(sel.directives)) {
-        return true;
-      }
-      if (selectionHasSkipInclude(sel.selectionSet)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 function selectionAtPath(selectionSet: SelectionSetNode, path: PathSeg[]): SelectionSetNode | null {
   let current: SelectionSetNode | null = selectionSet;
   for (const seg of path) {
@@ -132,47 +111,14 @@ function selectionAtPath(selectionSet: SelectionSetNode, path: PathSeg[]): Selec
   return current;
 }
 
-/** Cover check without gate accounting (common sticky plan path). */
-function selectionCoversPlain(have: SelectionSetNode, needed: SelectionSetNode): boolean {
-  const haveFields = plainFieldSelections(have);
-  for (const need of plainFieldSelections(needed)) {
-    if (need.name.value === '__typename') {
-      continue;
-    }
-    const key = need.alias?.value ?? need.name.value;
-    let match: typeof need | undefined;
-    for (const h of haveFields) {
-      const hk = h.alias?.value ?? h.name.value;
-      if (hk === key) {
-        match = h;
-        break;
-      }
-    }
-    if (match == null) {
-      return false;
-    }
-    if (need.selectionSet != null) {
-      if (
-        match.selectionSet == null ||
-        !selectionCoversPlain(match.selectionSet, need.selectionSet)
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 /**
  * Producer `have` covers needed fields only when gated producer selections
  * also gate the consumer the same way. A gated producer field must not cover
  * an unconditional consumer need (variable may disable the producer).
+ *
+ * Single walk with cheap gate fingerprints (no full-tree pre-scan).
  */
 function selectionCovers(have: SelectionSetNode, needed: SelectionSetNode): boolean {
-  // Hot path: no @skip/@include anywhere → skip gate fingerprint work.
-  if (!selectionHasSkipInclude(have) && !selectionHasSkipInclude(needed)) {
-    return selectionCoversPlain(have, needed);
-  }
   const haveFields = gatedFieldSelections(have);
   for (const need of gatedFieldSelections(needed)) {
     if (need.field.name.value === '__typename') {
@@ -421,10 +367,15 @@ function rewriteDependsOn(node: PlanDraftNode, replacements: Map<string, string[
     };
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-    return {
-      ...node,
-      nodes: node.nodes.map(c => rewriteDependsOn(c, replacements)),
-    };
+    const nodes = node.nodes.map(c => rewriteDependsOn(c, replacements));
+    let changed = false;
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i] !== node.nodes[i]) {
+        changed = true;
+        break;
+      }
+    }
+    return changed ? { ...node, nodes } : node;
   }
   return node;
 }

@@ -37,10 +37,18 @@ const TYPENAME_FIELD: FieldNode = {
   name: { kind: Kind.NAME, value: '__typename' },
 };
 
+function isSkipIncludeDirective(name: string): boolean {
+  return name === 'include' || name === 'skip';
+}
+
 function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel: FieldNode): void {
   const responseKey = sel.alias?.value ?? sel.name.value;
   // Keep independently gated same-key fields (name @include($a) vs name @include($b)).
-  const key = `${responseKey}\0${fieldGateKey(sel)}`;
+  // Ungated fields keep the bare response key (master sticky plan path).
+  const key =
+    sel.directives != null && sel.directives.length > 0
+      ? `${responseKey}\0${fieldGateKey(sel)}`
+      : responseKey;
   const idx = seen.get(key);
   if (idx != null) {
     const prev = next[idx];
@@ -60,11 +68,14 @@ function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel:
   next.push(sel);
 }
 
-/** True when any direct child field carries @include/@skip (or other) directives. */
+/** True when any direct child field carries @include/@skip. */
 function childFieldsAreGated(selectionSet: SelectionSetNode): boolean {
-  return selectionSet.selections.some(
-    s => s.kind === Kind.FIELD && (s.directives?.length ?? 0) > 0,
-  );
+  return selectionSet.selections.some(s => {
+    if (s.kind !== Kind.FIELD || s.directives == null || s.directives.length === 0) {
+      return false;
+    }
+    return s.directives.some(d => isSkipIncludeDirective(d.name.value));
+  });
 }
 
 /**
