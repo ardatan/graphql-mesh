@@ -532,54 +532,6 @@ describe('filter + hoist Connectors selection integration', () => {
     expect(printSchemaWithDirectives(next)).not.toMatch(/meshConnectCycleWrapper/);
   });
 
-  it('mirrors inaccessible onto wrappers after SDL print/reload without a public directive', () => {
-    const schema = buildSchema(/* GraphQL */ `
-      ${directives}
-      schema
-        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
-        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
-        query: Query
-      }
-      type Query {
-        user: User
-          @connect(
-            source: "rest"
-            http: { GET: "/user" }
-            selection: "id secret friends { id secret }"
-          )
-      }
-      type User {
-        id: ID!
-        secret: String
-        friends: [User_friends]
-      }
-      type User_friends {
-        id: ID!
-        secret: String
-      }
-    `);
-    (schema.getType('User_friends') as any).extensions = {
-      ...(schema.getType('User_friends') as any).extensions,
-      meshConnectCycleWrapper: true,
-      meshConnectCycleOf: 'User',
-      meshConnectCycleField: 'friends',
-    };
-    // Print drops in-memory extensions; recover via Owner_field naming + unique owner.
-    const printed = printSchemaWithDirectives(schema);
-    expect(printed).not.toMatch(/meshConnectCycleWrapper/);
-    const reloaded = buildSchema(printed);
-    expect(
-      (reloaded.getType('User_friends') as any).extensions?.meshConnectCycleWrapper,
-    ).toBeFalsy();
-    const next = createFilterTransform({ filters: ['User.!secret'] })(reloaded, {
-      name: 'rest',
-      schema: reloaded,
-    } as any);
-    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
-    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
-    expect(printSchemaWithDirectives(next)).not.toMatch(/@connect\([^)]*selection:[^)]*\bsecret\b/);
-  });
-
   it('mirrors inaccessible onto wrappers after source type rename', () => {
     const schema = buildSchema(/* GraphQL */ `
       ${directives}

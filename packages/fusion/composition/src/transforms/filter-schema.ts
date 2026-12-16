@@ -2,14 +2,12 @@ import {
   getNamedType,
   isEnumType,
   isNonNullType,
-  isScalarType,
   type GraphQLFieldConfig,
   type GraphQLInputFieldConfig,
   type GraphQLNamedType,
   type GraphQLSchema,
 } from 'graphql';
 import { Minimatch } from 'minimatch';
-import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import {
   getDirectiveExtensions,
   getRootTypeNames,
@@ -312,79 +310,10 @@ export function createFilterTransform({
 const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
 const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
 
-function namedOutputTypeName(fieldType: unknown): string | undefined {
-  let named: any = fieldType;
-  while (named && typeof named.ofType !== 'undefined') {
-    named = named.ofType;
-  }
-  return typeof named?.name === 'string' ? named.name : undefined;
-}
-
-/** Unique object field that returns `wrapperTypeName`, if exactly one exists. */
-function findUniqueWrapperOwner(
-  schema: GraphQLSchema,
-  wrapperTypeName: string,
-): { ownerName: string; fieldName: string } | undefined {
-  const matches: { ownerName: string; fieldName: string }[] = [];
-  for (const type of Object.values(schema.getTypeMap())) {
-    if (!('getFields' in type) || type.name.startsWith('__')) continue;
-    const fields = (type as { getFields(): Record<string, { type: unknown }> }).getFields();
-    for (const [fieldName, field] of Object.entries(fields)) {
-      if (namedOutputTypeName(field.type) === wrapperTypeName) {
-        matches.push({ ownerName: type.name, fieldName });
-      }
-    }
-  }
-  return matches.length === 1 ? matches[0] : undefined;
-}
-
-/**
- * Recover wrapper identity after SDL print/reload (extensions are lost; we do not
- * stamp a public directive). Matches loader naming (`Owner_field` / collision
- * suffix) plus leaf-only fields that exist on the unique owner.
- */
-function looksLikeConnectCycleWrapper(schema: GraphQLSchema, type: GraphQLNamedType): boolean {
-  if (!('getFields' in type)) {
-    return false;
-  }
-  const owner = findUniqueWrapperOwner(schema, type.name);
-  if (!owner) {
-    return false;
-  }
-  const base = sanitizeNameForGraphQL(`${owner.ownerName}_${owner.fieldName}`);
-  if (type.name !== base && !new RegExp(`^${escapeRegExp(base)}\\d+$`).test(type.name)) {
-    return false;
-  }
-  const sourceType = schema.getType(owner.ownerName);
-  if (!sourceType || !('getFields' in sourceType)) {
-    return false;
-  }
-  const sourceFields = sourceType.getFields();
-  const wrapperFields = type.getFields();
-  const names = Object.keys(wrapperFields);
-  if (names.length === 0) {
-    return false;
-  }
-  for (const name of names) {
-    const named = getNamedType(wrapperFields[name].type);
-    if (!isScalarType(named) && !isEnumType(named)) {
-      return false;
-    }
-    if (!sourceFields[name]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /**
  * Resolve the source object type for a Connect cycle wrapper.
  * Prefers in-memory `meshConnectCycleOf`, then (when `of` is missing/stale after a
- * rename or SDL reload) the unique object owner that returns this wrapper type.
+ * rename) the unique object owner that returns this wrapper type.
  */
 function resolveConnectCycleWrapperSourceName(
   schema: GraphQLSchema,
@@ -396,19 +325,31 @@ function resolveConnectCycleWrapperSourceName(
   if (typeof fromExt === 'string' && schema.getType(fromExt)) {
     return fromExt;
   }
-  const unique = findUniqueWrapperOwner(schema, wrapperTypeName);
-  if (unique) {
-    return unique.ownerName;
+  // Stale/missing `of` after type rename: recover from the field that returns us.
+  const owners: string[] = [];
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (!('getFields' in type) || type.name.startsWith('__')) continue;
+    const fields = (type as { getFields(): Record<string, { type: unknown }> }).getFields();
+    for (const field of Object.values(fields)) {
+      let named: any = field.type;
+      while (named && typeof named.ofType !== 'undefined') {
+        named = named.ofType;
+      }
+      if (named?.name === wrapperTypeName) {
+        owners.push(type.name);
+        break;
+      }
+    }
+  }
+  if (owners.length === 1) {
+    return owners[0];
   }
   return typeof fromExt === 'string' ? fromExt : undefined;
 }
 
-function isConnectCycleWrapperType(schema: GraphQLSchema, type: GraphQLNamedType): boolean {
+function isConnectCycleWrapperType(type: GraphQLNamedType): boolean {
   const ext = (type.extensions || {}) as Record<string, unknown>;
-  if (ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] === true) {
-    return true;
-  }
-  return looksLikeConnectCycleWrapper(schema, type);
+  return ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] === true;
 }
 
 /**
@@ -424,7 +365,7 @@ function propagateInaccessibleToConnectCycleWrappers(schema: GraphQLSchema): Gra
       if (!owner || !('getFields' in owner)) {
         return fieldConfig;
       }
-      if (!isConnectCycleWrapperType(schema, owner)) {
+      if (!isConnectCycleWrapperType(owner)) {
         return fieldConfig;
       }
       const sourceName = resolveConnectCycleWrapperSourceName(schema, typeName, owner);
