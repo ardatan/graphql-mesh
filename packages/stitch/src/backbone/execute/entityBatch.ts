@@ -270,7 +270,7 @@ export function tryExecuteEntitiesBatch(
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-        ...noFilesWhenNoClientVars(node.variableNames, entry.fieldName),
+        ...noFilesWhenNoClientVars(node.variableNames),
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {

@@ -226,7 +226,7 @@ describe('noFiles on entity hops', () => {
     }
   });
 
-  it('does not mark non-_entities merge hops even without client variables', async () => {
+  it('marks plain stitching entity merge hops when no client variables are bound', async () => {
     const authorsSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
@@ -314,7 +314,7 @@ describe('noFiles on entity hops', () => {
     expect(reviewRequests.length).toBeGreaterThan(0);
     for (const request of reviewRequests) {
       expect(print(request.document)).toContain('booksByIds');
-      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBeUndefined();
+      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBe(true);
     }
   });
 });
