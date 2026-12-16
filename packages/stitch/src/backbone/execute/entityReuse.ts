@@ -572,11 +572,12 @@ export function rememberEntityForReuse(
   if (!entityReuseAllowed(ctx)) {
     return;
   }
-  // Cut2: lean wire uses plan-stamped reuseFrom producers instead of the hash
-  // store. Presence tryReuse stays on. Kill with MESH_EXP_LEAN_HASH=1.
-  // Prefetch still seeds the hash store (force) so the real lean node can
-  // tryReuse nested parents without a second inventory HTTP.
-  if (ctx.leanWire === true && process.env.MESH_EXP_LEAN_HASH !== '1' && force !== true) {
+  // reuseFrom-only plans skip the hash store (`leanSkipHashRemember`).
+  // Presence tryReuse stays on. Prefetch force-seed still writes when
+  // leanSkipHashRemember is off (legacy all-thin + prefetch). When
+  // leanSkipHashRemember is on, lean schedule skips prefetch so a single
+  // entity Fetch covers root+nested without the Map.
+  if (ctx.leanSkipHashRemember === true && force !== true) {
     return;
   }
   // Prefetch force-remember must seed even when the plan hint would skip a
@@ -662,7 +663,7 @@ export function seedEntityReuseFromRootValue(
 
 /**
  * Record objects a completed plan node produced so later `reuseFrom` can copy
- * without the hash store (Router entityReuse.sources shape).
+ * without the hash store.
  */
 export function registerReuseProducer(
   ctx: BackboneExecutionContext,
@@ -670,9 +671,6 @@ export function registerReuseProducer(
   objects: ReadonlyArray<Record<string, any>>,
 ): void {
   if (nodeId == null || !objects.length) {
-    return;
-  }
-  if (process.env.MESH_EXP_REUSEFROM_OFF === '1') {
     return;
   }
   let map = ctx.reuseProducersById;
@@ -772,7 +770,7 @@ function mergeHasAmbiguousEntryPoints(nodeSubschema: Subschema, entityTypeName: 
 /**
  * Per batched merge entry: whether `key()` is a single-scalar value-equal
  * projection of the merge selection field. Learned once from the first parent
- * so later plan-source lookups skip `entry.key` (federation id/upc sticky Hz).
+ * so later plan-source lookups skip `entry.key` (federation id/upc).
  * Multi-field / transforming keys / cacheKeyFn stay on
  * {@link representationKeyParts}.
  */
@@ -837,9 +835,6 @@ export function tryReuseFromPlanSources(
   nodeSubschema: Subschema,
   entityTypeName: string,
 ): boolean {
-  if (process.env.MESH_EXP_REUSEFROM_OFF === '1') {
-    return false;
-  }
   if (!reuseFrom?.length || reuseSelection == null) {
     return false;
   }
@@ -955,8 +950,8 @@ export function tryReuseFromPlanSources(
  * Copy reused fields onto parent when a prior node already produced the same
  * representation with the needed leaves. Returns true when parent is complete.
  *
- * Prefers plan-stamped {@link reuseFrom} producers (Router sources/copy), then
- * the hash store / presence shortcuts.
+ * Prefers plan-stamped {@link reuseFrom} producers, then the hash store /
+ * presence shortcuts.
  */
 export function tryReuseEntityIntoParent(
   ctx: BackboneExecutionContext,

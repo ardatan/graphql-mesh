@@ -1809,5 +1809,53 @@ describe('CodeRabbit stitch regressions', () => {
       expect(parent.items[0]).toMatchObject({ __typename: 'OnlyA', a: 1 });
       expect(parent.items[1]).toMatchObject({ __typename: 'Common', c: 2 });
     });
+
+    it('leanSkipHashRemember skips non-forced hash remember', async () => {
+      const { rememberEntityForReuse, createEntityReuseStore } = await import(
+        '../../src/backbone/execute/entityReuse.js'
+      );
+      const subschema = {
+        name: 'INV',
+        merge: {
+          Product: {
+            selectionSet: '{ upc }',
+            fieldName: '_entities',
+            key: (p: any) => ({ upc: p.upc }),
+          },
+        },
+      } as any;
+      const ctx: any = {
+        operation: { operation: 'query' },
+        errors: [],
+        leanSkipHashRemember: true,
+        entityByRepHash: undefined,
+        entityReusePlanIndex: new Map([
+          [
+            'INV\0Product',
+            { entityNodeCount: 2, topKeys: new Set(['inStock']) },
+          ],
+        ]),
+      };
+      rememberEntityForReuse(ctx, subschema, 'Product', {
+        __typename: 'Product',
+        upc: '1',
+        inStock: true,
+      });
+      expect(ctx.entityByRepHash).toBeUndefined();
+      rememberEntityForReuse(
+        ctx,
+        subschema,
+        'Product',
+        { __typename: 'Product', upc: '1', inStock: true },
+        undefined,
+        'entity',
+        true,
+      );
+      // force still seeds when leanSkipHashRemember (prefetch legacy path)
+      expect(ctx.entityByRepHash?.size).toBe(1);
+      // restore empty for createEntityReuseStore smoke
+      ctx.entityByRepHash = createEntityReuseStore();
+      expect(ctx.entityByRepHash.size).toBe(0);
+    });
   });
 });

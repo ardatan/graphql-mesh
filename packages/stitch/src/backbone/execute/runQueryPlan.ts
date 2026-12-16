@@ -72,14 +72,13 @@ export function executeQueryPlanSelection(
       }
     }
     if (allThin) {
-      // Prefetch plans need the hash store across entity nodes (inventory early
-      // HTTP → nested tryReuse). Forcing leanWire here wiped remember/tryReuse
-      // and caused a second inventory hop on Hive GW HTTP.
-      const prefetch = prefetchPlanFor(execution);
-      if (prefetch == null) {
-        ctx.leanWire = true;
-        ctx.entityByRepHash = undefined;
-      }
+      // All-thin federation: leanWire (plain bag, one root stamp) +
+      // reuseFrom-only (no hash Map). Prefetch is skipped on the lean schedule
+      // when leanSkipHashRemember is set so a single entity Fetch covers
+      // root+nested without a hash seed.
+      ctx.leanWire = true;
+      ctx.leanSkipHashRemember = true;
+      ctx.entityByRepHash = undefined;
     }
     return executeLeanScheduleSelection(execution, ctx, thinFlags);
   }
