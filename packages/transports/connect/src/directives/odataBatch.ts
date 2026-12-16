@@ -148,6 +148,22 @@ export function createODataBatchFetch(opts: {
     return results as Response[];
   }
 
+  /**
+   * Relative request-target vs the `/$batch` URL (OData 4.0 / SAP multipart `$batch`).
+   * Must NOT start with `/`: RFC 3986 absolute-path refs resolve at the host root
+   * (`/Product('x')` → `http://host/Product('x')`), not under the service root.
+   */
+  const relativeRequestUrl = (absoluteUrl: string): string => {
+    let relative = absoluteUrl.startsWith(endpointNormalized)
+      ? absoluteUrl.slice(endpointNormalized.length)
+      : absoluteUrl.replace(endpoint, '');
+    if (/^https?:\/\//i.test(relative)) {
+      return relative;
+    }
+    relative = relative.replace(/^\/+/, '');
+    return relative || '.';
+  };
+
   async function sendMultipartBatch(
     requests: readonly Request[],
     context: any,
@@ -156,28 +172,42 @@ export function createODataBatchFetch(opts: {
     if (requests.length === 1) {
       return [await forwardSingle(requests[0], context)];
     }
+    // OData multipart MIME uses CRLF (SAP S/4 rejects LF-only batch bodies).
+    const crlf = '\r\n';
     let requestBody = '';
     const requestBoundary = 'batch_' + Date.now();
     for (const requestIndex in requests) {
-      requestBody += `--${requestBoundary}\n`;
+      requestBody += `--${requestBoundary}${crlf}`;
       const request = requests[requestIndex];
-      requestBody += `Content-Type: application/http\n`;
-      requestBody += `Content-Transfer-Encoding:binary\n`;
-      requestBody += `Content-ID: ${requestIndex}\n\n`;
-      requestBody += `${request.method} ${request.url} HTTP/1.1\n`;
+      requestBody += `Content-Type: application/http${crlf}`;
+      requestBody += `Content-Transfer-Encoding: binary${crlf}`;
+      requestBody += `Content-ID: ${requestIndex}${crlf}${crlf}`;
+      const requestTarget = relativeRequestUrl(request.url);
+      requestBody += `${request.method} ${requestTarget} HTTP/1.1${crlf}`;
+      let hasHost = false;
+      request.headers?.forEach((_value, key) => {
+        if (key.toLowerCase() === 'host') hasHost = true;
+      });
+      if (!hasHost) {
+        try {
+          requestBody += `Host: ${new URL(request.url).host}${crlf}`;
+        } catch {
+          // Ignore malformed absolute URLs; relative targets still go out.
+        }
+      }
       request.headers?.forEach((value, key) => {
-        requestBody += `${key}: ${value}\n`;
+        requestBody += `${key}: ${value}${crlf}`;
       });
       if (request.body) {
         const bodyAsStr = await request.text();
-        requestBody += `Content-Length: ${bodyAsStr.length}\n`;
+        requestBody += `Content-Length: ${bodyAsStr.length}${crlf}`;
         // Empty line terminates embedded HTTP headers before the body (RFC 9112).
-        requestBody += `\n`;
+        requestBody += crlf;
         requestBody += bodyAsStr;
       }
-      requestBody += `\n`;
+      requestBody += crlf;
     }
-    requestBody += `--${requestBoundary}--\n`;
+    requestBody += `--${requestBoundary}--${crlf}`;
     const batchHeaders: Record<string, string> = {
       'content-type': `multipart/mixed;boundary=${requestBoundary}`,
       ...authHeadersFromRequest(requests[0]),
@@ -199,7 +229,8 @@ export function createODataBatchFetch(opts: {
     }
     const batchResponseText = await batchResponse.text();
     const responseLines = batchResponseText.split('\n');
-    const responseBoundary = responseLines[0];
+    // Trim CR left by CRLF splitting so boundary matching stays exact.
+    const responseBoundary = (responseLines[0] || '').replace(/\r$/, '');
     const actualResponse = responseLines.slice(1, responseLines.length - 2).join('\n');
     const responseTextArr = actualResponse.split(responseBoundary);
     return responseTextArr.map(responseTextWithContentHeader => {

@@ -5225,6 +5225,15 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/odata-sap-products@workspace:e2e/odata-sap-products":
+  version: 0.0.0-use.local
+  resolution: "@e2e/odata-sap-products@workspace:e2e/odata-sap-products"
+  dependencies:
+    "@graphql-hive/gateway": "npm:^3.1.0"
+    graphql: "npm:^17.1.0"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/odata-trippin-example@workspace:e2e/odata-trippin":
   version: 0.0.0-use.local
   resolution: "@e2e/odata-trippin-example@workspace:e2e/odata-trippin"

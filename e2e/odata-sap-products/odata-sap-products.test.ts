@@ -1,0 +1,83 @@
+import { createTenv, type Container, type ServeRunner } from '@e2e/tenv';
+
+const { compose, container, serve } = createTenv(__dirname);
+
+/**
+ * Upstream: mock-sap 0.23.0 (S/4HANA-like OData V4 product API).
+ * Image: python:3.12-slim + pip install (no published mock-sap registry tag).
+ * See ./Dockerfile for a bakeable image.
+ */
+describe('SAP S/4HANA-like OData V4 product service (parentheses keys, multipart batch)', () => {
+  let mockSap: Container;
+
+  beforeAll(async () => {
+    mockSap = await container({
+      name: 'mock-sap',
+      image: 'python:3.12-slim',
+      containerPort: 8000,
+      entrypoint: ['sh', '-c'],
+      cmd: [
+        'pip install --no-cache-dir mock-sap==0.23.0 && exec mock-sap --host 0.0.0.0 --port 8000 --seed 42',
+      ],
+      healthcheck: [
+        'CMD-SHELL',
+        'python -c "import urllib.request; urllib.request.urlopen(\'http://127.0.0.1:8000/_mock/health\')"',
+      ],
+    });
+  }, 180_000);
+
+  it('composes parentheses Product key URLs and multipart batch options', async () => {
+    const { result } = await compose({
+      output: 'graphql',
+      services: [mockSap],
+      maskServicePorts: true,
+    });
+    expect(result).toMatch(/Product\('\{\$args\.Product\}'\)/);
+    expect(result).not.toMatch(/Product\/\{\$args\.Product\}\//);
+    expect(result).toMatch(/batch:\s*"multipart"/);
+    expect(result).not.toMatch(/csrf:\s*true/);
+    expect(result).toMatchSnapshot();
+  });
+
+  describe.each(['hive'] as ServeRunner[])('execute with %s', runner => {
+    it('looks up products by parentheses key (batched sibling lookups)', async () => {
+      const composition = await compose({
+        output: 'graphql',
+        services: [mockSap],
+      });
+      const { execute } = await serve({
+        runner,
+        supergraph: composition.output,
+      });
+      const queryResult = await execute({
+        query: /* GraphQL */ `
+          query {
+            a: ProductByProduct(Product: "MZ-FG-C100") {
+              Product
+              ProductType
+              ProductGroup
+              BaseUnit
+            }
+            b: ProductByProduct(Product: "MZ-RM-S200") {
+              Product
+              ProductType
+            }
+          }
+        `,
+      });
+      expect(queryResult.errors).toBeFalsy();
+      expect(queryResult.data).toMatchObject({
+        a: {
+          Product: 'MZ-FG-C100',
+          ProductType: expect.any(String),
+          ProductGroup: expect.any(String),
+          BaseUnit: expect.any(String),
+        },
+        b: {
+          Product: 'MZ-RM-S200',
+          ProductType: expect.any(String),
+        },
+      });
+    });
+  });
+});
