@@ -704,11 +704,7 @@ function runEntityFetch(
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex = new Array<number>(parents.length);
-  const mergeKeyNames = thinMergeKeyNames(
-    node.subschema,
-    node.entityTypeName!,
-    node.mergeKeyNames,
-  );
+  const mergeKeyNames = thinMergeKeyNames(node.subschema, node.entityTypeName!, node.mergeKeyNames);
   for (let i = 0; i < parents.length; i++) {
     const parent = parents[i]!;
     // Prior hop marked this entity unavailable — skip before key()/submit so a
