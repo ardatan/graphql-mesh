@@ -225,4 +225,59 @@ describe('batchDelegateToSchema noFiles', () => {
     expect(seen.length).toBe(1);
     expect(seen[0]!.noFiles).toBe(true);
   });
+
+  it('does not serialize keys for tracking when cache is false', async () => {
+    const seen: Array<ExecutionRequest & { noFiles?: boolean }> = [];
+    const context = {};
+    const info = fakeInfo();
+    const key = { id: '1', n: 1n };
+
+    await batchDelegateToSchema({
+      ...baseOptions(context, info),
+      schema: {
+        schema,
+        executor: (request: ExecutionRequest) => {
+          seen.push(request as ExecutionRequest & { noFiles?: boolean });
+          return { data: { usersByIds: [{ id: '1' }] } };
+        },
+      } as any,
+      key,
+      argsFromKeys: (keys: ReadonlyArray<{ id: string }>) => ({
+        ids: keys.map(k => k.id),
+      }),
+      dataLoaderOptions: { cache: false },
+      noFiles: true,
+    });
+
+    expect(seen.length).toBe(1);
+    expect(seen[0]!.noFiles).toBe(true);
+  });
+
+  it('honors factory-level noFiles when the call omits it', async () => {
+    const seen: Array<ExecutionRequest & { noFiles?: boolean }> = [];
+    const context = {};
+    const info = fakeInfo();
+    const delegate = createBatchDelegateFn({
+      schema: {
+        schema,
+        executor: (request: ExecutionRequest) => {
+          seen.push(request as ExecutionRequest & { noFiles?: boolean });
+          return { data: { usersByIds: [{ id: '1' }] } };
+        },
+      } as any,
+      context,
+      fieldName: 'usersByIds',
+      returnType: QueryType.getFields().usersByIds.type,
+      selectionSet: userSelectionSet,
+      argsFromKeys: (ids: ReadonlyArray<string>) => ({ ids }),
+      valuesFromResults: (results: any) => results,
+      dataLoaderOptions: { cache: false },
+      noFiles: true,
+    });
+
+    await delegate({ info, key: '1' } as any);
+
+    expect(seen.length).toBe(1);
+    expect(seen[0]!.noFiles).toBe(true);
+  });
 });
