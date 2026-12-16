@@ -1,5 +1,20 @@
 # @graphql-mesh/cli
 
+## 0.104.3
+
+### Patch Changes
+
+- [#10174](https://github.com/ardatan/graphql-mesh/pull/10174)
+  [`af34350`](https://github.com/ardatan/graphql-mesh/commit/af3435017526a0f31d6d74bd8aa9ee2bcf3398ff)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`ws@^8.23.2` ↗︎](https://www.npmjs.com/package/ws/v/8.23.2) (from `^8.23.1`,
+    in `dependencies`)
+- Updated dependencies
+  [[`e6e0cfb`](https://github.com/ardatan/graphql-mesh/commit/e6e0cfb6e94f79494829b719c7242307f1098bbb),
+  [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-mesh/utils@0.108.4
+  - @graphql-mesh/incontext-sdk-codegen@0.4.9
+
 ## 0.104.2
 
 ### Patch Changes
