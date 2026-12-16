@@ -1,8 +1,8 @@
 import { createTenv, type ServeRunner, type Service } from '@e2e/tenv';
 
 /**
- * Direct OpenAPI $ref cycle (User.friends → User) must compose and execute on
- * Hive Gateway and Apollo Router via Connect cycle wrappers (`User_friends`).
+ * Direct OpenAPI $ref cycle (User.friends → User) must compose and execute via
+ * Connect cycle wrappers (`User_friends`).
  */
 describe('OpenAPI Connect cycle wrappers', () => {
   jest.retryTimes(2);

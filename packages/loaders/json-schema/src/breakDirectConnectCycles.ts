@@ -1,9 +1,4 @@
-import {
-  getNamedType,
-  isEnumType,
-  isScalarType,
-  type GraphQLOutputType,
-} from 'graphql';
+import { getNamedType, isEnumType, isScalarType, type GraphQLOutputType } from 'graphql';
 import {
   EnumTypeComposer,
   ListComposer,
@@ -17,6 +12,12 @@ import {
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 
 const ROOT_TYPE_NAMES = new Set(['Query', 'Mutation', 'Subscription']);
+
+const WRAPPER_EXT = {
+  flag: 'meshConnectCycleWrapper',
+  of: 'meshConnectCycleOf',
+  field: 'meshConnectCycleField',
+} as const;
 
 /**
  * Peel Thunk / NonNull / List composers until a named TC (or raw value) remains.
@@ -78,9 +79,7 @@ function isLeafOutputTC(type: unknown): boolean {
     return false;
   }
   try {
-    const gqlType = getNamedType(
-      (current as { getType: () => GraphQLOutputType }).getType(),
-    );
+    const gqlType = getNamedType((current as { getType: () => GraphQLOutputType }).getType());
     return isScalarType(gqlType) || isEnumType(gqlType) || gqlType.name === 'Void';
   } catch {
     return false;
@@ -99,17 +98,93 @@ function copyListNullability(original: unknown, inner: ObjectTypeComposer): unkn
   return out;
 }
 
+function isOurWrapper(otc: ObjectTypeComposer, typeName: string, fieldName: string): boolean {
+  const ext = (otc.getExtensions() || {}) as Record<string, unknown>;
+  return (
+    ext[WRAPPER_EXT.flag] === true &&
+    ext[WRAPPER_EXT.of] === typeName &&
+    ext[WRAPPER_EXT.field] === fieldName
+  );
+}
+
+/** Allocate a name unused across all type kinds (mirrors getValidTypeName). */
+function allocateWrapperName(
+  schemaComposer: SchemaComposer,
+  typeName: string,
+  fieldName: string,
+): string {
+  const base = sanitizeNameForGraphQL(`${typeName}_${fieldName}`);
+  if (!schemaComposer.has(base)) {
+    return base;
+  }
+  if (schemaComposer.isObjectType(base)) {
+    const existing = schemaComposer.getOTC(base);
+    if (isOurWrapper(existing, typeName, fieldName)) {
+      return base;
+    }
+  }
+  let i = 2;
+  while (schemaComposer.has(base + i)) {
+    i++;
+  }
+  return base + i;
+}
+
+function implementsInterfaceWithField(otc: ObjectTypeComposer, fieldName: string): boolean {
+  try {
+    const ifaces = otc.getInterfaces?.() ?? [];
+    for (const iface of ifaces) {
+      const name =
+        typeof iface === 'string'
+          ? iface
+          : typeof (iface as { getTypeName?: () => string }).getTypeName === 'function'
+            ? (iface as { getTypeName: () => string }).getTypeName()
+            : undefined;
+      if (!name) continue;
+      const sc = otc.schemaComposer;
+      if (!sc.isInterfaceType(name)) continue;
+      const itc = sc.getITC(name);
+      if (itc.hasField(fieldName)) {
+        return true;
+      }
+    }
+  } catch {
+    // If interface introspection fails, do not rewrite.
+    return true;
+  }
+  return false;
+}
+
+function collectLeafFields(
+  otc: ObjectTypeComposer,
+): Record<string, ObjectTypeComposerFieldConfig<any, any>> {
+  const leafFields: Record<string, ObjectTypeComposerFieldConfig<any, any>> = {};
+  for (const leafName of otc.getFieldNames()) {
+    if (leafName.startsWith('__')) continue;
+    const leafField = otc.getField(leafName);
+    const leafResolved = resolveFieldType(leafField);
+    if (!isLeafOutputTC(leafResolved)) {
+      continue;
+    }
+    leafFields[leafName] = {
+      type: leafField.type as any,
+      description: leafField.description,
+      deprecationReason: leafField.deprecationReason,
+      extensions: leafField.extensions,
+      directives: leafField.directives,
+    };
+  }
+  return leafFields;
+}
+
 /**
- * Apollo Connectors reject direct self-refs (`User.friends: [User]`) and Mesh
- * `buildSelectionForType` omits those nests under the cycle/`visited` limit —
- * leaving Router with `CONNECTORS_UNRESOLVED_FIELD`.
+ * Direct self-refs (`User.friends: [User]`) hit Mesh `buildSelectionForType`
+ * cycle/`visited` omit — parent `@connect(selection:)` then has no nest for
+ * that field.
  *
- * When that recursion limit would apply, rewrite the field to a **wrapper**
- * object that only carries scalar/enum leaves (same JSON shape, different
- * GraphQL type) so parent `@connect(selection:)` can map `friends { id name }`
- * without a selection cycle.
- *
- * Opt out with `connectSelection: { breakCycles: false }`.
+ * When that limit would apply, rewrite the field to a wrapper object that only
+ * carries scalar/enum leaves (same JSON shape, different GraphQL type) so the
+ * parent selection can map `friends { id name }` without a selection cycle.
  *
  * @returns number of fields rewritten
  */
@@ -118,9 +193,7 @@ export function breakDirectConnectCycles(schemaComposer: SchemaComposer): number
   // SchemaComposer.types also indexes by GraphQL type objects — only use string names.
   const objectTypeNames = [...schemaComposer.types.keys()].filter(
     (name): name is string =>
-      typeof name === 'string' &&
-      !ROOT_TYPE_NAMES.has(name) &&
-      schemaComposer.isObjectType(name),
+      typeof name === 'string' && !ROOT_TYPE_NAMES.has(name) && schemaComposer.isObjectType(name),
   );
 
   for (const typeName of objectTypeNames) {
@@ -134,37 +207,33 @@ export function breakDirectConnectCycles(schemaComposer: SchemaComposer): number
         continue;
       }
 
-      const wrapperName = sanitizeNameForGraphQL(`${typeName}_${fieldName}`);
+      // Replacing with a non-implementing wrapper would break interface field contracts.
+      if (implementsInterfaceWithField(otc, fieldName)) {
+        continue;
+      }
+
+      const leafFields = collectLeafFields(otc);
+      // Empty object types are invalid / dropped by graphql-compose — keep the self-ref.
+      if (Object.keys(leafFields).length === 0) {
+        continue;
+      }
+
+      const wrapperName = allocateWrapperName(schemaComposer, typeName, fieldName);
       let wrapper: ObjectTypeComposer;
-      if (schemaComposer.isObjectType(wrapperName)) {
+      if (
+        schemaComposer.isObjectType(wrapperName) &&
+        isOurWrapper(schemaComposer.getOTC(wrapperName), typeName, fieldName)
+      ) {
         wrapper = schemaComposer.getOTC(wrapperName);
       } else {
-        const leafFields: Record<string, ObjectTypeComposerFieldConfig<any, any>> = {};
-        for (const leafName of otc.getFieldNames()) {
-          if (leafName.startsWith('__')) continue;
-          const leafField = otc.getField(leafName);
-          const leafResolved = resolveFieldType(leafField);
-          if (!isLeafOutputTC(leafResolved)) {
-            continue;
-          }
-          leafFields[leafName] = {
-            type: leafField.type as any,
-            description: leafField.description,
-            deprecationReason: leafField.deprecationReason,
-            extensions: leafField.extensions,
-            directives: leafField.directives,
-          };
-        }
         wrapper = schemaComposer.createObjectTC({
           name: wrapperName,
-          description:
-            `Connect cycle wrapper for ${typeName}.${fieldName} ` +
-            `(Apollo Direct circular reference / selection visited limit).`,
+          description: `Connect cycle wrapper for ${typeName}.${fieldName}.`,
           fields: leafFields,
           extensions: {
-            meshConnectCycleWrapper: true,
-            meshConnectCycleOf: typeName,
-            meshConnectCycleField: fieldName,
+            [WRAPPER_EXT.flag]: true,
+            [WRAPPER_EXT.of]: typeName,
+            [WRAPPER_EXT.field]: fieldName,
           },
         });
       }

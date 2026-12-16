@@ -8,7 +8,7 @@ const apiPort = opts.getServicePort('API');
 /**
  * OpenAPI User.friends → User $ref (direct cycle). Loader rewrites to
  * `User_friends` wrapper when the Connect selection cycle/`visited` limit
- * would omit the nest — so Hive and Apollo Router both resolve friends.
+ * would omit the nest.
  */
 export const composeConfig = defineComposeConfig({
   subgraphs: [
@@ -16,7 +16,6 @@ export const composeConfig = defineComposeConfig({
       sourceHandler: loadOpenAPISubgraph('Users', {
         source: './openapi.yaml',
         endpoint: `http://localhost:${apiPort}`,
-        // Default breakCycles: true — only self-ref edges hit the cycle limit.
         connectSelection: { overLimit: 'leavesOnly' },
       }),
     },

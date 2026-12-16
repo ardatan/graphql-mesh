@@ -29,6 +29,7 @@ import {
   TransportDirective,
 } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
+import { breakDirectConnectCycles } from './breakDirectConnectCycles.js';
 import {
   applyStaticQueryParamArgDefaults,
   bakeEnumRootSelection,
@@ -52,7 +53,6 @@ import {
   wrapArgExprWithEnumMatch,
 } from './connectAnnotations.js';
 import { PubSubOperationDirective, ResolveRootDirective } from './directives.js';
-import { breakDirectConnectCycles } from './breakDirectConnectCycles.js';
 import { getMeshTypeConnect, registerMeshEntityType } from './entityRefs.js';
 import type {
   ConnectSelectionOptions,
@@ -205,14 +205,8 @@ export function addExecutionDirectivesToComposer(
   const pendingLinks: PendingLinks[] = [];
 
   // Before selection emit: break direct self-refs that would hit the cycle /
-  // `visited` omit limit (Apollo Direct circular reference / unresolved field).
-  // Opt out: connectSelection: { breakCycles: false }.
-  if (connectSelection?.breakCycles !== false) {
-    const n = breakDirectConnectCycles(schemaComposer);
-    if (n > 0) {
-      log.debug(`Broke ${n} direct Connect cycle field(s) into wrapper types`);
-    }
-  }
+  // `visited` omit limit into scalar-leaf wrapper types.
+  breakDirectConnectCycles(schemaComposer);
 
   // Pass 0: register GET-by-key return types as entity-resolvable so later
   // selections can emit `field: { id: fieldId }` stubs instead of huge trees.
