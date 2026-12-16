@@ -386,6 +386,38 @@ describe('filter + hoist Connectors selection integration', () => {
     expect(printed).not.toMatch(/selection:\s*"[^"]*\bsecret\b/);
   });
 
+  it('keeps aliased ?? expression with the alias when filtering the source field', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(
+            source: "rest"
+            http: { GET: "/user" }
+            selection: "secret: secret ?? \\"fallback\\" name"
+          )
+      }
+      type User {
+        secret: String
+        name: String
+      }
+    `);
+    const next = createFilterTransform({ filters: ['User.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    const printed = printSchemaWithDirectives(next);
+    expect(printed).toMatch(/selection:\s*"name"/);
+    expect(printed).not.toMatch(/\?\?/);
+    expect(printed).not.toMatch(/fallback/);
+    expect(printed).not.toMatch(/selection:\s*"[^"]*\bsecret\b/);
+  });
+
   it('strips inaccessible descendants under a self-ref nest of the same type', () => {
     const schema = buildSchema(/* GraphQL */ `
       ${directives}
@@ -429,10 +461,9 @@ describe('filter + hoist Connectors selection integration', () => {
     expect(printed).not.toMatch(/child\s*\{[^}]*\bsecret\b/);
   });
 
-  it('mirrors inaccessible onto wrappers after SDL print/reload (printable provenance)', () => {
+  it('does not print meshConnectCycleWrapper as a public SDL directive', () => {
     const schema = buildSchema(/* GraphQL */ `
       ${directives}
-      directive @meshConnectCycleWrapper(of: String!, field: String) on OBJECT
       schema
         @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
         @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
@@ -445,86 +476,6 @@ describe('filter + hoist Connectors selection integration', () => {
             http: { GET: "/user" }
             selection: "id secret friends { id secret }"
           )
-      }
-      type User {
-        id: ID!
-        secret: String
-        friends: [User_friends]
-      }
-      type User_friends @meshConnectCycleWrapper(of: "User", field: "friends") {
-        id: ID!
-        secret: String
-      }
-    `);
-    // Drop in-memory extensions so only the printable directive remains (SDL path).
-    const printed = printSchemaWithDirectives(schema);
-    const reloaded = buildSchema(printed);
-    const next = createFilterTransform({ filters: ['User.!secret'] })(reloaded, {
-      name: 'rest',
-      schema: reloaded,
-    } as any);
-    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
-    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
-    expect(printSchemaWithDirectives(next)).not.toMatch(/@connect\([^)]*selection:[^)]*\bsecret\b/);
-  });
-
-  it('mirrors inaccessible onto wrappers after source type rename', () => {
-    const schema = buildSchema(/* GraphQL */ `
-      ${directives}
-      directive @meshConnectCycleWrapper(of: String!, field: String) on OBJECT
-      schema
-        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
-        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
-        query: Query
-      }
-      type Query {
-        user: User
-          @connect(
-            source: "rest"
-            http: { GET: "/user" }
-            selection: "id secret friends { id secret }"
-          )
-      }
-      type User {
-        id: ID!
-        secret: String
-        friends: [User_friends]
-      }
-      type User_friends @meshConnectCycleWrapper(of: "User", field: "friends") {
-        id: ID!
-        secret: String
-      }
-    `);
-    (schema.getType('User_friends') as any).extensions = {
-      ...(schema.getType('User_friends') as any).extensions,
-      meshConnectCycleWrapper: true,
-      meshConnectCycleOf: 'User',
-    };
-    const renamed = createRenameTransform({
-      renames: [{ from: { type: 'User' }, to: { type: 'Person' } }],
-    })(schema, { name: 'rest', schema } as any);
-    expect(renamed.getType('Person')).toBeTruthy();
-    const wrapperDirs = getDirectiveExtensions(renamed.getType('User_friends') as any);
-    expect(wrapperDirs?.meshConnectCycleWrapper?.[0]?.of).toBe('Person');
-    const next = createFilterTransform({ filters: ['Person.!secret'] })(renamed, {
-      name: 'rest',
-      schema: renamed,
-    } as any);
-    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
-    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
-  });
-
-  it('rename remaps wrapper provenance from extend-type directive apps without duplicates', () => {
-    const schema = buildSchema(/* GraphQL */ `
-      ${directives}
-      directive @meshConnectCycleWrapper(of: String!, field: String) on OBJECT
-      schema
-        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
-        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
-        query: Query
-      }
-      type Query {
-        user: User @connect(source: "rest", http: { GET: "/user" }, selection: "id friends { id }")
       }
       type User {
         id: ID!
@@ -535,24 +486,69 @@ describe('filter + hoist Connectors selection integration', () => {
         id: ID!
         secret: String
       }
-      extend type User_friends @meshConnectCycleWrapper(of: "User", field: "friends")
     `);
     (schema.getType('User_friends') as any).extensions = {
       ...(schema.getType('User_friends') as any).extensions,
       meshConnectCycleWrapper: true,
       meshConnectCycleOf: 'User',
+      meshConnectCycleField: 'friends',
+    };
+    const printed = printSchemaWithDirectives(schema);
+    expect(printed).not.toMatch(/meshConnectCycleWrapper/);
+    const next = createFilterTransform({ filters: ['User.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
+    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
+    expect(printSchemaWithDirectives(next)).not.toMatch(/meshConnectCycleWrapper/);
+  });
+
+  it('mirrors inaccessible onto wrappers after source type rename', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(
+            source: "rest"
+            http: { GET: "/user" }
+            selection: "id secret friends { id secret }"
+          )
+      }
+      type User {
+        id: ID!
+        secret: String
+        friends: [User_friends]
+      }
+      type User_friends {
+        id: ID!
+        secret: String
+      }
+    `);
+    (schema.getType('User_friends') as any).extensions = {
+      ...(schema.getType('User_friends') as any).extensions,
+      meshConnectCycleWrapper: true,
+      meshConnectCycleOf: 'User',
+      meshConnectCycleField: 'friends',
     };
     const renamed = createRenameTransform({
       renames: [{ from: { type: 'User' }, to: { type: 'Person' } }],
     })(schema, { name: 'rest', schema } as any);
-    const printed = printSchemaWithDirectives(renamed);
-    expect(printed).toMatch(/@meshConnectCycleWrapper\(of:\s*"Person"/);
-    expect(printed).not.toMatch(/@meshConnectCycleWrapper\(of:\s*"User"/);
-    const apps = getDirectiveExtensions(
-      renamed.getType('User_friends') as any,
-    )?.meshConnectCycleWrapper;
-    expect(apps?.length).toBe(1);
-    expect(apps?.[0]?.of).toBe('Person');
+    expect(renamed.getType('Person')).toBeTruthy();
+    const wrapperExt = (renamed.getType('User_friends') as any).extensions;
+    expect(wrapperExt?.meshConnectCycleOf).toBe('Person');
+    expect(printSchemaWithDirectives(renamed)).not.toMatch(/meshConnectCycleWrapper/);
+    const next = createFilterTransform({ filters: ['Person.!secret'] })(renamed, {
+      name: 'rest',
+      schema: renamed,
+    } as any);
+    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
+    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
   });
 
   it('nested strip keeps same-named fields on deeper unfiltered types', () => {

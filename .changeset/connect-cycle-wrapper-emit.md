@@ -5,4 +5,4 @@
 '@graphql-mesh/fusion-composition': patch
 ---
 
-Break direct Connect self-refs (`User.friends: [User]`) into scalar-leaf wrapper types when the selection cycle/`visited` limit would omit the nest. Schema filters that mark source fields `@inaccessible` also apply to generated wrapper copies and nested `@connect(selection:)` maps. Wrappers carry printable `@meshConnectCycleWrapper(of:)` provenance so SDL reload and type renames keep that mirroring.
+Break direct Connect self-refs (`User.friends: [User]`) into scalar-leaf wrapper types when the selection cycle/`visited` limit would omit the nest. Schema filters that mark source fields `@inaccessible` also apply to generated wrapper copies and nested `@connect(selection:)` maps. Wrapper provenance stays in-memory only (`meshConnectCycleOf` / related extensions); type renames remap that metadata. No public GraphQL directive is emitted for wrappers.

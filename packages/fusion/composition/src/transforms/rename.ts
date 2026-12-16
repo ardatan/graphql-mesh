@@ -388,7 +388,7 @@ export function createRenameTransform(opts: RenameTransformConfig) {
       return [newFieldName, withOriginalKeyFallback(field, fieldName, newFieldName)];
     };
     let nextSchema = mapSchema(schema, schemaMapper);
-    // Keep `@meshConnectCycleWrapper(of:)` (and in-memory of) aligned after type renames
+    // Keep in-memory wrapper provenance (`meshConnectCycleOf`) aligned after type renames
     // so Fusion filters can still mirror `@inaccessible` onto wrapper copies.
     if (typeRenameMap.size) {
       nextSchema = rewriteMeshConnectCycleWrapperSources(nextSchema, typeRenameMap);
@@ -760,8 +760,8 @@ export function createRenameTypeTransform(
 }
 
 /**
- * Remap `@meshConnectCycleWrapper(of:)` / `meshConnectCycleOf` when the source
- * object type was renamed so filter visibility mirroring stays valid.
+ * Remap in-memory `meshConnectCycleOf` when the source object type was renamed
+ * so filter visibility mirroring stays valid. Wrappers are not a public SDL directive.
  */
 function rewriteMeshConnectCycleWrapperSources(
   schema: GraphQLSchema,
@@ -770,55 +770,21 @@ function rewriteMeshConnectCycleWrapperSources(
   return mapSchema(schema, {
     [MapperKind.OBJECT_TYPE]: type => {
       const ext = (type.extensions || {}) as Record<string, any>;
-      const dirs = getDirectiveExtensions(type, schema) || {};
-      const ofExt = ext.meshConnectCycleOf;
-      const wrapperApps = dirs.meshConnectCycleWrapper;
-      let nextOf: string | undefined;
-      if (typeof ofExt === 'string' && typeRenameMap.has(ofExt)) {
-        nextOf = typeRenameMap.get(ofExt);
-      }
-      let nextDirs = dirs;
-      let dirsChanged = false;
-      if (Array.isArray(wrapperApps) && wrapperApps.length) {
-        const mapped = wrapperApps.map((app: any) => {
-          const of = app?.of;
-          if (typeof of === 'string' && typeRenameMap.has(of)) {
-            dirsChanged = true;
-            return { ...app, of: typeRenameMap.get(of) };
-          }
-          return app;
-        });
-        if (dirsChanged) {
-          nextDirs = { ...dirs, meshConnectCycleWrapper: mapped };
-          if (!nextOf) {
-            nextOf = mapped[0]?.of;
-          }
-        }
-      }
-      if (!nextOf && !dirsChanged) {
+      if (ext.meshConnectCycleWrapper !== true) {
         return type;
       }
-      // Normalize via typeConfigWithDirectiveExtensions so extensionASTNodes do
-      // not retain a stale `of:` application next to the updated one.
-      const finalDirs = dirsChanged
-        ? nextDirs
-        : {
-            ...dirs,
-            meshConnectCycleWrapper: [
-              {
-                ...(wrapperApps?.[0] || {}),
-                of: nextOf,
-                field: wrapperApps?.[0]?.field ?? ext.meshConnectCycleField,
-              },
-            ],
-          };
-      const withDirs = typeConfigWithDirectiveExtensions(type, finalDirs);
+      const ofExt = ext.meshConnectCycleOf;
+      if (typeof ofExt !== 'string' || !typeRenameMap.has(ofExt)) {
+        return type;
+      }
+      const nextOf = typeRenameMap.get(ofExt)!;
+      const config = type.toConfig();
       return new GraphQLObjectType({
-        ...withDirs,
+        ...config,
         extensions: {
-          ...withDirs.extensions,
+          ...config.extensions,
           meshConnectCycleWrapper: true,
-          meshConnectCycleOf: nextOf ?? ofExt,
+          meshConnectCycleOf: nextOf,
           ...(ext.meshConnectCycleField
             ? { meshConnectCycleField: ext.meshConnectCycleField }
             : {}),

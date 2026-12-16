@@ -306,15 +306,14 @@ export function createFilterTransform({
   };
 }
 
-/** Extension / printable directive keys stamped by json-schema Connect cycle wrappers. */
+/** In-memory extension keys stamped by json-schema Connect cycle wrappers (not SDL). */
 const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
 const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
 
 /**
  * Resolve the source object type for a Connect cycle wrapper.
- * Prefers in-memory extensions, then the printable `@meshConnectCycleWrapper(of:)`,
- * then (when `of` is missing/stale after a rename) the unique object owner that
- * returns this wrapper type.
+ * Prefers in-memory `meshConnectCycleOf`, then (when `of` is missing/stale after a
+ * rename) the unique object owner that returns this wrapper type.
  */
 function resolveConnectCycleWrapperSourceName(
   schema: GraphQLSchema,
@@ -325,11 +324,6 @@ function resolveConnectCycleWrapperSourceName(
   const fromExt = ext[MESH_CONNECT_CYCLE_OF_EXT];
   if (typeof fromExt === 'string' && schema.getType(fromExt)) {
     return fromExt;
-  }
-  const dirs = getDirectiveExtensions(owner as any);
-  const fromDir = dirs?.meshConnectCycleWrapper?.[0]?.of;
-  if (typeof fromDir === 'string' && schema.getType(fromDir)) {
-    return fromDir;
   }
   // Stale/missing `of` after type rename: recover from the field that returns us.
   const owners: string[] = [];
@@ -350,15 +344,12 @@ function resolveConnectCycleWrapperSourceName(
   if (owners.length === 1) {
     return owners[0];
   }
-  return typeof fromExt === 'string' ? fromExt : typeof fromDir === 'string' ? fromDir : undefined;
+  return typeof fromExt === 'string' ? fromExt : undefined;
 }
 
 function isConnectCycleWrapperType(type: GraphQLNamedType): boolean {
   const ext = (type.extensions || {}) as Record<string, unknown>;
-  if (ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] === true) {
-    return true;
-  }
-  return !!getDirectiveExtensions(type as any)?.meshConnectCycleWrapper?.length;
+  return ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] === true;
 }
 
 /**
