@@ -613,6 +613,9 @@ describe('CodeRabbit stitch regressions', () => {
       const a1 = compiled[1]!;
       expect(a0.fragName).toBe('A');
       expect(a1.fragName).toBe('A');
+      // Each spread keeps its own @include gate; shared body alone is not enough.
+      expect(a0.gate).toEqual([[{ variable: 'a', equals: true }]]);
+      expect(a1.gate).toEqual([[{ variable: 'b', equals: true }]]);
       expect(a0.children).toBe(a1.children);
       const bSpreads = a0.children ?? [];
       expect(bSpreads).toHaveLength(2);
@@ -626,15 +629,34 @@ describe('CodeRabbit stitch regressions', () => {
     it('stamps clientVariableName only when the original arg was a variable', async () => {
       const { compileDelegatedDocument } =
         await import('../../src/backbone/plan/delegate/document.js');
+      const { executeDelegatedDocument } =
+        await import('../../src/backbone/execute/delegateDocument.js');
       const schema = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           type Query {
             lookup(id: ID): String
             holder(id: ID): String
+            sibling(id: ID): String
           }
         `,
       });
-      const subschema = { schema, name: 's' } as any;
+      const captured: Array<{ field: string; variables: Record<string, unknown> | undefined }> = [];
+      const subschema = {
+        schema,
+        name: 's',
+        executor: (request: { document: unknown; variables?: Record<string, unknown> }) => {
+          const printed = print(request.document as any);
+          const field = printed.includes('sibling')
+            ? 'sibling'
+            : printed.includes('holder')
+              ? 'holder'
+              : printed.includes('lookup')
+                ? 'lookup'
+                : 'unknown';
+          captured.push({ field, variables: request.variables });
+          return { data: { lookup: 'ok', holder: 'ok', sibling: 'ok' } };
+        },
+      } as any;
       const fieldNode = parse(/* GraphQL */ `
         query ($id: ID) {
           lookup(id: "B")
@@ -663,9 +685,10 @@ describe('CodeRabbit stitch regressions', () => {
       expect(idBind).toBeDefined();
       expect(idBind!.clientVariableName).toBeUndefined();
 
+      // Variable name must differ from arg name so stamping argName would fail.
       const holderOp = parse(/* GraphQL */ `
-        query ($id: ID) {
-          holder(id: $id)
+        query ($clientId: ID) {
+          holder(id: $clientId)
         }
       `).definitions[0] as OperationDefinitionNode;
       const holder = holderOp.selectionSet.selections[0] as FieldNode;
@@ -678,7 +701,57 @@ describe('CodeRabbit stitch regressions', () => {
         holder,
       );
       const holderBind = (holderStamp!.sourceVariableBinds ?? []).find(b => b.argName === 'id');
-      expect(holderBind?.clientVariableName).toBe('id');
+      expect(holderBind?.clientVariableName).toBe('clientId');
+
+      const siblingOp = parse(/* GraphQL */ `
+        query ($id: ID) {
+          sibling(id: $id)
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const sibling = siblingOp.selectionSet.selections[0] as FieldNode;
+      const siblingStamp = compileDelegatedDocument(
+        { ...planCtx, operation: siblingOp },
+        subschema,
+        'query',
+        'sibling',
+        undefined,
+        sibling,
+      );
+
+      const info = {
+        schema,
+        fragments: {},
+        operation: fieldNode,
+        variableValues: { id: 'C', clientId: 'from-client' },
+        fieldNodes: [lookup],
+        fieldName: 'lookup',
+        returnType: schema.getQueryType()!.getFields().lookup.type,
+      } as any;
+      const ctx = {
+        operation: fieldNode,
+        contextValue: {},
+        variableValues: { id: 'C', clientId: 'from-client' },
+        wireVariableValues: { id: 'C', clientId: 'from-client' },
+        rootValue: undefined,
+      } as any;
+
+      captured.length = 0;
+      await executeDelegatedDocument(stamp!, subschema, { id: 'B' }, ctx, info, info.returnType);
+      await executeDelegatedDocument(
+        siblingStamp!,
+        subschema,
+        { id: 'ignored-when-wire' },
+        { ...ctx, operation: siblingOp },
+        { ...info, operation: siblingOp, fieldNodes: [sibling], fieldName: 'sibling' },
+        schema.getQueryType()!.getFields().sibling.type,
+      );
+      const lookupVars = captured.find(c => c.field === 'lookup')?.variables;
+      const siblingVars = captured.find(c => c.field === 'sibling')?.variables;
+      // Literal arg uses the execute arg value, not an unrelated client $id.
+      expect(lookupVars?.[idBind!.name]).toBe('B');
+      // Variable arg forwards the client variable (sibling uses $id → "C").
+      const siblingBind = (siblingStamp!.sourceVariableBinds ?? []).find(b => b.argName === 'id');
+      expect(siblingVars?.[siblingBind!.name]).toBe('C');
     });
 
     it('emits union reentry merge keys under member inline fragments', async () => {
@@ -761,6 +834,14 @@ describe('CodeRabbit stitch regressions', () => {
       expect(printed).toMatch(/works\s*\{\s*__typename/);
       expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+id/);
       expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+id/);
+      const works = shaped.selections.find(
+        s => s.kind === Kind.FIELD && s.name.value === 'works',
+      ) as FieldNode | undefined;
+      expect(works?.selectionSet).toBeDefined();
+      const directUnderWorks = (works!.selectionSet!.selections ?? []).filter(
+        s => s.kind === Kind.FIELD,
+      ) as FieldNode[];
+      expect(directUnderWorks.map(f => f.name.value)).toEqual(['__typename']);
     });
 
     it('does not write {} into null flatten slots', async () => {
@@ -775,7 +856,7 @@ describe('CodeRabbit stitch regressions', () => {
       expect(out).toEqual([]);
     });
 
-    it('keeps opaque scalar defaults without structuredClone', async () => {
+    it('keeps opaque scalar defaults as plan-time constants', async () => {
       // `default: { value }` is GraphQL 17-only; GraphQL 16 discards it.
       if (versionInfo.major < 17) {
         return;
@@ -862,7 +943,10 @@ describe('CodeRabbit stitch regressions', () => {
 
       const coercers = compileVariableCoercers(schema, operation);
       expect(coercers).toBeDefined();
-      expect(opaqueInstances).toHaveLength(1);
+      // Multi-pass default finalize may coerce `default.value` more than once at
+      // plan time; the invariant is omit does not re-enter parseValue.
+      const afterCompile = opaqueInstances.length;
+      expect(afterCompile).toBeGreaterThanOrEqual(1);
       const firstOuter = coercers!.get('outer')!.coerce({});
       const secondOuter = coercers!.get('outer')!.coerce({});
       expect(firstOuter.ok && secondOuter.ok).toBe(true);
@@ -875,12 +959,13 @@ describe('CodeRabbit stitch regressions', () => {
       };
       const outerAgain = secondOuter.value as typeof outer;
       expect(outer.inner.leaf.read()).toBe('x');
-      // Opaque scalar runtime identity is preserved across clones.
-      expect(outer.inner.leaf).toBe(opaqueInstances[0]);
-      expect(outerAgain.inner.leaf).toBe(opaqueInstances[0]);
-      // Plain input-object defaults stay request-isolated.
+      // Defaults are schema constants: omit reuses plan-time values (no clone).
+      const planOpaque = opaqueInstances[afterCompile - 1];
+      expect(outer.inner.leaf).toBe(planOpaque);
+      expect(outerAgain.inner.leaf).toBe(planOpaque);
+      expect(opaqueInstances).toHaveLength(afterCompile);
       expect(outer.bag).toEqual({ n: 'keep-mutable' });
-      expect(outer.bag).not.toBe(outerAgain.bag);
+      expect(outer.bag).toBe(outerAgain.bag);
 
       const fromDefault = coercers!.get('node')!.coerce({});
       // Same shape as the recursive field default (`{ next: null }`) — sibling
@@ -897,7 +982,7 @@ describe('CodeRabbit stitch regressions', () => {
       expect(explicit).toEqual(defaulted);
     });
 
-    it('preserves cycles when cloning legacy input defaults', async () => {
+    it('reuses schema default object identity on omit (no deep clone)', async () => {
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
       const Any = new GraphQLScalarType({
@@ -905,12 +990,22 @@ describe('CodeRabbit stitch regressions', () => {
         serialize: value => value,
         parseValue: value => value,
       });
-      const cyclic: Record<string, unknown> = {};
-      cyclic.self = cyclic;
+      class RichDate extends Date {
+        read() {
+          return this.toISOString();
+        }
+      }
+      const planDate = new Date('2020-01-02T00:00:00.000Z');
+      const planRich = new RichDate('2020-01-03T00:00:00.000Z');
+      const planMap = new Map<string, unknown>([['n', 1]]);
+      const planPlain = { flag: true };
       const Holder = new GraphQLInputObjectType({
         name: 'Holder',
         fields: () => ({
-          leaf: { type: Any, defaultValue: cyclic },
+          when: { type: Any, defaultValue: planDate },
+          bag: { type: Any, defaultValue: planMap },
+          rich: { type: Any, defaultValue: planRich },
+          plain: { type: Any, defaultValue: planPlain },
         }),
       });
       const Query = new GraphQLObjectType({
@@ -935,55 +1030,41 @@ describe('CodeRabbit stitch regressions', () => {
       if (!first.ok || !second.ok) {
         return;
       }
-      const a = first.value as { leaf: { self: unknown } };
+      const a = first.value as {
+        when: Date;
+        bag: Map<string, unknown>;
+        rich: RichDate;
+        plain: { flag: boolean };
+      };
       const b = second.value as typeof a;
-      expect(a.leaf.self).toBe(a.leaf);
-      expect(b.leaf.self).toBe(b.leaf);
-      expect(a.leaf).not.toBe(b.leaf);
-      expect(a.leaf).not.toBe(cyclic);
+      expect(a.when).toBe(planDate);
+      expect(a.bag).toBe(planMap);
+      expect(a.rich).toBe(planRich);
+      expect(a.rich.read()).toBe(planRich.toISOString());
+      expect(a.plain).toBe(planPlain);
+      expect(a.when).toBe(b.when);
+      expect(a.bag).toBe(b.bag);
     });
 
-    it('gives each request its own Date/Map default without sharing plan state', async () => {
+    it('finalizes nested cross-type defaults after the type graph is installed', async () => {
+      if (versionInfo.major < 17) {
+        return;
+      }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
-      const Any = new GraphQLScalarType({
-        name: 'Any',
-        serialize: value => value,
-        parseValue: value => value,
-      });
-      class OpaqueScalar {
-        constructor(readonly label: string) {}
-        read() {
-          return this.label;
-        }
-      }
-      class RichDate extends Date {
-        read() {
-          return this.toISOString();
-        }
-      }
-      const planDate = new Date('2020-01-02T00:00:00.000Z');
-      const planRich = new RichDate('2020-01-03T00:00:00.000Z');
-      const planMap = new Map<string, unknown>([
-        ['n', 1],
-        ['ref', planDate],
-      ]);
-      const planOpaque = new OpaqueScalar('x');
-      const planPlain = { flag: true };
-      const sharedBag = {
-        when: planDate,
-        again: planDate,
-        nested: planMap,
-      };
-      const Holder = new GraphQLInputObjectType({
-        name: 'Holder',
+      let A: GraphQLInputObjectType;
+      let B: GraphQLInputObjectType;
+      A = new GraphQLInputObjectType({
+        name: 'A',
         fields: () => ({
-          when: { type: Any, defaultValue: planDate },
-          bag: { type: Any, defaultValue: planMap },
-          opaque: { type: Any, defaultValue: planOpaque },
-          rich: { type: Any, defaultValue: planRich },
-          plain: { type: Any, defaultValue: planPlain },
-          linked: { type: Any, defaultValue: sharedBag },
+          b: { type: B },
+          mode: { type: GraphQLString, defaultValue: 'internal' },
+        }),
+      });
+      B = new GraphQLInputObjectType({
+        name: 'B',
+        fields: () => ({
+          a: { type: A, default: { value: { b: null } } },
         }),
       });
       const Query = new GraphQLObjectType({
@@ -991,67 +1072,27 @@ describe('CodeRabbit stitch regressions', () => {
         fields: {
           ping: {
             type: GraphQLString,
-            args: { holder: { type: Holder } },
+            args: { a: { type: A } },
           },
         },
       });
-      const schema = new GraphQLSchema({ query: Query, types: [Holder, Any] });
+      const schema = new GraphQLSchema({ query: Query, types: [A, B] });
       const operation = parse(/* GraphQL */ `
-        query ($holder: Holder) {
+        query ($a: A) {
           ping
         }
       `).definitions[0] as OperationDefinitionNode;
       const coercers = compileVariableCoercers(schema, operation)!;
-      const first = coercers.get('holder')!.coerce({});
-      expect(first.ok).toBe(true);
-      if (!first.ok) {
+      const omitted = coercers.get('a')!.coerce({ b: {} });
+      const explicit = coercers.get('a')!.coerce({ b: { a: { b: null } } });
+      expect(omitted.ok && explicit.ok).toBe(true);
+      if (!omitted.ok || !explicit.ok) {
         return;
       }
-      const a = first.value as {
-        when: Date;
-        bag: Map<string, unknown>;
-        opaque: OpaqueScalar;
-        rich: RichDate;
-        plain: { flag: boolean };
-        linked: { when: Date; again: Date; nested: Map<string, unknown> };
-      };
-      expect(Object.prototype.toString.call(a.when)).toBe('[object Date]');
-      expect(a.when).not.toBe(planDate);
-      expect(typeof a.bag.get).toBe('function');
-      expect(a.bag).not.toBe(planMap);
-      // Class instances / Date subclasses keep identity.
-      expect(a.opaque).toBe(planOpaque);
-      expect(a.opaque.read()).toBe('x');
-      expect(a.rich).toBe(planRich);
-      expect(a.rich.read()).toBe(planRich.toISOString());
-      // Plain-object scalar defaults keep Object.prototype (hasOwnProperty).
-      expect(a.plain).not.toBe(planPlain);
-      expect(Object.getPrototypeOf(a.plain)).toBe(Object.prototype);
-      expect(a.plain.hasOwnProperty('flag')).toBe(true);
-      // Shared Date refs stay shared within one omit copy, including Map edges.
-      expect(a.linked.when).toBe(a.linked.again);
-      expect(a.linked.when).toBe(a.linked.nested.get('ref'));
-      expect(a.linked.when).not.toBe(planDate);
-      a.when.setUTCFullYear(1999);
-      a.bag.set('n', 99);
-      a.linked.when.setUTCFullYear(1998);
-      a.plain.flag = false;
-
-      const second = coercers.get('holder')!.coerce({});
-      expect(second.ok).toBe(true);
-      if (!second.ok) {
-        return;
-      }
-      const b = second.value as typeof a;
-      expect(b.when.getTime()).toBe(planDate.getTime());
-      expect(b.bag.get('n')).toBe(1);
-      expect(b.opaque).toBe(planOpaque);
-      expect(b.rich).toBe(planRich);
-      expect(b.plain.flag).toBe(true);
-      expect(b.linked.when.getTime()).toBe(planDate.getTime());
-      expect(planDate.getUTCFullYear()).toBe(2020);
-      expect(planMap.get('n')).toBe(1);
-      expect(planPlain.flag).toBe(true);
+      const fromOmitted = omitted.value as { b: { a: { b: null; mode?: string } }; mode: string };
+      const fromExplicit = explicit.value as typeof fromOmitted;
+      expect(fromOmitted.b.a.mode).toBe('internal');
+      expect(fromExplicit.b.a.mode).toBe('internal');
     });
 
     it('finalizes indirect cross-type input defaults after sibling deps', async () => {

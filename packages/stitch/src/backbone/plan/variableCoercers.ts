@@ -63,79 +63,6 @@ function resolveInputDefaultValue(
   return undefined;
 }
 
-/**
- * Per-request copy so resolvers cannot mutate plan-held list/input defaults.
- * Plain data / arrays / base `Date` / `Map` / `Set` are copied through one
- * identity map so cycles and shared refs stay shared within the copy. Opaque
- * scalar runtimes (custom classes / Date|Map|Set subclasses, method-bearing
- * plain objects) keep identity. Plain-object copies keep `Object.prototype`
- * so scalar defaults stay compatible with `hasOwnProperty` etc.; GraphQL
- * input-object coerce bags still use null-prototype separately.
- */
-function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown {
-  if (value == null || typeof value !== 'object') {
-    return value;
-  }
-  if (seen?.has(value)) {
-    return seen.get(value);
-  }
-  if (Array.isArray(value)) {
-    const out: unknown[] = [];
-    const map = seen ?? new Map<object, unknown>();
-    map.set(value, out);
-    for (const entry of value) {
-      out.push(cloneDefaultValue(entry, map));
-    }
-    return out;
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) {
-    const map = seen ?? new Map<object, unknown>();
-    // Only base built-ins: subclasses (RichDate extends Date) keep identity.
-    if (value instanceof Date && proto === Date.prototype) {
-      const out = new Date(value.getTime());
-      map.set(value, out);
-      return out;
-    }
-    if (value instanceof Map && proto === Map.prototype) {
-      const out = new Map();
-      map.set(value, out);
-      for (const [key, entry] of value as Map<unknown, unknown>) {
-        out.set(cloneDefaultValue(key, map), cloneDefaultValue(entry, map));
-      }
-      return out;
-    }
-    if (value instanceof Set && proto === Set.prototype) {
-      const out = new Set();
-      map.set(value, out);
-      for (const entry of value as Set<unknown>) {
-        out.add(cloneDefaultValue(entry, map));
-      }
-      return out;
-    }
-    // Custom class / host object / built-in subclass: keep identity.
-    map.set(value, value);
-    return value;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record);
-  // Method-bearing plain objects are custom-scalar runtime values, not input
-  // bags. Keep identity so plan compile and request-time omit do not throw.
-  for (const key of keys) {
-    const child = record[key];
-    if (typeof child === 'function' || typeof child === 'symbol') {
-      return value;
-    }
-  }
-  const out: Record<string, unknown> = {};
-  const map = seen ?? new Map<object, unknown>();
-  map.set(value, out);
-  for (const key of keys) {
-    out[key] = cloneDefaultValue(record[key], map);
-  }
-  return out;
-}
-
 export type VariableCoerceResult =
   { ok: true; value: unknown } | { ok: false; error: GraphQLError };
 
@@ -194,10 +121,14 @@ function isObjectLike(value: unknown): value is Record<string, unknown> {
 
 type ValueCoercer = (value: unknown, path: Path) => unknown | typeof FAIL;
 
+/** One pass over an input object's field defaults (queued until the type graph is ready). */
+type DefaultFinalizer = { fieldCount: number; run: () => void };
+
 function compileType(
   type: GraphQLInputType,
   cache: Map<GraphQLInputType, ValueCoercer>,
   onLeafError: (message: string, path: Path) => void,
+  finalizeQueue: DefaultFinalizer[],
 ): ValueCoercer {
   const cached = cache.get(type);
   if (cached != null) {
@@ -209,7 +140,7 @@ function compileType(
   cache.set(type, (value, path) => compiled(value, path));
 
   if (isNonNullType(type)) {
-    const inner = compileType(type.ofType, cache, onLeafError);
+    const inner = compileType(type.ofType, cache, onLeafError, finalizeQueue);
     compiled = (value, path) => {
       if (value == null) {
         return FAIL;
@@ -217,7 +148,7 @@ function compileType(
       return inner(value, path);
     };
   } else if (isListType(type)) {
-    const item = compileType(type.ofType, cache, onLeafError);
+    const item = compileType(type.ofType, cache, onLeafError, finalizeQueue);
     compiled = (value, path) => {
       if (value == null) {
         return null;
@@ -238,12 +169,12 @@ function compileType(
       return out;
     };
   } else if (isInputObjectType(type)) {
-    // Compile nested coercers first, then install `compiled`, then resolve
-    // defaults. Self-referencing fields must not coerce defaults through the
-    // FAIL placeholder returned while this type is still initializing.
+    // Compile nested coercers first, then install `compiled`. Field defaults
+    // are queued and finalized after the whole type graph is installed so a
+    // nested type does not coerce through a parent FAIL placeholder.
     const fieldDefs = Object.values(type.getFields()).map(field => ({
       field,
-      coerce: compileType(field.type, cache, onLeafError),
+      coerce: compileType(field.type, cache, onLeafError, finalizeQueue),
     }));
     const fields: Array<{
       name: string;
@@ -289,7 +220,9 @@ function compileType(
             return FAIL;
           }
           if (field.hasDefault) {
-            out[field.name] = cloneDefaultValue(field.defaultValue);
+            // Schema defaults are constants (same as typical graphql-js): do not
+            // deep-clone on omit. Resolvers must not mutate default objects.
+            out[field.name] = field.defaultValue;
           }
         } else {
           const coerced = field.coerce(fieldValue, [...path, field.name]);
@@ -323,14 +256,14 @@ function compileType(
       entry.hasDefault = defaultValue !== undefined;
       entry.required = isNonNullType(field.type) && defaultValue === undefined;
     };
-    // Re-resolve every field up to depth N so sibling and indirect defaults
-    // (A → B → A) see each other regardless of declaration order. Defaults
-    // that terminate with explicit nulls converge; we do not chase cycles.
-    for (let pass = 0; pass < fieldDefs.length; pass++) {
-      for (let i = 0; i < fieldDefs.length; i++) {
-        finalizeFieldDefault(i);
-      }
-    }
+    finalizeQueue.push({
+      fieldCount: fieldDefs.length,
+      run: () => {
+        for (let i = 0; i < fieldDefs.length; i++) {
+          finalizeFieldDefault(i);
+        }
+      },
+    });
   } else if (isLeafType(type)) {
     const leaf = type;
     compiled = (value, path) => {
@@ -477,7 +410,24 @@ export function compileVariableCoercers(
       lastLeafPath = path;
     };
     const typeCache = new Map<GraphQLInputType, ValueCoercer>();
-    const valueCoercer = compileType(inputType, typeCache, onLeafError);
+    const finalizeQueue: DefaultFinalizer[] = [];
+    const valueCoercer = compileType(inputType, typeCache, onLeafError, finalizeQueue);
+    // Revisit every compiled input object's defaults after all coercers are
+    // installed (nested types first see parents as FAIL placeholders). Multi
+    // pass covers sibling order and indirect A→B→A deps; null-terminated
+    // recursive defaults converge.
+    let finalizeBound = 0;
+    for (const entry of finalizeQueue) {
+      finalizeBound += entry.fieldCount;
+    }
+    if (finalizeBound === 0) {
+      finalizeBound = 1;
+    }
+    for (let pass = 0; pass < finalizeBound; pass++) {
+      for (const entry of finalizeQueue) {
+        entry.run();
+      }
+    }
     const toWire = compileToWire(inputType, wireCache);
 
     let hasDefault = false;
@@ -507,7 +457,7 @@ export function compileVariableCoercers(
       coerce(wireValue: unknown): VariableCoerceResult {
         if (wireValue === undefined) {
           if (hasDefault) {
-            return { ok: true, value: cloneDefaultValue(defaultValue) };
+            return { ok: true, value: defaultValue };
           }
           if (nonNull) {
             return {
