@@ -1,7 +1,8 @@
-import { buildSchema, graphql, GraphQLError, GraphQLSchema } from 'graphql';
+import { buildSchema, graphql, GraphQLError, GraphQLSchema, parse } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '@graphql-tools/stitch';
 import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
+import { getBackboneExecutorBySchema } from '../src/backbone/index.js';
 
 describe('merge failures', () => {
   const firstSchema = makeExecutableSchema({
@@ -365,6 +366,112 @@ describe('merge failures', () => {
         },
       ],
     });
+  });
+
+  test('preserves locations when remapping lean batch merge errors', async () => {
+    // Gateway timeout / retry / demand-control regressions on the backbone lean
+    // schedule: subgraph errors must keep positions while path remaps onto the
+    // gateway leaf (field-null, not root-null).
+    const productsSchema = buildSchema(/* GraphQL */ `
+      type Product {
+        upc: ID!
+        name: String
+        manufacturer: Manufacturer
+      }
+      type Manufacturer {
+        id: ID!
+      }
+      type Query {
+        products(upcs: [ID!]!): [Product]!
+      }
+    `);
+    const manufacturersSchema = buildSchema(/* GraphQL */ `
+      scalar _Any
+      union _Entity = Manufacturer
+      type Manufacturer {
+        id: ID!
+        name: String
+      }
+      type Query {
+        _entities(representations: [_Any!]!): [_Entity]!
+      }
+    `);
+
+    const productsExecutor: Executor = async () => ({
+      data: {
+        products: [
+          {
+            __typename: 'Product',
+            upc: '6',
+            name: 'Glove',
+            manufacturer: { __typename: 'Manufacturer', id: '99' },
+          },
+        ],
+      },
+    });
+    const manufacturersExecutor: Executor = async () =>
+      ({
+        data: { _entities: [null] },
+        errors: [
+          new GraphQLError('upstream timeout', {
+            path: ['_entities', 0, 'name'],
+            positions: [42],
+            extensions: { code: 'TIMEOUT' },
+          }),
+        ],
+      }) as ExecutionResult;
+
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'products',
+          schema: productsSchema,
+          executor: productsExecutor,
+        },
+        {
+          name: 'manufacturers',
+          schema: manufacturersSchema,
+          executor: manufacturersExecutor,
+          merge: {
+            Manufacturer: {
+              selectionSet: '{ id }',
+              fieldName: '_entities',
+              key: ({ id, __typename }: { id: string; __typename?: string }) => ({
+                __typename: __typename ?? 'Manufacturer',
+                id,
+              }),
+              argsFromKeys: (representations: readonly unknown[]) => ({ representations }),
+            },
+          },
+        },
+      ],
+    });
+
+    const executor = getBackboneExecutorBySchema(schema);
+    const result = (await executor({
+      document: parse(/* GraphQL */ `
+        query {
+          products(upcs: ["6"]) {
+            name
+            manufacturer {
+              id
+              name
+            }
+          }
+        }
+      `),
+      context: {},
+    })) as ExecutionResult;
+
+    expect(result.data).toEqual({
+      products: [{ name: 'Glove', manufacturer: { id: '99', name: null } }],
+    });
+    assertSome(result.errors);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]!.message).toBe('upstream timeout');
+    expect(result.errors[0]!.path).toEqual(['products', 0, 'manufacturer', 'name']);
+    expect(result.errors[0]!.positions).toEqual([42]);
+    expect(result.errors[0]!.extensions?.code).toBe('TIMEOUT');
   });
 
   test('keeps originalError for ordinary Error merge failures', async () => {
