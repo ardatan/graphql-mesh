@@ -353,6 +353,55 @@ describe('Federation Connectors annotations', () => {
   );
 
   it.each(['leavesOnly', 'passthrough'] as const)(
+    '%s enclosing maxLength drops nested wrapper before leavesOnly fallback',
+    async overLimit => {
+      const { SchemaComposer } = await import('graphql-compose');
+      const { MESH_CONNECT_CYCLE_WRAPPER_EXT } = await import('../src/breakDirectConnectCycles.js');
+
+      const sc = new SchemaComposer();
+      sc.createObjectTC({
+        name: 'User_friends',
+        fields: { id: 'String', name: 'String' },
+        extensions: { [MESH_CONNECT_CYCLE_WRAPPER_EXT]: true },
+      });
+      sc.createObjectTC({
+        name: 'Address',
+        fields: { city: 'String' },
+      });
+      sc.createObjectTC({
+        name: 'Profile',
+        fields: { address: 'Address' },
+      });
+      sc.createObjectTC({
+        name: 'User',
+        fields: {
+          id: 'String',
+          friends: {
+            type: '[User_friends]',
+            extensions: { meshConnectCycleBroken: true },
+          },
+        },
+      });
+      const root = sc.createObjectTC({
+        name: 'Root',
+        fields: {
+          user: 'User',
+          profile: 'Profile',
+        },
+      });
+      // Without friends nest: fits. With nested wrapper under user: over cap.
+      const without = 'user { id } profile { address { city } }'.replace(/\s+/g, ' ').trim().length;
+      const maxLength = without + 2;
+      const selection = buildSelectionForType(root.getType() as any, {
+        limit: resolveConnectSelectionLimit({ maxLength, overLimit }),
+      });
+      expect(selection).toMatch(/\bprofile\b/);
+      expect(selection).toMatch(/\bcity\b/);
+      expect(selection).not.toMatch(/\bfriends\b/);
+    },
+  );
+
+  it.each(['leavesOnly', 'passthrough'] as const)(
     '%s status-union maxLength drops wrapper nests before typename-only',
     async overLimit => {
       const { SchemaComposer } = await import('graphql-compose');

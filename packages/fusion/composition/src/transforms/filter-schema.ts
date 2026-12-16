@@ -415,7 +415,10 @@ function propagateInaccessibleToConnectCycleWrappers(schema: GraphQLSchema): Gra
 function hideTypesWithOnlyInaccessibleFields(schema: GraphQLSchema): GraphQLSchema {
   const rootNames = getRootTypeNames(schema);
   let current = schema;
-  for (let guard = 0; guard < 64; guard++) {
+  // Bound by type-map size: each pass hides at least one type, so stability is
+  // reached in at most |types| iterations (no fixed 64-step ceiling).
+  const maxPasses = Math.max(1, Object.keys(schema.getTypeMap()).length + 1);
+  for (let guard = 0; guard < maxPasses; guard++) {
     const toHide = new Set<string>();
     for (const type of Object.values(current.getTypeMap())) {
       if (!('getFields' in type)) continue;
@@ -572,22 +575,26 @@ function selectionNeedsInaccessibleStrip(
   typeName: string,
   schema: GraphQLSchema,
   inaccessibleByType: Map<string, Set<string>>,
-  /** Path ancestors only: sibling occurrences of the same type must still be inspected. */
-  ancestors: Set<string> = new Set(),
+  /**
+   * Finite selection occurrences already inspected on this path, keyed by
+   * `typeName\\0selection`. Sibling or nested occurrences with a different body
+   * must still be inspected even when the return type repeats.
+   */
+  seenOccurrences: Set<string> = new Set(),
 ): boolean {
   if (inaccessibleByType.get(typeName)?.size) {
     return true;
   }
-  // True cycles on one path only; do not skip a later sibling that reuses this type.
-  if (ancestors.has(typeName)) {
+  const occurrenceKey = `${typeName}\0${selection}`;
+  if (seenOccurrences.has(occurrenceKey)) {
     return false;
   }
   const type = schema.getType(typeName);
   if (!type || !('getFields' in type)) {
     return false;
   }
-  const nextAncestors = new Set(ancestors);
-  nextAncestors.add(typeName);
+  const nextSeen = new Set(seenOccurrences);
+  nextSeen.add(occurrenceKey);
   const fields = type.getFields();
   for (const block of splitTopLevelConnectSelectionBlocks(selection)) {
     const fieldName = connectSelectionBlockFieldName(block);
@@ -601,7 +608,7 @@ function selectionNeedsInaccessibleStrip(
         getNamedType(fields[fieldName].type).name,
         schema,
         inaccessibleByType,
-        nextAncestors,
+        nextSeen,
       )
     ) {
       return true;
@@ -674,8 +681,9 @@ function splitTopLevelConnectSelectionBlocks(selection: string): string[] {
       }
       if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && /\s/.test(ch)) {
         // Bare pick: whitespace ends the block.
-        // Alias/expression (`name: …`): continue for operators / openers; split when
-        // the next token starts a new named selection (`secret: secret name`).
+        // Alias/expression (`name: …`): keep the first value token with the alias
+        // (`name: secret`), then split when a later token starts another named
+        // selection (`secret: secret name` / `secret: rawSecret name`).
         const soFar = selection.slice(start, i);
         if (soFar.includes(':')) {
           if (ch === '\n') {
@@ -688,6 +696,12 @@ function splitTopLevelConnectSelectionBlocks(selection: string): string[] {
             /^(?:\?\?|\?!|->|\.|\[|\(|"|'|`|\$|@|\d)/.test(rest) ||
             (rest.startsWith(',') && parenDepth + bracketDepth > 0)
           ) {
+            i++;
+            continue;
+          }
+          // After `alias:`, the first identifier is the value, not a new pick.
+          const afterColon = soFar.slice(soFar.indexOf(':') + 1).trim();
+          if (!afterColon && /^[A-Za-z_][A-Za-z0-9_]*/.test(rest)) {
             i++;
             continue;
           }

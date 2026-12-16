@@ -5,8 +5,7 @@ schema @source(name:"FHIR" http:{baseURL:"{$env.FHIR_BASE}"}) @link(url:"https:/
 directive @regexp(subgraph:String pattern:String) repeatable on SCALAR
 directive @typescript(subgraph:String
 type:String) repeatable on SCALAR | ENUM
-directive @meshConnectCycleWrapper("""Source object
-type this wrapper was emitted for.""" of:String! """Source field name that was rewritten to this wrapper.""" field:String) on OBJECT
+directive @meshConnectCycleWrapper(of:String! field:String) on OBJECT
 directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA

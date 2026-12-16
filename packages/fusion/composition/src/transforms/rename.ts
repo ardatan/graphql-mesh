@@ -770,45 +770,59 @@ function rewriteMeshConnectCycleWrapperSources(
   return mapSchema(schema, {
     [MapperKind.OBJECT_TYPE]: type => {
       const ext = (type.extensions || {}) as Record<string, any>;
-      const dirs = getDirectiveExtensions(type, schema);
+      const dirs = getDirectiveExtensions(type, schema) || {};
       const ofExt = ext.meshConnectCycleOf;
-      const wrapperApps = dirs?.meshConnectCycleWrapper;
+      const wrapperApps = dirs.meshConnectCycleWrapper;
       let nextOf: string | undefined;
       if (typeof ofExt === 'string' && typeRenameMap.has(ofExt)) {
         nextOf = typeRenameMap.get(ofExt);
       }
       let nextDirs = dirs;
+      let dirsChanged = false;
       if (Array.isArray(wrapperApps) && wrapperApps.length) {
-        let changed = false;
         const mapped = wrapperApps.map((app: any) => {
           const of = app?.of;
           if (typeof of === 'string' && typeRenameMap.has(of)) {
-            changed = true;
+            dirsChanged = true;
             return { ...app, of: typeRenameMap.get(of) };
           }
           return app;
         });
-        if (changed) {
+        if (dirsChanged) {
           nextDirs = { ...dirs, meshConnectCycleWrapper: mapped };
           if (!nextOf) {
             nextOf = mapped[0]?.of;
           }
         }
       }
-      if (!nextOf && nextDirs === dirs) {
+      if (!nextOf && !dirsChanged) {
         return type;
       }
-      const nextExt = { ...ext };
-      if (nextOf) {
-        nextExt.meshConnectCycleOf = nextOf;
-      }
-      if (nextDirs !== dirs && nextDirs) {
-        nextExt.directives = nextDirs;
-      }
+      // Normalize via typeConfigWithDirectiveExtensions so extensionASTNodes do
+      // not retain a stale `of:` application next to the updated one.
+      const finalDirs = dirsChanged
+        ? nextDirs
+        : {
+            ...dirs,
+            meshConnectCycleWrapper: [
+              {
+                ...(wrapperApps?.[0] || {}),
+                of: nextOf,
+                field: wrapperApps?.[0]?.field ?? ext.meshConnectCycleField,
+              },
+            ],
+          };
+      const withDirs = typeConfigWithDirectiveExtensions(type, finalDirs);
       return new GraphQLObjectType({
-        ...type.toConfig(),
-        extensions: nextExt,
-        astNode: undefined,
+        ...withDirs,
+        extensions: {
+          ...withDirs.extensions,
+          meshConnectCycleWrapper: true,
+          meshConnectCycleOf: nextOf ?? ofExt,
+          ...(ext.meshConnectCycleField
+            ? { meshConnectCycleField: ext.meshConnectCycleField }
+            : {}),
+        },
       });
     },
   });

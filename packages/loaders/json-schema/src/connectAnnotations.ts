@@ -1233,6 +1233,11 @@ export function buildSelectionForType(
      * (`Volume` → `VolumeSource` → … → `Volume`) when softDepth is inactive.
      */
     visited?: ReadonlySet<string>;
+    /**
+     * When true, omit cycle-wrapper field nests at every depth (used to recover
+     * a fitting enclosing selection before leavesOnly / `$` fallback).
+     */
+    omitCycleWrappers?: boolean;
   } = {},
 ): string {
   const limit = options.limit ?? resolveConnectSelectionLimit();
@@ -1242,10 +1247,11 @@ export function buildSelectionForType(
     implementations = [],
     leavesOnly = false,
     visited = new Set(),
+    omitCycleWrappers = false,
   } = options;
   // Fresh traversal state per root build. Shared `selectionLimit` across ops
   // must not leak `visitBudgetExhausted` from a prior exhausted field.
-  if (depth === 0 && !leavesOnly) {
+  if (depth === 0 && !leavesOnly && !omitCycleWrappers) {
     limit.passthroughVisits = 0;
     limit.visitBudgetExhausted = false;
   }
@@ -1254,6 +1260,7 @@ export function buildSelectionForType(
     implementations,
     limit,
     visited,
+    omitCycleWrappers,
   };
   // Soft depth only applies for `leavesOnly` overLimit (Router-oriented). With
   // default `passthrough`, expand until maxLength / visit budget then `$`.
@@ -1529,6 +1536,9 @@ export function buildSelectionForType(
       !!fieldNamedEarly.extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT] ||
       (field.extensions as { meshConnectCycleBroken?: boolean } | undefined)
         ?.meshConnectCycleBroken === true;
+    if (omitCycleWrappers && fieldIsCycleWrapper) {
+      continue;
+    }
     if (
       !entityRef &&
       !fieldIsCycleWrapper &&
@@ -1645,10 +1655,26 @@ export function buildSelectionForType(
   if (compactSelectionLength(joined) > limit.maxLength) {
     // Prefer dropping cycle-wrapper nests over softDepth / leavesOnly rebuilds that
     // would also omit unrelated sibling objects that previously fitted.
-    if (!leavesOnly && cycleWrapperLineIndexes.size) {
+    if (!leavesOnly && !omitCycleWrappers && cycleWrapperLineIndexes.size) {
       const withoutWrappers = lines.filter((_, i) => !cycleWrapperLineIndexes.has(i)).join('\n');
       if (withoutWrappers && compactSelectionLength(withoutWrappers) <= limit.maxLength) {
         return withoutWrappers;
+      }
+    }
+    // Descendant wrappers (nested under ordinary fields) leave no direct index.
+    // Retry once with wrapper nests omitted at every depth before leavesOnly/`$`.
+    if (!leavesOnly && !omitCycleWrappers) {
+      const withoutNestedWrappers = buildSelectionForType(type, {
+        ...options,
+        omitCycleWrappers: true,
+        depth,
+        visited,
+      });
+      if (
+        withoutNestedWrappers &&
+        compactSelectionLength(withoutNestedWrappers) <= limit.maxLength
+      ) {
+        return withoutNestedWrappers;
       }
     }
     if (limit.overLimit === 'passthrough') {
