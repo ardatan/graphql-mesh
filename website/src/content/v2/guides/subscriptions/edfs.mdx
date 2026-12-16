@@ -151,9 +151,11 @@ type Subscription {
 ```
 
 Both Hive Gateway and `buildSubgraphSchema` apply `result` and `selection`. Keep the envelope when
-either is set (for example publish `{ "product": { "id": "42" } }` for `product`). For an unwrapped
-entity payload, omit both so the published object is the field value. For multi-field reshaping use
-the same unbraced Connect form as `@connect`, for example `selection: "id title: name"`.
+either is set (for example publish `{ "product": { "id": "42" } }` for `product`). For a nested
+envelope use Connect-style `$.propName` paths such as `selection: "$.data.product"`. For an
+unwrapped entity payload, omit both so the published object is the field value. For multi-field
+reshaping use the same unbraced Connect form as `@connect`, for example
+`selection: "id title: name"`.
 
 ## Dynamic topic: `productUpdated`
 
@@ -197,6 +199,7 @@ field, not a wrapper around the whole `selection` string.
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | `id title: name`        | Multi-field map over the selection root (payload or field result), Connect top-level form  |
 | `product` / `$.product` | Single path: return that one value (same idea as legacy `result: "product"`)               |
+| `$.data.product`        | Nested path from the root (`$`), same Connect form as `$.Envelope.Body....`                |
 | `$this` / `$this.x`     | GraphQL **parent** of the annotated field (same as `@connect`), **not** the payload/result |
 | `$args` / `$args.x`     | Arguments on the annotated field (also used in `pubsubTopic` templates as `{$args.id}`)    |
 
@@ -225,12 +228,15 @@ type Subscription {
   # Envelope payload: { "product": { "id": "42" } } -> single path
   productFromEnvelope: Product!
     @pubsubOperation(pubsubTopic: "product_envelope", selection: "product")
+  # Nested envelope: { "data": { "product": { "id": "42" } } } -> $.propName path
+  productFromNested: Product!
+    @pubsubOperation(pubsubTopic: "product_nested", selection: "$.data.product")
 }
 ```
 
 If an older schema used `$this.foo` to mean a key on the bus payload or field result, replace it
-with an unbraced field such as `foo` (or `$.foo` as a single path). Keep `$this` paths only for
-GraphQL parent fields.
+with an unbraced field such as `foo` (or `$.foo` / `$.data.product` as a path). Keep `$this` paths
+only for GraphQL parent fields.
 
 ## @pubsubOperation
 

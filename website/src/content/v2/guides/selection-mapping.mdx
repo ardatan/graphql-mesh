@@ -240,12 +240,13 @@ types. See [Protobuf / gRPC](/v2/protocols/protobuf) / [Thrift](/v2/protocols/th
 `selection` in the **same Connect JSONSelection language** as `@connect` above: top-level
 multi-field maps are unbraced field lists; `{ ... }` is only for nested object sub-selections.
 
-| Form             | Meaning                                                                    |
-| ---------------- | -------------------------------------------------------------------------- |
-| `id title: name` | Multi-field map over the bus payload (subscribe) or field result (publish) |
-| `product`        | Single path from that root                                                 |
-| `$this`          | GraphQL parent of the annotated field (not the payload/result)             |
-| `$args`          | Arguments on that field                                                    |
+| Form             | Meaning                                                                     |
+| ---------------- | --------------------------------------------------------------------------- |
+| `id title: name` | Multi-field map over the bus payload (subscribe) or field result (publish)  |
+| `product`        | Single path from that root                                                  |
+| `$.data.product` | Nested path from the root (`$`), same Connect form as `$.Envelope.Body....` |
+| `$this`          | GraphQL parent of the annotated field (not the payload/result)              |
+| `$args`          | Arguments on that field                                                     |
 
 ```graphql
 type Mutation {
@@ -259,11 +260,18 @@ type Mutation {
       """
     )
 }
+
+type Subscription {
+  # Nested bus payload: { "data": { "product": { "id": "42" } } }
+  productFromNested: Product!
+    @pubsubOperation(pubsubTopic: "product_nested", selection: "$.data.product")
+}
 ```
 
-That `selection` reads the mutation result the same way `@connect` maps an HTTP body. `$args.id` is
-the field argument (also valid in `pubsubTopic` as `{$args.id}`). Use `$this` paths only for the
-GraphQL parent. Full EDFS walkthrough:
+That publish `selection` reads the mutation result the same way `@connect` maps an HTTP body.
+`$.data.product` is the same nested-path spelling Connect uses (for example
+`$.Envelope.Body.FindPersonResponse`). `$args.id` is the field argument (also valid in `pubsubTopic`
+as `{$args.id}`). Use `$this` paths only for the GraphQL parent. Full EDFS walkthrough:
 [Event-Driven Federated Subscriptions](/v2/guides/subscriptions/edfs#jsonselection-selection-same-language-as-connect).
 
 ## Conventions that help
