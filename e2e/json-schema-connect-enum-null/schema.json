@@ -1,12 +1,18 @@
 {
   "$defs": {
-    "Terms": { "type": "integer", "enum": [0, 30, 60] },
+    "Terms": {
+      "title": "Terms",
+      "type": "integer",
+      "enum": [0, 30, 60]
+    },
     "Customer": {
+      "title": "Customer",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "terms": { "$ref": "#/$defs/Terms" },
         "address": {
+          "title": "Address",
           "type": "object",
           "properties": { "city": { "type": "string" } }
         }
@@ -14,6 +20,7 @@
       "required": ["id"]
     },
     "ErrorResponse": {
+      "title": "ErrorResponse",
       "type": "object",
       "properties": {
         "errorCode": { "type": "integer" },
@@ -22,6 +29,7 @@
       "required": ["errorCode", "errorMessage"]
     },
     "CustomerInput": {
+      "title": "CustomerInput",
       "type": "object",
       "properties": {
         "name": { "type": "string" },
@@ -30,6 +38,7 @@
       }
     },
     "CustomerOrError": {
+      "title": "CustomerOrError",
       "oneOf": [{ "$ref": "#/$defs/Customer" }, { "$ref": "#/$defs/ErrorResponse" }]
     }
   }

@@ -25,9 +25,13 @@ const app = createRouter()
     path: '/customers',
     method: 'POST',
     async handler(request) {
-      const body = await request.json();
+      const body = (await request.json()) as { name?: string };
       // Parsed by the e2e test via service.getStd('out').
       console.log('POST_BODY', JSON.stringify(body));
+      // Plain oneOf ErrorResponse branch (exclusive fields vs Customer).
+      if (body?.name === 'err') {
+        return Response.json({ errorCode: 400, errorMessage: 'rejected' });
+      }
       return Response.json(responses['POST /customers']);
     },
   });
