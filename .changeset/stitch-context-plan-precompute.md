@@ -3,9 +3,6 @@
 '@graphql-tools/delegate': patch
 '@graphql-tools/federation': patch
 '@graphql-tools/wrap': patch
-'@graphql-mesh/fusion-composition': minor
-'@graphql-mesh/fusion-runtime': patch
-'@graphql-mesh/json-selection': minor
 ---
 
 ### Motivation
