@@ -305,6 +305,28 @@ export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
  * Map a pubsub bus payload with optional JSONSelection (`selection`) or legacy
  * dotted `result` path (`valuesFromResults`). `selection` wins when both are set.
  */
+/**
+ * Flatten a delivery view to own data properties (no accessor evaluation) so
+ * no-selection resolve/publish returns a plain object instead of an empty view.
+ */
+function snapshotDeliveryData(view: object): Record<string, unknown> {
+  const out: Record<string, unknown> = Object.create(null);
+  let current: object | null = view;
+  while (current && current !== Object.prototype) {
+    for (const key of Object.keys(current)) {
+      if (Object.prototype.hasOwnProperty.call(out, key)) {
+        continue;
+      }
+      const desc = Object.getOwnPropertyDescriptor(current, key);
+      if (desc && 'value' in desc) {
+        out[key] = desc.value;
+      }
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  return out;
+}
+
 export function mapPubSubPayload(
   payload: unknown,
   opts: {
@@ -328,38 +350,43 @@ export function mapPubSubPayload(
   if (opts.valuesFromResults) {
     return opts.valuesFromResults(payload);
   }
+  if (
+    payload !== null &&
+    typeof payload === 'object' &&
+    getPubSubDeliveryRegistry().objectParent.has(payload)
+  ) {
+    return snapshotDeliveryData(payload);
+  }
   return payload;
 }
 
 /**
- * Subscribe deliveries carry setup parent without a consuming FIFO and without a
- * shared context/operation slot for ordinary objects:
+ * Subscribe deliveries carry setup parent without shared context/operation slots
+ * for ordinary plain objects, and without spoofable event markers:
  * - Primitives: privately provenance-tracked bag (WeakSet on globalThis so CJS/ESM
- *   share one registry; never classify by a spoofable property/symbol on the event).
- * - Plain objects: per-delivery shallow copy registered in the same shared registry,
- *   so concurrent subscribers (shared context or reused operation AST) keep distinct
- *   `$this` while field access / `info.rootValue` still see event properties.
- * - Class instances: yielded raw (private-field getters); setup parent falls back to
- *   context / `info.operation` remembered only after subscribe succeeds.
- * Republished bags/copies are normalized to their payload before `filterBy`, then
- * re-wrapped with the receiving subscription's parent.
+ *   share one registry).
+ * - Plain objects: per-delivery `Object.create(event)` view (no property copy, so
+ *   non-enumerable metadata and getters stay on the original; no eager getter
+ *   evaluation). Parent is stored in the shared registry for that view.
+ * - Class instances: yielded raw (private-field getters); parent is queued per
+ *   event for this delivery and falls back to context / `info.operation` after a
+ *   successful subscribe.
+ * Only primitive bags are normalized before `filterBy`. Object delivery views are
+ * left as published so edits/redactions on a republished view are preserved.
  */
 export type PubSubEventBag = {
   readonly parent: unknown;
   readonly payload: unknown;
 };
 
-type PubSubDeliveryMeta = {
-  readonly parent: unknown;
-  readonly payload: unknown;
-};
-
 type PubSubDeliveryRegistry = {
-  /** Primitive bags and plain-object delivery copies created by this package. */
+  /** Primitive bags and plain-object delivery views created by this package. */
   readonly created: WeakSet<object>;
-  /** Parent/payload for plain-object delivery copies (not for primitive bags). */
-  readonly objectMeta: WeakMap<object, PubSubDeliveryMeta>;
-  /** Class-instance fallback: setup parent per context / operation after success. */
+  /** Setup parent for plain-object delivery views. */
+  readonly objectParent: WeakMap<object, unknown>;
+  /** Per-event FIFO of setup parents for raw class-instance deliveries. */
+  readonly classParentQueues: WeakMap<object, unknown[]>;
+  /** Class-instance fallback after successful subscribe. */
   readonly parentByContext: WeakMap<object, unknown>;
   readonly parentByOperation: WeakMap<object, unknown>;
 };
@@ -374,7 +401,8 @@ function getPubSubDeliveryRegistry(): PubSubDeliveryRegistry {
   if (!registry) {
     registry = {
       created: new WeakSet(),
-      objectMeta: new WeakMap(),
+      objectParent: new WeakMap(),
+      classParentQueues: new WeakMap(),
       parentByContext: new WeakMap(),
       parentByOperation: new WeakMap(),
     };
@@ -388,7 +416,7 @@ export function isPubSubEventBag(value: unknown): value is PubSubEventBag {
     return false;
   }
   const registry = getPubSubDeliveryRegistry();
-  if (!registry.created.has(value) || registry.objectMeta.has(value)) {
+  if (!registry.created.has(value) || registry.objectParent.has(value)) {
     return false;
   }
   return 'parent' in value && 'payload' in value;
@@ -408,34 +436,55 @@ function createPubSubEventBag(parent: unknown, payload: unknown): PubSubEventBag
   return bag;
 }
 
-function createObjectDelivery(parent: unknown, payload: object): object {
-  // Per-delivery copy: unique identity for parent association; properties intact for
-  // default field resolvers and info.rootValue reads. Class instances stay raw.
-  const delivery = { ...payload };
+function createObjectDelivery(parent: unknown, event: object): object {
+  // Distinct view per subscriber: original stays the prototype (non-enumerable
+  // props and getters remain there; constructing the view does not read them).
+  const delivery = Object.create(event) as object;
   const registry = getPubSubDeliveryRegistry();
   registry.created.add(delivery);
-  registry.objectMeta.set(delivery, { parent: parent ?? {}, payload });
+  registry.objectParent.set(delivery, parent ?? {});
   return delivery;
 }
 
 function normalizeBusPayload(payload: unknown): unknown {
+  // Only primitive bags are expanded for filterBy. Object delivery views stay as
+  // published so a republished/edited view is not replaced by the original event.
   if (isPubSubEventBag(payload)) {
     return payload.payload;
-  }
-  if (payload !== null && typeof payload === 'object') {
-    const meta = getPubSubDeliveryRegistry().objectMeta.get(payload);
-    if (meta) {
-      return meta.payload;
-    }
   }
   return payload;
 }
 
+function pushClassInstanceParent(event: object, parent: unknown) {
+  const registry = getPubSubDeliveryRegistry();
+  let queue = registry.classParentQueues.get(event);
+  if (!queue) {
+    queue = [];
+    registry.classParentQueues.set(event, queue);
+  }
+  queue.push(parent);
+}
+
+function takeClassInstanceParent(
+  event: object,
+  context: unknown,
+  info?: GraphQLResolveInfo,
+): unknown {
+  const queue = getPubSubDeliveryRegistry().classParentQueues.get(event);
+  if (queue?.length) {
+    return queue.shift();
+  }
+  return lookupSetupParent(context, info);
+}
+
 function wrapBusDelivery(setupParent: unknown, event: unknown): unknown {
   if (event !== null && typeof event === 'object') {
-    if (isPlainObjectEvent(event)) {
+    const registry = getPubSubDeliveryRegistry();
+    if (registry.objectParent.has(event) || isPlainObjectEvent(event)) {
+      // New view for first-time plain objects and for republished delivery views.
       return createObjectDelivery(setupParent, event);
     }
+    pushClassInstanceParent(event, setupParent);
     return event;
   }
   return createPubSubEventBag(setupParent, event);
@@ -483,9 +532,8 @@ export type PubSubResolveSource = {
  * setup parent / topic root. Ordinary nested fields must not call this — use the
  * GraphQL parent argument as `$this` instead.
  *
- * Module-created primitive bags and plain-object delivery copies carry their own
- * setup parent (no shared context slot). Class instances fall back to the
- * success-time context / operation parent map.
+ * Plain-object delivery views carry their own setup parent. Class instances take
+ * the next queued parent for that event (fallback: success-time context/operation).
  */
 export function getPubSubResolveSource(
   event: unknown,
@@ -500,12 +548,20 @@ export function getPubSubResolveSource(
     };
   }
   if (event !== null && typeof event === 'object') {
-    const meta = getPubSubDeliveryRegistry().objectMeta.get(event);
-    if (meta) {
+    const registry = getPubSubDeliveryRegistry();
+    if (registry.objectParent.has(event)) {
       return {
-        payload: meta.payload,
-        thisValue: meta.parent,
-        topicRoot: meta.payload,
+        // Use the yielded view so own-property edits on a republished delivery stick.
+        payload: event,
+        thisValue: registry.objectParent.get(event),
+        topicRoot: event,
+      };
+    }
+    if (!isPlainObjectEvent(event)) {
+      return {
+        payload: event,
+        thisValue: takeClassInstanceParent(event, context, info),
+        topicRoot: event,
       };
     }
   }

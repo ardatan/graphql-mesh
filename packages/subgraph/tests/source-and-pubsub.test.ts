@@ -734,7 +734,15 @@ describe('buildSubgraphSchema pubsub option', () => {
         resolvers: {
           Query: { hello: () => 'world' },
           Mutation: {
-            createProduct: (_r, { id, name }) => ({ id, name, source: 'bus' }),
+            createProduct: (_r, { id, name }) => {
+              const event: Record<string, unknown> = { id, name };
+              Object.defineProperty(event, 'source', {
+                value: 'bus',
+                enumerable: false,
+                configurable: true,
+              });
+              return event;
+            },
           },
           Product: {
             metaFromRoot: (_parent, _args, _ctx, info) => {
@@ -784,7 +792,14 @@ describe('buildSubgraphSchema pubsub option', () => {
       productWithMeta: { id: '3', name: 'RootLamp', metaFromRoot: 'bus' },
     });
     expect(seenRootValues).toHaveLength(1);
-    expect(seenRootValues[0]).toEqual({ id: '3', name: 'RootLamp', source: 'bus' });
+    const root = seenRootValues[0] as { id?: string; name?: string; source?: string };
+    // Delivery view keeps the bus object as prototype (non-enumerable metadata intact).
+    expect(root.id).toBe('3');
+    expect(root.name).toBe('RootLamp');
+    expect(root.source).toBe('bus');
+    expect(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(root), 'source')?.enumerable).toBe(
+      false,
+    );
   }, 15_000);
 
   it('preserves class-instance events so private-field getters keep working', async () => {
@@ -1190,6 +1205,202 @@ describe('buildSubgraphSchema pubsub option', () => {
     });
     expect(b.value.data).toEqual({
       productWithTenant: { id: '22', name: 'ReusedDoc', tenantId: 'tenant-B' },
+    });
+  }, 15_000);
+
+  it('preserves edits when a plain-object delivery view is republished', async () => {
+    await using pubsub = new MemPubSub();
+    const resolver = getResolverForPubSubOperation({
+      pubsubTopic: 'edit_republish',
+      pubsub,
+      filterBy: "root.secret !== 'redacted'",
+    });
+    const senderOp = { kind: 'OperationDefinition' };
+    const receiverOp = { kind: 'OperationDefinition' };
+    const senderCtx = { pubsub };
+    const receiverCtx = { pubsub };
+
+    const senderIter = await resolver.subscribe(
+      { tenantId: 'sender' },
+      {},
+      senderCtx as any,
+      { operation: senderOp } as any,
+    );
+    const senderNext = senderIter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await pubsub.publish('edit_republish', { id: '1', secret: 'top' });
+    const senderDelivery = await senderNext;
+    expect(senderDelivery.done).toBe(false);
+    // Redact on the delivery view (own property), then republish that same object.
+    (senderDelivery.value as { secret: string }).secret = 'redacted';
+
+    const receiverIter = await resolver.subscribe(
+      { tenantId: 'receiver' },
+      {},
+      receiverCtx as any,
+      { operation: receiverOp } as any,
+    );
+    const receiverNext = receiverIter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await pubsub.publish('edit_republish', senderDelivery.value);
+    // filterBy should see the redacted view and skip; wait briefly then prove no delivery.
+    const raced = await Promise.race([
+      receiverNext.then(v => ({ delivered: v })),
+      new Promise<{ timeout: true }>(resolve => setTimeout(() => resolve({ timeout: true }), 50)),
+    ]);
+    expect(raced).toEqual({ timeout: true });
+  }, 15_000);
+
+  it('does not evaluate unused getters while wrapping a plain-object delivery', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+
+      type Query {
+        hello: String!
+      }
+
+      type Subscription {
+        productEvent: Product! @pubsubOperation(pubsubTopic: "getter_product")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productEvent {
+            id
+            name
+          }
+        }
+      `),
+    });
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const event: Record<string, unknown> = { id: '40', name: 'Safe' };
+    Object.defineProperty(event, 'unusedBoom', {
+      enumerable: true,
+      get() {
+        throw new Error('getter should not run during delivery wrap');
+      },
+    });
+    await pubsub.publish('getter_product', event);
+    const next = await nextPromise;
+    expect(next.value.errors).toBeUndefined();
+    expect(next.value.data).toEqual({
+      productEvent: { id: '40', name: 'Safe' },
+    });
+  }, 15_000);
+
+  it('keeps concurrent class-instance $this parents distinct for a shared event', async () => {
+    await using pubsub = new MemPubSub();
+    class ProductEvent {
+      #id: string;
+      #name: string;
+      constructor(id: string, name: string) {
+        this.#id = id;
+        this.#name = name;
+      }
+      get id() {
+        return this.#id;
+      }
+      get name() {
+        return this.#name;
+      }
+    }
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Subscription {
+        productWithTenant: ProductWithTenant!
+          @pubsubOperation(
+            pubsubTopic: "class_shared"
+            selection: "id name tenantId: $this.tenantId"
+          )
+      }
+
+      type ProductWithTenant {
+        id: ID!
+        name: String!
+        tenantId: ID
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const sharedContext = {};
+    const document = parse(/* GraphQL */ `
+      subscription {
+        productWithTenant {
+          id
+          name
+          tenantId
+        }
+      }
+    `);
+    const subA = await subscribe({
+      schema,
+      document,
+      rootValue: { tenantId: 'tenant-A' },
+      contextValue: sharedContext,
+    });
+    const subB = await subscribe({
+      schema,
+      document,
+      rootValue: { tenantId: 'tenant-B' },
+      contextValue: sharedContext,
+    });
+    const iterA = (subA as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const iterB = (subB as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextA = iterA.next();
+    const nextB = iterB.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const sharedEvent = new ProductEvent('41', 'ClassShared');
+    await pubsub.publish('class_shared', sharedEvent);
+    const [a, b] = await Promise.all([nextA, nextB]);
+    expect(a.value.data).toEqual({
+      productWithTenant: { id: '41', name: 'ClassShared', tenantId: 'tenant-A' },
+    });
+    expect(b.value.data).toEqual({
+      productWithTenant: { id: '41', name: 'ClassShared', tenantId: 'tenant-B' },
     });
   }, 15_000);
 
