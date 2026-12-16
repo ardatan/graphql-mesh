@@ -11,12 +11,66 @@ import { type BatchDelegateOptions } from './types.js';
 
 const DEFAULT_ARGS_FROM_KEYS = (keys: ReadonlyArray<any>) => ({ ids: keys });
 
-function createBatchFn<K = any>(options: BatchDelegateOptions) {
+const memoizedJsonStringify = memoize1(function jsonStringify(value: any) {
+  return JSON.stringify(value);
+});
+
+const memoizedPrint = memoize1(print);
+
+function defaultCacheKeyFn(key: any) {
+  if (typeof key === 'object') {
+    return memoizedJsonStringify(key);
+  }
+  return key;
+}
+
+type RecordNoFilesFn<K> = (key: K, noFiles: boolean) => void;
+
+type BatchFnBundle<K> = {
+  batchFn: (keys: ReadonlyArray<K>) => PromiseLike<any[]>;
+  recordNoFiles: RecordNoFilesFn<K>;
+};
+
+const recordNoFilesByLoader = new WeakMap<DataLoader<any, any, any>, RecordNoFilesFn<any>>();
+
+function createBatchFn<K = any>(options: BatchDelegateOptions): BatchFnBundle<K> {
   const argsFromKeys = options.argsFromKeys ?? DEFAULT_ARGS_FROM_KEYS;
   const fieldName = options.fieldName ?? options.info.fieldName;
   const { valuesFromResults, lazyOptionsFn } = options;
+  // Per-load noFiles for keys waiting in the current DataLoader batch window.
+  // Shared loaders close over the first caller's options; AND across loads so a
+  // marked call cannot suppress the upload scan for an unmarked peer key.
+  const noFilesByKeyId = new Map<string | number | boolean, boolean>();
 
-  return function batchFn(keys: ReadonlyArray<K>) {
+  function keyId(key: K): string | number | boolean {
+    if (key !== null && typeof key === 'object') {
+      return memoizedJsonStringify(key);
+    }
+    return key as string | number | boolean;
+  }
+
+  function recordNoFiles(key: K, noFiles: boolean) {
+    const id = keyId(key);
+    const prev = noFilesByKeyId.get(id);
+    noFilesByKeyId.set(id, prev === undefined ? noFiles : prev && noFiles);
+  }
+
+  function batchFn(keys: ReadonlyArray<K>) {
+    let noFiles = keys.length > 0;
+    for (const key of keys) {
+      const id = keyId(key);
+      if (noFilesByKeyId.get(id) !== true) {
+        noFiles = false;
+      }
+      noFilesByKeyId.delete(id);
+    }
+
+    const resolved = lazyOptionsFn == null ? options : lazyOptionsFn(options, keys);
+    // Drop a closed-over first-caller noFiles; the batch AND wins below.
+    const { noFiles: _ignoredNoFiles, ...rest } = resolved as typeof resolved & {
+      noFiles?: boolean;
+    };
+
     return fakePromise()
       .then(() =>
         delegateToSchema({
@@ -26,7 +80,7 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
               return originalError;
             }
 
-            const [pathFieldName, pathNumber, ...rest] = originalError.path;
+            const [pathFieldName, pathNumber, ...restPath] = originalError.path;
 
             if (pathFieldName !== fieldName) {
               return originalError;
@@ -36,10 +90,11 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
               return originalError;
             }
 
-            return relocatedError(originalError, [fieldName, ...rest]);
+            return relocatedError(originalError, [fieldName, ...restPath]);
           },
+          ...rest,
           args: argsFromKeys(keys),
-          ...(lazyOptionsFn == null ? options : lazyOptionsFn(options, keys)),
+          ...(noFiles ? { noFiles: true } : {}),
         }),
       )
       .then(results => {
@@ -68,7 +123,9 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
         return dense;
       })
       .catch(error => keys.map(() => error));
-  };
+  }
+
+  return { batchFn, recordNoFiles };
 }
 
 const getLoadersMap = memoize3(function getLoadersMap<K, V, C>(
@@ -80,19 +137,6 @@ const getLoadersMap = memoize3(function getLoadersMap<K, V, C>(
 });
 
 const GLOBAL_CONTEXT = {};
-
-const memoizedJsonStringify = memoize1(function jsonStringify(value: any) {
-  return JSON.stringify(value);
-});
-
-const memoizedPrint = memoize1(print);
-
-function defaultCacheKeyFn(key: any) {
-  if (typeof key === 'object') {
-    return memoizedJsonStringify(key);
-  }
-  return key;
-}
 
 export function getLoader<K = any, V = any, C = K>(
   options: BatchDelegateOptions<any>,
@@ -143,13 +187,24 @@ export function getLoader<K = any, V = any, C = K>(
   let loader = loaders.get(cacheKey);
 
   if (loader === undefined) {
-    const batchFn = createBatchFn(options);
+    const { batchFn, recordNoFiles } = createBatchFn(options);
     loader = new DataLoader<K, V, C>(batchFn, {
       // Prevents the keys to be passed with the same structure
       cacheKeyFn: defaultCacheKeyFn,
       ...dataLoaderOptions,
     });
+    recordNoFilesByLoader.set(loader, recordNoFiles);
     loaders.set(cacheKey, loader);
+  }
+
+  const recordNoFiles = recordNoFilesByLoader.get(loader)!;
+  const optedIn = options.noFiles === true;
+  if (Array.isArray(key)) {
+    for (const item of key) {
+      recordNoFiles(item, optedIn);
+    }
+  } else {
+    recordNoFiles(key, optedIn);
   }
 
   return loader;
