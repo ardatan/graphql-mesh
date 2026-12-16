@@ -24,7 +24,7 @@ import { skipIncludeGateKey } from './skipIncludeStamp.js';
 /**
  * Inject a merge-key FieldNode without stealing a client alias response key
  * (`upc: name` + injected `upc` would both use response key `upc`). Follow-up
- * hops read `__stitch_key_*` aliases via parentWithStitchKeysAsFields in execute.
+ * nodes read `__stitch_key_*` aliases via parentWithStitchKeysAsFields in execute.
  */
 export function mergeKeyFieldForInjection(
   keyNode: FieldNode,
@@ -189,7 +189,7 @@ export function restampSkipIncludeFromOriginals(
 ): SelectionSetNode {
   // Multiple originals per response key (badge @include($a) + badge @include($b)):
   // GraphQL AND of directives on one field cannot express OR across occurrences.
-  // Leave the field ungated here — hop/Island runIf carries the OR.
+  // Leave the field ungated here — node/Island runIf carries the OR.
   const byKey = new Map<string, FieldNode[]>();
   for (const f of originals) {
     const k = f.alias?.value ?? f.name.value;

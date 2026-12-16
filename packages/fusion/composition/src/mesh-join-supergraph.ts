@@ -16,7 +16,7 @@ const JOIN_V05 = 'https://specs.apollo.dev/join/v0.5';
  * Federation extract reconstitutes FIELD_DEFINITION / OBJECT / INTERFACE /
  * SCHEMA joins → native apps. ARGUMENT_DEFINITION joins are copied through
  * as `@join__directive` (extract does not reconstitute args); Gateway reads
- * `name: "is"` from those joins when synthesizing `@lookup` hops.
+ * `name: "is"` from those joins when synthesizing `@lookup` nodes.
  */
 const JOIN_DIRECTIVE_DEFS = /* GraphQL */ `
   directive @join__directive(
@@ -248,7 +248,7 @@ export function finalizeMeshJoinDirectives(supergraphSdl: string): string {
           let nextField = mesh.node;
           // Federation Spec `@is` (and Mesh `@source` on args) live on
           // ARGUMENT_DEFINITION — rewrite here; extract keeps arg joins as
-          // `@join__directive` (Gateway synthesizes lookup hops from them).
+          // `@join__directive` (Gateway synthesizes lookup nodes from them).
           if (nextField.arguments?.length) {
             // Prefer the field's `@join__field`, else a single graph from any
             // `@join__directive` already on the field (e.g. just-rewritten

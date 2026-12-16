@@ -2,7 +2,7 @@ import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -10,7 +10,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from './helpers';
+import { planTree } from '../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from './helpers';
 
 describe('short @resolveTo names (subgraph/coordinate/args)', () => {
   it('plans the short form like the classic sourceName/sourceTypeName/sourceFieldName/sourceArgs form', () => {
@@ -26,18 +27,18 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
       args: { id: '{root.id}' },
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
-    const classicPlan = buildStitchPlan(classic, document.definitions[0] as any, {}, undefined);
-    const shortPlan = buildStitchPlan(short, document.definitions[0] as any, {}, undefined);
+    const classicPlan = buildQueryPlan(classic, document.definitions[0] as any, {}, undefined);
+    const shortPlan = buildQueryPlan(short, document.definitions[0] as any, {}, undefined);
     expect(shortPlan.incompleteReasons).toEqual(new Set());
     expect(classicPlan.incompleteReasons).toEqual(new Set());
-    const classicHop = findResolveToHop(classicPlan.root, 'complexDataItem', 'Target');
-    const shortHop = findResolveToHop(shortPlan.root, 'complexDataItem', 'Target');
-    expect(shortHop?.kind).toBe('Fetch');
-    expect(classicHop?.kind).toBe('Fetch');
-    if (shortHop?.kind === 'Fetch' && classicHop?.kind === 'Fetch') {
-      expect(shortHop.subschema.name).toBe(classicHop.subschema.name);
-      expect(shortHop.resolveToWrite?.sourceArgsJsonSelection).toBe(
-        classicHop.resolveToWrite?.sourceArgsJsonSelection,
+    const classicNode = findResolveToNode(planTree(classicPlan), 'complexDataItem', 'Target');
+    const shortNode = findResolveToNode(planTree(shortPlan), 'complexDataItem', 'Target');
+    expect(shortNode?.kind).toBe('Fetch');
+    expect(classicNode?.kind).toBe('Fetch');
+    if (shortNode?.kind === 'Fetch' && classicNode?.kind === 'Fetch') {
+      expect(shortNode.subschema.name).toBe(classicNode.subschema.name);
+      expect(shortNode.resolveToWrite?.sourceArgsJsonSelection).toBe(
+        classicNode.resolveToWrite?.sourceArgsJsonSelection,
       );
     }
   });
@@ -50,7 +51,7 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
       sourceFieldName: 'complexData',
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(
       new Set([
         '@resolveTo on field Target.complexDataItem sets both subgraph and sourceName; use one',
@@ -66,7 +67,7 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
       sourceFieldName: 'complexData',
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(
       new Set([
         '@resolveTo on field Target.complexDataItem sets both coordinate and sourceTypeName/sourceFieldName; use one',
@@ -83,7 +84,7 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
       sourceArgs: { id: '{root.id}' },
     });
     const document = parse('{ targets { id complexDataItem { key } } }');
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(
       new Set([
         '@resolveTo on field Target.complexDataItem sets both args and sourceArgs; use one',
@@ -98,7 +99,7 @@ describe('short @resolveTo names (subgraph/coordinate/args)', () => {
         coordinate,
       });
       const document = parse('{ targets { id complexDataItem { key } } }');
-      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
       expect(plan.incompleteReasons).toEqual(
         new Set([
           `@resolveTo on field Target.complexDataItem has invalid coordinate "${coordinate}"; expected Type.field`,

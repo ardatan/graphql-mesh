@@ -1,24 +1,14 @@
-import {
-  isNullableType,
-  type DocumentNode,
-  type GraphQLError,
-  type GraphQLObjectType,
-  type GraphQLSchema,
-} from 'graphql';
-import {
-  collectFields,
-  getDefinedRootType,
-  type ExecutionRequest,
-  type ExecutionResult,
-} from '@graphql-tools/utils';
+import { type DocumentNode, type GraphQLError, type GraphQLSchema } from 'graphql';
+import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import type { BackboneExecutionContext, StitchPlan, StitchPlanPublish } from '../../types.js';
+import { evaluateRunIf } from '../../runIf.js';
+import type { BackboneExecutionContext, QueryPlan, QueryPlanPublish } from '../../types.js';
 import { stripInjectedPubSubKeys } from '../strip/injectedKeys.js';
 import { isInjectedKey } from '../strip/shared.js';
 import { getStitchPublishResult } from './plan.js';
 
 type PendingStitchPublish = {
-  publish: StitchPlanPublish;
+  publish: QueryPlanPublish;
   rawData: Record<string, unknown>;
   schema: GraphQLSchema;
   requestDocument: DocumentNode;
@@ -91,45 +81,31 @@ export function mutationRootWouldNullWhole(ctx: BackboneExecutionContext): boole
   if (ctx.operation.operation !== 'mutation') {
     return false;
   }
-  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation) as GraphQLObjectType;
-  // Expand named / inline fragments so a failed non-null root selected only
-  // through `...MutRoot` still suppresses publication.
-  const { fields } = collectFields(
-    ctx.schema,
-    ctx.fragments,
-    {
-      coerced: ctx.variableValues,
-      sources: (ctx.variableSources as Record<string, unknown>) ?? Object.create(null),
-    },
-    rootType,
-    ctx.operation.selectionSet,
-  );
-  for (const [responseKey, fieldNodes] of fields) {
-    const fieldNode = fieldNodes[0];
-    if (!fieldNode || fieldNode.name.value.startsWith('__')) {
-      continue;
+  const stamped = ctx.publishRootFields;
+  if (stamped != null) {
+    for (const field of stamped) {
+      if (!evaluateRunIf(field.gate, ctx.variableValues, ctx.variableCoercers)) {
+        continue;
+      }
+      const hasFieldError = ctx.errors.some(e => {
+        const path = (e as GraphQLError).path;
+        return !path?.length || path[0] === field.responseKey;
+      });
+      const missing = !(field.responseKey in ctx.data) || ctx.data[field.responseKey] === undefined;
+      if (missing && hasFieldError && !field.nullable) {
+        return true;
+      }
+      if (ctx.data[field.responseKey] === null && !field.nullable) {
+        return true;
+      }
     }
-    const field = rootType.getFields()[fieldNode.name.value];
-    if (!field) {
-      continue;
-    }
-    const hasFieldError = ctx.errors.some(e => {
-      const path = (e as GraphQLError).path;
-      return !path?.length || path[0] === responseKey;
-    });
-    const missing = !(responseKey in ctx.data) || ctx.data[responseKey] === undefined;
-    if (missing && hasFieldError && !isNullableType(field.type)) {
-      return true;
-    }
-    if (ctx.data[responseKey] === null && !isNullableType(field.type)) {
-      return true;
-    }
+    return false;
   }
   return false;
 }
 
 function stripAndFilterInjectErrors(
-  plan: StitchPlan,
+  plan: QueryPlan,
   ctx: BackboneExecutionContext,
   request: ExecutionRequest,
 ): void {
@@ -152,10 +128,10 @@ function stripAndFilterInjectErrors(
 /**
  * After mutation dataflow: stash a raw clone for keyed stubs, strip gateway
  * aliases from `ctx.data`, and drop inject-only errors. Dispatch waits until
- * {@link flushStitchPlanPublish} after client projection succeeds.
+ * {@link flushQueryPlanPublish} after client projection succeeds.
  */
-export function runStitchPlanPublish(
-  plan: StitchPlan,
+export function runQueryPlanPublish(
+  plan: QueryPlan,
   ctx: BackboneExecutionContext,
   request: ExecutionRequest,
 ): MaybePromise<void> {
@@ -166,7 +142,7 @@ export function runStitchPlanPublish(
 
   const publishFn = getStitchPublishResult(ctx.contextValue);
 
-  // Failed non-null roots: strip only; do not schedule publication.
+  // Failed non-null roots: strip only; do not dependencies publication.
   if (
     typeof publishFn !== 'function' ||
     Object.keys(ctx.data).length === 0 ||
@@ -194,7 +170,7 @@ export function runStitchPlanPublish(
  * Fire a pending publisher after client projection. Skips when projection
  * nulls the whole result (e.g. rejected non-null scalar serialize).
  */
-export function flushStitchPlanPublish(
+export function flushQueryPlanPublish(
   context: unknown,
   result: ExecutionResult,
 ): MaybePromise<void> {

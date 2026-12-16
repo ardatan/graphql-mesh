@@ -335,7 +335,7 @@ export function expandAbstractSelectionsForSubschema(
         );
         // Type-conditioned @provides only (`... on Book { publisher }`): do not
         // keep a plain abstract field — that drops concrete-arm nested leaves
-        // (Media.publisher.name) and schedules an owner hop. Expand per concrete.
+        // (Media.publisher.name) and schedules an owner node. Expand per concrete.
         const originSS = providesOrigin?.providedSelectionSet;
         const providedOnlyViaConcreteArms =
           originSS != null &&
@@ -397,7 +397,7 @@ export function expandAbstractSelectionsForSubschema(
           pushConcreteFields(cond, sel.selectionSet.selections, sel.directives);
         } else if (
           // @interfaceObject: concrete absent / not spreadable, but the
-          // interface parent is here - keep interface-owned fields on this hop.
+          // interface parent is here - keep interface-owned fields on this node.
           isInterfaceType(
             subschema.transformedSchema.getType(parentTypeName) ??
               subschema.schema.getType(parentTypeName),
@@ -421,7 +421,7 @@ export function expandAbstractSelectionsForSubschema(
               selectionSet: selectionSetOf(nested.unavailable),
             });
           } else if (nested.available.length) {
-            // Typename probe so later hops can discriminate Admin vs User.
+            // Typename probe so later nodes can discriminate Admin vs User.
             unavailable.push({
               ...sel,
               selectionSet: selectionSetOf([TYPENAME_FIELD]),

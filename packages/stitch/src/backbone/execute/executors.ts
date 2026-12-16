@@ -56,7 +56,7 @@ function batchContextForRoot(
 /**
  * Subgraph executor as configured on the Subschema. When `batch` is enabled,
  * wrap with {@link getBatchingExecutor} (same as classic `delegateToSchema`) so
- * same-tick hops that share an executor — including across subschema configs —
+ * same-tick nodes that share an executor — including across subschema configs —
  * coalesce on one DataLoader keyed by request context. Distinct `rootValue`s
  * get isolated loaders so `mergeRequests` cannot keep only the first root.
  */

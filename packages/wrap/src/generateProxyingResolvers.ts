@@ -1,14 +1,20 @@
 import type { GraphQLFieldResolver } from 'graphql';
 import {
   delegateToSchema,
-  getSubschema,
-  getUnpathedErrors,
-  isExternalObject,
-  resolveExternalValue,
+  getSubschema as getSubschemaImport,
+  getUnpathedErrors as getUnpathedErrorsImport,
+  isExternalObject as isExternalObjectImport,
+  resolveExternalValue as resolveExternalValueImport,
   type ICreateProxyingResolverOptions,
   type SubschemaConfig,
 } from '@graphql-tools/delegate';
 import { getRootTypeMap } from '@graphql-tools/utils';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getSubschema = getSubschemaImport;
+const getUnpathedErrors = getUnpathedErrorsImport;
+const isExternalObject = isExternalObjectImport;
+const resolveExternalValue = resolveExternalValueImport;
 
 export function generateProxyingResolvers<TContext extends Record<string, any>>(
   subschemaConfig: SubschemaConfig<any, any, any, TContext>,

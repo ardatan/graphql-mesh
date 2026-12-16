@@ -2,30 +2,19 @@ import {
   GraphQLError,
   Kind,
   type DocumentNode,
-  type GraphQLResolveInfo,
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
 import { executorFromSchema, getFragmentsFromDocument } from '@graphql-tools/executor';
 import {
   getOperationASTFromRequest,
-  isAsyncIterable,
   memoize1,
   type ExecutionRequest,
-  type ExecutionResult,
   type Executor,
 } from '@graphql-tools/utils';
-import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
-import { buildStitchPlan } from './buildStitchPlan.js';
-import { planHasSubscription } from './execute/resolveTo/subscription.js';
-import { EXECUTION_ROOT } from './execute/runtimeTypename.js';
-import { WIRE_ALREADY_PROJECTED } from './execute/symbols.js';
-import { COERCED_VARIABLE_VALUES, executeStitchPlan } from './executeStitchPlan.js';
-import { planAllowsInPlaceWireProjection } from './project/inPlaceWire.js';
-import { completedDataForStitchPlanPublish, projectDataToOperation } from './projectResult.js';
-import { flushStitchPlanPublish } from './pubsub/publish/run.js';
-import { ensureVariableValue } from './runIf.js';
-import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type StitchPlan } from './types.js';
+import { executeQueryPlan } from './executeQueryPlan.js';
+import { buildQueryPlan } from './queryPlanner.js';
+import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type QueryPlan } from './types.js';
 
 /**
  * Pure schema introspection only (`__schema` / `__type` / `__typename` roots)
@@ -122,13 +111,13 @@ function documentHasDeferOrStreamUncached(
 const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
 
 /** schema → document → Map keyed by `${operationName}::${sortedLabels}`. */
-const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, StitchPlan>>>();
+const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, QueryPlan>>>();
 
 function getCachedPlan(
   schema: GraphQLSchema,
   request: ExecutionRequest,
   operation: OperationDefinitionNode,
-): StitchPlan {
+): QueryPlan {
   const operationName = request.operationName ?? '';
   const activeLabels = request.context?.[OVERRIDE_LABELS_CONTEXT_KEY];
   const sortedLabels = activeLabels ? JSON.stringify([...activeLabels].sort()) : '';
@@ -149,7 +138,7 @@ function getCachedPlan(
     return cached;
   }
   const fragments = getFragmentsFromDocument(request.document);
-  const plan = buildStitchPlan(schema, operation, fragments, activeLabels);
+  const plan = buildQueryPlan(schema, operation, fragments, activeLabels);
   cache.set(key, plan);
   return plan;
 }
@@ -189,10 +178,10 @@ export function executor(
   const plan = getCachedPlan(schema, request, operation);
 
   // Classic subscription path (user-supplied additionalResolvers subscriptions)
-  // when the plan has no first-class Subscription hop.
+  // when the plan has no first-class Subscription node.
   if (
     operation.operation === 'subscription' &&
-    (!planHasSubscription(plan.root) || plan.incomplete)
+    (plan.plan.subscription == null || plan.incomplete)
   ) {
     return executorFromSchema(schema)(request);
   }
@@ -212,106 +201,9 @@ export function executor(
     };
   }
 
-  return handleMaybePromise(
-    // executeStitchPlan shallow-copies variables into its own live map — pass
-    // the request through; no executor-level wrapper/copy.
-    () => executeStitchPlan(schema, plan, request),
-    (result: ExecutionResult | AsyncIterable<ExecutionResult>) => {
-      if (isAsyncIterable(result)) {
-        // Subscription: project each event before yielding (1:1; filterBy skip
-        // stays in execute/resolveTo/subscription — mapAsyncIterator cannot drop).
-        return mapAsyncIterator(result, (event: ExecutionResult) => {
-          const handoff = (event as any)[COERCED_VARIABLE_VALUES] as
-            Record<string, any> | undefined;
-          if (handoff != null) {
-            delete (event as any)[COERCED_VARIABLE_VALUES];
-          }
-          const projectionVars: Record<string, any> = {
-            ...(handoff != null ? handoff : (request.variables ?? {})),
-          };
-          for (const def of operation.variableDefinitions ?? []) {
-            ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
-          }
-          const executionRoot =
-            event != null && typeof event === 'object' && EXECUTION_ROOT in event
-              ? (event as any)[EXECUTION_ROOT]
-              : request.rootValue;
-          if (event != null && typeof event === 'object' && EXECUTION_ROOT in event) {
-            delete (event as any)[EXECUTION_ROOT];
-          }
-          projectDataToOperation(
-            schema,
-            operation,
-            plan.fragments,
-            projectionVars,
-            event,
-            request.context,
-            request.info != null,
-            executionRoot,
-            plan.projection,
-            plan.variableDefaults,
-            request.info == null && planAllowsInPlaceWireProjection(plan.root),
-          );
-          return event;
-        });
-      }
-      // Always project: lifts ExternalObject / unpathed errors into
-      // ExecutionResult.errors (unavailable-subgraph). Root-proxy requests
-      // (`request.info`) keep local root leaves gateway-internal; direct
-      // executor clients receive serialized wire values.
-      // Reuse execute's coerced bag (handoff) — never call buildDualVariableBags
-      // again. Coerce-failure also hands off an empty bag so valid scalars are
-      // not parseValue'd a second time. Missing handoff → raw request vars
-      // (no second coerce); executeStitchPlan always attaches the Symbol.
-      const handoff = (result as any)[COERCED_VARIABLE_VALUES] as Record<string, any> | undefined;
-      if (handoff != null) {
-        delete (result as any)[COERCED_VARIABLE_VALUES];
-      }
-      const alreadyProjected = (result as any)[WIRE_ALREADY_PROJECTED] === true;
-      if (alreadyProjected) {
-        delete (result as any)[WIRE_ALREADY_PROJECTED];
-      }
-      const projectionVars: Record<string, any> = {
-        ...(handoff != null ? handoff : (request.variables ?? {})),
-      };
-      for (const def of operation.variableDefinitions ?? []) {
-        ensureVariableValue(projectionVars, def.variable.name.value, plan.variableDefaults);
-      }
-      // Wire fusion: finalize already projected. Root-proxy still projects here.
-      if (!alreadyProjected) {
-        projectDataToOperation(
-          schema,
-          operation,
-          plan.fragments,
-          projectionVars,
-          result,
-          request.context,
-          request.info != null,
-          request.rootValue,
-          plan.projection,
-          plan.variableDefaults,
-          request.info == null && planAllowsInPlaceWireProjection(plan.root),
-        );
-      }
-      // Publish after projection so rejected non-null scalars never reach the
-      // broker. Root-proxy keeps raw local leaves on `result` for graphql-js;
-      // flush sees a completed/serialized copy so subscribers match the client.
-      const publishData = completedDataForStitchPlanPublish(
-        schema,
-        operation,
-        plan.fragments,
-        projectionVars,
-        result,
-        plan.projection,
-      );
-      const publishResult = publishData === result.data ? result : { ...result, data: publishData };
-      return handleMaybePromise(
-        () => flushStitchPlanPublish(request.context, publishResult),
-        () => result,
-        () => result,
-      );
-    },
-  );
+  // Projection + pubsub flush run inside executeQueryPlan (finalizeRootResult
+  // and the same variable bag). No result-symbol handoff back to the executor.
+  return executeQueryPlan(schema, plan, request);
 }
 
 /**

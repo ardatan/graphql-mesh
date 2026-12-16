@@ -12,14 +12,16 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { RenameRootFields } from '@graphql-tools/wrap';
 import { executeResolveToBatchFetch } from '../../../../src/backbone/execute/resolveTo/batch/index';
 import {
-  buildPlanSchedule,
-  buildStitchPlan,
-  collectExecutableHops,
+  buildQueryPlan,
+  buildQueryPlanDependencies,
+  collectExecutableNodes,
   getBackboneExecutorBySchema,
-  mergeLocalFieldHopsForTest,
+  mergeLocalFieldNodesForTest,
 } from '../../../../src/backbone/index';
-import type { BackboneExecutionContext, StitchPlanNode } from '../../../../src/backbone/types';
+import { compileDelegatedDocument } from '../../../../src/backbone/plan/delegate/document';
+import type { BackboneExecutionContext, QueryPlanNode } from '../../../../src/backbone/types';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
+import { planTree } from '../../planTree';
 
 async function exec(
   executor: ReturnType<typeof getBackboneExecutorBySchema>,
@@ -136,7 +138,7 @@ describe('resolveTo BatchFetch', () => {
     });
   });
 
-  it('preserves both hops completesIds/dependsOn when coalescing overlapping BatchFetches', () => {
+  it('preserves both nodes completesIds/dependsOn when coalescing overlapping BatchFetches', () => {
     const subschema = { name: 'authors' } as any;
     const clientField = parse('{ author { id } }').definitions[0] as any;
     const fieldNode = clientField.selectionSet.selections[0];
@@ -209,29 +211,29 @@ describe('resolveTo BatchFetch', () => {
         }
       `,
     });
-    const merged = mergeLocalFieldHopsForTest(schema, a, b);
+    const merged = mergeLocalFieldNodesForTest(schema, a, b);
     expect(merged.kind).toBe('BatchFetch');
     if (merged.kind !== 'BatchFetch') {
       throw new Error('expected BatchFetch');
     }
     expect(new Set(merged.completesIds)).toEqual(new Set(['f1', 'f2']));
     expect(new Set(merged.dependsOn)).toEqual(new Set(['booksFetch', 'accountFetch']));
-    // Continuation still waits on f2 — merged hop must complete that id.
+    // Continuation still waits on f2 — merged node must complete that id.
     expect(merged.continue?.kind).toBe('Fetch');
     expect((merged.continue as any).dependsOn).toContain('f2');
-    const hops: any[] = [];
-    collectExecutableHops(
+    const nodes: any[] = [];
+    collectExecutableNodes(
       { kind: 'Parallel', nodes: [booksFetch, accountFetch, merged] },
-      hops,
+      nodes,
       {},
     );
-    // Schedule must accept continuation dependsOn against preserved completesIds.
-    expect(() => buildPlanSchedule(hops)).not.toThrow();
+    // Dependencies must accept continuation dependsOn against preserved completesIds.
+    expect(() => buildQueryPlanDependencies(nodes)).not.toThrow();
   });
 
   it('refuses BatchFetch coalesce that would create a transitive dependsOn cycle', () => {
     // A waits on X; X waits on B. Merging A+B would cycle even though neither
-    // directly dependsOn the other (and schedule-meta strip would hide a direct wait).
+    // directly dependsOn the other (and dependencies-meta strip would hide a direct wait).
     const subschema = { name: 'authors' } as any;
     const clientField = parse('{ author { id } }').definitions[0] as any;
     const fieldNode = clientField.selectionSet.selections[0];
@@ -290,8 +292,8 @@ describe('resolveTo BatchFetch', () => {
         }
       `,
     });
-    const merged = mergeLocalFieldHopsForTest(schema, a, b, [x, a, b]);
-    // Refuse merge — keep the first hop unchanged.
+    const merged = mergeLocalFieldNodesForTest(schema, a, b, [x, a, b]);
+    // Refuse merge — keep the first node unchanged.
     expect(merged).toBe(a);
     expect(a.completesIds).toEqual(['f1']);
   });
@@ -394,7 +396,7 @@ describe('resolveTo BatchFetch', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
@@ -402,7 +404,7 @@ describe('resolveTo BatchFetch', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(batches).toHaveLength(1);
     const printed = print(batches[0].resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');
     expect(printed).toMatch(/\.\.\.\s*on\s+Author/);
@@ -504,9 +506,22 @@ describe('resolveTo BatchFetch', () => {
       }
     `);
     const operation = document.definitions[0] as OperationDefinitionNode;
-    const batchNode: Extract<StitchPlanNode, { kind: 'BatchFetch' }> = {
+    const batchNode: Extract<QueryPlanNode, { kind: 'BatchFetch' }> = {
       kind: 'BatchFetch',
       subschema: authorsSub,
+      delegatedDocument: compileDelegatedDocument(
+        {
+          schema,
+          fragments: {},
+          operation,
+          context: {},
+        } as any,
+        authorsSub,
+        OperationTypeNode.QUERY,
+        rf.name.value,
+        rf.selectionSet,
+        rf,
+      ),
       aliases: [
         {
           alias: '_e0',
@@ -652,7 +667,7 @@ describe('resolveTo BatchFetch', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
@@ -660,7 +675,7 @@ describe('resolveTo BatchFetch', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(batches).toHaveLength(1);
     expect(batches[0].resolveToBatch.rootField.name.value).toBe('authorsByIds');
     const printed = print(batches[0].resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');

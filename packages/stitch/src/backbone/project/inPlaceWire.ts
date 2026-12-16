@@ -1,15 +1,15 @@
-import type { StitchPlanNode } from '../types.js';
+import type { PlanDraftNode } from '../types.js';
 
-const allowsByRoot = new WeakMap<StitchPlanNode, boolean>();
+const allowsByRoot = new WeakMap<PlanDraftNode, boolean>();
 
 /**
- * True when the stitch plan has no `@resolveTo` / `@fromContext` hops and no
+ * True when the stitch plan has no `@resolveTo` / `@fromContext` nodes and no
  * Island / Subscription nodes. Those paths share or fork execute objects
- * (resolver-owned caches, hop forks) across response sites; mutating them
+ * (resolver-owned caches, node forks) across response sites; mutating them
  * during wire projection would leak writes. Plain federation / merge fetch
  * plans can strip and project in place.
  */
-export function planAllowsInPlaceWireProjection(root: StitchPlanNode): boolean {
+export function planAllowsInPlaceWireProjection(root: PlanDraftNode): boolean {
   const cached = allowsByRoot.get(root);
   if (cached != null) {
     return cached;
@@ -19,7 +19,7 @@ export function planAllowsInPlaceWireProjection(root: StitchPlanNode): boolean {
   return allows;
 }
 
-function visit(node: StitchPlanNode): boolean {
+function visit(node: PlanDraftNode): boolean {
   if (node.kind === 'Fetch') {
     if (node.resolveToWrite != null || (node.contextArguments?.length ?? 0) > 0) {
       return false;

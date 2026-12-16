@@ -3,7 +3,7 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -11,7 +11,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 
 describe('resolveTo batch-identity', () => {
   it('keeps JSON $batch parents distinct when join key matches but other mapped fields differ', async () => {
@@ -208,12 +209,12 @@ describe('resolveTo batch-identity', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('BatchFetch');
-    if (hop?.kind === 'BatchFetch') {
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
       const printed = JSON.stringify(
-        hop.resolveToBatch?.rootField?.selectionSet ?? hop.aliases?.[0]?.selectionSet,
+        node.resolveToBatch?.rootField?.selectionSet ?? node.aliases?.[0]?.selectionSet,
       );
       expect(printed).toMatch(/displayName/);
     }
@@ -308,16 +309,16 @@ describe('resolveTo batch-identity', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('BatchFetch');
-    if (hop?.kind === 'BatchFetch') {
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
       const printed = JSON.stringify(
-        hop.resolveToBatch?.rootField?.selectionSet ?? hop.aliases?.[0]?.selectionSet,
+        node.resolveToBatch?.rootField?.selectionSet ?? node.aliases?.[0]?.selectionSet,
       );
       expect(printed).toMatch(/"value":"data"/);
       expect(printed).toMatch(/"value":"author"/);
-      expect(hop.resolveToBatch?.resultSelection).toBe('data.author');
+      expect(node.resolveToBatch?.resultSelection).toBe('data.author');
     }
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });

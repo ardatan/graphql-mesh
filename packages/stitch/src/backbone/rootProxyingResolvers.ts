@@ -1,121 +1,33 @@
 import {
-  astFromValue,
   defaultFieldResolver,
   getNullableType,
   GraphQLError,
-  isInputObjectType,
-  isInputType,
   isLeafType,
   isListType,
   isObjectType,
   Kind,
-  typeFromAST,
-  valueFromASTUntyped,
   type DocumentNode,
   type FragmentDefinitionNode,
   type GraphQLFieldResolver,
-  type GraphQLInputType,
   type GraphQLOutputType,
   type GraphQLSchema,
   type OperationDefinitionNode,
   type SelectionNode,
 } from 'graphql';
 import {
-  annotateExternalObject,
-  getCoercedVariableValues,
-  UNPATHED_ERRORS_SYMBOL,
+  annotateExternalObject as annotateExternalObjectImport,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
-import { WIRE_VARIABLE_VALUES } from './executeStitchPlan.js';
 import { executor } from './executor.js';
 import { EMPTY_FRAGMENTS } from './types.js';
 
-/**
- * GQL16 has no `sources[].value` — serialize coerced runtime values back to
- * wire/input form (enum names, etc.) for raw subgraph hops.
- *
- * Walks lists / input objects **per field** so a failed asymmetric-scalar
- * round-trip does not fall back the whole variable (which would leak coerced
- * enum internals next to that scalar). Leaf rule: use serialize-back when
- * `parseValue` accepts it; otherwise keep the coerced runtime value for that
- * leaf only. If `astFromValue` cannot name a value (unknown enum internal),
- * the coerced value is kept as-is — Fetch may then see internals; that case is
- * unrecoverable without the original wire source.
- */
-function wireValueFromCoerced(type: GraphQLInputType, coerced: unknown): unknown {
-  if (coerced == null) {
-    return coerced;
-  }
-  const nullable = getNullableType(type);
-  if (isListType(nullable)) {
-    if (!Array.isArray(coerced)) {
-      return coerced;
-    }
-    return coerced.map(item => wireValueFromCoerced(nullable.ofType, item));
-  }
-  if (isInputObjectType(nullable)) {
-    if (typeof coerced !== 'object') {
-      return coerced;
-    }
-    const out: Record<string, unknown> = Object.create(null);
-    for (const [fieldName, field] of Object.entries(nullable.getFields())) {
-      if (!Object.prototype.hasOwnProperty.call(coerced, fieldName)) {
-        continue;
-      }
-      out[fieldName] = wireValueFromCoerced(
-        field.type,
-        (coerced as Record<string, unknown>)[fieldName],
-      );
-    }
-    return out;
-  }
-  // Leaf (scalar / enum): serialize-back, round-trip via parseValue.
-  try {
-    const ast = astFromValue(coerced, type);
-    if (ast == null) {
-      // Unrecoverable: cannot reconstruct wire (e.g. orphan enum internal).
-      return coerced;
-    }
-    const serialized = valueFromASTUntyped(ast);
-    if (isLeafType(nullable)) {
-      try {
-        nullable.parseValue(serialized);
-        return serialized;
-      } catch {
-        // Asymmetric custom scalar: serialize output is not valid parseValue input.
-        return coerced;
-      }
-    }
-    return serialized;
-  } catch {
-    return coerced;
-  }
-}
-
-/** @internal Exported for dual-bag / GQL16 asymmetric scalar regressions. */
-export function wireValuesFromCoerced(
-  schema: GraphQLSchema,
-  operation: OperationDefinitionNode,
-  coerced: Record<string, any>,
-): Record<string, any> {
-  const wire: Record<string, any> = Object.create(null);
-  for (const def of operation.variableDefinitions ?? []) {
-    const name = def.variable.name.value;
-    if (!Object.prototype.hasOwnProperty.call(coerced, name)) {
-      continue;
-    }
-    const type = typeFromAST(schema, def.type);
-    if (type == null || !isInputType(type)) {
-      wire[name] = coerced[name];
-      continue;
-    }
-    wire[name] = wireValueFromCoerced(type, coerced[name]);
-  }
-  return wire;
-}
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const annotateExternalObject = annotateExternalObjectImport;
+const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 /** Schemas that already have root proxying installed (no schema mutation). */
 const schemasWithRootProxying = new WeakSet<GraphQLSchema>();
@@ -183,7 +95,7 @@ function fieldErrorsForKey(
     return [];
   }
   const matched = errors.filter(error => !error.path?.length || error.path[0] === responseKey);
-  // Nested hops can report the same path twice; AggregateError would join
+  // Nested nodes can report the same path twice; AggregateError would join
   // messages and drop extensions (nested errors suite).
   const seen = new Set<string>();
   const deduped: GraphQLError[] = [];
@@ -462,7 +374,7 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
 
         // Share one plan across sibling roots. Never fall through to classic
         // proxying while a plan is in flight - that re-delegates e.g.
-        // topProducts and schedules a duplicate inventory mergeFields hop.
+        // topProducts and schedules a duplicate inventory mergeFields node.
         // Root Islands call getOriginalRootResolve() so they do not hit this.
         if (cacheKey) {
           const cached = planResultByExecution.get(cacheKey);
@@ -477,63 +389,21 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
 
         let pending = cacheKey ? planPromiseByExecution.get(cacheKey) : undefined;
         if (!pending) {
-          // GraphQL 17: info.variableValues is `{ coerced, sources }` - unwrap
-          // coerced for Island/local; attach wire from sources[].value for raw
-          // hops (enum names, JSON). Upload-like non-plain wire falls back to
-          // coerced at hop bind time. GQL16: serialize coerced back to wire.
-          // Track `sources` keys so coerced defaults are not treated as
-          // client-supplied on raw hops.
-          const coercedVars = getCoercedVariableValues(info.variableValues) ?? {};
+          // Upstream execute already coerced. Pass `info` so the backbone reads
+          // coerced values from `info.variableValues`. Yoga's uncoerced variables
+          // are already on the context. Forward them as request.variables.
+          // Do not coerce again here.
           const request: ExecutionRequest = {
             document: memoizedRootProxyDocument(info.operation, info.fragments ?? EMPTY_FRAGMENTS),
-            // Coerced bag on request.variables for local/Island path; wire is
-            // attached separately so execute can dual-bag without mutating
-            // request identity further.
-            variables: coercedVars,
             context,
             rootValue: root,
             operationName: info.operation.name?.value,
+            variables: context?.params?.variables,
             // Shared executor: omit schema → request.info.schema.
             info,
             // Propagate client abort into proxied subgraph Fetches.
             signal: typeof info.getAbortSignal === 'function' ? info.getAbortSignal() : undefined,
           };
-          const vv = info.variableValues as
-            | { sources?: Record<string, unknown>; coerced?: unknown }
-            | Record<string, unknown>
-            | undefined;
-          if (
-            vv != null &&
-            typeof vv === 'object' &&
-            Object.hasOwn(vv, 'sources') &&
-            Object.hasOwn(vv, 'coerced') &&
-            (vv as { sources: unknown }).sources != null &&
-            typeof (vv as { sources: unknown }).sources === 'object'
-          ) {
-            // GraphQL 17 may list signature-only sources for omitted defaults —
-            // only names with an own `value` were client-supplied (null counts).
-            // Wire keys alone are the supplied set on ctx (no Symbol handoff).
-            const sources = (vv as { sources: Record<string, unknown> }).sources;
-            const wire: Record<string, any> = Object.create(null);
-            for (const name of Object.keys(sources)) {
-              const src = sources[name];
-              if (
-                src != null &&
-                typeof src === 'object' &&
-                Object.prototype.hasOwnProperty.call(src, 'value')
-              ) {
-                wire[name] = (src as { value: unknown }).value;
-              }
-            }
-            (request as any)[WIRE_VARIABLE_VALUES] = wire;
-          } else {
-            // GQL16 flat map: no sources — serialize coerced → wire for raw hops.
-            (request as any)[WIRE_VARIABLE_VALUES] = wireValuesFromCoerced(
-              info.schema,
-              info.operation,
-              coercedVars,
-            );
-          }
           // Sync backbone results stay sync (fakePromise) - no Promise.resolve
           // microtask. Share one MaybePromise across sibling root fields.
           pending = handleMaybePromise(

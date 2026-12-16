@@ -1,6 +1,6 @@
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 
-export function collectAnnotatedIds(node: StitchPlanNode, out: string[]): void {
+export function collectAnnotatedIds(node: PlanDraftNode, out: string[]): void {
   if (node.kind === 'Fetch' || node.kind === 'BatchFetch' || node.kind === 'Island') {
     if (node.completesIds?.length) {
       out.push(...node.completesIds);

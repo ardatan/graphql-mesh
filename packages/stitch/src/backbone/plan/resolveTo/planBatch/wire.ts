@@ -1,4 +1,4 @@
-import type { PathSegment, StitchPlanNode } from '../../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../../types.js';
 import type { ResolveToArgValue } from '../arg/index.js';
 import {
   rootInputSuffixesFromResolveToTemplates,
@@ -7,7 +7,7 @@ import {
 import { parentPathsFromJsonSelection } from '../jsonSelection/index.js';
 import { resolveToBatchInputPathSuffixes } from './deps.js';
 
-function fetchFlattenPaths(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): PathSegment[][] {
+function fetchFlattenPaths(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): PathSegment[][] {
   if (!node.flattenPaths?.length) {
     return [];
   }
@@ -29,13 +29,13 @@ function pathIsPrefix(shorter: PathSegment[], longer: PathSegment[]): boolean {
 }
 
 /**
- * After ids are assigned, make resolveToBatch hops wait on sibling hops that
+ * After ids are assigned, make resolveToBatch nodes wait on sibling nodes that
  * write `{root.*}` / keyField inputs (including other resolveTo BatchFetches).
  */
-export function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode {
+export function wireResolveToBatchArgDeps(root: PlanDraftNode): PlanDraftNode {
   type WriteProducer = { id: string; paths: PathSegment[][] };
   const writes: WriteProducer[] = [];
-  const collectWrites = (node: StitchPlanNode): void => {
+  const collectWrites = (node: PlanDraftNode): void => {
     if (node.kind === 'Fetch' && node.id) {
       if (node.resolveToWrite?.responseKey) {
         writes.push({
@@ -127,7 +127,7 @@ export function wireResolveToBatchArgDeps(root: StitchPlanNode): StitchPlanNode 
     }
   };
 
-  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode => {
     if (node.kind === 'BatchFetch' && node.resolveToBatch) {
       const batch = node.resolveToBatch;
       const dependsOn = new Set(node.dependsOn ?? []);

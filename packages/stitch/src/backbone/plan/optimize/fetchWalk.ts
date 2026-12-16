@@ -1,15 +1,15 @@
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 
 export type FetchOccurrence =
   | {
       kind: 'Fetch';
-      node: Extract<StitchPlanNode, { kind: 'Fetch' }>;
+      node: Extract<PlanDraftNode, { kind: 'Fetch' }>;
     }
   | {
       kind: 'BatchAlias';
-      node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>;
+      node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>;
       aliasIndex: number;
-      synthetic: Extract<StitchPlanNode, { kind: 'Fetch' }>;
+      synthetic: Extract<PlanDraftNode, { kind: 'Fetch' }>;
     };
 
 /**
@@ -19,7 +19,7 @@ export type FetchOccurrence =
  * One entry per occurrence — not deduped by node identity.
  */
 export function forEachExecutableFetchOccurrence(
-  node: StitchPlanNode,
+  node: PlanDraftNode,
   visit: (occurrence: FetchOccurrence) => void,
 ): void {
   if (node.kind === 'Fetch') {

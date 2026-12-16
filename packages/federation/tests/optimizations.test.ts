@@ -174,10 +174,10 @@ describe('Optimizations', () => {
       // stubs reuse the same IDs (fixture is a closed set) so accounts/products
       // each get one HTTP — not a second `_entities` round trip.
       accounts: 1,
-      // Computed fields coalesce inventory @requires into one hop.
+      // Computed fields coalesce inventory @requires into one node.
       inventory: 1,
       products: 1,
-      // BatchFetch coalesces User.reviews + Product.reviews into one hop.
+      // BatchFetch coalesces User.reviews + Product.reviews into one node.
       reviews: 1,
     });
   });
@@ -960,6 +960,8 @@ it('deduplicates the required fields from @key if they exists in the original qu
   );
 
   expect(subgraphCalls[1]?.subgraphName).toBe('SUBGRAPHA');
+  // Concrete nested Location omits subgraph __typename (gateway stamps it);
+  // matches Router QP lean entity selections.
   expect(print(parse(subgraphCalls[1]!.query))).toBe(
     print(
       parse(/* GraphQL */ `
@@ -969,7 +971,6 @@ it('deduplicates the required fields from @key if they exists in the original qu
             ... on Shop {
               name
               location {
-                __typename
                 address1
                 city
                 state

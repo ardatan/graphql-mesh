@@ -42,7 +42,7 @@ export type ProjectionFieldTypeMeta = {
 };
 
 /**
- * One selection in a projection collect program for a concrete (or abstract
+ * One selection in a projection collect execution for a concrete (or abstract
  * interface-object) parent type. Interpreted at walk time with skip/include
  * gates and fragment-visit tracking (CollectFields semantics).
  */
@@ -56,12 +56,12 @@ export type ProjectionSel =
       fieldNode: FieldNode;
       meta: ProjectionFieldTypeMeta;
       /**
-       * Nested collect programs keyed by concrete runtime type name.
+       * Nested collect selections keyed by concrete runtime type name.
        * Present when the field returns a composite (object/interface/union).
        */
       childrenByType?: Record<string, ProjectionObjectPlan>;
       /**
-       * Interface-object / typeless-abstract collect program for the abstract
+       * Interface-object / typeless-abstract collect execution for the abstract
        * return type itself (federation `@interfaceObject` path).
        */
       abstractChildren?: ProjectionObjectPlan;
@@ -79,7 +79,7 @@ export type ProjectionSel =
       selections: ProjectionSel[];
     };
 
-/** Collect program for one parent type (concrete object or abstract bag). */
+/** Collect execution for one parent type (concrete object or abstract bag). */
 export type ProjectionObjectPlan = {
   typeName: string;
   /** GraphQL object type when this plan is for a concrete object. */

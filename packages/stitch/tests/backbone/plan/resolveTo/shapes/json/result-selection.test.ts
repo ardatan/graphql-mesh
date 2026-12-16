@@ -3,7 +3,7 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -11,7 +11,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 
 describe('resolveTo json-result-selection', () => {
   it('packs classic keysArg alongside non-batch JSON sourceArgs', async () => {
@@ -172,11 +173,11 @@ describe('resolveTo json-result-selection', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('Fetch');
-    if (hop?.kind === 'Fetch') {
-      const printed = JSON.stringify(hop.selectionSet ?? hop.rootField?.selectionSet);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
+      const printed = JSON.stringify(node.selectionSet ?? node.rootField?.selectionSet);
       expect(printed).toMatch(/displayName/);
     }
     const executor = getBackboneExecutorBySchema(stitched);

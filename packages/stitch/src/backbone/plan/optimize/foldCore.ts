@@ -5,8 +5,8 @@ import {
   selectionHasContextArguments,
 } from '../../contextArguments.js';
 import { getBatchedMergeEntry, inferMergeArgName } from '../../mergeEntry.js';
-import { collectExecutableHops } from '../../planSchedule.js';
-import type { StitchPlanNode } from '../../types.js';
+import { collectExecutableNodes } from '../../planDependencies.js';
+import type { PlanDraftNode } from '../../types.js';
 import { AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS } from '../constants.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import {
@@ -19,31 +19,33 @@ import { fetchDependsOn } from './dependsOnCore.js';
 import { entityBatchKey, entityTypeKey } from './fetchKeys.js';
 import {
   buildCompletesWaveMap,
-  countFoldableEntityHops,
-  earliestHopWave,
+  countFoldableEntityNodes,
+  earliestNodeWave,
   foldGroupWouldCreateDependsOnCycle,
-  hopCompletesIdList,
-  isEntityFetchHop,
-  isFoldableEntityHop,
+  isEntityFetchNode,
+  isFoldableEntityNode,
   makeSubschemaKeyFn,
+  mergedDependsOnList,
+  nodeCompletesIdList,
+  unionCompletesIdList,
 } from './foldHelpers.js';
-import type { EntityFetchHop, ExecutableHop, FoldableEntityHop } from './hopTypes.js';
+import type { EntityFetchNode, ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { collapseSameSubschemaEntityFetches } from './peelCore.js';
 import { completesIdsForBatchAlias } from './peelMore.js';
 
-export function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFetchHop[] {
-  if (hop.kind === 'Fetch') {
-    return [hop];
+export function expandFoldableToEntityFetches(node: FoldableEntityNode): EntityFetchNode[] {
+  if (node.kind === 'Fetch') {
+    return [node];
   }
   // Prefer each alias's own completesIds so a re-fold after same-type
   // multi-path coalesce does not drop extra IDs via positional mapping.
-  return hop.aliases.map((a, i) => {
-    const ids = completesIdsForBatchAlias(hop, i);
+  return node.aliases.map((a, i) => {
+    const ids = completesIdsForBatchAlias(node, i);
     return {
       kind: 'Fetch' as const,
-      ...(ids.length ? { id: ids[0], completesIds: ids } : {}),
-      ...(hop.dependsOn?.length ? { dependsOn: hop.dependsOn } : {}),
-      subschema: hop.subschema,
+      ...(ids.length ? { id: ids[0], completesIds: ids as string[] } : {}),
+      ...(node.dependsOn?.length ? { dependsOn: node.dependsOn } : {}),
+      subschema: node.subschema,
       entityTypeName: a.entityTypeName,
       selectionSet: a.selectionSet,
       flattenPaths: a.flattenPaths,
@@ -54,13 +56,10 @@ export function expandFoldableToEntityFetches(hop: FoldableEntityHop): EntityFet
 }
 
 /**
- * Split contextual BatchFetch aliases into standalone Fetch hops and attach
- * `@context` argument templates onto hops that need them.
+ * Split contextual BatchFetch aliases into standalone Fetch nodes and attach
+ * `@context` argument templates onto nodes that need them.
  */
-export function attachContextArgumentsToPlan(
-  node: StitchPlanNode,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function attachContextArgumentsToPlan(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const operation = planCtx.operation;
   const reservedVariableNames = new Set(
     (operation.variableDefinitions ?? []).map(d => d.variable.name.value),
@@ -75,7 +74,7 @@ export function attachContextArgumentsToPlan(
 }
 
 function attachContextArgumentsToPlanRec(
-  node: StitchPlanNode,
+  node: PlanDraftNode,
   planCtx: PlanCtx,
   variableCounter: { n: number },
   attachCtx: {
@@ -84,7 +83,7 @@ function attachContextArgumentsToPlanRec(
     fragments: typeof planCtx.fragments;
     reservedVariableNames: Set<string>;
   },
-): StitchPlanNode {
+): PlanDraftNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
@@ -138,11 +137,11 @@ function attachContextArgumentsToPlanRec(
         : node;
     }
     // Contextual aliases must not share the raw BatchFetch document (no arg
-    // injection). Expand them to Fetch hops that carry contextArguments.
+    // injection). Expand them to Fetch nodes that carry contextArguments.
     // Use per-alias completesIds when present (same-type coalesce into batch).
     const ordinary: typeof node.aliases = [];
     const ordinaryIds: string[] = [];
-    const contextual: StitchPlanNode[] = [];
+    const contextual: PlanDraftNode[] = [];
     for (let i = 0; i < node.aliases.length; i++) {
       const alias = node.aliases[i]!;
       const aliasCompletes = completesIdsForBatchAlias(node, i);
@@ -173,7 +172,7 @@ function attachContextArgumentsToPlanRec(
         kind: 'Fetch',
         id: aliasCompletes[0] ?? node.id,
         completesIds: aliasCompletes.length
-          ? aliasCompletes
+          ? (aliasCompletes as string[])
           : (node.completesIds ?? (node.id ? [node.id] : undefined)),
         dependsOn: node.dependsOn,
         subschema: node.subschema,
@@ -190,7 +189,7 @@ function attachContextArgumentsToPlanRec(
     if (!ordinary.length) {
       return contextual.length === 1 ? contextual[0]! : { kind: 'Parallel', nodes: contextual };
     }
-    const batchRest: StitchPlanNode = {
+    const batchRest: PlanDraftNode = {
       ...node,
       aliases: ordinary,
       id: ordinaryIds[0] ?? node.id,
@@ -230,38 +229,29 @@ function attachContextArgumentsToPlanRec(
 }
 
 /**
- * Attach schedule metadata from a fold group onto the collapsed hop so
+ * Attach dependencies metadata from a fold group onto the collapsed node so
  * dependents still see every original completesId.
  */
-export function withFoldScheduleMeta(
-  collapsed: StitchPlanNode,
-  group: FoldableEntityHop[],
-): StitchPlanNode {
-  const completesIds = [...new Set(group.flatMap(hopCompletesIdList))];
-  const dependsOn = new Set<string>();
-  for (const h of group) {
-    for (const d of h.dependsOn ?? []) {
-      dependsOn.add(d);
-    }
-  }
-  for (const id of completesIds) {
-    dependsOn.delete(id);
-  }
-  const depList = [...dependsOn];
+export function withFoldDependencyMeta(
+  collapsed: PlanDraftNode,
+  group: FoldableEntityNode[],
+): PlanDraftNode {
+  const completesIds = unionCompletesIdList(group);
+  const dependsOn = mergedDependsOnList(group, completesIds);
   if (collapsed.kind === 'Fetch') {
     return {
       ...collapsed,
       id: completesIds[0] ?? collapsed.id,
-      completesIds: completesIds.length ? completesIds : collapsed.completesIds,
-      dependsOn: depList.length ? depList : collapsed.dependsOn,
+      completesIds: completesIds.length ? (completesIds as string[]) : collapsed.completesIds,
+      dependsOn: dependsOn ?? collapsed.dependsOn,
     };
   }
   if (collapsed.kind === 'BatchFetch') {
     return {
       ...collapsed,
       id: completesIds[0] ?? collapsed.id,
-      completesIds: completesIds.length ? completesIds : collapsed.completesIds,
-      dependsOn: depList.length ? depList : collapsed.dependsOn,
+      completesIds: completesIds.length ? (completesIds as string[]) : collapsed.completesIds,
+      dependsOn: dependsOn ?? collapsed.dependsOn,
     };
   }
   if (collapsed.kind === 'Parallel') {
@@ -274,7 +264,7 @@ export function withFoldScheduleMeta(
         if (child.kind !== 'Fetch' && child.kind !== 'BatchFetch') {
           return child;
         }
-        const ownCompletes = hopCompletesIdList(child);
+        const ownCompletes = nodeCompletesIdList(child);
         const childCompletes = ownCompletes.length
           ? ownCompletes
           : collapsed.nodes.length === 1 && completesIds.length
@@ -286,8 +276,8 @@ export function withFoldScheduleMeta(
             child.id ??
             ownCompletes[0] ??
             (collapsed.nodes.length === 1 ? completesIds[0] : undefined),
-          completesIds: childCompletes?.length ? childCompletes : child.completesIds,
-          dependsOn: i === 0 && depList.length ? depList : child.dependsOn,
+          completesIds: childCompletes?.length ? (childCompletes as string[]) : child.completesIds,
+          dependsOn: i === 0 && dependsOn != null ? dependsOn : child.dependsOn,
         };
       }),
     };
@@ -302,7 +292,7 @@ export function withFoldScheduleMeta(
  *   possibles nest; else BatchFetch (including same root)
  * - disjoint concretes (Book||Magazine) -> BatchFetch
  */
-export function groupParallelBatchFetches(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -326,31 +316,31 @@ export function groupParallelBatchFetches(node: StitchPlanNode, planCtx: PlanCtx
   if (node.kind === 'Sequence') {
     const mapped = node.nodes.map(c => groupParallelBatchFetches(c, planCtx));
     // Consecutive independent entity Fetches can BatchFetch. Stop the run when
-    // a hop depends on an earlier hop in the run (requires-with-argument:
+    // a node depends on an earlier node in the run (requires-with-argument:
     // D.comments → C.authorId → D.author must stay sequenced).
-    const out: StitchPlanNode[] = [];
+    const out: PlanDraftNode[] = [];
     let i = 0;
     while (i < mapped.length) {
-      if (!isEntityFetchHop(mapped[i]!)) {
+      if (!isEntityFetchNode(mapped[i]!)) {
         out.push(mapped[i]!);
         i++;
         continue;
       }
-      const run: EntityFetchHop[] = [];
+      const run: EntityFetchNode[] = [];
       while (i < mapped.length) {
-        const hop = mapped[i]!;
-        if (!isEntityFetchHop(hop)) {
+        const node = mapped[i]!;
+        if (!isEntityFetchNode(node)) {
           break;
         }
         const blocked = run.some(
           earlier =>
-            fetchDependsOn(stitchingInfo, hop, earlier, undefined, planCtx) ||
-            fetchDependsOn(stitchingInfo, earlier, hop, undefined, planCtx),
+            fetchDependsOn(stitchingInfo, node, earlier, undefined, planCtx) ||
+            fetchDependsOn(stitchingInfo, earlier, node, undefined, planCtx),
         );
         if (blocked) {
           break;
         }
-        run.push(hop);
+        run.push(node);
         i++;
       }
       if (run.length < 2) {
@@ -365,13 +355,13 @@ export function groupParallelBatchFetches(node: StitchPlanNode, planCtx: PlanCtx
     return node;
   }
   const children = node.nodes.map(c => groupParallelBatchFetches(c, planCtx));
-  const entityFetches = children.filter(isEntityFetchHop);
+  const entityFetches = children.filter(isEntityFetchNode);
   if (entityFetches.length < 2) {
     return { kind: 'Parallel', nodes: children };
   }
 
   const subKey = makeSubschemaKeyFn();
-  const bySub = new Map<string, EntityFetchHop[]>();
+  const bySub = new Map<string, EntityFetchNode[]>();
   for (const f of entityFetches) {
     const key = subKey(f.subschema);
     let list = bySub.get(key);
@@ -382,14 +372,14 @@ export function groupParallelBatchFetches(node: StitchPlanNode, planCtx: PlanCtx
     list.push(f);
   }
 
-  const consumed = new Set<StitchPlanNode>();
-  const next: StitchPlanNode[] = [];
+  const consumed = new Set<PlanDraftNode>();
+  const next: PlanDraftNode[] = [];
 
   for (const child of children) {
     if (consumed.has(child)) {
       continue;
     }
-    if (!isEntityFetchHop(child)) {
+    if (!isEntityFetchNode(child)) {
       next.push(child);
       continue;
     }
@@ -411,7 +401,7 @@ export function groupParallelBatchFetches(node: StitchPlanNode, planCtx: PlanCtx
 }
 
 /** True when every entity type in the group shares one merge field + arg. */
-export function groupCanTrueBatchHttp(group: FoldableEntityHop[]): boolean {
+export function groupCanTrueBatchHttp(group: FoldableEntityNode[]): boolean {
   const expanded = group.flatMap(expandFoldableToEntityFetches);
   if (!expanded.length) {
     return false;
@@ -432,49 +422,49 @@ export function groupCanTrueBatchHttp(group: FoldableEntityHop[]): boolean {
 }
 
 /**
- * Fold foldable entity hops using `groupKey`. When `requireTrueBatchHttp` is
+ * Fold foldable entity nodes using `groupKey`. When `requireTrueBatchHttp` is
  * set, skip groups that cannot share one merge-field HTTP (avoids waiting on
  * a unioned dependsOn only to fall back to parallel Fetches).
  */
-export function foldEntityHopsByKey(
-  root: StitchPlanNode,
+export function foldEntityNodesByKey(
+  root: PlanDraftNode,
   stitchingInfo: StitchingInfo,
-  groupKey: (hop: FoldableEntityHop) => string,
+  groupKey: (node: FoldableEntityNode) => string,
   opts: { requireTrueBatchHttp?: boolean } = {},
-): StitchPlanNode {
-  const allHops: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
+): PlanDraftNode {
+  const allNodes: Array<
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
-  collectExecutableHops(root, allHops, {});
-  const foldable = allHops.filter(isFoldableEntityHop);
+  collectExecutableNodes(root, allNodes, {});
+  const foldable = allNodes.filter(isFoldableEntityNode);
   if (foldable.length < 2) {
     return root;
   }
 
-  const groups = new Map<string, FoldableEntityHop[]>();
-  for (const hop of foldable) {
-    const key = groupKey(hop);
+  const groups = new Map<string, FoldableEntityNode[]>();
+  for (const node of foldable) {
+    const key = groupKey(node);
     let list = groups.get(key);
     if (!list) {
       list = [];
       groups.set(key, list);
     }
-    list.push(hop);
+    list.push(node);
   }
 
-  // completesId → hop for transitive wait walks outside a fold group.
-  // Index every executable hop so Island / root Fetch waits stay reachable.
-  const hopByCompletesId = new Map<string, ExecutableHop>();
-  for (const hop of allHops) {
-    for (const id of hopCompletesIdList(hop)) {
-      hopByCompletesId.set(id, hop);
+  // completesId → node for transitive wait walks outside a fold group.
+  // Index every executable node so Island / root Fetch waits stay reachable.
+  const nodeByCompletesId = new Map<string, ExecutableNode>();
+  for (const node of allNodes) {
+    for (const id of nodeCompletesIdList(node)) {
+      nodeByCompletesId.set(id, node);
     }
   }
 
-  const replacement = new Map<StitchPlanNode, StitchPlanNode>();
-  const skip = new Set<StitchPlanNode>();
+  const replacement = new Map<PlanDraftNode, PlanDraftNode>();
+  const skip = new Set<PlanDraftNode>();
   for (const group of groups.values()) {
     if (group.length < 2) {
       continue;
@@ -483,13 +473,13 @@ export function foldEntityHopsByKey(
       continue;
     }
     // Reject groups whose combined waits reach a group member through an
-    // outside hop — merging would create a cycle that stripDependsOnCycles
+    // outside node — merging would create a cycle that stripDependsOnCycles
     // would later sever (missing inputs). Same spirit as groupParallelBatchFetches.
-    if (foldGroupWouldCreateDependsOnCycle(group, hopByCompletesId)) {
+    if (foldGroupWouldCreateDependsOnCycle(group, nodeByCompletesId)) {
       continue;
     }
     const expanded = group.flatMap(expandFoldableToEntityFetches);
-    const collapsed = withFoldScheduleMeta(
+    const collapsed = withFoldDependencyMeta(
       collapseSameSubschemaEntityFetches(stitchingInfo, expanded),
       group,
     );
@@ -505,7 +495,7 @@ export function foldEntityHopsByKey(
     return root;
   }
 
-  const rewrite = (node: StitchPlanNode): StitchPlanNode | null => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode | null => {
     if (skip.has(node)) {
       return null;
     }
@@ -532,7 +522,7 @@ export function foldEntityHopsByKey(
       };
     }
     if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-      const nodes: StitchPlanNode[] = [];
+      const nodes: PlanDraftNode[] = [];
       let changed = false;
       for (const c of node.nodes) {
         const next = rewrite(c);
@@ -563,28 +553,28 @@ export function foldEntityHopsByKey(
 }
 
 /**
- * True when every expanded entity Fetch in `hop` is safe for cross-wave
+ * True when every expanded entity Fetch in `node` is safe for cross-wave
  * same-subgraph densify (Pass 3). Self-recursive key-bearing types
  * (many-plans Node) and skip/include-gated selections stay split.
  *
  * Nested-path-heavy Product selections are allowed here: Pass 1/2 already
  * failed to merge them (different dependsOn/waves), and QP densifies the
- * same subgraph into one HTTP. Cycle refusal stays in foldEntityHopsByKey.
+ * same subgraph into one HTTP. Cycle refusal stays in foldEntityNodesByKey.
  */
-function hopEligibleForCrossWaveSubgraphSink(hop: FoldableEntityHop, planCtx: PlanCtx): boolean {
+function nodeEligibleForCrossWaveSubgraphSink(node: FoldableEntityNode, planCtx: PlanCtx): boolean {
   const schema = planCtx.schema;
   if (!schema) {
     return false;
   }
   const stitchingInfo = planCtx.stitchingInfo;
-  for (const fetch of expandFoldableToEntityFetches(hop)) {
+  for (const fetch of expandFoldableToEntityFetches(node)) {
     if (!fetch.entityTypeName) {
       return false;
     }
     // Self-recursive key-bearing types (many-plans Node) are unsafe only when
     // the selection navigates that recursion. Leaf-only Brand/Category media
     // fields must still densify with Product BatchFetches on the same subgraph
-    // (planning-large MEDIA ×2 → QP's single media hop).
+    // (planning-large MEDIA ×2 → QP's single media node).
     if (
       entityTypeIsSelfRecursive(fetch.entityTypeName, schema, stitchingInfo) &&
       !selectionIsLeafOnly(fetch.selectionSet)
@@ -600,9 +590,9 @@ function hopEligibleForCrossWaveSubgraphSink(hop: FoldableEntityHop, planCtx: Pl
 
 /**
  * After dependsOn + entity-reuse annotation:
- * 1. Always fold hops that share the **exact same dependsOn** + subgraph
+ * 1. Always fold nodes that share the **exact same dependsOn** + subgraph
  *    (safe ready-set; no continuous-dispatch delay).
- * 2. When many entity hops remain (planning-large), also fold by earliest
+ * 2. When many entity nodes remain (planning-large), also fold by earliest
  *    ready **wave** + subgraph. Gated so small plans like federation-example
  *    keep exact-deps-only scheduling. Wave groups must be able to share one
  *    merge-field HTTP.
@@ -610,39 +600,45 @@ function hopEligibleForCrossWaveSubgraphSink(hop: FoldableEntityHop, planCtx: Pl
  *    early ready-sets to unioned dependsOn when
  *    every expanded selection is nested-path-safe and non-self-recursive.
  *    Still keeps leaf-only type-union / identical-selection Fetch sinks for
- *    hops that are not subgraph-eligible. Skips self-recursive types
+ *    nodes that are not subgraph-eligible. Skips self-recursive types
  *    (many-plans Node).
  */
-export function foldSameWaveSubgraphFetches(
-  root: StitchPlanNode,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   const subKey = makeSubschemaKeyFn();
-  const depsKey = (hop: FoldableEntityHop): string => [...(hop.dependsOn ?? [])].sort().join('\0');
+  const depsKey = (node: FoldableEntityNode): string => {
+    const deps = node.dependsOn;
+    if (deps == null || deps.length === 0) {
+      return '';
+    }
+    if (deps.length === 1) {
+      return deps[0]!;
+    }
+    return [...deps].sort().join('\0');
+  };
 
   // Pass 1: exact ready-set (never delays independent chains).
-  const next = foldEntityHopsByKey(
+  const next = foldEntityNodesByKey(
     root,
     stitchingInfo,
-    hop => `${depsKey(hop)}::${subKey(hop.subschema)}`,
+    node => `${depsKey(node)}::${subKey(node.subschema)}`,
   );
 
   // Pass 2: aggressive wave fold on large plans. Skip when dependsOn is already
   // cyclic — waveOf parks cycle members at 0 and BatchFetch densifies SCCs;
   // stripDependsOnCycles then cuts path edges (many-plans nulls). planning-large
   // stays non-cyclic so it still gets earliest-wave coalesce.
-  if (countFoldableEntityHops(next) < AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS) {
+  if (countFoldableEntityNodes(next) < AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS) {
     return next;
   }
   const { waves: waveById, cyclic } = buildCompletesWaveMap(next);
   if (cyclic) {
     return next;
   }
-  const waved = foldEntityHopsByKey(
+  const waved = foldEntityNodesByKey(
     next,
     stitchingInfo,
-    hop => `${earliestHopWave(hop, waveById)}::${subKey(hop.subschema)}`,
+    node => `${earliestNodeWave(node, waveById)}::${subKey(node.subschema)}`,
     { requireTrueBatchHttp: true },
   );
 
@@ -650,37 +646,37 @@ export function foldSameWaveSubgraphFetches(
   // - Same-subgraph densify when every expanded selection is nested-path-safe
   //   and non-self-recursive (closes Mesh−QP BatchFetch duplicate gap).
   // - Else Fetch-only: leaf-only type unions / identical entityBatchKey sinks.
-  // foldEntityHopsByKey refuses groups whose unioned dependsOn would cycle
-  // through an outside hop (foldGroupWouldCreateDependsOnCycle).
-  return foldEntityHopsByKey(
+  // foldEntityNodesByKey refuses groups whose unioned dependsOn would cycle
+  // through an outside node (foldGroupWouldCreateDependsOnCycle).
+  return foldEntityNodesByKey(
     waved,
     stitchingInfo,
-    hop => {
-      if (hopEligibleForCrossWaveSubgraphSink(hop, planCtx)) {
-        return `sinksub:${subKey(hop.subschema)}`;
+    node => {
+      if (nodeEligibleForCrossWaveSubgraphSink(node, planCtx)) {
+        return `sinksub:${subKey(node.subschema)}`;
       }
-      if (hop.kind === 'Fetch') {
-        const tk = entityTypeKey(hop);
+      if (node.kind === 'Fetch') {
+        const tk = entityTypeKey(node);
         const schema = planCtx.schema;
         // Prefer type-union for leaf-only non-recursive entities so differing
-        // field sets (Brand±country) still share one hop. Do this before
+        // field sets (Brand±country) still share one node. Do this before
         // entityBatchKey, which would isolate each selection into its own group.
         if (
           tk &&
-          selectionIsLeafOnly(hop.selectionSet) &&
+          selectionIsLeafOnly(node.selectionSet) &&
           schema &&
-          hop.entityTypeName &&
-          !entityTypeIsSelfRecursive(hop.entityTypeName, schema, stitchingInfo) &&
-          !selectionHasSkipInclude(hop.selectionSet)
+          node.entityTypeName &&
+          !entityTypeIsSelfRecursive(node.entityTypeName, schema, stitchingInfo) &&
+          !selectionHasSkipInclude(node.selectionSet)
         ) {
           return `sinktypeleaf:${tk}`;
         }
-        const bk = entityBatchKey(hop);
-        if (bk && selectionSafeForNestedPathMerge(hop, stitchingInfo, planCtx)) {
+        const bk = entityBatchKey(node);
+        if (bk && selectionSafeForNestedPathMerge(node, stitchingInfo, planCtx)) {
           return `sink:${bk}`;
         }
       }
-      return `keep:${depsKey(hop)}::${subKey(hop.subschema)}::${hop.id ?? ''}`;
+      return `keep:${depsKey(node)}::${subKey(node.subschema)}::${node.id ?? ''}`;
     },
     { requireTrueBatchHttp: true },
   );

@@ -7,7 +7,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { andRunIf } from '../../runIf.js';
-import type { StitchPlanNode, StitchRunIf } from '../../types.js';
+import type { PlanDraftNode, StitchRunIf } from '../../types.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
 
 /**
@@ -78,14 +78,14 @@ export function stripOwnSkipIncludeDirectives(field: FieldNode): FieldNode {
 }
 
 /**
- * AND `runIf` onto every hop (and BatchFetch aliases). Nested Island/hop gates
+ * AND `runIf` onto every node (and BatchFetch aliases). Nested Island/node gates
  * (e.g. `badge @include($inner)` under `viewer @include($outer)`) must stay —
- * replacing would drop `$inner` and run the hop whenever `$outer` alone is true.
+ * replacing would drop `$inner` and run the node whenever `$outer` alone is true.
  */
 export function assignRunIfDeep(
-  node: StitchPlanNode,
+  node: PlanDraftNode,
   runIf: StitchRunIf | undefined,
-): StitchPlanNode {
+): PlanDraftNode {
   if (node.kind === 'Fetch') {
     return {
       ...node,

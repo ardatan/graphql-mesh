@@ -10,7 +10,6 @@ import {
 } from 'graphql';
 import type { FieldNode, GraphQLOutputType } from 'graphql';
 import {
-  delegateToSchema as delegateToSchemaImport,
   mergeFields as mergeFieldsImport,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
@@ -30,29 +29,29 @@ import {
   resolveToJsonSelectionsNeedFieldArgs,
 } from '../plan/resolveTo/jsonSelection/index.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
-import { ensureVariableValue } from '../runIf.js';
-import { parentWithStitchKeysAsFields, stampStitchKeyAliases } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
   deepSetPath,
   matchEntityParent as matchEntityParentImport,
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
+import { executeDelegatedDocument } from './delegateDocument.js';
 import {
-  collectEntitiesAtPathWithPaths,
-  collectEntitiesWithAncestorsAtPath,
+  collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
+  collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
   type ParentWithGatewayPath,
 } from './entitiesAtPath.js';
 import {
   markNullEntityKeys,
-  mergeKeyFieldNames,
   parentHasNullMergeKey,
   tryExecuteEntitiesBatch,
 } from './entityBatch.js';
 import {
-  beginEntityReuseHop,
+  beginEntityReuseNode,
   entityReuseAllowed,
+  registerReuseProducer,
   rememberEntityForReuse,
   representationHash,
   seedEntityReuseFromRootValue,
@@ -69,7 +68,6 @@ import {
   responsePathFromSegments,
 } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
-import { hopVariableValue } from './hopVariableValue.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { parentMatchesIslandType } from './islandNode.js';
 import {
@@ -79,22 +77,22 @@ import {
   stampConcreteTypename,
   stampSubschema,
 } from './mergeResults.js';
-import { planHasActiveConcreteResolveToWrite } from './resolveTo/activeConcreteHop.js';
+import { planHasActiveConcreteResolveToWrite } from './resolveTo/activeConcreteNode.js';
 import {
   coerceProjectedResolveToLeaf,
   extractResolveToResult,
   extractResolveToResultFromSelection,
   parseResolveToResultSegments,
   prepareResolveToWriteValue,
-  resolveToHopReturnType,
+  resolveToNodeReturnType,
 } from './resolveTo/write.js';
+import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
-  collectUsedVariableNames,
   ensureUsedVariableValues,
   isLeafOutputType,
   markLocalRootLeafKey,
-  shouldForwardRawHopVariable,
+  pickClientVariables,
   unwrapNullabilityAliases,
 } from './variables.js';
 
@@ -104,7 +102,6 @@ const getNamedType = getNamedTypeImport;
 const isInterfaceType = isInterfaceTypeImport;
 const isObjectType = isObjectTypeImport;
 const isUnionType = isUnionTypeImport;
-const delegateToSchema = delegateToSchemaImport;
 const mergeFields = mergeFieldsImport;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const asGetArgumentValuesVariables = asGetArgumentValuesVariablesImport;
@@ -112,25 +109,28 @@ const getDefinedRootType = getDefinedRootTypeImport;
 const getStitchingInfo = getStitchingInfoImport;
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
+const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
+const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 
 export type ExecuteFetchNodeOptions = {
   /**
    * Always remember entity snapshots into the reuse index (prefetch path).
-   * Prefetch is not a plan hop, so {@link beginEntityReuseHop} would otherwise
-   * skip remember when `entityHopCount` is 1.
+   * Prefetch is not a plan node, so {@link beginEntityReuseNode} would otherwise
+   * skip remember when `entityNodeCount` is 1.
    */
   forceRememberReuse?: boolean;
-  /** Override {@link StitchPlanNode} flattenPaths (root-depth prefetch subset). */
-  flattenPathsOverride?: NonNullable<Extract<StitchPlanNode, { kind: 'Fetch' }>['flattenPaths']>;
+  /** Override {@link QueryPlanNode} flattenPaths (root-depth prefetch subset). */
+  flattenPathsOverride?: NonNullable<Extract<QueryPlanNode, { kind: 'Fetch' }>['flattenPaths']>;
 };
 
 /**
- * Early entity HTTP for hops annotated with prefetchDependsOn. Seeds
- * representation reuse; the real hop still runs after full dependsOn to wire
+ * Early entity HTTP for nodes annotated with prefetchDependsOn. Seeds
+ * representation reuse; the real node still runs after full dependsOn to wire
  * nested parents (usually without a second upstream call).
  */
 export function prefetchEntityFetch(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (!node.prefetchFlattenPaths?.length || !node.entityTypeName) {
@@ -143,7 +143,7 @@ export function prefetchEntityFetch(
 }
 
 export function executeFetchNode(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
   opts?: ExecuteFetchNodeOptions,
 ): MaybePromise<void> {
@@ -200,7 +200,7 @@ export function executeFetchNode(
           continue;
         }
         // Concrete type with its own @resolveTo source must not also receive an
-        // abstract hop's different source — but only when a concrete hop for the
+        // abstract node's different source — but only when a concrete node for the
         // same responseKey is actually in the plan (Book-only-under-Node must
         // still get nodeAuthor).
         if (
@@ -221,7 +221,7 @@ export function executeFetchNode(
             responseKey,
             path,
             ancestors,
-            clientFieldNode,
+            node.neededCoverage,
           )
         ) {
           continue;
@@ -238,14 +238,14 @@ export function executeFetchNode(
     if (!parentsWithPaths.length) {
       return;
     }
+    // Plan stamps needsFieldArgs; fall back to runtime detect when absent.
     const needsFieldArgs =
-      templatesNeedFieldArgs(sourceArgTemplates) ||
-      resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection);
+      node.resolveToWrite?.needsFieldArgs ??
+      (templatesNeedFieldArgs(sourceArgTemplates) ||
+        resolveToJsonSelectionsNeedFieldArgs(sourceArgsJsonSelection, resultSelection) ||
+        (argsFromFieldArgs != null && Object.keys(argsFromFieldArgs).length > 0));
     let fieldArgs: Record<string, any> = {};
-    if (
-      clientFieldNode &&
-      ((argsFromFieldArgs && Object.keys(argsFromFieldArgs).length) || needsFieldArgs)
-    ) {
+    if (clientFieldNode && needsFieldArgs) {
       let gatewayField: { type: any; args?: any } | undefined;
       if (declaringType && (isObjectType(declaringType) || isInterfaceType(declaringType))) {
         gatewayField = declaringType.getFields()[clientFieldNode.name.value];
@@ -254,9 +254,9 @@ export function executeFetchNode(
         // Match Island / transform-root: apply operation-variable defaults
         // before reading client field args for `{args.*}`.
         ensureUsedVariableValues(
-          collectUsedVariableNames(clientFieldNode),
+          node.resolveToWrite?.usedVariableNames ?? node.usedVariableNames,
           ctx.variableValues,
-          ctx.variableDefaults,
+          ctx.variableCoercers,
         );
         fieldArgs = getArgumentValues(
           gatewayField as any,
@@ -269,10 +269,10 @@ export function executeFetchNode(
     /** Write value + resolved marker onto parent and any contextual forks. */
     const assignResolveToField = (parent: Record<string, any>, fieldValue: any) => {
       const apply = (obj: Record<string, any>) => {
-        // Partially overlapping interface hops stay separate so OnlyA/OnlyB are
+        // Partially overlapping interface nodes stay separate so OnlyA/OnlyB are
         // not skipped, but a Shared parent can match both. Merge composite
         // writes into the same responseKey (author { id } ∪ author { name })
-        // instead of letting the later hop overwrite. Seeded parent properties
+        // instead of letting the later node overwrite. Seeded parent properties
         // (Query.item returned tags) are not prior plan writes — replace those.
         // Null/error still replaces.
         if (
@@ -506,7 +506,7 @@ export function executeFetchNode(
           deepSetPath(args, argPath, evaluateResolveToArgValue(template, resolverData));
         }
       } else if (sourceArgsJsonSelection?.trim()) {
-        // JSONSelection alone populates runtime args on JSON Fetch hops.
+        // JSONSelection alone populates runtime args on JSON Fetch nodes.
         // `argsFromParent` remains for plan-time dependency analysis only so
         // nested aliases cannot also be sent as top-level subgraph arguments.
         const mapped = applyResolveToJsonSelection(sourceArgsJsonSelection, resolverData);
@@ -535,25 +535,24 @@ export function executeFetchNode(
           }
         }
       }
-      const hopOperation = sourceOperation ?? OperationTypeNode.QUERY;
-      const hopReturnType = resolveToHopReturnType(
+      const nodeOperation = sourceOperation ?? OperationTypeNode.QUERY;
+      const nodeReturnType = resolveToNodeReturnType(
         node.subschema,
-        hopOperation,
+        nodeOperation,
         sourceField.name.value,
       );
       return handleMaybePromise(
         () =>
-          delegateToSchema({
-            schema: node.subschema,
-            operation: hopOperation,
-            fieldName: sourceField.name.value,
-            args,
-            selectionSet: sourceField.selectionSet,
-            context: ctx.contextValue,
-            info: infoBase as any,
-            returnType: hopReturnType,
-            skipTypeMerging: true,
-          }),
+          node.delegatedDocument != null
+            ? executeDelegatedDocument(
+                node.delegatedDocument,
+                node.subschema,
+                args,
+                ctx,
+                infoBase as any,
+                nodeReturnType,
+              )
+            : Promise.reject(new Error('resolveTo node is missing a plan-time delegated document')),
         value => writeResolveTo(parent, gatewayPaths, value, resolverData),
         err => {
           const gqlErr = errorFromFetchThrow(err, node.subschema, responseKey, sourceField);
@@ -599,13 +598,20 @@ export function executeFetchNode(
                 .filter(k => k && k !== '__typename')
             : [];
         ctx.errors.push(
-          ...locateRootFieldErrors(errors as GraphQLError[], responseKey, rootFieldNode, skipKeys),
+          ...locateRootFieldErrors(
+            errors as GraphQLError[],
+            responseKey,
+            rootFieldNode,
+            skipKeys,
+            node.rootLeafKeySelection,
+          ),
         );
       }
       if (value !== undefined) {
         const skipDeep = ctx.wireFinalResult === true;
-        const annotated = annotateValue(
-          unwrapNullabilityAliases(value),
+        const unwrapped = unwrapNullabilityAliases(value);
+        const annotated: any = annotateValue(
+          unwrapped,
           errors,
           node.subschema,
           new WeakSet(),
@@ -628,20 +634,28 @@ export function executeFetchNode(
         } else {
           ctx.data[responseKey] = annotated;
         }
-        if (rootFieldNode.selectionSet) {
-          stampStitchKeyAliases(
-            ctx.data[responseKey],
-            rootFieldNode.selectionSet,
-            ctx.fragments,
-            ctx.schema,
-          );
+        if (node.stitchKeyInjects != null) {
+          stampStitchKeysFromSelection(ctx.data[responseKey], node.stitchKeyInjects, ctx.schema);
         }
         // Root Query results (users / topProducts) share entity IDs with later
-        // nested stubs — seed reuse so overlapping `_entities` hops skip HTTP.
+        // nested stubs — seed reuse so overlapping `_entities` nodes skip HTTP.
         {
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
+          // Plan-stamped reuseFrom producers (Router sources): register root objects.
+          const produced: Array<Record<string, any>> = [];
+          const rootVal = ctx.data[responseKey];
+          if (Array.isArray(rootVal)) {
+            for (const item of rootVal) {
+              if (item != null && typeof item === 'object' && !Array.isArray(item)) {
+                produced.push(item);
+              }
+            }
+          } else if (rootVal != null && typeof rootVal === 'object') {
+            produced.push(rootVal);
+          }
+          registerReuseProducer(ctx, node.id, produced);
         }
       } else if (errors.length && !(responseKey in ctx.data)) {
         // Subgraph down / errors-only result: expose null for the root key
@@ -663,21 +677,18 @@ export function executeFetchNode(
     // prebuilt documents use gateway field names and would miss subgraph renames.
     // Match Hive #2734: fieldName = schema field name, write returned value.
     if (node.subschema.transforms?.length) {
-      const hopSubschema = node.subschema;
+      const nodeSubschema = node.subschema;
       const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
       const fieldDef = rootType.getFields()[rootFieldNode.name.value];
-      ensureUsedVariableValues(
-        collectUsedVariableNames(rootFieldNode),
-        ctx.variableValues,
-        ctx.variableDefaults,
-      );
-      const args = fieldDef
-        ? getArgumentValues(
-            fieldDef,
-            rootFieldNode,
-            asGetArgumentValuesVariables(ctx.variableValues),
-          )
-        : {};
+      let args: Record<string, any> = {};
+      if (node.needsArgumentValues !== false && fieldDef) {
+        ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+        args = getArgumentValues(
+          fieldDef,
+          rootFieldNode,
+          asGetArgumentValuesVariables(ctx.variableValues),
+        );
+      }
       const info = {
         schema: ctx.schema,
         parentType: rootType,
@@ -692,23 +703,25 @@ export function executeFetchNode(
       } as any;
       return handleMaybePromise(
         () =>
-          delegateToSchema({
-            schema: hopSubschema,
-            operation: ctx.operation.operation,
-            fieldName: rootFieldNode.name.value,
-            args,
-            selectionSet: rootFieldNode.selectionSet,
-            context: ctx.contextValue,
-            info: info as any,
-            skipTypeMerging: true,
-          }),
+          node.delegatedDocument != null
+            ? executeDelegatedDocument(
+                node.delegatedDocument,
+                nodeSubschema,
+                args,
+                ctx,
+                info as any,
+                fieldDef?.type,
+              )
+            : Promise.reject(
+                new Error('transformed root node is missing a plan-time delegated document'),
+              ),
         value => writeRootResult(value),
         writeRootThrowFailure,
       );
     }
 
     // Plan prebuilds documents (both @skip/@include Condition branches).
-    // Execute only selects the hop and binds variables — never rebuilds docs.
+    // Execute only selects the node and binds variables — never rebuilds docs.
     const document = node.document;
     if (!document) {
       return writeRootThrowFailure(
@@ -717,30 +730,11 @@ export function executeFetchNode(
         }),
       );
     }
+    // Same bind rules as Island / merge hops: ensure used names, then pick wire.
     let variables: Record<string, any> | undefined;
     if (node.variableNames?.length) {
-      variables = Object.create(null);
-      for (const name of node.variableNames) {
-        ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
-        if (!shouldForwardRawHopVariable(ctx, name)) {
-          continue;
-        }
-        // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
-        if (
-          Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-          ctx.variableValues[name] !== undefined
-        ) {
-          // Prefer wire/source for subgraph JSON (enum names); coerced for
-          // non-plain runtime objects (Upload-like scalars).
-          const wire = ctx.wireVariableValues;
-          variables[name] = hopVariableValue(
-            wire != null && Object.prototype.hasOwnProperty.call(wire, name)
-              ? wire[name]
-              : undefined,
-            ctx.variableValues[name],
-          );
-        }
-      }
+      ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+      variables = pickClientVariables(node.variableNames, ctx);
     }
 
     const request: ExecutionRequest = {
@@ -773,7 +767,7 @@ export function executeFetchNode(
     return;
   }
 
-  // Federation `@fromContext` hops collect ancestors themselves and group by
+  // Federation `@fromContext` nodes collect ancestors themselves and group by
   // context tuples — do not fall through to representation-only batching.
   if (node.contextArguments?.length) {
     return tryExecuteEntitiesBatchWithContext(node, node.subschema, ctx);
@@ -783,7 +777,7 @@ export function executeFetchNode(
   // concrete implementers of an @interfaceObject interface (User -> NodeWithName)
   // and union merge stubs (StubMajor under Major) — shared with BatchFetch.
   // Retain concrete gateway paths (with list indices) for batch error remap.
-  // Reuse one located buffer across flatten paths so each hop does not allocate
+  // Reuse one located buffer across flatten paths so each node does not allocate
   // a fresh collector array for every path entry.
   let parentsWithPaths: ParentWithGatewayPath[] = [];
   const parents: Array<Record<string, any>> = [];
@@ -804,20 +798,31 @@ export function executeFetchNode(
     return;
   }
 
-  // Copy by rep-hash when an earlier hop already remembered this subschema+type.
-  // The first hop skips the hash (cache is empty); the last hop skips remember.
-  // Prefetch bumps entityHopCount in the plan index so remember sticks for the
-  // real hop's nested wiring (see buildEntityReusePlanIndex).
+  // Copy by rep-hash when an earlier node already remembered this subschema+type.
+  // The first node skips the hash (cache is empty); the last node skips remember.
+  // Prefetch bumps entityNodeCount in the plan index so remember sticks for the
+  // real node's nested wiring (see buildEntityReusePlanIndex).
   const reusePhase = entityReuseAllowed(ctx)
-    ? beginEntityReuseHop(ctx, node.subschema, node.entityTypeName)
+    ? beginEntityReuseNode(ctx, node.subschema, node.entityTypeName)
     : { tryReuse: false, remember: false };
   if (opts?.forceRememberReuse) {
     reusePhase.remember = true;
   }
-  if (reusePhase.tryReuse && !opts?.forceRememberReuse) {
+  // Plan-stamped reuseFrom runs even when hash tryReuse is off (leanWire).
+  // Contextual identity is never passed here.
+  if (!opts?.forceRememberReuse && (reusePhase.tryReuse || (node.reuseFrom?.length ?? 0) > 0)) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
-        !tryReuseEntityIntoParent(ctx, node.subschema, node.entityTypeName!, p, node.selectionSet),
+        !tryReuseEntityIntoParent(
+          ctx,
+          node.subschema,
+          node.entityTypeName!,
+          p,
+          node.selectionSet,
+          undefined,
+          node.reuseSelection,
+          node.reuseFrom,
+        ),
     );
     if (!parentsWithPaths.length) {
       return;
@@ -842,7 +847,7 @@ export function executeFetchNode(
   }
 
   // Execute the planned target directly instead of re-running
-  // delegationPlanBuilder, which can mark the hop non-proxiable based on
+  // delegationPlanBuilder, which can mark the node non-proxiable based on
   // source *schema* keys even when the parent object already has them.
   const resolver = mergedTypeInfo.resolvers.get(node.subschema);
   if (!resolver) {
@@ -883,7 +888,15 @@ export function executeFetchNode(
         for (const parent of parents) {
           stampSubschema(parent, node.subschema, undefined, ctx.wireFinalResult === true);
           if (reusePhase.remember) {
-            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parent);
+            rememberEntityForReuse(
+              ctx,
+              node.subschema,
+              node.entityTypeName!,
+              parent,
+              undefined,
+              'entity',
+              opts?.forceRememberReuse === true,
+            );
           }
         }
       },
@@ -912,14 +925,14 @@ export function executeFetchNode(
     },
   } as any;
 
-  const hopSubschema = node.subschema;
+  const nodeSubschema = node.subschema;
 
-  // Hive-style: one batched _entities hop for all parents (single
+  // Hive-style: one batched _entities node for all parents (single
   // batchDelegateToSchema / DataLoader batch instead of N resolver entries).
   const batched = tryExecuteEntitiesBatch(
     node,
     parentsWithPaths,
-    hopSubschema,
+    nodeSubschema,
     ctx,
     reusePhase.remember,
   );
@@ -927,14 +940,14 @@ export function executeFetchNode(
     return batched;
   }
 
-  // Dedupe same-rep parents within this hop (classic args merges have no
+  // Dedupe same-rep parents within this node (classic args merges have no
   // argsFromKeys batch path). Resolve once per representation hash, fan out.
   // Keep each sibling's gatewayPath so failures report every affected path
   // (['books', 0, 'title'] and ['books', 1, 'title']), not only flattenPaths[0].
   const groups = new Map<string, ParentWithGatewayPath[]>();
   const unhashed: ParentWithGatewayPath[] = [];
   for (const pp of parentsWithPaths) {
-    const hash = representationHash(pp.parent, hopSubschema, node.entityTypeName!);
+    const hash = representationHash(pp.parent, nodeSubschema, node.entityTypeName!);
     if (!hash) {
       unhashed.push(pp);
       continue;
@@ -948,9 +961,9 @@ export function executeFetchNode(
   }
 
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
-    const keyFields = mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema));
-    // Explicit null-keys from a prior hop: skip without SATISFIABILITY_ERROR.
-    if (keyFields.length && parentHasNullMergeKey(primary.parent, keyFields)) {
+    const keyFields = node.mergeKeyNames;
+    // Explicit null-keys from a prior node: skip without SATISFIABILITY_ERROR.
+    if (keyFields?.length && parentHasNullMergeKey(primary.parent, keyFields)) {
       return;
     }
     // Unresolvable leftover (bio needing email): do not call merge with
@@ -959,11 +972,13 @@ export function executeFetchNode(
       emitSatisfiabilityIfUnresolvable(
         ctx,
         primary.parent,
-        hopSubschema,
+        nodeSubschema,
         node.entityTypeName!,
         node.selectionSet,
         primary.gatewayPath,
         mergedTypeInfo,
+        node.leafKeySelection,
+        keyFields,
       )
     ) {
       return;
@@ -974,7 +989,7 @@ export function executeFetchNode(
           parentWithStitchKeysAsFields(primary.parent),
           ctx.contextValue,
           info,
-          hopSubschema,
+          nodeSubschema,
           node.selectionSet,
           undefined,
           type as any,
@@ -985,10 +1000,12 @@ export function executeFetchNode(
           for (const { parent: p } of siblings) {
             markNullEntityKeys(
               p,
-              hopSubschema,
+              nodeSubschema,
               node.entityTypeName!,
               stitchingInfo,
               node.selectionSet,
+              node.nullEntityLeafNames,
+              node.allMergeKeyNames,
             );
           }
           return;
@@ -1003,17 +1020,37 @@ export function executeFetchNode(
               gatewayPath,
               node.selectionSet,
               typeof parentTypeName === 'string' ? parentTypeName : undefined,
+              node.leafKeySelection,
             );
           }
           return;
         }
         const entity = resolverResult as Record<string, any>;
+        const mergedParents: Array<Record<string, any>> = [];
         for (const { parent: p } of siblings) {
-          mergeEntityIntoParent(p, entity, ctx.schema, node.subschema, ctx, node.selectionSet);
+          mergeEntityIntoParent(
+            p,
+            entity,
+            ctx.schema,
+            node.subschema,
+            ctx,
+            node.selectionSet,
+            node.stitchKeyInjects,
+          );
+          mergedParents.push(p);
           if (reusePhase.remember) {
-            rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, p);
+            rememberEntityForReuse(
+              ctx,
+              node.subschema,
+              node.entityTypeName!,
+              p,
+              undefined,
+              'entity',
+              opts?.forceRememberReuse === true,
+            );
           }
         }
+        registerReuseProducer(ctx, node.id, mergedParents);
       },
       err => {
         // Subschema down / reject: keep parent object and record field errors
@@ -1026,6 +1063,7 @@ export function executeFetchNode(
             gatewayPath,
             node.selectionSet,
             typeof parentTypeName === 'string' ? parentTypeName : undefined,
+            node.leafKeySelection,
           );
         }
       },

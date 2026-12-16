@@ -6,7 +6,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { runIfKey } from '../../runIf.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { typeGuardsKey } from '../typeGuards.js';
 import { fetchFlattenPaths } from './paths.js';
 
@@ -14,8 +14,8 @@ import { fetchFlattenPaths } from './paths.js';
  * Stable subschema identity for Fetch coalesce/union keys.
  * Named subschemas (federation clones) keep `name` so same-name computed
  * isolation can still union. Unnamed stitch fixtures must not collapse to
- * `''` — products+inventory Product hops would share `|Product|` and
- * `tryUnionEntityFetches` would drop the products hop.
+ * `''` — products+inventory Product nodes would share `|Product|` and
+ * `tryUnionEntityFetches` would drop the products node.
  */
 const anonSubschemaIds = new WeakMap<object, string>();
 
@@ -69,7 +69,7 @@ export function clientFieldArgsIdentity(fieldNode: FieldNode | undefined): strin
  *
  * @internal Exported for resolveToWrite coalesce regressions.
  */
-export function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
+export function coalesceFetchKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
   const sub = subschemaObjectId(node.subschema as object);
   const gate = runIfKey(node.runIf);
   const paths = node.flattenPaths;
@@ -79,7 +79,7 @@ export function coalesceFetchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }
   if (node.rootField) {
     const rk = node.rootField.alias?.value ?? node.rootField.name.value;
     let key = `r:${sub}:${rk}|${gate}`;
-    // resolveToWrite hops share the remote root field name but write distinct
+    // resolveToWrite nodes share the remote root field name but write distinct
     // gateway contracts (response key / args maps / client arg values / path).
     if (node.resolveToWrite) {
       key += `|rtw:${node.resolveToWrite.responseKey}:${node.parentTypeName ?? ''}:${(paths ?? [])
@@ -139,7 +139,7 @@ export function selectionSetKey(ss: SelectionSetNode): string {
  *
  * @internal Exported for same-name clone / Parallel optimizer regressions.
  */
-export function entityBatchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
+export function entityBatchKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
   }
@@ -152,11 +152,11 @@ export function entityBatchKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>)
 /**
  * Full compat for multi-path Fetch merge / bySel grouping: subschema object
  * identity, entity type, selection, and gate. `mergeMultiPathFetches` keeps
- * only the first Fetch's subschema/entity — incompatible hops must not share
+ * only the first Fetch's subschema/entity — incompatible nodes must not share
  * a group.
  */
 export function fetchMergeCompatKey(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
 ): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
@@ -165,7 +165,7 @@ export function fetchMergeCompatKey(
 }
 
 /** Same subgraph entity (selection/path ignored) - candidate for field union. */
-export function entityTypeKey(node: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
+export function entityTypeKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
   if (node.rootField || !node.entityTypeName) {
     return null;
   }

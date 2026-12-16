@@ -7,12 +7,13 @@ import {
 } from 'graphql';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { LOCAL_ROOT_LEAF_KEYS } from '../execute/symbols.js';
-import { buildProjectionPlan } from '../plan/projection/build.js';
+import { buildProjectionPlan as buildProjectionPlanImport } from '../plan/projection/build.js';
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionPlan } from '../plan/projection/types.js';
 import { serializeGatewayInternalLeaf } from './leaf.js';
 
 const collectProjectionFields = collectProjectionFieldsImport;
+const buildProjectionPlan = buildProjectionPlanImport;
 
 /**
  * Serialize preserved local Island root leaves for pubsub flush without mutating
@@ -20,7 +21,7 @@ const collectProjectionFields = collectProjectionFieldsImport;
  * executor projections already store wire values, so this returns `result.data`
  * unchanged when no {@link LOCAL_ROOT_LEAF_KEYS} remain.
  */
-export function completedDataForStitchPlanPublish(
+export function completedDataForQueryPlanPublish(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,

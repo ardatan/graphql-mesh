@@ -6,7 +6,7 @@ import { type MergedTypeConfig, type SubschemaConfig } from '@graphql-tools/dele
  * - 0 entryPoints → unchanged
  * - 1 entryPoint → flatten onto the merge config (single-key shape)
  * - 2+ entryPoints → leave `entryPoints` on the single SubschemaConfig so
- *   stitchingInfo / the delegation plan builder pick the matching key at hop time
+ *   stitchingInfo / the delegation plan builder pick the matching key at node time
  */
 export function splitMergedTypeEntryPointsTransformer(
   subschemaConfig: SubschemaConfig,

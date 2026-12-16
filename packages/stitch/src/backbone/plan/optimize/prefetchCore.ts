@@ -1,13 +1,13 @@
 import { Kind } from 'graphql';
-import { collectExecutableHops } from '../../planSchedule.js';
-import type { StitchPlanNode } from '../../types.js';
+import { collectExecutableNodes } from '../../planDependencies.js';
+import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { selectionIsLeafOnly } from './batchShape.js';
 import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import { collectSelectedFieldNames } from './requires.js';
 
 function entityKeyFieldNames(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx: PlanCtx,
 ): Set<string> {
   const names = new Set<string>();
@@ -25,17 +25,17 @@ function entityKeyFieldNames(
   return names;
 }
 
-type PrefetchDepHop =
-  | Extract<StitchPlanNode, { kind: 'Fetch' }>
-  | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-  | Extract<StitchPlanNode, { kind: 'Island' }>;
+type PrefetchDepNode =
+  | Extract<PlanDraftNode, { kind: 'Fetch' }>
+  | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+  | Extract<PlanDraftNode, { kind: 'Island' }>;
 
-function hopSelectsAny(hop: PrefetchDepHop, names: ReadonlySet<string>): boolean {
+function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): boolean {
   if (!names.size) {
     return false;
   }
-  if (hop.kind === 'Fetch') {
-    const selected = collectSelectedFieldNames(hop.selectionSet);
+  if (node.kind === 'Fetch') {
+    const selected = collectSelectedFieldNames(node.selectionSet);
     for (const name of names) {
       if (selected.has(name)) {
         return true;
@@ -43,8 +43,8 @@ function hopSelectsAny(hop: PrefetchDepHop, names: ReadonlySet<string>): boolean
     }
     return false;
   }
-  if (hop.kind === 'BatchFetch') {
-    for (const alias of hop.aliases) {
+  if (node.kind === 'BatchFetch') {
+    for (const alias of node.aliases) {
       const selected = collectSelectedFieldNames(alias.selectionSet);
       for (const name of names) {
         if (selected.has(name)) {
@@ -60,25 +60,25 @@ function hopSelectsAny(hop: PrefetchDepHop, names: ReadonlySet<string>): boolean
  * Mark leaf-only entity Fetches that mix root-depth and nested flatten paths
  * so syncTopo can start their HTTP after root producers only. Nested parents
  * still wait on the full dependsOn; the early HTTP seeds entity reuse so the
- * real hop can copy without a second upstream round-trip.
+ * real node can copy without a second upstream round-trip.
  *
- * Hop count is unchanged (prefetch is not a scheduled hop).
+ * Node count is unchanged (prefetch is not a scheduled node).
  */
-export function annotateEntityPrefetch(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
-  const hops: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
+export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  const nodes: Array<
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
-  collectExecutableHops(root, hops, {});
-  const byId = new Map<string, (typeof hops)[number]>();
-  for (const h of hops) {
+  collectExecutableNodes(root, nodes, {});
+  const byId = new Map<string, (typeof nodes)[number]>();
+  for (const h of nodes) {
     for (const id of h.completesIds?.length ? h.completesIds : h.id ? [h.id] : []) {
       byId.set(id, h);
     }
   }
 
-  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode => {
     if (node.kind === 'Sequence' || node.kind === 'Parallel') {
       return { ...node, nodes: node.nodes.map(rewrite) };
     }
@@ -118,7 +118,11 @@ export function annotateEntityPrefetch(root: StitchPlanNode, planCtx: PlanCtx): 
         missingKeys.add(key);
       }
     }
-    for (const depId of node.dependsOn ?? []) {
+    const nodeDependsOn = node.dependsOn;
+    if (nodeDependsOn == null) {
+      return node;
+    }
+    for (const depId of nodeDependsOn) {
       const src = byId.get(depId);
       if (src?.kind === 'Fetch' && src.rootField) {
         const name = src.rootField.name.value;
@@ -127,17 +131,17 @@ export function annotateEntityPrefetch(root: StitchPlanNode, planCtx: PlanCtx): 
           continue;
         }
       }
-      // Wait for hops that supply an entity key this Fetch does not select
+      // Wait for nodes that supply an entity key this Fetch does not select
       // itself. Prefetch HTTP before that key exists fails satisfiability.
-      if (src && hopSelectsAny(src, missingKeys)) {
+      if (src && nodeSelectsAny(src, missingKeys)) {
         prefetchDeps.push(depId);
       }
     }
     if (!prefetchDeps.length) {
       return node;
     }
-    const fullDeps = node.dependsOn ?? [];
-    if (prefetchDeps.length >= fullDeps.length) {
+    const fullDeps = node.dependsOn;
+    if (fullDeps == null || prefetchDeps.length >= fullDeps.length) {
       return node;
     }
     return {

@@ -1,13 +1,5 @@
-import {
-  getArgumentValues,
-  isInterfaceType,
-  isObjectType,
-  isTypeSubTypeOf,
-  Kind,
-  OperationTypeNode,
-  visit,
-} from 'graphql';
-import type { DocumentNode, GraphQLInterfaceType, GraphQLObjectType, GraphQLSchema } from 'graphql';
+import { getArgumentValues, isInterfaceType, isObjectType, isTypeSubTypeOf } from 'graphql';
+import type { GraphQLInterfaceType, GraphQLObjectType, GraphQLSchema } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
@@ -15,8 +7,8 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { getOriginalRootResolve } from '../rootProxyingResolvers.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
-import { collectEntitiesWithAncestorsAtPath } from './entitiesAtPath.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
+import { collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport } from './entitiesAtPath.js';
 import {
   errorFromIslandThrow,
   harvestEmbeddedErrors,
@@ -28,14 +20,16 @@ import { defineDataProperty } from './hydrateEventPayload.js';
 import { mergeRootValues } from './mergeResults.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
-  collectUsedVariableNames,
   ensureUsedVariableValues,
   isLeafOutputType,
   markLocalRootLeafKey,
+  pickClientVariables,
 } from './variables.js';
 
+const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
+
 export function executeIslandNode(
-  node: Extract<StitchPlanNode, { kind: 'Island' }>,
+  node: Extract<QueryPlanNode, { kind: 'Island' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   const parentType = ctx.schema.getType(node.parentTypeName);
@@ -95,59 +89,15 @@ export function executeIslandNode(
     if (parentType !== rootType || ctx.operation.operation !== 'query') {
       return;
     }
-    const usedVars = collectUsedVariableNames(node.fieldNode);
-    const usedFragments = new Set<string>();
-    const visitedFragments = new Set<string>();
-    const collectFragmentClosure = (spreadName: string) => {
-      if (visitedFragments.has(spreadName)) {
-        return;
-      }
-      visitedFragments.add(spreadName);
-      const frag = ctx.fragments[spreadName];
-      if (!frag) {
-        return;
-      }
-      usedFragments.add(spreadName);
-      visit(frag, {
-        Variable(v) {
-          usedVars.add(v.name.value);
-        },
-        FragmentSpread(spread) {
-          collectFragmentClosure(spread.name.value);
-        },
-      });
-    };
-    visit(node.fieldNode, {
-      FragmentSpread(spread) {
-        collectFragmentClosure(spread.name.value);
-      },
-    });
-    const variableDefinitions = (ctx.operation.variableDefinitions ?? []).filter(def =>
-      usedVars.has(def.variable.name.value),
-    );
-    const fragmentDefs = [...usedFragments]
-      .map(name => ctx.fragments[name])
-      .filter((f): f is NonNullable<typeof f> => f != null);
-    const miniDoc: DocumentNode = {
-      kind: Kind.DOCUMENT,
-      definitions: [
-        {
-          kind: Kind.OPERATION_DEFINITION,
-          operation: OperationTypeNode.QUERY,
-          ...(variableDefinitions.length ? { variableDefinitions } : {}),
-          selectionSet: {
-            kind: Kind.SELECTION_SET,
-            selections: [node.fieldNode],
-          },
-        },
-        ...fragmentDefs,
-      ],
-    };
+    if (node.document == null) {
+      return;
+    }
+    const miniDoc = node.document;
     return handleMaybePromise(
       () =>
         createDefaultExecutor(ctx.schema)({
           document: miniDoc,
-          variables: ctx.variableValues,
+          variables: pickClientVariables(node.variableNames, ctx),
           context: ctx.contextValue,
           rootValue: ctx.rootValue,
         }) as MaybePromise<ExecutionResult>,
@@ -171,16 +121,18 @@ export function executeIslandNode(
   const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
   const isRootIsland = parentType === rootType;
   const resolve = (isRootIsland ? getOriginalRootResolve(field) : undefined) ?? field.resolve;
-  ensureUsedVariableValues(
-    collectUsedVariableNames(node.fieldNode),
-    ctx.variableValues,
-    ctx.variableDefaults,
-  );
-  const args = getArgumentValues(
-    field,
-    node.fieldNode,
-    asGetArgumentValuesVariables(ctx.variableValues),
-  );
+  // Plan stamp: skip getArgumentValues when the field has no AST args and no
+  // schema defaults. Absent stamp (undefined) keeps the classic path.
+  let args: Record<string, any> = Object.create(null);
+  if (node.needsArgumentValues !== false) {
+    ensureUsedVariableValues(node.usedVariableNames, ctx.variableValues, ctx.variableCoercers);
+    args = getArgumentValues(
+      field,
+      node.fieldNode,
+      asGetArgumentValuesVariables(ctx.variableValues),
+    );
+  }
+  // needsArgumentValues === false → empty args (no defaults / no AST args).
 
   const flattenPaths = node.flattenPaths;
 
@@ -272,7 +224,7 @@ export function executeIslandNode(
         },
       );
     });
-    // `continue` is a separate dataflow hop gated on this Island's id -
+    // `continue` is a separate dataflow node gated on this Island's id -
     // do not tree-walk it here (would double-execute).
     return awaitMaybePromises(jobs);
   }
@@ -306,7 +258,7 @@ export function executeIslandNode(
       // Resolver returned null for a NonNull mutation root (no throw): same
       // abort as Fetch writeRootResult / Island rejection path.
       maybeAbortMutationAfterNullifiedRoot(ctx, responseKey, fieldName);
-      // continue: dataflow hop, not tree execute
+      // continue: dataflow node, not tree execute
     },
     err => {
       // Local/gateway Island throws must become GraphQL errors (classic parity),

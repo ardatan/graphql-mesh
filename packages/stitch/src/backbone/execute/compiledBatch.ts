@@ -6,21 +6,21 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry, mergeArgsFromKeys, type BatchedMergeEntry } from '../mergeEntry.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
-  bindMergeHopVariables,
+  bindMergeNodeVariables,
   collectAliasParents,
   executeBatchFetchNode,
-  isLeafOnlySelection,
   projectRepresentations,
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
-  beginEntityReuseHop,
+  beginEntityReuseNode,
   entityReuseAllowed,
+  registerReuseProducer,
   rememberEntityForReuse,
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
-  undoEntityReuseHop,
+  undoEntityReuseNode,
 } from './entityReuse.js';
 import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
@@ -28,10 +28,10 @@ import { mergeEntityIntoParent } from './mergeResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
-type BatchHop = Extract<StitchPlanNode, { kind: 'BatchFetch' }>;
+type BatchNode = Extract<QueryPlanNode, { kind: 'BatchFetch' }>;
 
 export type CompiledBatchFetch = {
-  node: BatchHop;
+  node: BatchNode;
   entries: BatchedMergeEntry[];
   selections: SelectionSetNode[];
   fieldName: string;
@@ -41,7 +41,7 @@ export type CompiledBatchFetch = {
  * Prebind merge entries + executor for a BatchFetch that always takes the raw
  * concatenated document path (no runIf / resolveToBatch / same-type nested).
  */
-export function tryCompileBatchFetch(node: BatchHop): CompiledBatchFetch | null {
+export function tryCompileBatchFetch(node: BatchNode): CompiledBatchFetch | null {
   if (node.resolveToBatch || node.runIf != null || node.document == null || !node.aliases.length) {
     return null;
   }
@@ -50,7 +50,7 @@ export function tryCompileBatchFetch(node: BatchHop): CompiledBatchFetch | null 
       return null;
     }
   }
-  const allLeafOnly = node.aliases.every(a => isLeafOnlySelection(a.selectionSet));
+  const allLeafOnly = node.aliases.every(a => a.leafOnly === true);
   const mixedEntityTypes = node.aliases.some(
     a => a.entityTypeName !== node.aliases[0]!.entityTypeName,
   );
@@ -79,7 +79,7 @@ export function tryCompileBatchFetch(node: BatchHop): CompiledBatchFetch | null 
 }
 
 /**
- * Flat-program BatchFetch: skip runIf/leaf/mixed checks and merge-entry lookup.
+ * Flat-execution BatchFetch: skip runIf/leaf/mixed checks and merge-entry lookup.
  * Same merge semantics as {@link executeBatchFetchNode}'s raw document path.
  */
 export function executeCompiledBatchFetch(
@@ -99,7 +99,7 @@ export function executeCompiledBatchFetch(
   }> = [];
   const allKeys: any[] = [];
   const begunTypes: string[] = [];
-  const hopSubschema = node.subschema;
+  const nodeSubschema = node.subschema;
 
   for (let i = 0; i < node.aliases.length; i++) {
     const a = node.aliases[i]!;
@@ -107,14 +107,38 @@ export function executeCompiledBatchFetch(
     let parents = collectAliasParents(ctx, a.entityTypeName, a.flattenPaths);
     let rememberEntities = true;
     if (entityReuseAllowed(ctx) && parents.length) {
-      const phase = beginEntityReuseHop(ctx, hopSubschema, a.entityTypeName);
+      const phase = beginEntityReuseNode(ctx, nodeSubschema, a.entityTypeName);
       begunTypes.push(a.entityTypeName);
       rememberEntities = phase.remember;
-      if (phase.tryReuse) {
+      if (phase.tryReuse || (node.reuseFrom?.length ?? 0) > 0) {
         parents = parents.filter(
-          p => !tryReuseEntityIntoParent(ctx, hopSubschema, a.entityTypeName, p, a.selectionSet),
+          p =>
+            !tryReuseEntityIntoParent(
+              ctx,
+              nodeSubschema,
+              a.entityTypeName,
+              p,
+              a.selectionSet,
+              undefined,
+              a.reuseSelection,
+              node.reuseFrom,
+            ),
         );
       }
+    } else if (parents.length && (node.reuseFrom?.length ?? 0) > 0) {
+      parents = parents.filter(
+        p =>
+          !tryReuseEntityIntoParent(
+            ctx,
+            nodeSubschema,
+            a.entityTypeName,
+            p,
+            a.selectionSet,
+            undefined,
+            a.reuseSelection,
+            node.reuseFrom,
+          ),
+      );
     }
     if (!parents.length) {
       prepared.push({
@@ -128,10 +152,10 @@ export function executeCompiledBatchFetch(
       });
       continue;
     }
-    const projected = projectRepresentations(parents, hopSubschema, a.entityTypeName, entry);
+    const projected = projectRepresentations(parents, nodeSubschema, a.entityTypeName, entry);
     if (!projected) {
       for (const typeName of begunTypes) {
-        undoEntityReuseHop(ctx, hopSubschema, typeName);
+        undoEntityReuseNode(ctx, nodeSubschema, typeName);
       }
       // Unexpected: compile assumed a merge entry exists. Fall back to interpreter.
       return executeBatchFetchNode(node, ctx);
@@ -165,8 +189,8 @@ export function executeCompiledBatchFetch(
       break;
     }
   }
-  const variables = bindMergeHopVariables(
-    mergeArgsFromKeys(mergeEntry, allKeys, hopSubschema.schema),
+  const variables = bindMergeNodeVariables(
+    mergeArgsFromKeys(mergeEntry, allKeys, nodeSubschema.schema),
     node.variableNames,
     ctx,
     node.mergeVariableName,
@@ -178,10 +202,10 @@ export function executeCompiledBatchFetch(
         document: node.document!,
         variables,
         context: ctx.contextValue,
-        rootValue: hopSubschema.rootValue ?? ctx.rootValue,
+        rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
-        subgraphName: hopSubschema.name,
+        subgraphName: nodeSubschema.name,
       } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
@@ -211,25 +235,35 @@ export function executeCompiledBatchFetch(
             continue;
           }
           if (entity == null || typeof entity !== 'object') {
-            markNullEntityKeys(prep.parents[i]!, hopSubschema, prep.entityTypeName, stitchingInfo);
+            markNullEntityKeys(
+              prep.parents[i]!,
+              nodeSubschema,
+              prep.entityTypeName,
+              stitchingInfo,
+              undefined,
+              node.aliases[prep.aliasIndex]?.nullEntityLeafNames,
+              node.aliases[prep.aliasIndex]?.allMergeKeyNames,
+            );
             continue;
           }
           mergeEntityIntoParent(
             prep.parents[i]!,
             entity as Record<string, any>,
             ctx.schema,
-            hopSubschema,
+            nodeSubschema,
             ctx,
             aliasSelection,
+            node.aliases[prep.aliasIndex]?.stitchKeyInjects,
           );
           if (prep.rememberEntities) {
-            rememberEntityForReuse(ctx, hopSubschema, prep.entityTypeName, prep.parents[i]!);
+            rememberEntityForReuse(ctx, nodeSubschema, prep.entityTypeName, prep.parents[i]!);
           }
         }
+        registerReuseProducer(ctx, node.id, prep.parents);
       }
     },
     err => {
-      ctx.errors.push(errorFromFetchThrow(err, hopSubschema, node.aliases[0]?.alias ?? fieldName));
+      ctx.errors.push(errorFromFetchThrow(err, nodeSubschema, node.aliases[0]?.alias ?? fieldName));
     },
   );
 }

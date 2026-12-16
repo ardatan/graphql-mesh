@@ -1,0 +1,249 @@
+import {
+  Kind,
+  type DocumentNode,
+  type FieldNode,
+  type GraphQLResolveInfo,
+  type OperationTypeNode,
+  type SelectionSetNode,
+} from 'graphql';
+import {
+  createRequest,
+  prepareGatewayDocument,
+  type DelegationContext,
+  type Subschema,
+} from '@graphql-tools/delegate';
+import { getDefinedRootType } from '@graphql-tools/utils';
+import { EMPTY_ARRAY, type PlanDraftNode, type StitchDelegatedDocument } from '../../types.js';
+import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
+
+function targetSchemaOf(subschema: Subschema) {
+  return subschema.transformedSchema ?? subschema.schema;
+}
+
+function argNames(
+  subschema: Subschema,
+  operation: OperationTypeNode,
+  fieldName: string,
+): string[] | undefined {
+  const schema = targetSchemaOf(subschema);
+  const root = getDefinedRootType(schema, operation);
+  const args = root.getFields()[fieldName]?.args;
+  if (args == null || args.length === 0) {
+    return undefined;
+  }
+  return args.map(arg => arg.name);
+}
+
+export function compileDelegatedDocument(
+  planCtx: PlanCtx,
+  subschema: Subschema,
+  operation: OperationTypeNode,
+  fieldName: string,
+  selectionSet: SelectionSetNode | undefined,
+  fieldNode: FieldNode,
+): StitchDelegatedDocument | undefined {
+  const schema = targetSchemaOf(subschema);
+  const args: Record<string, unknown> = Object.create(null);
+  const names = argNames(subschema, operation, fieldName);
+  if (names != null) {
+    for (const name of names) {
+      args[name] = null;
+    }
+  }
+  const info = {
+    schema: planCtx.schema,
+    fragments: stampFragments(planCtx),
+    operation: stampOperation(planCtx),
+    variableValues: {},
+    fieldNodes: [fieldNode],
+    fieldName,
+  } as unknown as GraphQLResolveInfo;
+  const request = createRequest({
+    subgraphName: subschema.name,
+    fragments: Object.values(stampFragments(planCtx)),
+    rootValue: undefined,
+    targetOperationName: stampOperation(planCtx).name?.value,
+    targetOperation: operation,
+    targetSchema: schema,
+    targetFieldName: fieldName,
+    selectionSet,
+    fieldNodes: [fieldNode],
+    context: planCtx.context,
+    info,
+    args,
+  });
+  const operationDefinition = request.document.definitions.find(
+    definition => definition.kind === Kind.OPERATION_DEFINITION,
+  );
+  if (operationDefinition == null || operationDefinition.kind !== Kind.OPERATION_DEFINITION) {
+    return undefined;
+  }
+  const field = operationDefinition.selectionSet.selections[0];
+  const argVariables: Record<string, string> = {};
+  if (field?.kind === Kind.FIELD) {
+    const fieldArgs = field.arguments;
+    if (fieldArgs != null) {
+      for (const argument of fieldArgs) {
+        if (argument.value.kind === Kind.VARIABLE) {
+          argVariables[argument.name.value] = argument.value.name.value;
+        }
+      }
+    }
+  }
+  const rawTransforms = subschema.transforms;
+  const delegationContext = {
+    subschema,
+    subschemaConfig: subschema,
+    targetSchema: subschema.schema,
+    operation,
+    fieldName,
+    context: planCtx.context,
+    info,
+    returnType: getDefinedRootType(schema, operation).getFields()[fieldName]?.type,
+    transforms: rawTransforms == null || rawTransforms.length === 0 ? EMPTY_ARRAY : rawTransforms,
+    transformedSchema: schema,
+    skipTypeMerging: true,
+  } as DelegationContext<any>;
+  const sourceDocument = prepareGatewayDocument(request.document, delegationContext);
+  const sourceOperation = sourceDocument.definitions.find(
+    definition => definition.kind === Kind.OPERATION_DEFINITION,
+  );
+  const sourceArgVariables: Record<string, string> = {};
+  if (sourceOperation?.kind === Kind.OPERATION_DEFINITION) {
+    const sourceField =
+      sourceOperation.selectionSet.selections.find(
+        selection => selection.kind === Kind.FIELD && selection.name.value === fieldName,
+      ) ??
+      sourceOperation.selectionSet.selections.find(
+        selection => selection.kind === Kind.FIELD && (selection.arguments?.length ?? 0) > 0,
+      );
+    if (sourceField?.kind === Kind.FIELD) {
+      const sourceArgs = sourceField.arguments;
+      if (sourceArgs != null) {
+        for (const argument of sourceArgs) {
+          if (argument.value.kind === Kind.VARIABLE) {
+            sourceArgVariables[argument.name.value] = argument.value.name.value;
+          }
+        }
+      }
+    }
+  }
+  const sourceVariableBinds = (() => {
+    const defs =
+      sourceOperation?.kind === Kind.OPERATION_DEFINITION
+        ? sourceOperation.variableDefinitions
+        : undefined;
+    if (defs == null || defs.length === 0) {
+      return undefined;
+    }
+    const argNameByVariable = new Map<string, string>();
+    for (const [argName, variableName] of Object.entries(sourceArgVariables)) {
+      argNameByVariable.set(variableName, argName);
+    }
+    return defs.map(definition => {
+      const name = definition.variable.name.value;
+      const argName = argNameByVariable.get(name);
+      return argName != null ? { name, argName } : { name };
+    });
+  })();
+  const variableNames = (() => {
+    const defs =
+      sourceOperation?.kind === Kind.OPERATION_DEFINITION
+        ? sourceOperation.variableDefinitions
+        : undefined;
+    if (defs == null || defs.length === 0) {
+      return undefined;
+    }
+    return defs.map(definition => definition.variable.name.value);
+  })();
+  return {
+    document: sourceDocument,
+    sourceDocument,
+    fieldName,
+    argVariables,
+    sourceArgVariables,
+    ...(sourceVariableBinds != null ? { sourceVariableBinds } : {}),
+    ...(variableNames != null ? { variableNames } : {}),
+  };
+}
+
+function stampFetch(
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  planCtx: PlanCtx,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
+  if (node.resolveToWrite && node.rootField) {
+    return {
+      ...node,
+      delegatedDocument: compileDelegatedDocument(
+        planCtx,
+        node.subschema,
+        node.resolveToWrite.operation ?? stampOperation(planCtx).operation,
+        node.rootField.name.value,
+        node.rootField.selectionSet,
+        node.rootField,
+      ),
+    };
+  }
+  if (node.rootField && node.subschema.transforms?.length) {
+    return {
+      ...node,
+      delegatedDocument: compileDelegatedDocument(
+        planCtx,
+        node.subschema,
+        stampOperation(planCtx).operation,
+        node.rootField.name.value,
+        node.rootField.selectionSet,
+        node.rootField,
+      ),
+    };
+  }
+  return node;
+}
+
+export function stampDelegatedDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  if (root.kind === 'Sequence' || root.kind === 'Parallel') {
+    return {
+      kind: root.kind,
+      nodes: root.nodes.map(node => stampDelegatedDocuments(node, planCtx)),
+    };
+  }
+  if (root.kind === 'Condition') {
+    return {
+      ...root,
+      ifClause: root.ifClause ? stampDelegatedDocuments(root.ifClause, planCtx) : undefined,
+      elseClause: root.elseClause ? stampDelegatedDocuments(root.elseClause, planCtx) : undefined,
+    };
+  }
+  if (root.kind === 'Island' || root.kind === 'Subscription') {
+    return root.continue
+      ? { ...root, continue: stampDelegatedDocuments(root.continue, planCtx) }
+      : root;
+  }
+  if (root.kind === 'Fetch') {
+    const stamped = stampFetch(root, planCtx);
+    return stamped.continue
+      ? { ...stamped, continue: stampDelegatedDocuments(stamped.continue, planCtx) }
+      : stamped;
+  }
+  if (root.kind === 'BatchFetch') {
+    const batch = root.resolveToBatch;
+    const stamped =
+      batch != null
+        ? {
+            ...root,
+            delegatedDocument: compileDelegatedDocument(
+              planCtx,
+              root.subschema,
+              batch.operation ?? stampOperation(planCtx).operation,
+              batch.rootField.name.value,
+              batch.rootField.selectionSet,
+              batch.rootField,
+            ),
+          }
+        : root;
+    return stamped.continue
+      ? { ...stamped, continue: stampDelegatedDocuments(stamped.continue, planCtx) }
+      : stamped;
+  }
+  return root;
+}

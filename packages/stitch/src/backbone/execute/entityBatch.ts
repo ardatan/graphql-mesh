@@ -1,5 +1,5 @@
-import { GraphQLError, Kind, OperationTypeNode } from 'graphql';
-import type { SelectionNode, SelectionSetNode } from 'graphql';
+import { GraphQLError, OperationTypeNode } from 'graphql';
+import type { SelectionSetNode } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { relocatedError } from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
@@ -11,11 +11,8 @@ import {
   mergeArgsFromKeys as mergeArgsFromKeysImport,
 } from '../mergeEntry.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, StitchPlanNode } from '../types.js';
-import {
-  bindMergeHopVariables as bindMergeHopVariablesImport,
-  isLeafOnlySelection as isLeafOnlySelectionImport,
-} from './batchFetchNode.js';
+import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
+import { bindMergeNodeVariables as bindMergeNodeVariablesImport } from './batchFetchNode.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
 import {
   batchedKeyIdentity as batchedKeyIdentityImport,
@@ -26,10 +23,7 @@ import {
   pushMergeFailureErrors as pushMergeFailureErrorsImport,
 } from './errors.js';
 import { getSubschemaExecutor as getSubschemaExecutorImport } from './executors.js';
-import {
-  classifyParentMergeKeys as classifyParentMergeKeysImport,
-  mergeKeyFieldNames as mergeKeyFieldNamesImport,
-} from './mergeKeys.js';
+import { classifyParentMergeKeys as classifyParentMergeKeysImport } from './mergeKeys.js';
 import { mergeEntityIntoParent as mergeEntityIntoParentImport } from './mergeResults.js';
 import { mergeVariableName as mergeVariableNameImport } from './variables.js';
 
@@ -38,57 +32,42 @@ const getStitchingInfo = getStitchingInfoImport;
 const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const mergeArgsFromKeys = mergeArgsFromKeysImport;
 const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
-const bindMergeHopVariables = bindMergeHopVariablesImport;
-const isLeafOnlySelection = isLeafOnlySelectionImport;
+const bindMergeNodeVariables = bindMergeNodeVariablesImport;
 const batchedKeyIdentity = batchedKeyIdentityImport;
 const rememberEntityForReuse = rememberEntityForReuseImport;
 const emitSatisfiabilityIfUnresolvable = emitSatisfiabilityIfUnresolvableImport;
 const pushMergeFailureErrors = pushMergeFailureErrorsImport;
 const getSubschemaExecutor = getSubschemaExecutorImport;
 const classifyParentMergeKeys = classifyParentMergeKeysImport;
-const mergeKeyFieldNames = mergeKeyFieldNamesImport;
 const mergeEntityIntoParent = mergeEntityIntoParentImport;
 const mergeVariableName = mergeVariableNameImport;
 
-export { mergeKeyFieldNames, parentHasMergeKeys, parentHasNullMergeKey } from './mergeKeys.js';
+export { parentHasMergeKeys, parentHasNullMergeKey } from './mergeKeys.js';
 
 /**
- * When an entity hop resolves to null, stamp merge-key / leaf fields from that
- * hop as `null` on the parent so later hops see explicit null-keys (not "never
+ * When an entity node resolves to null, stamp merge-key / leaf fields from that
+ * node as `null` on the parent so later nodes see explicit null-keys (not "never
  * fetched") and skip without SATISFIABILITY_ERROR.
  */
 export function markNullEntityKeys(
   parent: Record<string, any>,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
   stitchingInfo: StitchingInfo | undefined,
-  hopSelectionSet?: SelectionSetNode,
+  nodeSelectionSet?: SelectionSetNode,
+  nodeLeafNames?: readonly string[],
+  allMergeKeyNames?: readonly string[],
 ): void {
   const names = new Set<string>();
-  const info = stitchingInfo?.mergedTypes[entityTypeName];
-  if (info) {
-    for (const name of mergeKeyFieldNames(info.selectionSets.get(hopSubschema))) {
+  if (allMergeKeyNames != null) {
+    for (const name of allMergeKeyNames) {
       names.add(name);
     }
-    for (const ss of info.selectionSets.values()) {
-      for (const name of mergeKeyFieldNames(ss)) {
-        names.add(name);
-      }
-    }
   }
-  const collectLeaves = (selections: readonly SelectionNode[]) => {
-    for (const sel of selections) {
-      if (sel.kind === Kind.FIELD) {
-        if (sel.name.value !== '__typename' && !sel.selectionSet) {
-          names.add(sel.name.value);
-        }
-      } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-        collectLeaves(sel.selectionSet.selections);
-      }
+  if (nodeLeafNames != null) {
+    for (const name of nodeLeafNames) {
+      names.add(name);
     }
-  };
-  if (hopSelectionSet) {
-    collectLeaves(hopSelectionSet.selections);
   }
   for (const name of names) {
     if (!(name in parent)) {
@@ -105,20 +84,20 @@ export function normalizeExecutorRejection(err: unknown): Error {
 }
 
 /**
- * Batched type-merge hop: project keys once, one merge-field call for all
+ * Batched type-merge node: project keys once, one merge-field call for all
  * parents, index-merge. Uses MergedTypeConfig (`fieldName`/`argsFromKeys`) -
  * federation `_entities` or plain stitching `usersByIds` alike.
  */
 export function tryExecuteEntitiesBatch(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   parentsWithPaths: ParentWithGatewayPath[],
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   ctx: BackboneExecutionContext,
-  /** When false, skip remember — a later hop will not read this snapshot. */
+  /** When false, skip remember — a later node will not read this snapshot. */
   rememberEntities = true,
 ): MaybePromise<void> | undefined {
   const typeName = node.entityTypeName!;
-  const entry = getBatchedMergeEntry(hopSubschema, typeName);
+  const entry = getBatchedMergeEntry(nodeSubschema, typeName);
   if (!entry) {
     return undefined;
   }
@@ -128,7 +107,7 @@ export function tryExecuteEntitiesBatch(
   // Nested selections stay on the classic/grouped resolver path: a raw
   // `_entities` round-trip with deep selections can move more merge work onto
   // the gateway than N memoized classic resolves on this fixture.
-  if (!(node.document && isLeafOnlySelection(node.selectionSet))) {
+  if (!(node.document && node.leafOnly === true)) {
     return undefined;
   }
 
@@ -137,19 +116,17 @@ export function tryExecuteEntitiesBatch(
 
   const stitchingInfo = getStitchingInfo(ctx.schema);
   const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
-  // Hoist once per hop — was recomputed for every parent.
-  const keyFields = mergedTypeInfo
-    ? mergeKeyFieldNames(mergedTypeInfo.selectionSets.get(hopSubschema))
-    : [];
+  // Hoist once per node — was recomputed for every parent.
+  const keyFields = node.mergeKeyNames;
   const keyFn = entry.key;
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
   let anyUnsatisfiable = false;
   for (let i = 0; i < parents.length; i++) {
-    if (keyFields.length) {
+    if (keyFields?.length) {
       const keyState = classifyParentMergeKeys(parents[i]!, keyFields);
-      // Explicit null-keys (prior hop returned null entity): skip silently.
+      // Explicit null-keys (prior node returned null entity): skip silently.
       if (keyState === 'nullKey') {
         parentKeyIndex[i] = -1;
         continue;
@@ -161,11 +138,13 @@ export function tryExecuteEntitiesBatch(
           emitSatisfiabilityIfUnresolvable(
             ctx,
             parents[i]!,
-            hopSubschema,
+            nodeSubschema,
             typeName,
             node.selectionSet,
             parentGatewayPaths[i] ?? node.flattenPaths?.[0] ?? [],
             mergedTypeInfo,
+            node.leafKeySelection,
+            keyFields,
           )
         ) {
           parentKeyIndex[i] = -1;
@@ -214,6 +193,7 @@ export function tryExecuteEntitiesBatch(
             parentGatewayPaths[i] ?? [],
             node.selectionSet,
             typeof parentTypeName === 'string' ? parentTypeName : undefined,
+            node.leafKeySelection,
           );
         }
       }
@@ -235,6 +215,7 @@ export function tryExecuteEntitiesBatch(
           parentGatewayPaths[i] ?? [],
           node.selectionSet,
           typeof parentTypeName === 'string' ? parentTypeName : undefined,
+          node.leafKeySelection,
         );
         continue;
       }
@@ -244,10 +225,12 @@ export function tryExecuteEntitiesBatch(
         }
         markNullEntityKeys(
           parents[i]!,
-          hopSubschema,
+          nodeSubschema,
           typeName,
           getStitchingInfo(ctx.schema),
           node.selectionSet,
+          node.nullEntityLeafNames,
+          node.allMergeKeyNames,
         );
         continue;
       }
@@ -258,6 +241,7 @@ export function tryExecuteEntitiesBatch(
         node.subschema,
         ctx,
         node.selectionSet,
+        node.stitchKeyInjects,
       );
       if (rememberEntities) {
         rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);
@@ -265,23 +249,23 @@ export function tryExecuteEntitiesBatch(
     }
   };
 
-  const args = bindMergeHopVariables(
-    mergeArgsFromKeys(entry, keys, hopSubschema.schema),
+  const args = bindMergeNodeVariables(
+    mergeArgsFromKeys(entry, keys, nodeSubschema.schema),
     node.variableNames,
     ctx,
     node.mergeVariableName,
   );
-  const executor = getSubschemaExecutor(hopSubschema, ctx.contextValue);
+  const executor = getSubschemaExecutor(nodeSubschema, ctx.contextValue);
   return handleMaybePromise(
     () =>
       executor({
         document: node.document!,
         variables: args,
         context: ctx.contextValue,
-        rootValue: hopSubschema.rootValue ?? ctx.rootValue,
+        rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
-        subgraphName: hopSubschema.name,
+        subgraphName: nodeSubschema.name,
       } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
@@ -313,6 +297,7 @@ export function tryExecuteEntitiesBatch(
                   gatewayPrefix,
                   node.selectionSet,
                   typeof parentTypeName === 'string' ? parentTypeName : undefined,
+                  node.leafKeySelection,
                 );
                 keyIndicesWithLeafErrors.add(keyIdx);
               } else {
@@ -337,6 +322,7 @@ export function tryExecuteEntitiesBatch(
                 parentGatewayPaths[i] ?? [mergeField],
                 node.selectionSet,
                 typeof parentTypeName === 'string' ? parentTypeName : undefined,
+                node.leafKeySelection,
               );
             }
           } else {

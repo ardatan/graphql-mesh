@@ -291,7 +291,7 @@ interface SchemaGeneration {
   /**
    * Number of in-flight operations pinned to this generation. Incremented once
    * per operation (in the gateway's onExecute) and held until that operation
-   * fully completes — i.e. across all of its subgraph hops. A superseded
+   * fully completes — i.e. across all of its subgraph requests. A superseded
    * generation is disposed once this reaches zero.
    */
   inFlight: number;
@@ -675,7 +675,7 @@ export class UnifiedGraphManager<TContext> implements AsyncDisposable {
   /**
    * Pin the generation serving `schema` for the lifetime of one operation, so it
    * is not disposed while the operation is still running across all of its
-   * subgraph hops. Returns a lease exposing the pinned generation's executor —
+   * subgraph requests. Returns a lease exposing the pinned generation's executor —
    * the operation must execute through it (not through the current generation's,
    * which may already be a newer one) — and an idempotent release callback.
    * Returns undefined if `schema` is not a known live generation; the operation

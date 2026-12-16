@@ -1,7 +1,7 @@
 import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
-import { collectExecutableHops } from '../../planSchedule.js';
-import type { StitchPlanNode } from '../../types.js';
+import { collectExecutableNodes } from '../../planDependencies.js';
+import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { assignDepsOnly } from './annotateMore.js';
 import { fetchDependsOn } from './dependsOnCore.js';
@@ -93,46 +93,52 @@ export function selectionCovers(source: SelectionSetNode, needed: SelectionSetNo
 }
 
 /**
- * Annotate entity hops that can copy fields from an earlier hop they already
+ * Annotate entity nodes that can copy fields from an earlier node they already
  * wait on (same entity type, covering selection — nested trees included).
  * Always on for queries. Adds a same-subgraph wait when a covering predecessor
  * would otherwise race the copy.
  */
-export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): StitchPlanNode {
-  const hops: Array<
-    | Extract<StitchPlanNode, { kind: 'Fetch' }>
-    | Extract<StitchPlanNode, { kind: 'BatchFetch' }>
-    | Extract<StitchPlanNode, { kind: 'Island' }>
+export function annotateEntityReuse(root: PlanDraftNode, _planCtx: PlanCtx): PlanDraftNode {
+  const nodes: Array<
+    | Extract<PlanDraftNode, { kind: 'Fetch' }>
+    | Extract<PlanDraftNode, { kind: 'BatchFetch' }>
+    | Extract<PlanDraftNode, { kind: 'Island' }>
   > = [];
-  collectExecutableHops(root, hops, {});
-  const byId = new Map<string, (typeof hops)[number]>();
-  for (const h of hops) {
+  collectExecutableNodes(root, nodes, {});
+  const byId = new Map<string, (typeof nodes)[number]>();
+  for (const h of nodes) {
     for (const id of h.completesIds?.length ? h.completesIds : h.id ? [h.id] : []) {
       byId.set(id, h);
     }
   }
 
-  const coveringSources = (hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): string[] => {
-    if (!hop.entityTypeName || hop.rootField) {
+  const coveringSources = (node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string[] => {
+    if (!node.entityTypeName || node.rootField) {
       return [];
     }
-    const needed = hop.selectionSet;
-    const selfIds = new Set(hop.completesIds?.length ? hop.completesIds : hop.id ? [hop.id] : []);
+    const needed = node.selectionSet;
+    const selfIds = new Set(
+      node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
+    );
     const seen = new Set<string>();
     const out: string[] = [];
-    const stack = [...(hop.dependsOn ?? [])];
+    const seedDeps = node.dependsOn;
+    const stack = seedDeps != null && seedDeps.length > 0 ? [...seedDeps] : [];
     while (stack.length) {
       const id = stack.pop()!;
       if (seen.has(id) || selfIds.has(id)) continue;
       seen.add(id);
       const src = byId.get(id);
-      if (!src || src === hop) continue;
-      for (const d of src.dependsOn ?? []) {
-        if (!selfIds.has(d)) {
-          stack.push(d);
+      if (!src || src === node) continue;
+      const srcDeps = src.dependsOn;
+      if (srcDeps != null) {
+        for (const d of srcDeps) {
+          if (!selfIds.has(d)) {
+            stack.push(d);
+          }
         }
       }
-      if (src.kind === 'Fetch' && src.entityTypeName === hop.entityTypeName) {
+      if (src.kind === 'Fetch' && src.entityTypeName === node.entityTypeName) {
         if (selectionCovers(src.selectionSet, needed)) {
           const srcId = src.id ?? id;
           if (!selfIds.has(srcId)) {
@@ -155,7 +161,7 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
           continue;
         }
         for (const a of src.aliases) {
-          if (a.entityTypeName === hop.entityTypeName && selectionCovers(a.selectionSet, needed)) {
+          if (a.entityTypeName === node.entityTypeName && selectionCovers(a.selectionSet, needed)) {
             const srcId = src.id ?? id;
             if (!selfIds.has(srcId)) {
               out.push(srcId);
@@ -168,7 +174,7 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
     return out;
   };
 
-  const rewrite = (node: StitchPlanNode): StitchPlanNode => {
+  const rewrite = (node: PlanDraftNode): PlanDraftNode => {
     if (node.kind === 'Fetch' && node.entityTypeName && !node.rootField) {
       const reuseFrom = coveringSources(node);
       if (!reuseFrom.length) {
@@ -177,7 +183,8 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
       const selfIds = new Set(
         node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [],
       );
-      const deps = new Set(node.dependsOn ?? []);
+      const seed = node.dependsOn;
+      const deps = seed != null && seed.length > 0 ? new Set(seed) : new Set<string>();
       for (const id of reuseFrom) {
         if (!selfIds.has(id)) {
           deps.add(id);
@@ -221,14 +228,14 @@ export function annotateEntityReuse(root: StitchPlanNode, _planCtx: PlanCtx): St
  * Attach id/dependsOn for dataflow execute from `fetchDependsOn` (path /
  * @requires / keys). Final plans flatten Sequence/Parallel afterward.
  *
- * `serializeSequences`: mutations - later Sequence siblings wait on every hop
+ * `serializeSequences`: mutations - later Sequence siblings wait on every node
  * completed by earlier siblings (document order / shared subgraph state).
  * Islands always gate their `continue` subgraph.
  */
-export function annotateFetchDeps(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function annotateFetchDeps(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   // Mutations: Sequence siblings wait via dependsOn (document order).
   const serializeSequences = planCtx.operation.operation === 'mutation';
-  const fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+  const fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(root, fetches);
   if (!fetches.length) {
     // Still annotate Islands when the plan is Island-only.

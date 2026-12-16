@@ -3,11 +3,15 @@ import {
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
-import { copyPlanResolvedFields, PLAN_RESOLVED_KEYS } from '../planResolvedFields.js';
+import {
+  copyPlanResolvedFields as copyPlanResolvedFieldsImport,
+  PLAN_RESOLVED_KEYS,
+} from '../planResolvedFields.js';
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
+const copyPlanResolvedFields = copyPlanResolvedFieldsImport;
 const hasOwn = Object.prototype.hasOwnProperty;
 
 /** Own-property probe; avoids `in` prototype walks on hot projection objects. */
@@ -20,7 +24,7 @@ export function isPlainObject(value: object): boolean {
   return proto === Object.prototype || proto === null;
 }
 
-/** Keep ExternalObject annotations across projection (aliases / entity hops). */
+/** Keep ExternalObject annotations across projection (aliases / entity nodes). */
 export function copyExternalObjectAnnotations(from: object, to: Record<string, any>): void {
   const src = from as any;
   if (hasOwnAnnotation(from, OBJECT_SUBSCHEMA_SYMBOL)) {

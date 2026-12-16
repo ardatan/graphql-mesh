@@ -3,8 +3,9 @@
  * base Bench snapshot or the previous successful Bench run on the same PR
  * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
  * Mesh <= base / previous; no hop %). Cold plan time may rise up to 5% vs
- * those same base and previous peers (`current > reference * 1.05` fails).
- * A missing peer is skipped. Plan time is not gated against the other planner.
+ * base (`current > base * 1.05` fails), and vs `max(previous, base)` when a
+ * previous Bench exists. A missing peer is skipped. Plan time is not gated
+ * against the other planner.
  */
 
 /** Floor for sticky Hz-ratio comparisons vs base / previous (5% drop allowed). */
@@ -511,10 +512,14 @@ export function compareStickySnapshots(
         vsBase = `${meshMs.toFixed(1)} (no \`${baseBranch}\` plan time)`;
       }
       if (isFiniteNumber(prevMs) && !refs.firstCommit) {
+        // Previous Bench may land on a faster runner than `master` (common after
+        // rebase). Gate previous against max(previous, base) so a lucky previous
+        // colder than base cannot fail a PR that still matches base plan time.
+        const prevPeerMs = isFiniteNumber(baseMs) ? Math.max(prevMs, baseMs) : prevMs;
         const delta = (meshMs - prevMs) / prevMs;
         const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
         vsPrev = `${meshMs.toFixed(1)} vs ${prevMs.toFixed(1)} (${pct})`;
-        if (planTimeRegressed(meshMs, prevMs)) {
+        if (planTimeRegressed(meshMs, prevPeerMs)) {
           planBad = true;
           regressions.push(
             `${name} Mesh plan ms: ${meshMs.toFixed(1)} > ${prevLabel} ${prevMs.toFixed(1)} (${pct})`,
@@ -532,7 +537,7 @@ export function compareStickySnapshots(
     }
     planTimeLines.push(
       '',
-      `_Plan-time gate: Mesh plan ms <= \`${baseBranch}\` and previous commit * 1.05 (lower is better). Router QP ms and Mesh/QP are shown for comparison and are not a Mesh <= QP gate._`,
+      `_Plan-time gate: Mesh plan ms <= \`${baseBranch}\` * 1.05, and <= max(previous, \`${baseBranch}\`) * 1.05 when a previous Bench exists (lower is better). Router QP ms and Mesh/QP are shown for comparison and are not a Mesh <= QP gate._`,
     );
   }
 

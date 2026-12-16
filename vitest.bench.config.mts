@@ -1,10 +1,14 @@
 import { defineConfig } from 'vitest/config';
 
-// Vite otherwise bypasses node_modules to native Node; Mesh packages that match
-// tsconfig paths / duplicate graphql copies need to be inlined (same as Hive Gateway).
+// Vite otherwise bypasses node_modules to native Node; Mesh workspace packages
+// that match tsconfig paths / duplicate graphql copies need to be inlined
+// (same as Hive Gateway). Keep published @graphql-tools/utils and
+// @graphql-tools/executor external so federation benches do not pay Vite
+// export-getter tax on Path.addPath / CompactExecutionResultMap (see
+// https://vitest.dev/guide/benchmarking#module-runner-overhead).
 const inline = [
   /@graphql-mesh\/.*/,
-  /@graphql-tools\/.*/,
+  /@graphql-tools\/(?!utils(?:\/|$)|executor(?:\/|$)).*/,
   /@omnigraph\/.*/,
   /@apollo\/.*/,
   /@graphql-hive\/.*/,

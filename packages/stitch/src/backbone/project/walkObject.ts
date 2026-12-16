@@ -16,8 +16,8 @@ import {
   PLAN_RESOLVED_KEYS,
 } from '../planResolvedFields.js';
 import {
-  copyExternalObjectAnnotations,
-  hasOwnAnnotation,
+  copyExternalObjectAnnotations as copyExternalObjectAnnotationsImport,
+  hasOwnAnnotation as hasOwnAnnotationImport,
   isPlainObject as isPlainObjectImport,
 } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
@@ -40,6 +40,8 @@ const noteMissedNonNullField = noteMissedNonNullFieldImport;
 const projectPlannedValue = projectPlannedValueImport;
 const collectProjectionFields = collectProjectionFieldsImport;
 const isPlainObject = isPlainObjectImport;
+const copyExternalObjectAnnotations = copyExternalObjectAnnotationsImport;
+const hasOwnAnnotation = hasOwnAnnotationImport;
 
 /** GraphQL Int bounds (graphql-js GRAPHQL_MAX_INT / GRAPHQL_MIN_INT). */
 const GRAPHQL_MAX_INT = 2147483647;
@@ -233,7 +235,7 @@ function projectObjectInPlace(
   objectFromSubgraph: boolean,
 ): Record<string, any> | null | undefined {
   // Stable projection field lists are plan-cached identities — prep keep bag
-  // once per list instead of per projected object (hop/projection fusion).
+  // once per list instead of per projected object (node/projection fusion).
   const prep = prepInPlaceFields(fields);
   if (!prep.ok) {
     return undefined;
@@ -341,7 +343,17 @@ function projectObjectInPlace(
       Reflect.deleteProperty(value, key);
     }
   }
-  stripWireAnnotations(value);
+  // Plain-bag lean wire: only the root bag carries OBJECT_SUBSCHEMA; nested
+  // objects inherit fromSubgraph via threading — skip annotation delete +
+  // setPrototypeOf when already clean (Exp-style sticky hot path).
+  if (
+    hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL) ||
+    hasOwnAnnotation(value, FIELD_SUBSCHEMA_MAP_SYMBOL) ||
+    hasOwnAnnotation(value, UNPATHED_ERRORS_SYMBOL) ||
+    hasOwnAnnotation(value, PLAN_RESOLVED_KEYS)
+  ) {
+    stripWireAnnotations(value);
+  }
   if (Object.getPrototypeOf(value) !== null) {
     Object.setPrototypeOf(value, null);
   }
@@ -361,7 +373,7 @@ export function projectObjectWithPlan(
    */
   objectFromSubgraph = false,
 ): Record<string, any> | null {
-  const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableDefaults);
+  const fields = collectProjectionFields(plan, ctx.variableValues, ctx.variableCoercers);
   const objectIsSubgraph = objectFromSubgraph || hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL);
   if (ctx.inPlaceWire && !ctx.trackPaths && isPlainObject(value)) {
     const inPlace = projectObjectInPlace(

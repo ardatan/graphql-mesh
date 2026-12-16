@@ -6,7 +6,7 @@ import {
   type SelectionNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
-import type { StitchPlanNode } from '../types.js';
+import type { PlanDraftNode } from '../types.js';
 import {
   filterSelectionTreeForSubschema,
   selectionFullyLocalOnSubschema,
@@ -18,14 +18,14 @@ import { ensureTypename, selectionSetOf } from './selection/setBasics.js';
  * When a nested field is only reachable by re-fetching the parent entity on
  * another subgraph (parent-entity-call), emit that entity Fetch directly.
  */
-export function planParentEntityNestedHop(
+export function planParentEntityNestedNode(
   stitchingInfo: StitchingInfo,
   entityTypeName: string,
   sourceSubschema: Subschema,
   fieldNode: FieldNode,
   flattenPath: Array<string | number>,
   fragments: Record<string, FragmentDefinitionNode>,
-): StitchPlanNode | null {
+): PlanDraftNode | null {
   if (!stitchingInfo.mergedTypes[entityTypeName]) {
     return null;
   }
@@ -57,7 +57,7 @@ export function planParentEntityNestedHop(
 
 /** Strip bridge selections to fields the Fetch's subschema can actually query. */
 export function filterBridgesForRootFetch(
-  node: StitchPlanNode,
+  node: PlanDraftNode,
   bridges: readonly SelectionNode[],
   stitchingInfo: StitchingInfo,
   gatewaySchema: GraphQLSchema,
@@ -84,7 +84,7 @@ export function filterBridgesForRootFetch(
 
 /** Add selections (e.g. requires bridges) into every root Fetch of a plan node. */
 export function injectSelectionsIntoRootFetches(
-  node: StitchPlanNode,
+  node: PlanDraftNode,
   extra: readonly SelectionNode[],
   /**
    * When set, each Fetch only receives the subset of `extra` valid on its
@@ -95,7 +95,7 @@ export function injectSelectionsIntoRootFetches(
     gatewaySchema: GraphQLSchema;
     parentTypeName: string;
   },
-): StitchPlanNode {
+): PlanDraftNode {
   if (node.kind === 'Fetch' && node.rootField) {
     const toInject = filterCtx
       ? filterBridgesForRootFetch(

@@ -20,6 +20,7 @@ import {
   type VariableDefinitionNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { getDefinedRootType } from '@graphql-tools/utils';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
@@ -28,7 +29,8 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
-import type { StitchBatchAlias, StitchPlanNode } from './types.js';
+import { flattenSameTypeSelections } from './plan/selection/setBasics.js';
+import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -266,8 +268,9 @@ function providedLeafFilterFor(
 
 /**
  * Hive QP strips selections to what the target subgraph can resolve - at plan
- * time. Recurse into nested selections; inject `__typename` for later entity
- * matching. Fragment spreads become inline fragments when the type exists.
+ * time. Recurse into nested selections; inject `__typename` only under abstract
+ * parents (concrete types rely on gateway stamp). Same-type fragment spreads /
+ * untyped inlines expand in place instead of nested `... on Type` wrappers.
  *
  * When a field is absent from the subgraph but `fieldNodesByField` lists key
  * deps that *are* present (e.g. Book.author @resolveTo -> authorId), those deps
@@ -505,7 +508,7 @@ export function filterSelectionSetForSubschema(
       }
       if (!field) {
         // Field absent on this subgraph - still pull key deps (authorId for
-        // Book.author; Book.sku → id) so nested entity hops can resolve.
+        // Book.author; Book.sku → id) so nested entity nodes can resolve.
         // fieldNodesByField is keyed by concrete types; under an abstract
         // parent (Product.sku) also consult each possible concrete.
         const pushDeps = (deps: readonly FieldNode[] | undefined) => {
@@ -617,7 +620,24 @@ export function filterSelectionSetForSubschema(
         fieldNodesByField,
         provided && on === typeName ? provided : undefined,
       );
-      if (filtered.selections.length) {
+      if (!filtered.selections.length) {
+        continue;
+      }
+      // Same-type / untyped inline with no directives: expand in place so we
+      // do not emit nested `... on Review { ... }` under an already-Review parent
+      // (Router keeps shared fragments / flat fields instead).
+      if ((!sel.typeCondition || on === typeName) && !(sel.directives && sel.directives.length)) {
+        for (const s of filtered.selections) {
+          if (s.kind === Kind.FIELD) {
+            if (s.name.value === '__typename') {
+              hasTypename = true;
+            }
+            pushField(s);
+          } else {
+            next.push(s);
+          }
+        }
+      } else {
         next.push({ ...sel, selectionSet: filtered });
       }
       continue;
@@ -639,19 +659,42 @@ export function filterSelectionSetForSubschema(
         fieldNodesByField,
         provided && on === typeName ? provided : undefined,
       );
-      if (filtered.selections.length) {
+      if (!filtered.selections.length) {
+        continue;
+      }
+      const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+      // Same-type spread with no directives: expand in place (avoids rewriting
+      // `...Review` as `... on Review { ... }` under Review).
+      if (on === typeName && directives.length === 0) {
+        for (const s of filtered.selections) {
+          if (s.kind === Kind.FIELD) {
+            if (s.name.value === '__typename') {
+              hasTypename = true;
+            }
+            pushField(s);
+          } else {
+            next.push(s);
+          }
+        }
+      } else {
         next.push({
           kind: Kind.INLINE_FRAGMENT,
           typeCondition: {
             kind: Kind.NAMED_TYPE,
             name: { kind: Kind.NAME, value: on },
           },
+          directives: directives.length ? directives : undefined,
           selectionSet: filtered,
         });
       }
     }
   }
-  if (!hasTypename) {
+  // Concrete object parents already have a known runtime type (typed entity
+  // arm or field return). Auto-injecting `__typename` on every nested object
+  // bloats subgraph docs (~20 typenames vs Router ~3 on this fixture). Abstract
+  // parents still need it for discrimination; gateway merge stamps concrete
+  // typenames when the subgraph omits them.
+  if (!hasTypename && !isObjectType(type)) {
     next.unshift(TYPENAME_FIELD);
   }
   return { kind: Kind.SELECTION_SET, selections: next };
@@ -759,7 +802,7 @@ function buildRootFetchDocument(
   fieldNode: FieldNode,
   subgraphSchema: GraphQLSchema,
   operationType: OperationDefinitionNode['operation'] = operation.operation,
-): { document: DocumentNode; variableNames: readonly string[] } {
+): { document: DocumentNode; variableNames: readonly string[] | undefined } {
   // Keep nested @skip/@include for subgraph evaluation (provides-scope /
   // Condition). Root Condition nodes strip only the root field's own
   // directives before planning.
@@ -770,15 +813,31 @@ function buildRootFetchDocument(
   // (Book.title, Product.categories, User.name) that federation still
   // resolves on the providing root. Gateway-only merge keys (Product.pid)
   // are kept out earlier via raw-schema dep checks in partition/inject.
+  //
+  // Do flatten same-type inline fragments + dedupe response keys so hop docs
+  // match Router QP flat shape (`users{__typename id…}` not
+  // `users{...on User{id…}__typename id}`).
   let cleaned = fieldNode;
   if (cleaned.selectionSet) {
+    let selectionSet = rewriteNullabilityConflicts(cleaned.selectionSet, subgraphSchema);
+    try {
+      const rootType = getDefinedRootType(subgraphSchema, operationType);
+      const fieldType = rootType.getFields()[cleaned.name.value]?.type;
+      const named = fieldType != null ? getNamedType(fieldType) : undefined;
+      selectionSet =
+        named != null && isObjectType(named)
+          ? flattenSameTypeSelections(selectionSet, named.name)
+          : flattenSameTypeSelections(selectionSet);
+    } catch {
+      selectionSet = flattenSameTypeSelections(selectionSet);
+    }
     cleaned = {
       ...cleaned,
-      selectionSet: rewriteNullabilityConflicts(cleaned.selectionSet, subgraphSchema),
+      selectionSet,
     };
   }
   const usedVars = collectUsedVariableNames(cleaned);
-  const variableNames = [...usedVars];
+  const variableNames = usedVars.size === 0 ? undefined : [...usedVars];
   const filteredDefs = filterVariableDefinitions(operation.variableDefinitions, usedVars);
   return {
     document: {
@@ -815,7 +874,7 @@ export interface PreparePlanDocumentsOptions {
  * Original selectionSets stay intact for Transformer fallback on nested/abstract.
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
-export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function preparePlanDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   return preparePlanDocumentsWithOptions(root, {
     operation: planCtx.operation,
     fragments: planCtx.fragments,
@@ -826,9 +885,9 @@ export function preparePlanDocuments(root: StitchPlanNode, planCtx: PlanCtx): St
 }
 
 function preparePlanDocumentsWithOptions(
-  root: StitchPlanNode,
+  root: PlanDraftNode,
   options: PreparePlanDocumentsOptions,
-): StitchPlanNode {
+): PlanDraftNode {
   const { operation, fragments, fieldNodesByField, stitchingInfo, gatewaySchema } = options;
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
@@ -878,14 +937,28 @@ function preparePlanDocumentsWithOptions(
     if (!root.entityTypeName) {
       return preparedContinue !== root.continue ? { ...root, continue: preparedContinue } : root;
     }
+    // Contextual Fetches send the unfiltered selection after context-arg
+    // rewrite. That document is stamped after coalesce, once node selection is final.
+    if (root.contextArguments?.length) {
+      return {
+        ...root,
+        document: undefined,
+        variableNames: undefined,
+        mergeVariableName: undefined,
+        continue: preparedContinue,
+      };
+    }
     const schema = targetSchema(root.subschema);
-    const filtered = filterSelectionSetForSubschema(
-      root.selectionSet,
+    const filtered = flattenSameTypeSelections(
+      filterSelectionSetForSubschema(
+        root.selectionSet,
+        root.entityTypeName,
+        schema,
+        fragments,
+        fieldNodesByField,
+        providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
+      ),
       root.entityTypeName,
-      schema,
-      fragments,
-      fieldNodesByField,
-      providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
     );
     const entry = getBatchedMergeEntry(root.subschema, root.entityTypeName);
     const built =
@@ -912,7 +985,7 @@ function preparePlanDocumentsWithOptions(
     };
   }
   if (root.kind === 'BatchFetch') {
-    // `@resolveTo` batch hops call a subgraph root field via resolveToBatch;
+    // `@resolveTo` batch nodes call a subgraph root field via resolveToBatch;
     // skip entity merge-document prep (no MergedTypeConfig for the parent).
     if (root.resolveToBatch) {
       return root.continue
@@ -925,13 +998,16 @@ function preparePlanDocumentsWithOptions(
     const schema = targetSchema(root.subschema);
     const filteredAliases = root.aliases.map(a => ({
       ...a,
-      selectionSet: filterSelectionSetForSubschema(
-        a.selectionSet,
+      selectionSet: flattenSameTypeSelections(
+        filterSelectionSetForSubschema(
+          a.selectionSet,
+          a.entityTypeName,
+          schema,
+          fragments,
+          fieldNodesByField,
+          providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
+        ),
         a.entityTypeName,
-        schema,
-        fragments,
-        fieldNodesByField,
-        providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
       ),
     }));
     // One prebuilt doc only when every alias shares the same merge field + arg.

@@ -7,22 +7,22 @@ import {
   type GraphQLNamedType,
 } from 'graphql';
 import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
-import { delegateToSchema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import {
-  deepSetPath,
-  errorFromFetchThrow,
-  isGraphQLErrorLike,
-  maybeAbortMutationAfterNullifiedRoot,
-  responsePathFromSegments,
-} from '../../../executeStitchPlan.js';
 import {
   applyResolveToJsonSelection,
   resolveToJsonSourceArgsUsesBatch,
 } from '../../../plan/resolveTo/jsonSelection/index.js';
 import type { BackboneExecutionContext } from '../../../types.js';
-import { resolveToHopReturnType } from '../write.js';
+import { deepSetPath } from '../../batchFetchNode.js';
+import { executeDelegatedDocument } from '../../delegateDocument.js';
+import {
+  errorFromFetchThrow,
+  isGraphQLErrorLike,
+  maybeAbortMutationAfterNullifiedRoot,
+  responsePathFromSegments,
+} from '../../errors.js';
+import { resolveToNodeReturnType } from '../write.js';
 import { clonePlainBatchArgs, jsonBatchParentIdentity } from './identity.js';
 import { mapResolveToBatchResults } from './mapResults.js';
 import type { BatchArgGroup, ResolveToBatchNode, ResolveToBatchParent } from './types.js';
@@ -128,7 +128,7 @@ export function runResolveToBatchGroup({
     }
   }
   // Classic keysArg packing is independent of JSON arg mapping (e.g. locale
-  // from `$context` plus `ids` from keyField). `$batch` hops omit keysArg.
+  // from `$context` plus `ids` from keyField). `$batch` nodes omit keysArg.
   if (keysArg) {
     deepSetPath(args, keysArg, keys);
   }
@@ -208,25 +208,26 @@ export function runResolveToBatchGroup({
     });
   };
 
-  const hopOperation = sourceOperation ?? OperationTypeNode.QUERY;
-  const hopReturnType = resolveToHopReturnType(
+  const nodeOperation = sourceOperation ?? OperationTypeNode.QUERY;
+  const nodeReturnType = resolveToNodeReturnType(
     node.subschema,
-    hopOperation,
+    nodeOperation,
     sourceField.name.value,
   );
   return handleMaybePromise(
     () =>
-      delegateToSchema({
-        schema: node.subschema,
-        operation: hopOperation,
-        fieldName: sourceField.name.value,
-        args,
-        selectionSet: sourceField.selectionSet,
-        context: ctx.contextValue,
-        info: info as any,
-        returnType: hopReturnType,
-        skipTypeMerging: true,
-      }),
+      node.delegatedDocument != null
+        ? executeDelegatedDocument(
+            node.delegatedDocument,
+            node.subschema,
+            args,
+            ctx,
+            info as any,
+            nodeReturnType,
+          )
+        : Promise.reject(
+            new Error('resolveTo batch node is missing a plan-time delegated document'),
+          ),
     value => {
       if (value instanceof Error || isGraphQLErrorLike(value)) {
         writeErrorToGroupParents(value);

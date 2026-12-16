@@ -37,7 +37,7 @@ export function parentMatchesTypeGuard(
 }
 
 /**
- * Verify fragment type conditions inherited from ancestor depths along a hop's
+ * Verify fragment type conditions inherited from ancestor depths along a node's
  * flatten path (e.g. `... on ProductEvent { details { author { name } } }`),
  * checking each guard against `ancestors[guard.depth]` from
  * `collectEntitiesWithAncestorsAtPath`.

@@ -1,143 +1,98 @@
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
-import type { BackboneExecutionContext, StitchPlanProgram } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNodes } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
 import { executeCompiledBatchFetch, tryCompileBatchFetch } from './compiledBatch.js';
-import { runOneHop } from './dataflow.js';
+import { runOneNode } from './dataflow.js';
 import { executeFetchNode, prefetchEntityFetch } from './fetchNode.js';
+import {
+  executeLeanScheduleSelection,
+  nodeUsesThinRunner,
+  planEnablesLeanSchedule,
+} from './leanSchedule.js';
+import { prefetchPlanFor } from './prefetchSchedule.js';
 
-const runnersByProgram = new WeakMap<
-  StitchPlanProgram,
+const runnersBySelection = new WeakMap<
+  QueryPlanNodes,
   Array<(ctx: BackboneExecutionContext) => MaybePromise<void>>
 >();
 
-type PrefetchPlan = {
-  /** Hop indices that have a prefetch. */
-  indices: number[];
-  /** Initial in-degree for each hop (0 if no prefetch). */
-  waits: number[];
-  /** When hop j completes, which prefetch waits to decrement. */
-  release: number[][];
-};
-
-const prefetchByProgram = new WeakMap<StitchPlanProgram, PrefetchPlan | null>();
-
-function hopCompletesIds(hop: StitchPlanProgram['hops'][number]): string[] {
-  if (hop.completesIds?.length) {
-    return hop.completesIds;
-  }
-  return hop.id ? [hop.id] : [];
-}
-
-function prefetchPlanFor(program: StitchPlanProgram): PrefetchPlan | null {
-  let cached = prefetchByProgram.get(program);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const n = program.hops.length;
-  const idOwner = new Map<string, number>();
-  for (let i = 0; i < n; i++) {
-    for (const id of hopCompletesIds(program.hops[i]!)) {
-      idOwner.set(id, i);
-    }
-  }
-  const waits = new Array<number>(n).fill(0);
-  const release: number[][] = Array.from({ length: n }, () => []);
-  const indices: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const hop = program.hops[i]!;
-    if (
-      hop.kind !== 'Fetch' ||
-      !hop.prefetchDependsOn?.length ||
-      !hop.prefetchFlattenPaths?.length
-    ) {
-      continue;
-    }
-    const preds = new Set<number>();
-    for (const dep of hop.prefetchDependsOn) {
-      const j = idOwner.get(dep);
-      if (j == null || j === i) {
-        continue;
-      }
-      preds.add(j);
-    }
-    if (!preds.size) {
-      continue;
-    }
-    // Prefetch must start strictly earlier than the real hop.
-    const fullPreds = new Set<number>();
-    for (const dep of hop.dependsOn ?? []) {
-      const j = idOwner.get(dep);
-      if (j != null && j !== i) {
-        fullPreds.add(j);
-      }
-    }
-    if (preds.size >= fullPreds.size) {
-      continue;
-    }
-    indices.push(i);
-    waits[i] = preds.size;
-    for (const j of preds) {
-      release[j]!.push(i);
-    }
-  }
-  cached = indices.length ? { indices, waits, release } : null;
-  prefetchByProgram.set(program, cached);
-  return cached;
-}
-
-function runnersFor(program: StitchPlanProgram) {
-  let runners = runnersByProgram.get(program);
+function runnersFor(execution: QueryPlanNodes) {
+  let runners = runnersBySelection.get(execution);
   if (runners == null) {
-    runners = program.hops.map(hop => {
-      if (hop.kind === 'BatchFetch') {
-        const compiled = hop.runIf == null ? tryCompileBatchFetch(hop) : null;
+    runners = execution.nodes.map(node => {
+      if (node.kind === 'BatchFetch') {
+        const compiled = node.runIf == null ? tryCompileBatchFetch(node) : null;
         if (compiled != null) {
           return (ctx: BackboneExecutionContext) => executeCompiledBatchFetch(compiled, ctx);
         }
-        if (hop.runIf == null) {
-          return (ctx: BackboneExecutionContext) => executeBatchFetchNode(hop, ctx);
+        if (node.runIf == null) {
+          return (ctx: BackboneExecutionContext) => executeBatchFetchNode(node, ctx);
         }
-        return (ctx: BackboneExecutionContext) => runOneHop(hop, ctx);
+        return (ctx: BackboneExecutionContext) => runOneNode(node, ctx);
       }
-      if (hop.kind === 'Fetch' && hop.runIf == null) {
-        return (ctx: BackboneExecutionContext) => executeFetchNode(hop, ctx);
+      if (node.kind === 'Fetch' && node.runIf == null) {
+        return (ctx: BackboneExecutionContext) => executeFetchNode(node, ctx);
       }
-      return (ctx: BackboneExecutionContext) => runOneHop(hop, ctx);
+      return (ctx: BackboneExecutionContext) => runOneNode(node, ctx);
     });
-    runnersByProgram.set(program, runners);
+    runnersBySelection.set(execution, runners);
   }
   return runners;
 }
 
 /**
- * Run a compiled sync-topo program as Kahn ready-waves.
+ * Run a compiled sync-topo execution as Kahn ready-waves.
  *
- * Ready hops are always started in the same turn (DataLoader coalesce). Each
- * hop releases its dependents when *it* settles — same as the dataflow pump —
+ * Ready nodes are always started in the same turn (DataLoader coalesce). Each
+ * node releases its dependents when *it* settles — same as the dataflow pump —
  * so a fast sibling can unblock dependents without waiting on the whole wave.
  * Sync-only plans stay sync (no Promise allocation).
  *
- * Entity hops with prefetchDependsOn may start HTTP after their root producers
- * while the scheduled hop still waits on nested-path barriers.
+ * Entity nodes with prefetchDependsOn may start HTTP after their root producers
+ * while the scheduled node still waits on nested-path barriers.
  */
-export function executeStitchPlanProgram(
-  program: StitchPlanProgram,
+export function executeQueryPlanSelection(
+  execution: QueryPlanNodes,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  if (program.mode !== 'syncTopo') {
+  if (execution.mode !== 'syncTopo') {
     return undefined;
   }
-  const runners = runnersFor(program);
-  const waits = program.schedule.waits.slice();
+  // Lean schedule: thin Fetch/BatchFetch when eligible; classic
+  // runners for Island / resolveTo / fromContext on the same schedule.
+  if (planEnablesLeanSchedule(execution, ctx)) {
+    // One thin[] pass shared with the schedule (avoid every()+map double probes).
+    const thinFlags = execution.nodes.map(n => nodeUsesThinRunner(n, ctx));
+    let allThin = true;
+    for (let i = 0; i < thinFlags.length; i++) {
+      if (!thinFlags[i]) {
+        allThin = false;
+        break;
+      }
+    }
+    if (allThin) {
+      // Prefetch plans need the hash store across entity nodes (inventory early
+      // HTTP → nested tryReuse). Forcing leanWire here wiped remember/tryReuse
+      // and caused a second inventory hop on Hive GW HTTP.
+      const prefetch = prefetchPlanFor(execution);
+      if (prefetch == null) {
+        ctx.leanWire = true;
+        ctx.entityByRepHash = undefined;
+      }
+    }
+    return executeLeanScheduleSelection(execution, ctx, thinFlags);
+  }
+  const runners = runnersFor(execution);
+  const waits = execution.dependencies.waits.slice();
   // 0 = not started, 1 = finished, 2 = in flight
-  const done = new Uint8Array(program.hops.length);
-  const prefetch = prefetchPlanFor(program);
+  const done = new Uint8Array(execution.nodes.length);
+  const prefetch = prefetchPlanFor(execution);
   const prefetchWaits = prefetch ? prefetch.waits.slice() : null;
   // 0 = idle/skipped, 1 = finished, 2 = in flight
-  const prefetchDone = prefetch ? new Uint8Array(program.hops.length) : null;
+  const prefetchDone = prefetch ? new Uint8Array(execution.nodes.length) : null;
 
-  let remaining = program.hops.length;
+  let remaining = execution.nodes.length;
   let inFlight = 0;
   let settled = false;
   let sawAsync = false;
@@ -167,10 +122,10 @@ export function executeStitchPlanProgram(
     }
   };
 
-  const releaseHop = (index: number) => {
+  const releaseNode = (index: number) => {
     done[index] = 1;
     remaining--;
-    for (const d of program.schedule.dependents[index]!) {
+    for (const d of execution.dependencies.dependents[index]!) {
       waits[d]!--;
     }
     if (prefetchWaits && prefetch) {
@@ -200,10 +155,10 @@ export function executeStitchPlanProgram(
     pumping = true;
     try {
       for (;;) {
-        if (ctx.abortRemainingHops) {
+        if (ctx.abortRemainingNodes) {
           for (let i = 0; i < done.length; i++) {
             if (done[i] === 0) {
-              releaseHop(i);
+              releaseNode(i);
             }
             if (prefetchDone && prefetchDone[i] === 0) {
               prefetchDone[i] = 1;
@@ -221,15 +176,15 @@ export function executeStitchPlanProgram(
             if (prefetchWaits[index]! > 0) {
               continue;
             }
-            const hop = program.hops[index]!;
-            if (hop.kind !== 'Fetch') {
+            const node = execution.nodes[index]!;
+            if (node.kind !== 'Fetch') {
               prefetchDone[index] = 1;
               continue;
             }
             prefetchDone[index] = 2;
             inFlight++;
             const result = handleMaybePromise(
-              () => prefetchEntityFetch(hop, ctx),
+              () => prefetchEntityFetch(node, ctx),
               () => {
                 prefetchDone[index] = 1;
                 inFlight--;
@@ -253,7 +208,7 @@ export function executeStitchPlanProgram(
           if (done[i] !== 0 || waits[i] !== 0) {
             continue;
           }
-          // Prefer finishing an in-flight prefetch before the real hop so the
+          // Prefer finishing an in-flight prefetch before the real node so the
           // reuse cache is warm (and we never double-fetch the same entities).
           if (prefetchDone && prefetchDone[i] === 2) {
             continue;
@@ -261,12 +216,12 @@ export function executeStitchPlanProgram(
           ready.push(i);
         }
         if (!ready.length) {
-          // Still waiting on in-flight prefetch/hops.
+          // Still waiting on in-flight prefetch/nodes.
           break;
         }
-        // Start every ready hop before awaiting so DataLoader batches coalesce.
+        // Start every ready node before awaiting so DataLoader batches coalesce.
         for (const index of ready) {
-          // Real hop supersedes an idle prefetch for this index.
+          // Real node supersedes an idle prefetch for this index.
           if (prefetchDone && prefetchDone[index] === 0) {
             prefetchDone[index] = 1;
           }
@@ -275,7 +230,7 @@ export function executeStitchPlanProgram(
           const result = handleMaybePromise(
             () => runners[index]!(ctx),
             () => {
-              releaseHop(index);
+              releaseNode(index);
               inFlight--;
               pump();
               tryFinish();
@@ -295,7 +250,7 @@ export function executeStitchPlanProgram(
       if (remaining > 0 && inFlight === 0) {
         fail(
           new Error(
-            'Stitch syncTopo stalled: hops remain but none are ready (missing dependsOn edge?)',
+            'Stitch syncTopo stalled: nodes remain but none are ready (missing dependsOn edge?)',
           ),
         );
       }

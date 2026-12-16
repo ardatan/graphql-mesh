@@ -8,8 +8,9 @@ import type {
 import { getNamedType, isAbstractType, isObjectType, Kind } from 'graphql';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import type { ProjectionPlan } from './plan/projection/types.js';
+import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
 import { projectDataToOperation as projectData } from './project/projectData.js';
-import { completedDataForStitchPlanPublish as completedData } from './project/publish.js';
+import { completedDataForQueryPlanPublish as completedData } from './project/publish.js';
 
 export type { ProjectionPlan } from './plan/projection/types.js';
 export { buildProjectionPlan } from './plan/projection/build.js';
@@ -29,7 +30,7 @@ export function projectDataToOperation(
   preserveLocalRootLeaves = false,
   executionRoot?: unknown,
   projectionPlan?: ProjectionPlan,
-  variableDefaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
   inPlaceWireProjection = false,
 ): void {
   projectData(
@@ -42,12 +43,12 @@ export function projectDataToOperation(
     preserveLocalRootLeaves,
     executionRoot,
     projectionPlan,
-    variableDefaults,
+    variableCoercers,
     inPlaceWireProjection,
   );
 }
 
-export function completedDataForStitchPlanPublish(
+export function completedDataForQueryPlanPublish(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,

@@ -9,7 +9,7 @@ export const DESCRIPTIONS = {
   checkout:
     'Checkout page: cart and line item totals computed through `@requires` chains 5 subgraphs deep, with the products, promotions (interface) and payment methods (interface) around them',
   order_history:
-    'Account page: customer, orders, line items, shipments and payment methods, with ranked products (the product `@requires` chain) 4 entity hops deep',
+    'Account page: customer, orders, line items, shipments and payment methods, with ranked products (the product `@requires` chain) 4 entity nodes deep',
 };
 
 export const QUERIES = {

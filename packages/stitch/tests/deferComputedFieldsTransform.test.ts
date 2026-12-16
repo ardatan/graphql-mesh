@@ -188,7 +188,7 @@ describe('deferComputedFieldsTransformer', () => {
     expect(print(clientCall.document)).not.toContain('shippingEstimate');
     expect(print(clientCall.document)).toContain('id');
 
-    const mergeHop = transform.transformRequest(
+    const mergeNode = transform.transformRequest(
       {
         document: parse(/* GraphQL */ `
           {
@@ -200,10 +200,10 @@ describe('deferComputedFieldsTransformer', () => {
       },
       { fieldName: '_products', skipTypeMerging: true },
     );
-    expect(print(mergeHop.document)).toContain('shippingEstimate');
+    expect(print(mergeNode.document)).toContain('shippingEstimate');
   });
 
-  it('on shared _entities merge hops, strips computed fields nested under a different entity', () => {
+  it('on shared _entities merge nodes, strips computed fields nested under a different entity', () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type User {
@@ -251,7 +251,7 @@ describe('deferComputedFieldsTransformer', () => {
     });
     const transform = config!.transforms![0] as TransformLike;
 
-    const userHop = transform.transformRequest(
+    const userNode = transform.transformRequest(
       {
         document: parse(/* GraphQL */ `
           query ($representations: [_Any!]!) {
@@ -276,11 +276,11 @@ describe('deferComputedFieldsTransformer', () => {
         args: { representations: [{ __typename: 'User', id: '1' }] },
       },
     );
-    const userPrinted = print(userHop.document);
+    const userPrinted = print(userNode.document);
     expect(userPrinted).toContain('upc');
     expect(userPrinted).not.toContain('acceptsNewReviews');
 
-    const productHop = transform.transformRequest(
+    const productNode = transform.transformRequest(
       {
         document: parse(/* GraphQL */ `
           query ($representations: [_Any!]!) {
@@ -304,10 +304,10 @@ describe('deferComputedFieldsTransformer', () => {
         },
       },
     );
-    expect(print(productHop.document)).toContain('acceptsNewReviews');
+    expect(print(productNode.document)).toContain('acceptsNewReviews');
   });
 
-  it('keeps computed fields on a dedicated merge hop even when other args carry typenames', () => {
+  it('keeps computed fields on a dedicated merge node even when other args carry typenames', () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Product {
@@ -338,7 +338,7 @@ describe('deferComputedFieldsTransformer', () => {
       },
     });
     const transform = config!.transforms![0] as TransformLike;
-    const mergeHop = transform.transformRequest(
+    const mergeNode = transform.transformRequest(
       {
         document: parse(/* GraphQL */ `
           {
@@ -357,7 +357,7 @@ describe('deferComputedFieldsTransformer', () => {
         },
       },
     );
-    expect(print(mergeHop.document)).toContain('shippingEstimate');
+    expect(print(mergeNode.document)).toContain('shippingEstimate');
   });
 
   it('preserves computed fields on concretes that inherit an interface merge entry', () => {
@@ -393,7 +393,7 @@ describe('deferComputedFieldsTransformer', () => {
       },
     });
     const transform = config!.transforms![0] as TransformLike;
-    const mergeHop = transform.transformRequest(
+    const mergeNode = transform.transformRequest(
       {
         document: parse(/* GraphQL */ `
           {
@@ -411,11 +411,11 @@ describe('deferComputedFieldsTransformer', () => {
         args: { keys: ['1'] },
       },
     );
-    // Book inherits Product's merge entry; price must stay on this hop.
-    expect(print(mergeHop.document)).toContain('price');
+    // Book inherits Product's merge entry; price must stay on this node.
+    expect(print(mergeNode.document)).toContain('price');
   });
 
-  it('on shared _nodes hops, preserves Product-conditioned computed fields for a Book representation', () => {
+  it('on shared _nodes nodes, preserves Product-conditioned computed fields for a Book representation', () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         interface Product {
@@ -457,7 +457,7 @@ describe('deferComputedFieldsTransformer', () => {
       },
     });
     const transform = config!.transforms![0] as TransformLike;
-    const bookHop = transform.transformRequest(
+    const bookNode = transform.transformRequest(
       {
         document: parse(/* GraphQL */ `
           query ($representations: [_Any!]!) {
@@ -482,7 +482,7 @@ describe('deferComputedFieldsTransformer', () => {
       },
     );
     // Book representation must keep Product-conditioned computed price.
-    expect(print(bookHop.document)).toContain('price');
+    expect(print(bookNode.document)).toContain('price');
   });
 
   it('does not treat an aliased key field as the literal merge key', () => {

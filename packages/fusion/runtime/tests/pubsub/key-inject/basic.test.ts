@@ -65,7 +65,7 @@ describe('gateway @pubsubPublish key inject: basic', () => {
       unifiedGraph,
       getUnifiedGraphSDL: () => supergraphSdl,
       onSubgraphExecute(_name, execReq) {
-        // Return the product key only under the injected alias the hop selects.
+        // Return the product key only under the injected alias the node selects.
         const printed = print(execReq.document);
         const aliasMatch = printed.match(/(__pubsubPublishKey_\d+_Product_id)\s*:\s*id/);
         const createProduct: Record<string, unknown> = { name: 'Gadget' };
@@ -245,7 +245,7 @@ describe('gateway @pubsubPublish key inject: basic', () => {
       `),
       context: {},
     });
-    // Backbone plan injects keys into hop documents even without pubsub; execute
+    // Backbone plan injects keys into node documents even without pubsub; execute
     // still strips aliases so the client response stays clean.
     expect(seenDocument).toMatch(/__pubsubPublishKey_\d+_Product_id\s*:\s*id/);
     expect(mutRes).toEqual({ data: { createProduct: { name: 'Gadget' } } });

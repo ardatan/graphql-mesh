@@ -15,19 +15,19 @@ import {
 import { createDeferredPromise, handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import { getCoercedVariableValues } from './getCoercedVariableValues.js';
 import { handleOverrideByDelegation } from './handleOverrideByDelegation.js';
-import { getReceiver } from './IncrementalReceiver.js';
+import { getReceiver as getReceiverImport } from './IncrementalReceiver.js';
 import { getPlanLeftOverFromParent, type DelegationPlanLeftOver } from './leftOver.js';
 import {
-  annotateExternalObject,
+  annotateExternalObject as annotateExternalObjectImport,
   EMPTY_OBJECT,
-  getActualFieldNodes,
-  getSubschema,
-  getUnpathedErrors,
-  handleResolverResult,
-  isExternalObject,
-  mergeFields,
+  getActualFieldNodes as getActualFieldNodesImport,
+  getSubschema as getSubschemaImport,
+  getUnpathedErrors as getUnpathedErrorsImport,
+  handleResolverResult as handleResolverResultImport,
+  isExternalObject as isExternalObjectImport,
+  mergeFields as mergeFieldsImport,
 } from './mergeFields.js';
-import { resolveExternalValue } from './resolveExternalValue.js';
+import { resolveExternalValue as resolveExternalValueImport } from './resolveExternalValue.js';
 import {
   getHoistedFieldTarget,
   getHoistedSourceType,
@@ -47,6 +47,17 @@ import {
   type StitchingInfo,
   type SubschemaConfig,
 } from './types.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getReceiver = getReceiverImport;
+const annotateExternalObject = annotateExternalObjectImport;
+const getActualFieldNodes = getActualFieldNodesImport;
+const getSubschema = getSubschemaImport;
+const getUnpathedErrors = getUnpathedErrorsImport;
+const handleResolverResult = handleResolverResultImport;
+const isExternalObject = isExternalObjectImport;
+const mergeFields = mergeFieldsImport;
+const resolveExternalValue = resolveExternalValueImport;
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL: typeof FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT =
   FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;

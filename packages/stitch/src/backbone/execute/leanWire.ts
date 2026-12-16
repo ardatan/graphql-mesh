@@ -1,0 +1,120 @@
+/**
+ * Lean wire execute mode - plan-stamped hot path for plain federation plans.
+ *
+ * When enabled (wire final result + in-place projection + no cross-node entity
+ * reuse):
+ * - No entityByRepHash store / tryReuse / remember
+ * - unwrapNullabilityAliases is identity when the payload has no aliases
+ * - Entity merge assigns fields in place without FIELD_SUBSCHEMA / error maps
+ * - Flatten collect uses compiled Router-style walkers
+ *
+ * Classic / Island / resolveTo / contextual paths stay on the full interpreter.
+ */
+import { OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
+import type { Subschema } from '@graphql-tools/delegate';
+import { isDangerousObjectKey } from '@graphql-tools/utils';
+import type { QueryPlan } from '../types.js';
+import { planCanCrossEntityReuse } from './entityReuse.js';
+
+/** Plan qualifies for lean wire execute (structural, not a perf flag). */
+export function planEnablesLeanWire(plan: QueryPlan): boolean {
+  if (plan.incomplete) {
+    return false;
+  }
+  if (plan.allowsInPlaceWireProjection !== true) {
+    return false;
+  }
+  if (plan.publish != null) {
+    return false;
+  }
+  // Cross-node hash reuse still needs the full store/try path.
+  if (planCanCrossEntityReuse(plan.entityReusePlanIndex)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Assign entity hop fields into parent - single pass, no annotate / field maps.
+ * Keeps OBJECT_SUBSCHEMA so wire projection can tell subgraph leaves apart.
+ * Typename resolution matches {@link resolveMergedTypename} (concrete wins over
+ * interface from a later hop).
+ */
+export function leanMergeEntityIntoParent(
+  parent: Record<string, any>,
+  entity: Record<string, any>,
+  subschema: Subschema,
+  resolveTypename?: (prior: string | undefined, next: string | undefined) => string | undefined,
+): void {
+  for (const key in entity) {
+    if (key === '__typename' || isDangerousObjectKey(key)) {
+      continue;
+    }
+    const next = entity[key];
+    const prior = parent[key];
+    if (
+      prior != null &&
+      typeof prior === 'object' &&
+      next != null &&
+      typeof next === 'object' &&
+      !Array.isArray(prior) &&
+      !Array.isArray(next)
+    ) {
+      // Overlapping nested object: merge keys into the existing parent object
+      // so shared identity / later hops keep the same reference.
+      leanMergeEntityIntoParent(prior, next as Record<string, any>, subschema, resolveTypename);
+      continue;
+    }
+    // Shareable lists: keep parent list when lengths match and only typenames
+    // differ (classic mergeEntityValuesInPlace policy) - assign otherwise.
+    if (Array.isArray(prior) && Array.isArray(next) && prior.length === next.length) {
+      let onlyTypenameConflict = true;
+      for (let i = 0; i < prior.length; i++) {
+        const a = prior[i];
+        const b = next[i];
+        if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') {
+          onlyTypenameConflict = false;
+          break;
+        }
+      }
+      if (onlyTypenameConflict) {
+        for (let i = 0; i < prior.length; i++) {
+          leanMergeEntityIntoParent(
+            prior[i] as Record<string, any>,
+            next[i] as Record<string, any>,
+            subschema,
+            resolveTypename,
+          );
+        }
+        continue;
+      }
+    }
+    parent[key] = next;
+  }
+  const priorTypename = parent.__typename as string | undefined;
+  const resultTypename = entity.__typename as string | undefined;
+  if (resolveTypename) {
+    const resolved = resolveTypename(priorTypename, resultTypename);
+    if (resolved != null) {
+      parent.__typename = resolved;
+    }
+  } else if (typeof resultTypename === 'string') {
+    parent.__typename = resultTypename;
+  }
+  (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
+}
+
+/** Root / list payload: stamp OBJECT_SUBSCHEMA on composites only (no deep maps). */
+export function leanStampRootValue(value: any, subschema: Subschema): any {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      leanStampRootValue(value[i], subschema);
+    }
+    return value;
+  }
+  (value as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
+  return value;
+}

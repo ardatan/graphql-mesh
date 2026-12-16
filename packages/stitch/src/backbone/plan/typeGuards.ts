@@ -6,13 +6,13 @@ import {
   type GraphQLObjectType,
   type GraphQLSchema,
 } from 'graphql';
-import type { AncestorTypeGuard, StitchPlanNode } from '../types.js';
+import type { AncestorTypeGuard, PlanDraftNode } from '../types.js';
 
 /**
- * Explicit fragment type-condition scope threaded through nested local-hop
+ * Explicit fragment type-condition scope threaded through nested local-node
  * planning without module-level state.
  */
-export interface LocalHopGuardScope {
+export interface LocalNodeGuardScope {
   /** Field's declared return type at the current depth (before narrowing fragments). */
   declaredTypeName: string;
   /** Enclosing fragment type conditions at the current depth. */
@@ -137,10 +137,10 @@ export function concreteMatchesParentTypeGuard(
  */
 export function narrowGuardScope(
   schema: GraphQLSchema,
-  scope: LocalHopGuardScope | undefined,
+  scope: LocalNodeGuardScope | undefined,
   parentTypeName: string,
   typeCond: string | undefined,
-): LocalHopGuardScope | null {
+): LocalNodeGuardScope | null {
   const declaredTypeName = scope?.declaredTypeName ?? parentTypeName;
   const currentEnclosing = scope?.enclosingTypes ?? [];
   if (typeCond == null) {
@@ -163,15 +163,15 @@ export function narrowGuardScope(
  * Descend across a field from `depth` (`flattenPath.length`) into a child
  * field whose declared return type is `childDeclaredTypeName`. Any narrowing
  * fragment conditions active at `depth` become an {@link AncestorTypeGuard}
- * evaluated against the ancestor at `depth` when executing the child hop.
+ * evaluated against the ancestor at `depth` when executing the child node.
  */
 export function descendGuardScope(
   schema: GraphQLSchema,
-  scope: LocalHopGuardScope | undefined,
+  scope: LocalNodeGuardScope | undefined,
   parentTypeName: string,
   depth: number,
   childDeclaredTypeName: string,
-): LocalHopGuardScope | undefined {
+): LocalNodeGuardScope | undefined {
   const declaredTypeName = scope?.declaredTypeName ?? parentTypeName;
   const depthTypes =
     depth > 0 ? computeParentTypeGuard(schema, declaredTypeName, scope?.enclosingTypes) : undefined;
@@ -189,10 +189,10 @@ export function descendGuardScope(
   };
 }
 
-export function resolveHopTypeGuards(
+export function resolveNodeTypeGuards(
   schema: GraphQLSchema,
   parentTypeName: string,
-  scope: LocalHopGuardScope | undefined,
+  scope: LocalNodeGuardScope | undefined,
 ): {
   parentTypeGuard?: readonly string[];
   ancestorTypeGuards?: readonly AncestorTypeGuard[];
@@ -214,10 +214,10 @@ export function ancestorTypeGuardsKey(guards: readonly AncestorTypeGuard[] | und
 
 /**
  * True when every runtime parent that satisfies `stronger` also satisfies
- * `weaker` at the overlapping depths. Used so a narrowly guarded concrete hop
+ * `weaker` at the overlapping depths. Used so a narrowly guarded concrete node
  * can absorb abstract selections whose wider ancestor guards it implies.
  *
- * Partial overlaps where neither implies the other return false (both hops
+ * Partial overlaps where neither implies the other return false (both nodes
  * stay; runtime suppression must check selection coverage separately).
  */
 export function ancestorTypeGuardsImpliedBy(
@@ -267,8 +267,8 @@ export function ancestorTypeGuardsImpliedBy(
 /**
  * True when some runtime ancestor path can satisfy both guard sets at once
  * (non-empty concrete intersection at every shared depth). Used so partially
- * overlapping abstract/concrete hops still copy abstract selections onto the
- * concrete hop for the overlap region.
+ * overlapping abstract/concrete nodes still copy abstract selections onto the
+ * concrete node for the overlap region.
  */
 export function ancestorTypeGuardsCanOverlap(
   schema: GraphQLSchema,
@@ -333,30 +333,30 @@ function mergeAncestorTypeGuards(
 }
 
 /**
- * Propagate ancestor guards onto local hops inside a continuation plan
+ * Propagate ancestor guards onto local nodes inside a continuation plan
  * produced for a merged return type.
  */
-export function stampAncestorTypeGuardsOnLocalHops(
-  node: StitchPlanNode,
+export function stampAncestorTypeGuardsOnLocalNodes(
+  node: PlanDraftNode,
   guards: readonly AncestorTypeGuard[] | undefined,
-): StitchPlanNode {
+): PlanDraftNode {
   if (!guards?.length) {
     return node;
   }
   if (node.kind === 'Parallel' || node.kind === 'Sequence') {
     return {
       ...node,
-      nodes: node.nodes.map(child => stampAncestorTypeGuardsOnLocalHops(child, guards)),
+      nodes: node.nodes.map(child => stampAncestorTypeGuardsOnLocalNodes(child, guards)),
     };
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
       ifClause: node.ifClause
-        ? stampAncestorTypeGuardsOnLocalHops(node.ifClause, guards)
+        ? stampAncestorTypeGuardsOnLocalNodes(node.ifClause, guards)
         : undefined,
       elseClause: node.elseClause
-        ? stampAncestorTypeGuardsOnLocalHops(node.elseClause, guards)
+        ? stampAncestorTypeGuardsOnLocalNodes(node.elseClause, guards)
         : undefined,
     };
   }
@@ -365,7 +365,7 @@ export function stampAncestorTypeGuardsOnLocalHops(
       ...node,
       ancestorTypeGuards: mergeAncestorTypeGuards(guards, node.ancestorTypeGuards),
       continue: node.continue
-        ? stampAncestorTypeGuardsOnLocalHops(node.continue, guards)
+        ? stampAncestorTypeGuardsOnLocalNodes(node.continue, guards)
         : undefined,
     };
   }
@@ -374,7 +374,7 @@ export function stampAncestorTypeGuardsOnLocalHops(
       ...node,
       ancestorTypeGuards: mergeAncestorTypeGuards(guards, node.ancestorTypeGuards),
       continue: node.continue
-        ? stampAncestorTypeGuardsOnLocalHops(node.continue, guards)
+        ? stampAncestorTypeGuardsOnLocalNodes(node.continue, guards)
         : undefined,
     };
   }
@@ -383,14 +383,14 @@ export function stampAncestorTypeGuardsOnLocalHops(
       ...node,
       ancestorTypeGuards: mergeAncestorTypeGuards(guards, node.ancestorTypeGuards),
       continue: node.continue
-        ? stampAncestorTypeGuardsOnLocalHops(node.continue, guards)
+        ? stampAncestorTypeGuardsOnLocalNodes(node.continue, guards)
         : undefined,
     };
   }
   if ('continue' in node && node.continue) {
     return {
       ...node,
-      continue: stampAncestorTypeGuardsOnLocalHops(node.continue, guards),
+      continue: stampAncestorTypeGuardsOnLocalNodes(node.continue, guards),
     };
   }
   return node;

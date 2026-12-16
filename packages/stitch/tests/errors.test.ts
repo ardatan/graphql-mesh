@@ -1,4 +1,4 @@
-import { buildSchema, graphql, GraphQLError, parse } from 'graphql';
+import { buildSchema, graphql, GraphQLError, GraphQLScalarType, parse } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
 import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
@@ -499,13 +499,90 @@ describe('variable coercion request errors', () => {
   test('invalid Int variable is a request error without data and HTTP 400', async () => {
     const result = await executePing({ n: 'bad' });
     expectRequestError(result);
-    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n".*invalid/i);
+    // Same GraphQL 17 wording on GraphQL 16 and 17.
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$n" has invalid value: Int cannot represent non-integer value: "bad"',
+    );
   });
 
   test('missing required variable is a request error without data and HTTP 400', async () => {
     const result = await executePing(undefined);
     expectRequestError(result);
-    expect(result.errors?.[0]?.message).toMatch(/Variable "\$n"/);
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$n" has invalid value: Expected a value of non-null type "Int!" to be provided.',
+    );
+  });
+
+  test('unused invalid variable is not coerced on a direct executor call', async () => {
+    const schema = pingSchema();
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($n: Int!, $unused: Int) {
+          ping(n: $n)
+        }
+      `),
+      variables: { n: 1, unused: 'bad' },
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ ping: 'pong' });
+  });
+
+  test('direct executor coerces a used variable once', async () => {
+    let parses = 0;
+    const Count = new GraphQLScalarType({
+      name: 'Count',
+      serialize: value => value,
+      parseValue(value) {
+        parses += 1;
+        return value;
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              scalar Count
+              type Query {
+                ping(n: Count): String
+              }
+            `,
+            resolvers: { Count, Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+      resolvers: { Count },
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($n: Count) {
+          a: ping(n: $n)
+          b: ping(n: $n)
+        }
+      `),
+      variables: { n: 1 },
+    })) as ExecutionResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({ a: 'pong', b: 'pong' });
+    // Gateway coerces $n once. Each subgraph hop coerces the forwarded value again.
+    expect(parses).toBe(3);
+  });
+
+  test('context params without info do not skip coercion and still return HTTP 400', async () => {
+    const schema = pingSchema();
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse(/* GraphQL */ `
+        query ($n: Int!) {
+          ping(n: $n)
+        }
+      `),
+      variables: { n: 'bad' },
+      context: { params: { variables: { n: 'bad' } } },
+    })) as ExecutionResult;
+    expectRequestError(result);
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$n" has invalid value: Int cannot represent non-integer value: "bad"',
+    );
   });
 
   test('invalid @oneOf input is a request error without data and HTTP 400', async () => {
@@ -536,5 +613,8 @@ describe('variable coercion request errors', () => {
       variables: { f: { a: 'x', b: 1 } },
     })) as ExecutionResult;
     expectRequestError(result);
+    expect(result.errors?.[0]?.message).toBe(
+      'Variable "$f" has invalid value: Within OneOf Input Object type "Filter", exactly one field must be specified, and the value for that field must be non-null.',
+    );
   });
 });

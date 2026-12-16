@@ -6,7 +6,7 @@ import {
   type DirectiveNode,
   type GraphQLSchema,
 } from 'graphql';
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 
 export function isUnconditionallyOmittedByDirectives(
   directives: readonly DirectiveNode[] | undefined,
@@ -26,7 +26,7 @@ export function isUnconditionallyOmittedByDirectives(
   return false;
 }
 
-export function localFieldHopParentTypeName(node: StitchPlanNode): string | undefined {
+export function localFieldNodeParentTypeName(node: PlanDraftNode): string | undefined {
   if (node.kind === 'Island' || node.kind === 'Fetch') {
     return node.parentTypeName;
   }
@@ -55,7 +55,7 @@ export function parentTypeNamesCanShareRuntimeParent(
     return schema.isSubType(ta, tb);
   }
   // Partially overlapping interfaces (Alpha∩Beta = Shared) must stay separate:
-  // merging into one hop that keeps only the first interface's
+  // merging into one node that keeps only the first interface's
   // parentTypeName would skip parents that only implement the dropped interface.
   // Union↔union / union↔interface: keep separate (no full subtype coverage).
   if (isInterfaceType(ta) && isInterfaceType(tb)) {
@@ -65,7 +65,7 @@ export function parentTypeNamesCanShareRuntimeParent(
 }
 
 /**
- * Prefer the more general parent type when merging overlapping hops so
+ * Prefer the more general parent type when merging overlapping nodes so
  * concrete parents still match (e.g. keep `Node` over `Book`).
  */
 export function preferParentTypeName(

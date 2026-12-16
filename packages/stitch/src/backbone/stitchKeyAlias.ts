@@ -99,7 +99,7 @@ const selectionHasPlannerStitchKey = new WeakMap<SelectionSetNode, boolean>();
 
 /**
  * True when this selection (or a reachable fragment) contains a planner-marked
- * `__stitch_key_*` inject. Cached on the selection set — federation hops with
+ * `__stitch_key_*` inject. Cached on the selection set — federation nodes with
  * no injects skip the stamp walk entirely.
  */
 export function selectionSetHasPlannerStitchKeyInject(
@@ -144,7 +144,7 @@ export function selectionSetHasPlannerStitchKeyInject(
 }
 
 /**
- * Walk result data parallel to the hop selectionSet and record planner-injected
+ * Walk result data parallel to the node selectionSet and record planner-injected
  * `__stitch_key_*` values under {@link STITCH_KEY_VALUES}.
  */
 export function stampStitchKeyAliases(

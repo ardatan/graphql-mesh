@@ -6,15 +6,21 @@ import {
   type GraphQLResolveInfo,
 } from 'graphql';
 import {
-  getSubschema,
-  getUnpathedErrors,
-  isExternalObject,
-  resolveExternalValue,
+  getSubschema as getSubschemaImport,
+  getUnpathedErrors as getUnpathedErrorsImport,
+  isExternalObject as isExternalObjectImport,
+  resolveExternalValue as resolveExternalValueImport,
   type ExternalObject,
 } from '@graphql-tools/delegate';
 import { getStitchingInfo } from '../getStitchingInfo.js';
 import { resolveLocalFieldResult } from '../resolveLocalFieldResult.js';
 import { BackboneStatus, getBackboneStatus } from './backboneStatus.js';
+
+// Capture live ESM bindings once (vitest export-getter tax).
+const getSubschema = getSubschemaImport;
+const getUnpathedErrors = getUnpathedErrorsImport;
+const isExternalObject = isExternalObjectImport;
+const resolveExternalValue = resolveExternalValueImport;
 
 function flattenResponsePath(path: GraphQLResolveInfo['path'] | undefined): Array<string | number> {
   const segments: Array<string | number> = [];
@@ -35,7 +41,7 @@ function flattenResponsePath(path: GraphQLResolveInfo['path'] | undefined): Arra
  *
  * Unlike the classic leftover/`mergeFields` implementation in
  * `@graphql-tools/delegate`, this does **not** run merge plans at resolve time
- * - those hops belong on the stitch plan. It:
+ * - those nodes belong on the stitch plan. It:
  * - reads alias response keys on ExternalObjects (+ `resolveExternalValue`)
  * - falls back to literal field names (plain graphql-js semantics)
  * - runs `resolveLocalFieldResult` when the return type is merged, so

@@ -1,4 +1,5 @@
 import { evaluateRunIf } from '../../runIf.js';
+import type { QueryPlanVariableCoercers } from '../variableCoercers.js';
 import { mergeIntoCollectedField } from './mergeFields.js';
 import type { ProjectionCollectedField, ProjectionObjectPlan, ProjectionSel } from './types.js';
 
@@ -16,7 +17,7 @@ function collectedFromField(
 }
 
 /**
- * Flatten a stable (no variable gates) selection program into CollectFields
+ * Flatten a stable (no variable gates) selection execution into CollectFields
  * order, respecting fragment visit-once.
  */
 export function collectStableFields(selections: ProjectionSel[]): ProjectionCollectedField[] {
@@ -47,13 +48,13 @@ export function collectStableFields(selections: ProjectionSel[]): ProjectionColl
 }
 
 /**
- * Runtime CollectFields-equivalent over a projection program. Evaluates
+ * Runtime CollectFields-equivalent over a projection execution. Evaluates
  * skip/include gates with the execute variable bag (no getDirectiveValues).
  */
 export function collectProjectionFields(
   plan: ProjectionObjectPlan,
   variableValues: Record<string, any>,
-  variableDefaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
   /**
    * Optional abstract-arm filter: when set, fragment sels with
    * `abstractTypeCondition` must pass this predicate.
@@ -67,7 +68,7 @@ export function collectProjectionFields(
   const visited = new Set<string>();
   const walk = (sels: readonly ProjectionSel[]) => {
     for (const sel of sels) {
-      if (sel.gate != null && !evaluateRunIf(sel.gate, variableValues, variableDefaults)) {
+      if (sel.gate != null && !evaluateRunIf(sel.gate, variableValues, variableCoercers)) {
         continue;
       }
       if (sel.kind === 'fragment') {

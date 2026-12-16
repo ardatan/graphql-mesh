@@ -3,7 +3,7 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -11,7 +11,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 
 describe('resolveTo batch-nested-key', () => {
   it('injects nested $batch.<path> { … } leaves for batch body args', async () => {
@@ -102,10 +103,10 @@ describe('resolveTo batch-nested-key', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'profile');
-    expect(hop?.kind).toBe('BatchFetch');
+    const node = findResolveToNode(planTree(plan), 'profile');
+    expect(node?.kind).toBe('BatchFetch');
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });
     expect(res.errors).toBeUndefined();
@@ -206,12 +207,12 @@ describe('resolveTo batch-nested-key', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('BatchFetch');
-    if (hop?.kind === 'BatchFetch') {
-      expect(hop.resolveToBatch?.keyField).toBe('authorId');
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
+      expect(node.resolveToBatch?.keyField).toBe('authorId');
     }
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });

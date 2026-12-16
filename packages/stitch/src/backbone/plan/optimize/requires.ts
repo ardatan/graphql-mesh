@@ -43,7 +43,7 @@ export function findMergeFieldConfig(
 /**
  * True when a @requires dep tree selects nested fields this subschema cannot
  * resolve (e.g. `comments { authorId }` on D where authorId is external).
- * Those need a follow-up entity hop before the requiring field can run.
+ * Those need a follow-up entity node before the requiring field can run.
  */
 export function requiresTreeNeedsExternalFollowUp(
   subschema: Subschema,

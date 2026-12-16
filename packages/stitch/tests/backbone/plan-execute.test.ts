@@ -3,18 +3,18 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
+import { compileQueryPlanExecution } from '../../src/backbone/compileQueryPlan';
 import {
-  buildPlanSchedule,
-  buildStitchPlan,
+  buildQueryPlan,
   coalesceFetchKey,
-  collectExecutableHops,
-  executeStitchPlan,
+  executeQueryPlan,
   getBackboneExecutorBySchema,
-  localFieldHopContractKey,
-  type StitchPlanNode,
+  localFieldNodeContractKey,
+  type PlanDraftNode,
 } from '../../src/backbone/index';
 import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
+import { planTree } from './planTree';
 
 /** Mesh `@resolveTo` directive + scalars for typeDefs-based plan-execute cases. */
 const RESOLVE_TO_TYPEDEFS = RESOLVE_TO_DIRECTIVE_SDL;
@@ -126,13 +126,13 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    // Final plans flatten Sequence barriers; schedule is cached when there is
+    // Final plans flatten Sequence barriers; the execution is cached when there is
     // no Condition.
-    expect(plan.root.kind === 'Fetch' || plan.root.kind === 'Parallel').toBe(true);
-    expect(plan.schedule).toBeDefined();
-    expect(plan.schedule!.waits.length).toBeGreaterThan(0);
+    expect(planTree(plan).kind === 'Fetch' || planTree(plan).kind === 'Parallel').toBe(true);
+    expect(plan.plan).toBeDefined();
+    expect(plan.plan!.dependencies.waits.length).toBeGreaterThan(0);
   });
 
   it('executes a merged query via the backbone executor', async () => {
@@ -164,7 +164,7 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('stamps runIf for root @skip/@include and caches a schedule', async () => {
+  it('stamps runIf for root @skip/@include and caches a dependencies', async () => {
     const schema = createStitched();
     const document = parse(/* GraphQL */ `
       query ($id: ID!, $skipEmail: Boolean!) {
@@ -174,26 +174,21 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const planSkip = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const planInclude = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const planSkip = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    const planInclude = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(planSkip.incompleteReasons).toEqual(new Set());
-    // runIf keeps the hop set fixed (no Condition) so schedule caches.
-    expect(planSkip.root.kind).not.toBe('Condition');
-    expect(planSkip.schedule).toBeDefined();
+    // runIf keeps the node set fixed (no Condition) so dependencies caches.
+    expect(planTree(planSkip).kind).not.toBe('Condition');
+    expect(planSkip.plan).toBeDefined();
     // Response projection is built once with the client operation (gated sels).
     expect(planSkip.projection).toBeDefined();
     expect(planSkip.projection!.root.selections.length).toBeGreaterThan(0);
-    const hop =
-      planSkip.root.kind === 'Fetch'
-        ? planSkip.root
-        : planSkip.root.kind === 'Parallel'
-          ? planSkip.root.nodes.find(n => n.kind === 'Fetch')
-          : undefined;
-    expect(hop?.kind).toBe('Fetch');
+    const node = planSkip.plan.nodes.find(n => n.kind === 'Fetch');
+    expect(node?.kind).toBe('Fetch');
     // DNF: OR of AND-groups (single skip clause → one group).
-    expect((hop as any).runIf).toEqual([[{ variable: 'skipEmail', equals: false }]]);
+    expect((node as any).runIf).toEqual([[{ variable: 'skipEmail', equals: false }]]);
     // Same structure regardless of variable map (one cached plan shape).
-    expect(planInclude.root.kind).toBe(planSkip.root.kind);
+    expect(planTree(planInclude).kind).toBe(planTree(planSkip).kind);
 
     const executor = getBackboneExecutorBySchema(schema);
     const skipped = await exec(executor, {
@@ -225,7 +220,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.projection).toBeDefined();
     expect(plan.projection!.root.stable).toBe(false);
 
@@ -301,10 +296,10 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+    const collectIslands = (n: PlanDraftNode, out: PlanDraftNode[] = []): PlanDraftNode[] => {
       if (n.kind === 'Island') {
         out.push(n);
         if (n.continue) {
@@ -324,7 +319,7 @@ describe('stitching backbone', () => {
       }
       return out;
     };
-    const badgeIslands = collectIslands(plan.root).filter(
+    const badgeIslands = collectIslands(planTree(plan)).filter(
       i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
     );
     // Same-field Islands merge; both fragment gates must survive as OR.
@@ -438,9 +433,9 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+    const collectIslands = (n: PlanDraftNode, out: PlanDraftNode[] = []): PlanDraftNode[] => {
       if (n.kind === 'Island') {
         out.push(n);
         if (n.continue) {
@@ -460,7 +455,7 @@ describe('stitching backbone', () => {
       }
       return out;
     };
-    const badgeIslands = collectIslands(plan.root).filter(
+    const badgeIslands = collectIslands(planTree(plan)).filter(
       i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
     );
     expect(badgeIslands).toHaveLength(1);
@@ -533,7 +528,7 @@ describe('stitching backbone', () => {
       },
     });
     // Distinct client-facing root so email cannot be fetched from the same
-    // root hop — must go through the authors User merge entry (entity Fetch).
+    // root node — must go through the authors User merge entry (entity Fetch).
     const chirpsLocal = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type User {
@@ -595,7 +590,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const entityEmailFetches: any[] = [];
     const walk = (n: any) => {
@@ -610,7 +605,7 @@ describe('stitching backbone', () => {
       if (Array.isArray(n.nodes)) n.nodes.forEach(walk);
       if (n.continue) walk(n.continue);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(entityEmailFetches.length).toBeGreaterThanOrEqual(1);
     expect(entityEmailFetches.some((f: any) => f.runIf != null)).toBe(true);
 
@@ -814,7 +809,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const executor = getBackboneExecutorBySchema(schema);
 
@@ -972,10 +967,10 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
-    const collectIslands = (n: StitchPlanNode, out: StitchPlanNode[] = []): StitchPlanNode[] => {
+    const collectIslands = (n: PlanDraftNode, out: PlanDraftNode[] = []): PlanDraftNode[] => {
       if (n.kind === 'Island') {
         out.push(n);
         if (n.continue) {
@@ -995,7 +990,7 @@ describe('stitching backbone', () => {
       }
       return out;
     };
-    const badgeIslands = collectIslands(plan.root).filter(
+    const badgeIslands = collectIslands(planTree(plan)).filter(
       i => i.kind === 'Island' && i.fieldNode.name.value === 'badge',
     );
     expect(badgeIslands).toHaveLength(1);
@@ -1098,10 +1093,10 @@ describe('stitching backbone', () => {
         __typename
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    expect(plan.root.kind).toBe('Island');
-    expect((plan.root as any).fieldNode.name.value).toBe('__typename');
+    expect(planTree(plan).kind).toBe('Island');
+    expect((planTree(plan) as any).fieldNode.name.value).toBe('__typename');
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -1175,11 +1170,11 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    expect(plan.root.kind).toBe('Island');
-    expect((plan.root as any).resolveToTypename).toBe('Query');
-    expect((plan.root as any).fieldNode.name.value).toBe('Group');
+    expect(planTree(plan).kind).toBe('Island');
+    expect((planTree(plan) as any).resolveToTypename).toBe('Query');
+    expect((planTree(plan) as any).fieldNode.name.value).toBe('Group');
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -1229,13 +1224,13 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    expect(plan.root.kind).toBe('Island');
-    expect((plan.root as any).fieldNode.name.value).toBe('Group');
-    expect((plan.root as any).continue).toBeDefined();
-    expect((plan.root as any).continue.kind).toBe('Island');
-    expect((plan.root as any).continue.fieldNode.name.value).toBe('echo');
+    expect(planTree(plan).kind).toBe('Island');
+    expect((planTree(plan) as any).fieldNode.name.value).toBe('Group');
+    expect((planTree(plan) as any).continue).toBeDefined();
+    expect((planTree(plan) as any).continue.kind).toBe('Island');
+    expect((planTree(plan) as any).continue.fieldNode.name.value).toBe('echo');
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -1351,17 +1346,17 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    expect(plan.root.kind).toBe('Island');
-    expect((plan.root as any).resolveToTypename).toBe('Query');
-    const libraryIsland = (plan.root as any).continue;
+    expect(planTree(plan).kind).toBe('Island');
+    expect((planTree(plan) as any).resolveToTypename).toBe('Query');
+    const libraryIsland = (planTree(plan) as any).continue;
     expect(libraryIsland?.kind).toBe('Island');
     expect(libraryIsland?.resolveToTypename).toBe('Query');
-    const heartbeatHop = libraryIsland?.continue;
-    expect(heartbeatHop?.kind).toBe('Fetch');
-    expect(heartbeatHop?.resolveToWrite?.responseKey).toBe('heartbeat');
-    expect(heartbeatHop?.rootField?.name.value).toBe('heartbeat');
+    const heartbeatNode = libraryIsland?.continue;
+    expect(heartbeatNode?.kind).toBe('Fetch');
+    expect(heartbeatNode?.resolveToWrite?.responseKey).toBe('heartbeat');
+    expect(heartbeatNode?.rootField?.name.value).toBe('heartbeat');
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -1451,7 +1446,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const fetches: any[] = [];
     const walk = (n: any) => {
@@ -1460,7 +1455,7 @@ describe('stitching backbone', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(fetches.some(f => f.resolveToWrite && f.rootField?.name?.value === 'search')).toBe(true);
 
     const executor = getBackboneExecutorBySchema(schema);
@@ -1558,7 +1553,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findHb = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'heartbeat') {
@@ -1576,9 +1571,9 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const hop = findHb(plan.root);
-    expect(hop?.kind).toBe('Fetch');
-    expect(hop?.rootField?.name.value).toBe('heartbeat');
+    const node = findHb(planTree(plan));
+    expect(node?.kind).toBe('Fetch');
+    expect(node?.rootField?.name.value).toBe('heartbeat');
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -1589,7 +1584,7 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('plans @resolveTo as Fetch with resolveToWrite (first-class hop)', async () => {
+  it('plans @resolveTo as Fetch with resolveToWrite (first-class node)', async () => {
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Item {
@@ -1664,7 +1659,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
@@ -1682,7 +1677,7 @@ describe('stitching backbone', () => {
       return null;
     };
     // Root may be Parallel[Island/Fetch targets, Fetch complexDataItem] or nested continue.
-    const resolveFetch = findResolveToFetch(plan.root);
+    const resolveFetch = findResolveToFetch(planTree(plan));
     expect(resolveFetch).toBeTruthy();
     expect(resolveFetch.subschema.name).toBe('Subgraph1');
     expect(resolveFetch.rootField.name.value).toBe('complexData');
@@ -1776,7 +1771,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
@@ -1793,7 +1788,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const resolveFetch = findResolveToFetch(plan.root);
+    const resolveFetch = findResolveToFetch(planTree(plan));
     expect(resolveFetch).toBeTruthy();
     expect(resolveFetch.subschema.name).toBe('Subgraph1');
     expect(resolveFetch.rootField.name.value).toBe('complexData');
@@ -1899,7 +1894,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthor = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
@@ -1917,7 +1912,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findAuthor(plan.root);
+    const node = findAuthor(planTree(plan));
     expect(node?.kind).toBe('BatchFetch');
     expect(node.resolveToBatch.additionalArgTemplates).toBeUndefined();
     expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.country/);
@@ -1935,7 +1930,7 @@ describe('stitching backbone', () => {
     // Reachable after plan transforms / Parallel exact-dedup: same remote root
     // field, same responseKey + argsFromFieldArgs map, different client args
     // (executor reads values from clientFieldNode, not the map alone).
-    type FetchNode = Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    type FetchNode = Extract<PlanDraftNode, { kind: 'Fetch' }>;
     const subschema = { name: 'authors' } as any;
     const rootField: import('graphql').FieldNode = {
       kind: Kind.FIELD,
@@ -1996,12 +1991,12 @@ describe('stitching backbone', () => {
     );
   });
 
-  it('localFieldHopContractKey distinguishes resolveToWrite hops that differ only in sourceArgTemplates', () => {
-    // Overlapping Node/Book local hops can share responseKey + remote root field
+  it('localFieldNodeContractKey distinguishes resolveToWrite nodes that differ only in sourceArgTemplates', () => {
+    // Overlapping Node/Book local nodes can share responseKey + remote root field
     // + argsFrom* maps while carrying different literal/context templates.
-    // Merge identity must keep them apart or mergeLocalFieldHops discards the
+    // Merge identity must keep them apart or mergeLocalFieldNodes discards the
     // incoming template map before coalesceFetchKey can recover it.
-    type FetchNode = Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    type FetchNode = Extract<PlanDraftNode, { kind: 'Fetch' }>;
     const subschema = { name: 'items' } as any;
     const rootField: import('graphql').FieldNode = {
       kind: Kind.FIELD,
@@ -2047,9 +2042,11 @@ describe('stitching backbone', () => {
         sourceArgTemplates: { id: '{root.id}', locale: 'en' },
       },
     } satisfies FetchNode;
-    expect(localFieldHopContractKey(withLocale)).not.toEqual(localFieldHopContractKey(withLiteral));
-    expect(localFieldHopContractKey(withLocale)).toEqual(
-      localFieldHopContractKey({
+    expect(localFieldNodeContractKey(withLocale)).not.toEqual(
+      localFieldNodeContractKey(withLiteral),
+    );
+    expect(localFieldNodeContractKey(withLocale)).toEqual(
+      localFieldNodeContractKey({
         ...withLocale,
         resolveToWrite: {
           ...withLocale.resolveToWrite,
@@ -2130,7 +2127,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
@@ -2147,7 +2144,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findResolveToFetch(plan.root);
+    const node = findResolveToFetch(planTree(plan));
     expect(node).toBeTruthy();
     expect(node.kind).toBe('Fetch');
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'account.id' });
@@ -2269,7 +2266,7 @@ describe('stitching backbone', () => {
           }
         }
       `);
-      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
       const findComplex = (n: any): any => {
         if (!n) return null;
         if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -2287,7 +2284,7 @@ describe('stitching backbone', () => {
         }
         return null;
       };
-      const node = findComplex(plan.root);
+      const node = findComplex(planTree(plan));
       expect(node?.kind).toBe('Fetch');
       // Pure placeholders compile to JSONSelection; JSON pointers stay classic.
       if (String(Object.values(sourceArgs)[0]).includes('#')) {
@@ -2376,7 +2373,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (
@@ -2398,7 +2395,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findComplex(plan.root);
+    const node = findComplex(planTree(plan));
     expect(node?.kind).toBe('Fetch');
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
     const executor = getBackboneExecutorBySchema(schema);
@@ -2482,7 +2479,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -2500,7 +2497,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    expect(findComplex(plan.root)?.kind).toBe('Fetch');
+    expect(findComplex(planTree(plan))?.kind).toBe('Fetch');
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
     expect(result.errors).toBeUndefined();
@@ -2578,7 +2575,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -2596,7 +2593,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findComplex(plan.root);
+    const node = findComplex(planTree(plan));
     expect(node?.kind).toBe('Fetch');
     // Scalar parent: inject/coalesce on `meta` only (not `meta.foo`).
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'meta' });
@@ -2673,9 +2670,9 @@ describe('stitching backbone', () => {
       }
     `);
     expect(() =>
-      buildStitchPlan(schema, document.definitions[0] as any, {}, undefined),
+      buildQueryPlan(schema, document.definitions[0] as any, {}, undefined),
     ).not.toThrow();
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -2693,7 +2690,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findComplex(plan.root);
+    const node = findComplex(planTree(plan));
     expect(node?.kind).toBe('Fetch');
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'meta' });
   });
@@ -2778,7 +2775,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (
@@ -2800,7 +2797,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findComplex(plan.root);
+    const node = findComplex(planTree(plan));
     expect(node?.kind).toBe('Fetch');
     // Union pointer: parent-only dep (`account`); interpolator applies `#/id`.
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'account' });
@@ -2895,7 +2892,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBatch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
@@ -2913,7 +2910,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findBatch(plan.root);
+    const node = findBatch(planTree(plan));
     expect(node?.kind).toBe('BatchFetch');
     const printed = print(node.resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');
     // Key under items, not as a sibling of items on the wrapper.
@@ -3007,7 +3004,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBatch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
@@ -3025,7 +3022,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findBatch(plan.root);
+    const node = findBatch(planTree(plan));
     expect(node?.kind).toBe('BatchFetch');
     const printed = print(node.resolveToBatch.rootField.selectionSet).replace(/\s+/g, ' ');
     expect(printed).toMatch(/\.\.\.\s*on\s+Author\s*\{\s*(?:name\s+id|id\s+name)\s*\}/);
@@ -3353,7 +3350,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBatch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
@@ -3371,7 +3368,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findBatch(plan.root);
+    const node = findBatch(planTree(plan));
     expect(node?.kind).toBe('BatchFetch');
     const printed = print(node.resolveToBatch.rootField.selectionSet);
     // Key must live inside `... on Author`, not as a sibling of the fragment.
@@ -3498,7 +3495,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
@@ -3516,18 +3513,18 @@ describe('stitching backbone', () => {
       return null;
     };
     const resolveFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem',
     );
     const accountFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.entityTypeName === 'Account',
     );
     expect(resolveFetch).toBeTruthy();
     expect(accountFetch).toBeTruthy();
     expect(resolveFetch.resolveToWrite.sourceArgTemplates).toBeUndefined();
     expect(resolveFetch.resolveToWrite.sourceArgsJsonSelection).toMatch(/\$this\.account\.num/);
-    // Descendant Account enrichment must complete before this hop.
+    // Descendant Account enrichment must complete before this node.
     expect(resolveFetch.dependsOn).toEqual(expect.arrayContaining([accountFetch.id]));
 
     const executor = getBackboneExecutorBySchema(schema);
@@ -3666,7 +3663,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
@@ -3684,11 +3681,11 @@ describe('stitching backbone', () => {
       return null;
     };
     const numFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'num',
     );
     const resolveFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem',
     );
     expect(numFetch).toBeTruthy();
@@ -3782,7 +3779,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const findResolveToFetch = (n: any): any => {
       if (!n) return null;
@@ -3799,7 +3796,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findResolveToFetch(plan.root);
+    const node = findResolveToFetch(planTree(plan));
     expect(node).toBeTruthy();
     expect(node.kind).toBe('Fetch');
     expect(node.resolveToWrite.argsFromParent).toEqual({ id: 'id' });
@@ -3906,7 +3903,7 @@ describe('stitching backbone', () => {
           }
         }
       `);
-      const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
       const findComplex = (n: any): any => {
         if (!n) return null;
         if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -3924,7 +3921,7 @@ describe('stitching backbone', () => {
         }
         return null;
       };
-      const node = findComplex(plan.root);
+      const node = findComplex(planTree(plan));
       expect(node?.kind).toBe('Fetch');
       if (String(Object.values(sourceArgs)[0]).includes('info')) {
         expect(node.resolveToWrite.sourceArgTemplates).toEqual(sourceArgs);
@@ -4016,7 +4013,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -4034,7 +4031,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findComplex(plan.root);
+    const node = findComplex(planTree(plan));
     expect(node?.kind).toBe('Fetch');
     expect(node.resolveToWrite.sourceArgTemplates).toBeUndefined();
     expect(node.resolveToWrite.sourceArgsJsonSelection).toMatch(/input:\s*\{\s*id:\s*\$this\.id/);
@@ -4120,7 +4117,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -4138,7 +4135,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findComplex(plan.root);
+    const node = findComplex(planTree(plan));
     expect(node?.kind).toBe('Fetch');
     expect(node.resolveToWrite.sourceArgTemplates).toBeUndefined();
     expect(node.resolveToWrite.sourceArgsJsonSelection).toMatch(/input:\s*\{\s*id:\s*\$this\.id/);
@@ -4226,7 +4223,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') {
@@ -4244,7 +4241,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findComplex(plan.root);
+    const node = findComplex(planTree(plan));
     expect(node?.kind).toBe('Fetch');
     expect(node.resolveToWrite.resultPath).toBe('items[0]');
     expect(print(node.selectionSet)).toContain('items');
@@ -4329,7 +4326,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findWrite = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'written') return n;
@@ -4345,7 +4342,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const fetch = findWrite(plan.root);
+    const fetch = findWrite(planTree(plan));
     expect(fetch).toBeTruthy();
     expect(fetch.resolveToWrite.operation).toBe('mutation');
   });
@@ -4564,7 +4561,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findRoot = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'fromRoot') return n;
@@ -4581,7 +4578,7 @@ describe('stitching backbone', () => {
       return null;
     };
     // Root locals normally Island; when resolveToWrite qualifies, Fetch with [[]].
-    const fetch = findRoot(plan.root);
+    const fetch = findRoot(planTree(plan));
     expect(fetch?.kind).toBe('Fetch');
     expect(fetch.flattenPaths).toEqual([[]]);
     const executor = getBackboneExecutorBySchema(schema);
@@ -4667,7 +4664,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthors = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
@@ -4679,8 +4676,8 @@ describe('stitching backbone', () => {
       }
       return acc;
     };
-    expect(findAuthors(plan.root)).toHaveLength(1);
-    const printed = print(findAuthors(plan.root)[0].rootField.selectionSet);
+    expect(findAuthors(planTree(plan))).toHaveLength(1);
+    const printed = print(findAuthors(planTree(plan))[0].rootField.selectionSet);
     expect(printed).toContain('id');
     expect(printed).toContain('name');
     const executor = getBackboneExecutorBySchema(schema);
@@ -4691,9 +4688,9 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('keeps partially overlapping interface hops separate (OnlyB not dropped)', async () => {
+  it('keeps partially overlapping interface nodes separate (OnlyB not dropped)', async () => {
     // Alpha ← OnlyA, Shared; Beta ← Shared, OnlyB. Sharing Shared must not
-    // merge Alpha+Beta into one hop that keeps only Alpha (OnlyB would skip).
+    // merge Alpha+Beta into one node that keeps only Alpha (OnlyB would skip).
     // Parent list is [Node] so continue plans nested Alpha/Beta local Islands.
     const schema = stitchSchemas({
       typeDefs: /* GraphQL */ `
@@ -4751,8 +4748,8 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const findTagHops = (n: any, acc: any[] = []): any[] => {
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findTagNodes = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
       if (
         (n.kind === 'Island' || (n.kind === 'Fetch' && n.resolveToWrite)) &&
@@ -4760,15 +4757,15 @@ describe('stitching backbone', () => {
       ) {
         acc.push(n);
       }
-      if (n.continue) findTagHops(n.continue, acc);
-      if (n.nodes) for (const c of n.nodes) findTagHops(c, acc);
+      if (n.continue) findTagNodes(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findTagNodes(c, acc);
       return acc;
     };
-    const tagHops = findTagHops(plan.root);
-    const parentTypes = new Set(tagHops.map(h => h.parentTypeName));
+    const tagNodes = findTagNodes(planTree(plan));
+    const parentTypes = new Set(tagNodes.map(h => h.parentTypeName));
     expect(parentTypes.has('Alpha')).toBe(true);
     expect(parentTypes.has('Beta')).toBe(true);
-    expect(tagHops.length).toBeGreaterThanOrEqual(2);
+    expect(tagNodes.length).toBeGreaterThanOrEqual(2);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -4856,7 +4853,7 @@ describe('stitching backbone', () => {
         Alpha: { __resolveType: (o: { __typename: string }) => o.__typename },
         Beta: {
           __resolveType: (o: { __typename: string }) => o.__typename,
-          // Island write path for Beta selections (and Shared when Beta hop runs).
+          // Island write path for Beta selections (and Shared when Beta node runs).
           author: (root: { authorId: string }) => ({ name: `Island-${root.authorId}` }),
         },
         OnlyA: { author: () => null },
@@ -4905,8 +4902,8 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const findAuthorHops = (n: any, acc: any[] = []): any[] => {
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    const findAuthorNodes = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
       if (
         (n.kind === 'Island' || (n.kind === 'Fetch' && n.resolveToWrite)) &&
@@ -4914,21 +4911,21 @@ describe('stitching backbone', () => {
       ) {
         acc.push(n);
       }
-      if (n.continue) findAuthorHops(n.continue, acc);
-      if (n.nodes) for (const c of n.nodes) findAuthorHops(c, acc);
+      if (n.continue) findAuthorNodes(n.continue, acc);
+      if (n.nodes) for (const c of n.nodes) findAuthorNodes(c, acc);
       if (n.kind === 'Condition') {
-        if (n.ifClause) findAuthorHops(n.ifClause, acc);
-        if (n.elseClause) findAuthorHops(n.elseClause, acc);
+        if (n.ifClause) findAuthorNodes(n.ifClause, acc);
+        if (n.elseClause) findAuthorNodes(n.elseClause, acc);
       }
       return acc;
     };
-    const authorHops = findAuthorHops(plan.root);
-    const parentTypes = new Set(authorHops.map(h => h.parentTypeName));
+    const authorNodes = findAuthorNodes(planTree(plan));
+    const parentTypes = new Set(authorNodes.map(h => h.parentTypeName));
     expect(parentTypes.has('Alpha')).toBe(true);
     expect(parentTypes.has('Beta')).toBe(true);
-    expect(authorHops.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(true);
-    expect(authorHops.some(h => h.kind === 'Island')).toBe(true);
-    expect(authorHops.length).toBeGreaterThanOrEqual(2);
+    expect(authorNodes.some(h => h.kind === 'Fetch' && h.resolveToWrite)).toBe(true);
+    expect(authorNodes.some(h => h.kind === 'Island')).toBe(true);
+    expect(authorNodes.length).toBeGreaterThanOrEqual(2);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -4942,9 +4939,9 @@ describe('stitching backbone', () => {
     });
   });
 
-  it('does not merge resolveToWrite hops with different delegated root fields', async () => {
+  it('does not merge resolveToWrite nodes with different delegated root fields', async () => {
     // Book.author→bookAuthor and Node.author→nodeAuthor must stay separate.
-    // Widening a merged hop to Node would give Magazine the bookAuthor result.
+    // Widening a merged node to Node would give Magazine the bookAuthor result.
     // Book must keep bookAuthor only (not also receive nodeAuthor).
     const bookAuthorIds: string[] = [];
     const nodeAuthorIds: string[] = [];
@@ -5049,7 +5046,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthorFetches = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
@@ -5061,7 +5058,7 @@ describe('stitching backbone', () => {
       }
       return acc;
     };
-    const fetches = findAuthorFetches(plan.root);
+    const fetches = findAuthorFetches(planTree(plan));
     const rootFields = new Set(
       fetches.map((h: any) => h.rootField?.alias?.value ?? h.rootField?.name?.value),
     );
@@ -5084,8 +5081,8 @@ describe('stitching backbone', () => {
     expect(nodeAuthorIds).toEqual(['2']);
   });
 
-  it('does not suppress Node author when Book hop is skipped by @include', async () => {
-    // Concrete Book hop is in the plan but runIf is false — interface Fetch
+  it('does not suppress Node author when Book node is skipped by @include', async () => {
+    // Concrete Book node is in the plan but runIf is false — interface Fetch
     // must still write Book via nodeAuthor.
     const bookAuthorIds: string[] = [];
     const nodeAuthorIds: string[] = [];
@@ -5193,7 +5190,7 @@ describe('stitching backbone', () => {
     expect(nodeAuthorIds).toEqual(['1']);
   });
 
-  it('does not suppress Node author when Book hop targets a different flatten path', async () => {
+  it('does not suppress Node author when Book node targets a different flatten path', async () => {
     // Book.author under featuredBook must not suppress Node.author under items.
     const bookAuthorIds: string[] = [];
     const nodeAuthorIds: string[] = [];
@@ -5404,7 +5401,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthorFetches = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'author') acc.push(n);
@@ -5416,8 +5413,10 @@ describe('stitching backbone', () => {
       }
       return acc;
     };
-    const bookHop = findAuthorFetches(plan.root).find((h: any) => h.parentTypeName === 'Book');
-    const printed = print(bookHop.rootField.selectionSet);
+    const bookNode = findAuthorFetches(planTree(plan)).find(
+      (h: any) => h.parentTypeName === 'Book',
+    );
+    const printed = print(bookNode.rootField.selectionSet);
     expect(printed).toContain('id');
     expect(printed).toContain('name');
 
@@ -5433,7 +5432,7 @@ describe('stitching backbone', () => {
     expect(nodeAuthorIds).toEqual(['2']);
   });
 
-  it('does not treat Condition ifClause concrete hop as active when else arm is taken', async () => {
+  it('does not treat Condition ifClause concrete node as active when else arm is taken', async () => {
     // Legacy Condition in planRoot: Book resolveToWrite only in ifClause.
     // When the variable is false the scheduler takes elseClause — Node must
     // still write Book via nodeAuthor (lookup must not see the untaken arm).
@@ -5529,8 +5528,8 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const basePlan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const wrapBookAuthorInCondition = (n: StitchPlanNode): StitchPlanNode => {
+    const basePlan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    const wrapBookAuthorInCondition = (n: PlanDraftNode): PlanDraftNode => {
       if (
         n.kind === 'Fetch' &&
         n.resolveToWrite?.responseKey === 'author' &&
@@ -5550,15 +5549,12 @@ describe('stitching backbone', () => {
       }
       return n;
     };
-    const root = wrapBookAuthorInCondition(basePlan.root);
-    const hops: any[] = [];
-    collectExecutableHops(root, hops, { useBookSource: false }, basePlan.variableDefaults);
+    const root = wrapBookAuthorInCondition(planTree(basePlan));
     const plan = {
       ...basePlan,
-      root,
-      schedule: buildPlanSchedule(hops),
+      plan: compileQueryPlanExecution(root),
     };
-    const result = (await executeStitchPlan(schema, plan, {
+    const result = (await executeQueryPlan(schema, plan, {
       document,
       variables: { useBookSource: false },
       context: {},
@@ -5571,14 +5567,11 @@ describe('stitching backbone', () => {
     // When ifClause is selected, Book still uses bookAuthor (Node suppressed).
     bookAuthorIds.length = 0;
     nodeAuthorIds.length = 0;
-    const hopsIf: any[] = [];
-    collectExecutableHops(root, hopsIf, { useBookSource: true }, basePlan.variableDefaults);
     const planIf = {
       ...basePlan,
-      root,
-      schedule: buildPlanSchedule(hopsIf),
+      plan: compileQueryPlanExecution(root),
     };
-    const resultIf = (await executeStitchPlan(schema, planIf, {
+    const resultIf = (await executeQueryPlan(schema, planIf, {
       document,
       variables: { useBookSource: true },
       context: {},
@@ -5842,7 +5835,7 @@ describe('stitching backbone', () => {
         },
       },
     });
-    // Force the hop to see an Error value (bubbled onto the field itself) with a
+    // Force the node to see an Error value (bubbled onto the field itself) with a
     // deeper original path — exercise pushFieldError suffix preservation.
     const baseExec = createDefaultExecutor(authors);
     const schema = stitchSchemas({
@@ -6114,7 +6107,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findComplex = (n: any, acc: any[] = []): any[] => {
       if (!n) return acc;
       if (n.kind === 'Fetch' && n.resolveToWrite?.responseKey === 'complexDataItem') acc.push(n);
@@ -6122,10 +6115,10 @@ describe('stitching backbone', () => {
       if (n.nodes) for (const c of n.nodes) findComplex(c, acc);
       return acc;
     };
-    const hops = findComplex(plan.root);
-    expect(hops).toHaveLength(1);
-    expect(hops[0].resolveToWrite.sourceSelectionSet).toBe('{ items(limit: 1) { key extra } }');
-    const printed = print(hops[0].rootField.selectionSet);
+    const nodes = findComplex(planTree(plan));
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].resolveToWrite.sourceSelectionSet).toBe('{ items(limit: 1) { key extra } }');
+    const printed = print(nodes[0].rootField.selectionSet);
     expect(printed).toMatch(/items\s*\(\s*limit:\s*1\s*\)/);
     expect(printed).toContain('key');
     expect(printed).toContain('extra');
@@ -6242,7 +6235,7 @@ describe('stitching backbone', () => {
     expect(paths.some(p => p?.includes('items'))).toBe(false);
   });
 
-  it('keeps root mutation resolveToWrite hops in document order', async () => {
+  it('keeps root mutation resolveToWrite nodes in document order', async () => {
     const calls: string[] = [];
     const source = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
@@ -6321,17 +6314,17 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
-    const hops: any[] = [];
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    const nodes: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
-      if (n.kind === 'Fetch' && n.resolveToWrite) hops.push(n);
+      if (n.kind === 'Fetch' && n.resolveToWrite) nodes.push(n);
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
-    const first = hops.find(h => h.resolveToWrite.responseKey === 'first');
-    const second = hops.find(h => h.resolveToWrite.responseKey === 'second');
+    walk(planTree(plan));
+    const first = nodes.find(h => h.resolveToWrite.responseKey === 'first');
+    const second = nodes.find(h => h.resolveToWrite.responseKey === 'second');
     expect(first?.id).toBeTruthy();
     expect(second?.id).toBeTruthy();
     // Mutation serialization: second waits on first; first must not wait on second
@@ -6439,7 +6432,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const findAuthorBatch = (n: any): any => {
       if (!n) return null;
@@ -6456,7 +6449,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const authorNode = findAuthorBatch(plan.root);
+    const authorNode = findAuthorBatch(planTree(plan));
     expect(authorNode).toBeTruthy();
     expect(authorNode.kind).toBe('BatchFetch');
     expect(authorNode.resolveToBatch).toMatchObject({
@@ -6561,7 +6554,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
@@ -6569,7 +6562,7 @@ describe('stitching backbone', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(batches).toHaveLength(1);
     const printed = print({
       kind: Kind.SELECTION_SET,
@@ -6682,7 +6675,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const batches: any[] = [];
     const walk = (n: any) => {
       if (!n) return;
@@ -6690,7 +6683,7 @@ describe('stitching backbone', () => {
       if (n.continue) walk(n.continue);
       if (n.nodes) for (const c of n.nodes) walk(c);
     };
-    walk(plan.root);
+    walk(planTree(plan));
     expect(batches).toHaveLength(1);
     expect(batches[0].resolveToBatch.resultType).toBe('Author');
     expect(batches[0].resolveToBatch.valueKeyField).toBe('id');
@@ -6792,7 +6785,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBatch = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') return n;
@@ -6808,7 +6801,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const batch = findBatch(plan.root);
+    const batch = findBatch(planTree(plan));
     expect(batch).toBeTruthy();
     const printed = print(batch.resolveToBatch.rootField.selectionSet!);
     // Key lives under items; aliased authorId:id does not satisfy the inject.
@@ -7213,7 +7206,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBatch = (n: any, responseKey: string): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === responseKey) return n;
@@ -7229,8 +7222,8 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    expect(findBatch(plan.root, 'viewerAuthor')).toBeTruthy();
-    expect(findBatch(plan.root, 'accountAuthor')).toBeTruthy();
+    expect(findBatch(planTree(plan), 'viewerAuthor')).toBeTruthy();
+    expect(findBatch(planTree(plan), 'accountAuthor')).toBeTruthy();
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, {
@@ -7332,7 +7325,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -7349,7 +7342,7 @@ describe('stitching backbone', () => {
       return null;
     };
     const booksFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.rootField?.name?.value === 'books',
     );
     expect(booksFetch).toBeTruthy();
@@ -7359,7 +7352,7 @@ describe('stitching backbone', () => {
     expect(printed).toMatch(/label\s*\(\s*lang:\s*"tr"\s*\)/);
 
     const authorBatch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch).toBeTruthy();
@@ -7465,7 +7458,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -7482,7 +7475,7 @@ describe('stitching backbone', () => {
       return null;
     };
     const libraryFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.rootField?.name?.value === 'library',
     );
     expect(libraryFetch).toBeTruthy();
@@ -7585,7 +7578,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -7602,14 +7595,14 @@ describe('stitching backbone', () => {
       return null;
     };
     const booksFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.rootField?.name?.value === 'books',
     );
     const printed = print(booksFetch.selectionSet ?? booksFetch.rootField?.selectionSet);
     expect(printed).toMatch(/label\s*\(\s*lang:\s*"en"\s*\)/);
     expect(printed).toMatch(/__mesh_rss_label\s*:\s*label\s*\(\s*lang:\s*"tr"\s*\)/);
     const authorBatch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author',
     );
     expect(authorBatch.resolveToBatch.additionalArgTemplates).toBeUndefined();
@@ -7717,7 +7710,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -7734,7 +7727,7 @@ describe('stitching backbone', () => {
       return null;
     };
     const booksFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.rootField?.name?.value === 'books',
     );
     const printed = print(booksFetch.selectionSet ?? booksFetch.rootField?.selectionSet);
@@ -7831,7 +7824,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -7848,7 +7841,7 @@ describe('stitching backbone', () => {
       return null;
     };
     const booksFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.rootField?.name?.value === 'books',
     );
     const printed = print(booksFetch.selectionSet ?? booksFetch.rootField?.selectionSet);
@@ -7935,7 +7928,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findBy = (n: any, pred: (x: any) => boolean): any => {
       if (!n) return null;
       if (pred(n)) return n;
@@ -7952,7 +7945,7 @@ describe('stitching backbone', () => {
       return null;
     };
     const booksFetch = findBy(
-      plan.root,
+      planTree(plan),
       n => n.kind === 'Fetch' && n.rootField?.name?.value === 'books',
     );
     const printed = print(booksFetch.selectionSet ?? booksFetch.rootField?.selectionSet);
@@ -8049,7 +8042,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthor = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') return n;
@@ -8065,7 +8058,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    expect(findAuthor(plan.root)?.kind).toBe('BatchFetch');
+    expect(findAuthor(planTree(plan))?.kind).toBe('BatchFetch');
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -8184,7 +8177,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthor = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
@@ -8202,7 +8195,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findAuthor(plan.root);
+    const node = findAuthor(planTree(plan));
     expect(node?.kind).toBe('BatchFetch');
     expect(node.resolveToBatch.additionalArgTemplates).toBeUndefined();
     expect(node.resolveToBatch.additionalArgsJsonSelection).toMatch(/\$this\.country/);
@@ -8316,7 +8309,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     const findAuthor = (n: any): any => {
       if (!n) return null;
       if (n.kind === 'BatchFetch' && n.resolveToBatch?.responseKey === 'author') {
@@ -8334,7 +8327,7 @@ describe('stitching backbone', () => {
       }
       return null;
     };
-    const node = findAuthor(plan.root);
+    const node = findAuthor(planTree(plan));
     expect(node?.kind).toBe('BatchFetch');
     // Merged object sourceArgs + additionalArgs compile to one JSONSelection.
     expect(node.resolveToBatch.additionalArgTemplates).toBeUndefined();
@@ -8876,7 +8869,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
     const hasLabelIsland = (n: any): boolean => {
       if (!n) return false;
@@ -8885,7 +8878,7 @@ describe('stitching backbone', () => {
       if (n.nodes) return n.nodes.some(hasLabelIsland);
       return false;
     };
-    expect(hasLabelIsland(plan.root)).toBe(true);
+    expect(hasLabelIsland(planTree(plan))).toBe(true);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -8989,7 +8982,7 @@ describe('stitching backbone', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
 
     const hasNestedAuthorIsland = (n: any): boolean => {
@@ -9009,7 +9002,7 @@ describe('stitching backbone', () => {
       }
       return false;
     };
-    expect(hasNestedAuthorIsland(plan.root)).toBe(true);
+    expect(hasNestedAuthorIsland(planTree(plan))).toBe(true);
 
     const executor = getBackboneExecutorBySchema(schema);
     const result = await exec(executor, { document, context: {} });
@@ -9142,13 +9135,13 @@ describe('backbone performance smoke', () => {
   });
 });
 
-function countFetches(node: StitchPlanNode): {
+function countFetches(node: PlanDraftNode): {
   root: number;
   entity: number;
   island: number;
 } {
   const acc = { root: 0, entity: 0, island: 0 };
-  const walk = (n: StitchPlanNode) => {
+  const walk = (n: PlanDraftNode) => {
     if (n.kind === 'Fetch') {
       if (n.rootField) acc.root++;
       else acc.entity++;
@@ -9168,9 +9161,9 @@ function countFetches(node: StitchPlanNode): {
   return acc;
 }
 
-function listFetches(node: StitchPlanNode): string[] {
+function listFetches(node: PlanDraftNode): string[] {
   const out: string[] = [];
-  const walk = (n: StitchPlanNode) => {
+  const walk = (n: PlanDraftNode) => {
     if (n.kind === 'Fetch') {
       const kind = n.rootField ? 'root' : 'entity';
       const sel = print(n.selectionSet).replace(/\s+/g, ' ').trim();
@@ -9278,15 +9271,15 @@ describe('backbone plan quality', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
-    const counts = countFetches(plan.root);
+    const counts = countFetches(planTree(plan));
     // Shared root `userById`: either Parallel roots (chirps + authors) with no
-    // entity hop, or 1 root + 1 entity - both are acceptable coverage shapes.
+    // entity node, or 1 root + 1 entity - both are acceptable coverage shapes.
     expect(counts.island).toBe(0);
     expect(counts.root + counts.entity).toBeGreaterThanOrEqual(2);
     expect(counts.root).toBeGreaterThanOrEqual(1);
-    const fetches = listFetches(plan.root);
+    const fetches = listFetches(planTree(plan));
     expect(fetches.some(f => f.includes('email'))).toBe(true);
     expect(fetches.some(f => f.includes('chirps'))).toBe(true);
   });
@@ -9306,13 +9299,13 @@ describe('backbone plan quality', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incomplete).toBe(false);
-    const counts = countFetches(plan.root);
+    const counts = countFetches(planTree(plan));
     expect(counts.root).toBeGreaterThanOrEqual(2);
   });
 
-  it('plans nested chirps.author.email entity hop (typeMerging remnant)', () => {
+  it('plans nested chirps.author.email entity node (typeMerging remnant)', () => {
     // Available already has author { id } under chirps; remnant author { email }
     // must not be dropped just because the field name `author` is covered.
     const chirpSchema = makeExecutableSchema({
@@ -9400,18 +9393,18 @@ describe('backbone plan quality', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const fetches = listFetches(plan.root);
+    const fetches = listFetches(planTree(plan));
     expect(fetches.some(f => f.includes('email'))).toBe(true);
-    function walkEntity(n: StitchPlanNode, out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>) {
+    function walkEntity(n: PlanDraftNode, out: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>) {
       if (n.kind === 'Fetch' && n.entityTypeName === 'User') out.push(n);
       else if (n.kind === 'Parallel' || n.kind === 'Sequence') {
         for (const c of n.nodes) walkEntity(c, out);
       } else if (n.kind === 'Island' && n.continue) walkEntity(n.continue, out);
     }
-    const entity: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
-    walkEntity(plan.root, entity);
+    const entity: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
+    walkEntity(planTree(plan), entity);
     expect(
       entity.some(
         f =>
@@ -9420,5 +9413,204 @@ describe('backbone plan quality', () => {
           print(f.selectionSet).includes('email'),
       ),
     ).toBe(true);
+  });
+
+  describe('single-subschema passthrough', () => {
+    it('stamps passthrough and forwards the client document on direct execute', async () => {
+      const documents: unknown[] = [];
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+            ping(id: ID!): String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+            ping: (_: unknown, { id }: { id: string }) => `pong:${id}`,
+          },
+        },
+      });
+      let hopCount = 0;
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async req => {
+              hopCount += 1;
+              documents.push(req.document);
+              return createDefaultExecutor(remote)(req);
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query PassthroughQ($id: ID!) {
+          hello
+          ping(id: $id)
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incomplete).toBe(false);
+      expect(plan.passthrough).toBeDefined();
+      expect(plan.passthrough?.subschema.schema).toBe(remote);
+
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { id: '7' },
+        context: {},
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({ hello: 'world', ping: 'pong:7' });
+      // One subgraph call with the original client document (not a rewritten hop doc).
+      expect(hopCount).toBe(1);
+      expect(documents[0]).toBe(document);
+    });
+
+    it('does not passthrough when root-proxy info is present', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+          }
+        `,
+        resolvers: { Query: { hello: () => 'world' } },
+      });
+      let hopCount = 0;
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async req => {
+              hopCount += 1;
+              return createDefaultExecutor(remote)(req);
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          hello
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+
+      const result = await executeQueryPlan(schema, plan, {
+        document,
+        variables: {},
+        context: {},
+        info: {
+          schema,
+          operation: document.definitions[0],
+          variableValues: {},
+        } as any,
+      });
+      expect((result as ExecutionResult).data).toEqual({ hello: 'world' });
+      // Root-proxy path keeps stitch execute (may still be one hop, but not
+      // the passthrough shortcut that requires info == null).
+      expect(hopCount).toBeGreaterThanOrEqual(1);
+      // Re-run direct: still works and uses passthrough.
+      hopCount = 0;
+      const direct = await executeQueryPlan(schema, plan, {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect((direct as ExecutionResult).data).toEqual({ hello: 'world' });
+      expect(hopCount).toBe(1);
+    });
+
+    it('does not stamp passthrough when a second subschema is required', () => {
+      const document = parse(/* GraphQL */ `
+        {
+          userById(id: "1") {
+            email
+            chirps {
+              text
+            }
+          }
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.incomplete).toBe(false);
+      expect(plan.passthrough).toBeUndefined();
+    });
+
+    it('does not stamp passthrough for mutations or non-null projection fields', () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String!
+          }
+          type Mutation {
+            setHello(v: String): String
+          }
+        `,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: { setHello: (_: unknown, { v }: { v?: string }) => v ?? null },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: remote, executor: createDefaultExecutor(remote) }],
+      });
+      const queryPlan = buildQueryPlan(
+        schema,
+        parse(`{ hello }`).definitions[0] as any,
+        {},
+        undefined,
+      );
+      // Non-null output needs gateway projection (null bubbling).
+      expect(queryPlan.passthrough).toBeUndefined();
+
+      const mutationPlan = buildQueryPlan(
+        schema,
+        parse(`mutation { setHello(v: "x") }`).definitions[0] as any,
+        {},
+        undefined,
+      );
+      expect(mutationPlan.passthrough).toBeUndefined();
+    });
+
+    it('forwards only used variables on the passthrough hop', async () => {
+      let seenVariables: Record<string, unknown> | undefined;
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            ping(n: Int): String
+          }
+        `,
+        resolvers: { Query: { ping: () => 'pong' } },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async req => {
+              seenVariables = req.variables as Record<string, unknown> | undefined;
+              return createDefaultExecutor(remote)(req);
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query ($n: Int, $unused: Int) {
+          ping(n: $n)
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { n: 1, unused: 'bad' },
+        context: {},
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({ ping: 'pong' });
+      expect(seenVariables).toEqual({ n: 1 });
+      expect(seenVariables).not.toHaveProperty('unused');
+    });
   });
 });

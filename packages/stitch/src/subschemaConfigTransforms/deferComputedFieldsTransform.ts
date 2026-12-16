@@ -49,20 +49,20 @@ function isUnconditionalSelection(selection: SelectionNode): boolean {
 
 /**
  * Computed-field deferral: keep computed fields on the single
- * subschema schema (so merge hops can select them), but strip them from
- * outbound requests that are not an internal merge hop. Internal merge hops
+ * subschema schema (so merge nodes can select them), but strip them from
+ * outbound requests that are not an internal merge node. Internal merge nodes
  * set `skipTypeMerging` and use a merge entry `fieldName`; a client query that
  * happens to call the same root field still goes through deferral.
  *
  * Shared merge entries such as federation `_entities` are used for every
- * entity type. On those hops, still strip computed fields nested under a
+ * entity type. On those nodes, still strip computed fields nested under a
  * different entity than the one being merged (e.g. Product.acceptsNewReviews
- * under a User `_entities` selection). Only the entity type(s) in this hop's
+ * under a User `_entities` selection). Only the entity type(s) in this node's
  * representations / top-level fragments may keep their computed fields.
  *
  * When a computed field is stripped, inject the type's merge-key fields
  * (`@key` / `selectionSet`) so the parent still carries identity for later
- * leftover hops. Nested key selections are preserved as parsed field nodes
+ * leftover nodes. Nested key selections are preserved as parsed field nodes
  * and merged into already-selected parent fields when needed.
  */
 export class DeferComputedFieldsTransform<TContext = Record<string, any>> implements Transform<
@@ -93,11 +93,11 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
     originalRequest: ExecutionRequest,
     delegationContext: DelegationContext<TContext>,
   ): ExecutionRequest {
-    const isMergeHop =
+    const isMergeNode =
       delegationContext.skipTypeMerging === true &&
       this.mergeEntryFieldNames.has(delegationContext.fieldName);
 
-    if (isMergeHop) {
+    if (isMergeNode) {
       const preserveComputedOnTypes = entityTypesBeingMerged(
         originalRequest,
         delegationContext,
@@ -105,7 +105,7 @@ export class DeferComputedFieldsTransform<TContext = Record<string, any>> implem
         this.schema,
       );
       // Dedicated merge entries (e.g. `_products` for Product only) preserve
-      // computed fields on that type. Shared `_entities` hops only preserve
+      // computed fields on that type. Shared `_entities` nodes only preserve
       // the type(s) actually represented in this request.
       return {
         ...originalRequest,
@@ -168,12 +168,12 @@ function expandWithImplementedInterfaces(types: Set<string>, schema: GraphQLSche
 }
 
 /**
- * Entity type names this merge hop is fetching. Prefer `__typename` on the
+ * Entity type names this merge node is fetching. Prefer `__typename` on the
  * representations / keys argument; fall back to top-level inline fragments
  * under the merge field; finally fall back to every type that uses this merge
  * entry. Dedicated merge entries always preserve their registered type so
  * unrelated array args (e.g. filters with foreign __typename) cannot strip
- * that type's computed fields from its own hop.
+ * that type's computed fields from its own node.
  */
 function entityTypesBeingMerged(
   request: ExecutionRequest,

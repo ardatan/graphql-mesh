@@ -3,9 +3,9 @@ import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
 import {
-  buildStitchPlan,
+  buildQueryPlan,
   getBackboneExecutorBySchema,
-  type StitchPlanNode,
+  type PlanDraftNode,
 } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
@@ -14,7 +14,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 
 describe('producer waits and isolation remaps', () => {
   it('adds BatchFetch producer wait for pointer-suffixed parent paths in array additionalArgs', async () => {
@@ -141,12 +142,12 @@ describe('producer waits and isolation remaps', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(schema, document.definitions[0] as any, {}, undefined);
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
     expect(plan.incompleteReasons).toEqual(new Set());
-    const hops: StitchPlanNode[] = [];
-    const walk = (n: StitchPlanNode | undefined) => {
+    const nodes: PlanDraftNode[] = [];
+    const walk = (n: PlanDraftNode | undefined) => {
       if (!n) return;
-      hops.push(n);
+      nodes.push(n);
       if ('continue' in n && n.continue) walk(n.continue);
       if ('nodes' in n) {
         for (const child of n.nodes) walk(child);
@@ -156,17 +157,17 @@ describe('producer waits and isolation remaps', () => {
         walk(n.elseClause);
       }
     };
-    walk(plan.root);
-    const accountHop = hops.find(
-      (h): h is Extract<StitchPlanNode, { kind: 'Fetch' }> =>
+    walk(planTree(plan));
+    const accountNode = nodes.find(
+      (h): h is Extract<PlanDraftNode, { kind: 'Fetch' }> =>
         h.kind === 'Fetch' && h.subschema?.name === 'Accounts',
     );
-    const itemBatch = hops.find(
-      (h): h is Extract<StitchPlanNode, { kind: 'BatchFetch' }> =>
+    const itemBatch = nodes.find(
+      (h): h is Extract<PlanDraftNode, { kind: 'BatchFetch' }> =>
         h.kind === 'BatchFetch' && h.resolveToBatch?.responseKey === 'item',
     );
-    expect(accountHop?.id).toBeTruthy();
-    expect(itemBatch?.dependsOn).toContain(accountHop!.id);
+    expect(accountNode?.id).toBeTruthy();
+    expect(itemBatch?.dependsOn).toContain(accountNode!.id);
 
     const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
     expect(result.errors).toBeUndefined();

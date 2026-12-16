@@ -1,12 +1,12 @@
-import type { StitchPlanNode } from './types.js';
+import type { PlanDraftNode } from './types.js';
 
 /**
  * Collapse Sequence/Parallel into a flat bag. Execution ignores tree barriers;
  * dependsOn already encodes order. Condition and Island.continue stay nested.
  */
-export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
+export function flattenPlanControlFlow(node: PlanDraftNode): PlanDraftNode {
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-    const flat: StitchPlanNode[] = [];
+    const flat: PlanDraftNode[] = [];
     for (const child of node.nodes) {
       const next = flattenPlanControlFlow(child);
       if (next.kind === 'Sequence' || next.kind === 'Parallel') {
@@ -47,7 +47,7 @@ export function flattenPlanControlFlow(node: StitchPlanNode): StitchPlanNode {
 }
 
 /** True when the node (or a descendant bag) is still Sequence. */
-export function planHasSequence(node: StitchPlanNode): boolean {
+export function planHasSequence(node: PlanDraftNode): boolean {
   if (node.kind === 'Sequence') {
     return true;
   }

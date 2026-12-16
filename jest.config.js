@@ -198,10 +198,18 @@ const sharedProjectConfig = {
 const projects = {
   unit: {
     ...sharedProjectConfig,
+    setupFilesAfterEnv: [
+      ...sharedProjectConfig.setupFilesAfterEnv,
+      '<rootDir>/setup-jest-unit-quiet-logs.js',
+    ],
     testMatch: [...BASE_TEST_MATCH, ...UNIT_SCOPE],
   },
   'unit-leak': {
     ...sharedProjectConfig,
+    setupFilesAfterEnv: [
+      ...sharedProjectConfig.setupFilesAfterEnv,
+      '<rootDir>/setup-jest-unit-quiet-logs.js',
+    ],
     testMatch: [...BASE_TEST_MATCH, ...LEAK_EXCLUSIONS, ...UNIT_SCOPE],
   },
   integration: {

@@ -14,13 +14,16 @@ import {
 } from 'graphql';
 import {
   getVariableValues,
-  isExternalObject,
+  isExternalObject as isExternalObjectImport,
   type StitchingInfo,
   type Subschema,
 } from '@graphql-tools/delegate';
 import { mergeDeep, shouldIncludeNode, type VariableValues } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from './getStitchingInfo.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const isExternalObject = isExternalObjectImport;
 
 // presence-based only: values are not type-checked, a null leaf counts as
 // satisfied while a null object with a requested sub-selection does not

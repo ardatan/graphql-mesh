@@ -5,7 +5,7 @@ import {
   parseContextSelectionPath,
   pathSegmentMatchesContextKey,
 } from '../../contextArguments.js';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { memoFetchFlattenPaths } from '../planCaches.js';
 import { resolveToWriteNeededParentPaths } from '../resolveTo/config.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -14,7 +14,7 @@ import { entityTypeKey } from './fetchKeys.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames, findMergeFieldConfig } from './requires.js';
 
-function flattenPathsFor(fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>, planCtx?: PlanCtx) {
+function flattenPathsFor(fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>, planCtx?: PlanCtx) {
   return planCtx
     ? memoFetchFlattenPaths(planCtx, fetch, () => fetchFlattenPaths(fetch))
     : fetchFlattenPaths(fetch);
@@ -56,7 +56,7 @@ export function earlierProvidesContextAtProvider(
     }
   }
   // At provider/preferences: need isoCode (next segment). Full ctx path means
-  // earlier is the leaf selection hop — scalars are not entity Fetches.
+  // earlier is the leaf selection node — scalars are not entity Fetches.
   if (intoCtx.length >= ctxPath.length) {
     return false;
   }
@@ -112,12 +112,12 @@ export function collectContextNeeds(
 /**
  * True when `earlier` sits under `later`'s path and provides fields that
  * appear in `later`'s nested entity-key selection (e.g. ProductList.products
- * keys need `pid` from a Product hop at `…/products`).
+ * keys need `pid` from a Product node at `…/products`).
  */
 export function nestedEntityKeyDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
@@ -192,12 +192,12 @@ export function nestedEntityKeyDependsOn(
  * - Same flatten path: earlier selects the first segment (`account` for
  *   `account.id`).
  * - Descendant path: earlier at `laterPath + account` selecting `id` also
- *   gates a hop that needs `account.id` (remote nested hydration).
+ *   gates a node that needs `account.id` (remote nested hydration).
  * Kept out of the prefix loop's same-path exclusion (avoids A↔B cycles there).
  */
 export function resolveToArgsDependsOn(
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   const write = later.resolveToWrite;
@@ -235,7 +235,7 @@ export function resolveToArgsDependsOn(
       }
       // earlier at a nested path under later: must match a prefix of a needed
       // parent path and provide the next segment (targets.account → num).
-      // Ordinary Fetches use selection names; nested resolveToWrite hops use
+      // Ordinary Fetches use selection names; nested resolveToWrite nodes use
       // `responseKey` only (via `provided` above) so author { id } nested
       // selections cannot fake a `{root.id}` provider.
       if (!(pathIsPrefix(lp, ep) && ep.length > lp.length)) {
@@ -268,8 +268,8 @@ export function resolveToArgsDependsOn(
 
 export function entityKeyDependsOn(
   stitchingInfo: StitchingInfo,
-  later: Extract<StitchPlanNode, { kind: 'Fetch' }>,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   planCtx?: PlanCtx,
 ): boolean {
   if (!later.entityTypeName || !earlier.entityTypeName) {
@@ -299,9 +299,9 @@ export function entityKeyDependsOn(
   if (!merged) {
     return false;
   }
-  // Only this hop's entity key selection - do not widen to every uniqueFields
+  // Only this node's entity key selection - do not widen to every uniqueFields
   // entry (that falsely edges LINK↔PRICE via `price` and creates cycles).
-  // Multi-entryPoints: any key field from any entry can satisfy the hop.
+  // Multi-entryPoints: any key field from any entry can satisfy the node.
   const keyFields = new Set<string>();
   for (const keySel of keySelectionSetsForSubschema(merged, later.subschema)) {
     for (const sel of keySel.selections) {
@@ -330,9 +330,9 @@ export function entityKeyDependsOn(
 }
 
 export function collectEntityFetchOrders(
-  node: StitchPlanNode,
+  node: PlanDraftNode,
   locs: Array<{
-    fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>;
+    fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>;
     order: number;
   }>,
   counter: { n: number },
@@ -370,13 +370,13 @@ export function collectEntityFetchOrders(
 }
 
 export function applyFetchOrderUpdates(
-  node: StitchPlanNode,
-  updates: Map<number, Extract<StitchPlanNode, { kind: 'Fetch' }> | null>,
+  node: PlanDraftNode,
+  updates: Map<number, Extract<PlanDraftNode, { kind: 'Fetch' }> | null>,
   counter: { n: number },
-): StitchPlanNode | null {
+): PlanDraftNode | null {
   if (node.kind === 'Fetch') {
     const my = counter.n++;
-    let next: Extract<StitchPlanNode, { kind: 'Fetch' }> | null = node;
+    let next: Extract<PlanDraftNode, { kind: 'Fetch' }> | null = node;
     if (updates.has(my)) {
       next = updates.get(my) ?? null;
     }
@@ -416,7 +416,7 @@ export function applyFetchOrderUpdates(
   if (node.kind !== 'Sequence' && node.kind !== 'Parallel') {
     return node;
   }
-  const next: StitchPlanNode[] = [];
+  const next: PlanDraftNode[] = [];
   for (const child of node.nodes) {
     const mapped = applyFetchOrderUpdates(child, updates, counter);
     if (mapped) {

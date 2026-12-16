@@ -26,3 +26,80 @@ export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode
   }
   return selectionSetOf([TYPENAME_FIELD, ...selectionSet.selections]);
 }
+
+function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel: FieldNode): void {
+  const key = sel.alias?.value ?? sel.name.value;
+  const idx = seen.get(key);
+  if (idx != null) {
+    const prev = next[idx];
+    if (prev?.kind === Kind.FIELD && (sel.selectionSet || prev.selectionSet)) {
+      const sels = [
+        ...(prev.selectionSet?.selections ?? []),
+        ...(sel.selectionSet?.selections ?? []),
+      ];
+      next[idx] = {
+        ...prev,
+        selectionSet: sels.length
+          ? flattenSameTypeSelections({ kind: Kind.SELECTION_SET, selections: sels })
+          : undefined,
+      };
+    }
+    return;
+  }
+  seen.set(key, next.length);
+  next.push(sel);
+}
+
+/**
+ * Expand same-type / untyped inline fragments in place and dedupe response
+ * keys. Matches Router QP flat hop docs (`users{__typename id …}` instead of
+ * `users{...on User{id …}__typename id}`).
+ *
+ * When `parentTypeName` is set, fragments on that type (or untyped) expand.
+ * When omitted (nested field walks without a known return type), only untyped
+ * fragments expand — typed `...on T` stay so union/interface discrimination is
+ * preserved.
+ */
+export function flattenSameTypeSelections(
+  selectionSet: SelectionSetNode,
+  parentTypeName?: string,
+): SelectionSetNode {
+  const next: SelectionNode[] = [];
+  const seen = new Map<string, number>();
+  const pushSel = (sel: SelectionNode) => {
+    if (sel.kind === Kind.FIELD) {
+      const nested =
+        sel.selectionSet != null
+          ? {
+              ...sel,
+              // Nested fields: unknown return type → only untyped flatten.
+              selectionSet: flattenSameTypeSelections(sel.selectionSet),
+            }
+          : sel;
+      pushOrMergeField(next, seen, nested);
+      return;
+    }
+    next.push(sel);
+  };
+  for (const sel of selectionSet.selections) {
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      pushSel(sel);
+      continue;
+    }
+    const on = sel.typeCondition?.name.value;
+    // Untyped always expands; typed only when parent is known and matches.
+    const expand = !on || (parentTypeName != null && on === parentTypeName);
+    if (!expand || (sel.directives != null && sel.directives.length > 0)) {
+      next.push({
+        ...sel,
+        selectionSet: flattenSameTypeSelections(sel.selectionSet, on),
+      });
+      continue;
+    }
+    for (const child of flattenSameTypeSelections(sel.selectionSet, on ?? parentTypeName)
+      .selections) {
+      pushSel(child);
+    }
+  }
+  return { kind: Kind.SELECTION_SET, selections: next };
+}

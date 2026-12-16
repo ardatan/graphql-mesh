@@ -120,7 +120,7 @@ describe('resolveTo JSONSelection helpers (#10023)', () => {
     expect(peelJsonResultSelectionListEnvelope([{ id: 'a1' }], '$.rows { id }')).toBeUndefined();
   });
 
-  it('rejects $this in resultSelection on batch hops', () => {
+  it('rejects $this in resultSelection on batch nodes', () => {
     const errors = validateResolveToConfig(
       {
         sourceName: 'Authors',

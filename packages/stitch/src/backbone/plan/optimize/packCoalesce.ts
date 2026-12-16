@@ -1,4 +1,4 @@
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import {
   memoEntityTypeKey,
   memoFetchFlattenPaths,
@@ -11,7 +11,7 @@ import { applyFetchOrderUpdates, collectEntityFetchOrders } from './dependsOnMor
 import { entityTypeKey, selectionSetKey } from './fetchKeys.js';
 import { fetchFlattenPaths } from './paths.js';
 
-type EntityFetch = Extract<StitchPlanNode, { kind: 'Fetch' }>;
+type EntityFetch = Extract<PlanDraftNode, { kind: 'Fetch' }>;
 
 type FetchLoc = {
   fetch: EntityFetch;
@@ -49,14 +49,11 @@ function mayAbsorb(a: FetchLoc, b: FetchLoc): boolean {
 
 /**
  * Same-path inventory coalesce. Candidate pairs are grouped by entity type so
- * the scan skips hops that cannot absorb, while the first absorbable pair in
+ * the scan skips nodes that cannot absorb, while the first absorbable pair in
  * plan order still wins. One tree rewrite follows each successful absorb so
  * intervening depends-on sets stay the same as the previous pair walk.
  */
-export function coalesceSamePathEntityFields(
-  root: StitchPlanNode,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   let current = root;
   for (let iter = 0; iter < 64; iter++) {

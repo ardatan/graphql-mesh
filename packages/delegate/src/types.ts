@@ -113,7 +113,7 @@ export type DelegationPlanBuilder = (
   /**
    * ExternalObject being merged. @requires planning seeds
    * already-present fields from this parent so resolve-time leftover can
-   * see deps filled by earlier hops.
+   * see deps filled by earlier nodes.
    */
   parent?: any,
 ) => Array<Map<Subschema, SelectionSetNode>>;
@@ -247,7 +247,7 @@ export interface MergedFieldConfig {
   override?: OverrideHandler;
   /**
    * Federation `@fromContext` args preserved from join `contextArguments`.
-   * When set, the stitch backbone plans a separate entity hop and injects
+   * When set, the stitch backbone plans a separate entity node and injects
    * values from the nearest matching `@context` ancestor.
    */
   contextArguments?: MergedFieldContextArgument[];
@@ -285,7 +285,7 @@ export interface StitchingInfo<TContext = Record<string, any>> {
   /**
    * `Type.field` keys whose user-supplied resolvers carry a `subscribe`
    * function. The backbone leaves those subscription fields on the classic
-   * path instead of planning a Mesh PubSub hop over them.
+   * path instead of planning a Mesh PubSub node over them.
    */
   userSubscribeFields?: Set<string>;
   /**

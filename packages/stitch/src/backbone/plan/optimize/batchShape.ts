@@ -9,10 +9,10 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { entityBatchKey, entityTypeKey } from './fetchKeys.js';
-import type { BatchLoc } from './hopTypes.js';
+import type { BatchLoc } from './nodeTypes.js';
 
 export function selectionIsLeafOnly(ss: SelectionSetNode): boolean {
   for (const sel of ss.selections) {
@@ -146,7 +146,7 @@ export function selectionNavigatesMergedEntity(
  * entity boundaries). Path-relative deep entity trees must stay split.
  */
 export function selectionSafeForNestedPathMerge(
-  node: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): boolean {
@@ -186,7 +186,7 @@ export function entityTypeIsSelfRecursive(
   return false;
 }
 
-export function collectBatchLocs(seqs: StitchPlanNode[][]): BatchLoc[] {
+export function collectBatchLocs(seqs: PlanDraftNode[][]): BatchLoc[] {
   const locs: BatchLoc[] = [];
   for (let si = 0; si < seqs.length; si++) {
     const seq = seqs[si]!;
@@ -216,9 +216,9 @@ export function collectBatchLocs(seqs: StitchPlanNode[][]): BatchLoc[] {
 
 /** Remove a batched Fetch from its sequence, returning { prefix, suffix }. */
 export function splitSeqAroundLoc(
-  seq: StitchPlanNode[],
+  seq: PlanDraftNode[],
   loc: BatchLoc,
-): { prefix: StitchPlanNode[]; suffix: StitchPlanNode[] } {
+): { prefix: PlanDraftNode[]; suffix: PlanDraftNode[] } {
   const pos = loc.pos;
   if (loc.parallelIdx == null) {
     return {

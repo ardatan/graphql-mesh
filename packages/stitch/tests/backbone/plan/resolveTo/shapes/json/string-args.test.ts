@@ -3,7 +3,7 @@ import { RESOLVE_TO_DIRECTIVE_SDL } from '@graphql-mesh/json-selection';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { extractResolveToResultFromSelection } from '../../../../../../src/backbone/execute/resolveTo/write';
-import { buildStitchPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../../../../../src/backbone/index';
 import {
   normalizePrefixedBrackets,
   parseResolveToArgPath,
@@ -11,7 +11,8 @@ import {
 import { remapRootPathsInResolveToTemplates } from '../../../../../../src/backbone/plan/resolveTo/deps';
 import { applyResolveToJsonSelection } from '../../../../../../src/backbone/plan/resolveTo/jsonSelection/index';
 import { stitchSchemas } from '../../../../../../src/stitchSchemas';
-import { exec, findResolveToHop, makeTargetSchema } from '../helpers';
+import { planTree } from '../../../../planTree';
+import { exec, findResolveToNode, makeTargetSchema } from '../helpers';
 
 describe('resolveTo json-string-args', () => {
   it('plans and executes @resolveTo string sourceArgs JSONSelection', async () => {
@@ -106,16 +107,16 @@ describe('resolveTo json-string-args', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('Fetch');
-    if (hop?.kind === 'Fetch') {
-      expect(hop.resolveToWrite?.sourceArgsJsonSelection).toMatch(/id:\s*\$this\.authorId/);
-      expect(hop.resolveToWrite?.sourceArgTemplates).toBeUndefined();
-      expect(hop.resolveToWrite?.resultPath).toBe('items.0');
-      expect(hop.resolveToWrite?.argsFromParent).toEqual({ id: 'authorId' });
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('Fetch');
+    if (node?.kind === 'Fetch') {
+      expect(node.resolveToWrite?.sourceArgsJsonSelection).toMatch(/id:\s*\$this\.authorId/);
+      expect(node.resolveToWrite?.sourceArgTemplates).toBeUndefined();
+      expect(node.resolveToWrite?.resultPath).toBe('items.0');
+      expect(node.resolveToWrite?.argsFromParent).toEqual({ id: 'authorId' });
       expect(
-        applyResolveToJsonSelection(hop.resolveToWrite!.sourceArgsJsonSelection!, {
+        applyResolveToJsonSelection(node.resolveToWrite!.sourceArgsJsonSelection!, {
           root: { authorId: 'p9' },
           args: {},
           context: { locale: 'de' },
@@ -218,14 +219,14 @@ describe('resolveTo json-string-args', () => {
         }
       }
     `);
-    const plan = buildStitchPlan(stitched, document.definitions[0] as any, {}, undefined);
-    const hop = findResolveToHop(plan.root, 'author');
-    expect(hop?.kind).toBe('BatchFetch');
-    if (hop?.kind === 'BatchFetch') {
-      expect(hop.resolveToBatch?.sourceArgsJsonSelection).toMatch(/\$batch\.authorId/);
-      expect(hop.resolveToBatch?.keyField).toBe('authorId');
-      expect(hop.resolveToBatch?.keysArg).toBeUndefined();
-      expect(hop.resolveToBatch?.valueKeyField).toBe('id');
+    const plan = buildQueryPlan(stitched, document.definitions[0] as any, {}, undefined);
+    const node = findResolveToNode(planTree(plan), 'author');
+    expect(node?.kind).toBe('BatchFetch');
+    if (node?.kind === 'BatchFetch') {
+      expect(node.resolveToBatch?.sourceArgsJsonSelection).toMatch(/\$batch\.authorId/);
+      expect(node.resolveToBatch?.keyField).toBe('authorId');
+      expect(node.resolveToBatch?.keysArg).toBeUndefined();
+      expect(node.resolveToBatch?.valueKeyField).toBe('id');
     }
     const executor = getBackboneExecutorBySchema(stitched);
     const res = await exec(executor, { document });

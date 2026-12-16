@@ -1,9 +1,7 @@
 import {
   getNamedType,
   isInterfaceType,
-  isNullableType,
   isObjectType,
-  Kind,
   type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -17,26 +15,23 @@ import {
 import type { Subschema } from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
-  getDefinedRootType as getDefinedRootTypeImport,
   isDangerousObjectKey as isDangerousObjectKeyImport,
   mergeDeep as mergeDeepImport,
 } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
-import { stampStitchKeyAliases } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext } from '../types.js';
-import {
-  COERCED_VARIABLE_VALUES,
-  LOCAL_ROOT_LEAF_KEYS,
-  WIRE_ALREADY_PROJECTED,
-} from './symbols.js';
+import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
+import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
+import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
+import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
-const getDefinedRootType = getDefinedRootTypeImport;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
 const mergeDeep = mergeDeepImport;
+const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
+const leanMergeEntityIntoParent = leanMergeEntityIntoParentImport;
 
 /** Stamp subschema symbols without Object.defineProperties. */
 export function stampSubschema(
@@ -69,7 +64,7 @@ export function stampSubschema(
 
 /**
  * Concrete root/list payloads omit planner-injected `__typename` in the outbound
- * query; stamp the known object type so later entity hops can match parents.
+ * query; stamp the known object type so later entity nodes can match parents.
  */
 export function stampConcreteTypename(value: any, returnType: GraphQLOutputType): void {
   const named = getNamedType(returnType);
@@ -92,7 +87,29 @@ export function stampConcreteTypename(value: any, returnType: GraphQLOutputType)
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
 export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
-  const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+  // Lean wire sticky path (Exp-style): bag is already the result, no error /
+  // symbol / finalizeRootFields traffic — project in place and return.
+  if (ctx.wireFinalResult && ctx.leanWire === true && ctx.errors.length === 0) {
+    const result: ExecutionResult = { data: ctx.data };
+    const wireProjection = ctx.wireProjection;
+    if (wireProjection != null && result.data != null && typeof result.data === 'object') {
+      projectDataToOperation(
+        ctx.schema,
+        ctx.operation,
+        ctx.fragments,
+        ctx.variableValues,
+        result,
+        ctx.contextValue,
+        wireProjection.preserveLocalRootLeaves,
+        ctx.projectionExecutionRoot ?? ctx.rootValue,
+        wireProjection.projection,
+        ctx.variableCoercers,
+        wireProjection.inPlace,
+      );
+    }
+    return result;
+  }
+
   // Wire path: mutate the execute bag in place (no symbol preserve / spread).
   // Root-proxy still shallow-copies so ExternalObject symbols survive.
   const data: Record<string, any> = ctx.wireFinalResult
@@ -100,32 +117,27 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     : { ...ctx.data };
   let nullWhole = false;
 
-  for (const sel of ctx.operation.selectionSet.selections) {
-    if (sel.kind !== Kind.FIELD) {
-      continue;
-    }
-    const fieldName = sel.name.value;
-    if (fieldName.startsWith('__')) {
-      continue;
-    }
-    const field = rootType.getFields()[fieldName];
-    if (!field) {
-      continue;
-    }
-    const responseKey = sel.alias?.value ?? fieldName;
-    const hasFieldError = ctx.errors.some(e => {
-      const path = (e as GraphQLError).path;
-      return !path?.length || path[0] === responseKey;
-    });
-    const missing = !(responseKey in data) || data[responseKey] === undefined;
-    if (missing && hasFieldError) {
-      if (!isNullableType(field.type)) {
+  const finalizeRootFields = ctx.finalizeRootFields;
+  if (finalizeRootFields != null) {
+    const hasErrors = ctx.errors.length > 0;
+    for (const field of finalizeRootFields) {
+      const responseKey = field.responseKey;
+      const hasFieldError =
+        hasErrors &&
+        ctx.errors.some(e => {
+          const path = (e as GraphQLError).path;
+          return !path?.length || path[0] === responseKey;
+        });
+      const missing = !(responseKey in data) || data[responseKey] === undefined;
+      if (missing && hasFieldError) {
+        if (!field.nullable) {
+          nullWhole = true;
+        } else {
+          data[responseKey] = null;
+        }
+      } else if (data[responseKey] === null && !field.nullable) {
         nullWhole = true;
-      } else {
-        data[responseKey] = null;
       }
-    } else if (data[responseKey] === null && !isNullableType(field.type)) {
-      nullWhole = true;
     }
   }
 
@@ -174,15 +186,8 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       result.errors = clientErrors as any;
     }
   }
-  // Handoff execute's coerced bag for projection (avoid a second parseValue).
-  Object.defineProperty(result, COERCED_VARIABLE_VALUES, {
-    value: ctx.variableValues,
-    enumerable: false,
-    configurable: true,
-    writable: true,
-  });
-
-  // Wire fusion: project once here so the executor skips a second tree walk.
+  // Client projection runs here with the same variable bag execute used.
+  // No result-symbol handoff: publish flush also happens in executeQueryPlan.
   const wireProjection = ctx.wireProjection;
   if (wireProjection != null && result.data != null && typeof result.data === 'object') {
     projectDataToOperation(
@@ -192,18 +197,12 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       ctx.variableValues,
       result,
       ctx.contextValue,
-      false,
-      ctx.rootValue,
+      wireProjection.preserveLocalRootLeaves,
+      ctx.projectionExecutionRoot ?? ctx.rootValue,
       wireProjection.projection,
-      ctx.variableDefaults,
+      ctx.variableCoercers,
       wireProjection.inPlace,
     );
-    Object.defineProperty(result, WIRE_ALREADY_PROJECTED, {
-      value: true,
-      enumerable: false,
-      configurable: true,
-      writable: true,
-    });
   }
 
   return result;
@@ -211,7 +210,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
 
 /**
  * Deep-annotate a Fetch payload once so nested objects carry
- * OBJECT_SUBSCHEMA_SYMBOL for later entity hops. `seen` breaks cycles
+ * OBJECT_SUBSCHEMA_SYMBOL for later entity nodes. `seen` breaks cycles
  * (shared/cow nodes after harvest or merge) — many-plans Node trees
  * otherwise blow the stack in annotateValue.
  */
@@ -299,7 +298,7 @@ export function mergeShareableArrays(existing: any[], incoming: any[]): any[] {
       continue;
     }
     // Exclusive union members (OnlyA ↔ OnlyB): keep first-writer. Do not apply
-    // this to entity hops — interfaceObject returns the interface name while the
+    // this to entity nodes — interfaceObject returns the interface name while the
     // parent may already carry a concrete __typename (Store vs Location).
     if (
       left != null &&
@@ -342,36 +341,66 @@ export function mergeEntityValues(existing: any, incoming: any): any {
     // `object` type with Object.keys strings hits TS2538 (symbol index).
     const left = existing as Record<string, any>;
     const right = incoming as Record<string, any>;
-    const lt = left.__typename as string | undefined;
-    const rt = right.__typename as string | undefined;
     const out: Record<string, any> = { ...left };
-    for (const key of Object.keys(right)) {
-      if (isDangerousObjectKey(key)) {
-        continue;
-      }
-      if (key === '__typename') {
-        // Prefer an already-resolved concrete typename over interfaceObject.
-        out[key] = lt ?? rt;
-        continue;
-      }
-      out[key] = mergeEntityValues(left[key], right[key]);
-    }
-    if (lt != null) {
-      out.__typename = lt;
-    } else if (rt != null) {
-      out.__typename = rt;
-    }
+    mergeEntityValuesInPlace(out, right);
     return out;
   }
   return incoming;
 }
 
 /**
+ * Mutate `left` with deep-merged fields from `right` (shareable-list aware).
+ * Used by {@link mergeEntityIntoParentOne} on the overlapping-key path so we
+ * do not allocate `{ ...parent }` + Object.assign per nested entity.
+ */
+function mergeEntityValuesInPlace(left: Record<string, any>, right: Record<string, any>): void {
+  const lt = left.__typename as string | undefined;
+  const rt = right.__typename as string | undefined;
+  for (const key of Object.keys(right)) {
+    if (isDangerousObjectKey(key)) {
+      continue;
+    }
+    if (key === '__typename') {
+      continue;
+    }
+    const lv = left[key];
+    const rv = right[key];
+    if (lv == null) {
+      left[key] = rv;
+      continue;
+    }
+    if (rv == null) {
+      continue;
+    }
+    if (Array.isArray(lv) && Array.isArray(rv)) {
+      left[key] = lv.length ? mergeShareableArrays(lv, rv) : rv;
+      continue;
+    }
+    if (
+      typeof lv === 'object' &&
+      typeof rv === 'object' &&
+      !Array.isArray(lv) &&
+      !Array.isArray(rv)
+    ) {
+      mergeEntityValuesInPlace(lv as Record<string, any>, rv as Record<string, any>);
+      continue;
+    }
+    left[key] = mergeEntityValues(lv, rv);
+  }
+  // Prefer an already-resolved concrete typename over interfaceObject.
+  if (lt != null) {
+    left.__typename = lt;
+  } else if (rt != null) {
+    left.__typename = rt;
+  }
+}
+
+/**
  * Light entity merge - Hive `mergeFlattenEntities`:
  * `Object.assign(target, mergeDeep([target, entity]))` for nested payloads;
- * leaf-only hops skip mergeDeep and assign fields directly.
+ * leaf-only nodes skip mergeDeep and assign fields directly.
  *
- * When `ctx.entityForks` lists forks of `parent` (contextual hops), the same
+ * When `ctx.entityForks` lists forks of `parent` (contextual nodes), the same
  * resolver payload is merged into every reachable fork — including chains
  * (`bag0 → bag1 → bag2`) so a delayed ordinary Fetch that captured `bag0`
  * still updates the live clone.
@@ -382,12 +411,53 @@ export function mergeEntityIntoParent(
   schema: GraphQLSchema,
   subschema: Subschema,
   ctx?: BackboneExecutionContext,
-  hopSelectionSet?: SelectionSetNode,
+  nodeSelectionSet?: SelectionSetNode,
+  stitchKeyInjects?: readonly StitchKeyInject[],
 ): void {
+  // Lean wire + concrete entity: lean-schedule single-pass assign. Abstract
+  // (interface/union) parents keep classic merge for typename / shareable-list.
+  if (ctx?.leanWire === true) {
+    const typeName =
+      (typeof parent.__typename === 'string' ? parent.__typename : undefined) ??
+      (typeof resolverResult.__typename === 'string' ? resolverResult.__typename : undefined);
+    const named = typeName != null ? schema.getType(typeName) : undefined;
+    if (named != null && isObjectType(named)) {
+      leanMergeEntityIntoParent(parent, resolverResult, subschema, (prior, next) =>
+        resolveMergedTypename(prior, next, schema),
+      );
+      if (stitchKeyInjects != null) {
+        stampStitchKeysFromSelection(parent, stitchKeyInjects, schema);
+      }
+      const forksMap = ctx.entityForks;
+      if (!forksMap) {
+        return;
+      }
+      const seen = new Set<Record<string, any>>([parent]);
+      const queue = [...(forksMap.get(parent) ?? [])];
+      while (queue.length) {
+        const fork = queue.shift()!;
+        if (seen.has(fork)) {
+          continue;
+        }
+        seen.add(fork);
+        leanMergeEntityIntoParent(fork, resolverResult, subschema, (prior, next) =>
+          resolveMergedTypename(prior, next, schema),
+        );
+        if (stitchKeyInjects != null) {
+          stampStitchKeysFromSelection(fork, stitchKeyInjects, schema);
+        }
+        const nextForks = forksMap.get(fork);
+        if (nextForks?.length) {
+          queue.push(...nextForks);
+        }
+      }
+      return;
+    }
+  }
   const skipDeep = ctx?.wireFinalResult === true;
   mergeEntityIntoParentOne(parent, resolverResult, schema, subschema, skipDeep);
-  if (hopSelectionSet) {
-    stampStitchKeyAliases(parent, hopSelectionSet, ctx?.fragments, schema);
+  if (stitchKeyInjects != null) {
+    stampStitchKeysFromSelection(parent, stitchKeyInjects, schema);
   }
   const forksMap = ctx?.entityForks;
   if (!forksMap) {
@@ -402,8 +472,8 @@ export function mergeEntityIntoParent(
     }
     seen.add(fork);
     mergeEntityIntoParentOne(fork, resolverResult, schema, subschema, skipDeep);
-    if (hopSelectionSet) {
-      stampStitchKeyAliases(fork, hopSelectionSet, ctx?.fragments, schema);
+    if (stitchKeyInjects != null) {
+      stampStitchKeysFromSelection(fork, stitchKeyInjects, schema);
     }
     const next = forksMap.get(fork);
     if (next?.length) {
@@ -443,17 +513,48 @@ export function mergeEntityIntoParentOne(
     stampSubschema(parent, subschema, undefined, skipDeep);
     return;
   }
-  // Nested: first-writer shareable lists + deep merge (avoid mergeDeep array
-  // replace/concat that flips OnlyA ↔ OnlyB under shareable paths).
-  const merged = mergeEntityValues(parent, resolverResult) as Record<string, any>;
-  Object.assign(parent, merged);
-  parent.__typename = resolveMergedTypename(
-    priorTypename,
-    merged.__typename as string | undefined,
-    schema,
-  );
+  // Nested payloads: when no own-key overlap (aside from __typename), assign in
+  // place — avoids `{ ...parent }` + Object.assign on every REVIEWS merge into
+  // parents that only hold identity leaves from an earlier hop.
+  let keyOverlap = false;
+  for (const key in resolverResult) {
+    if (key === '__typename' || isDangerousObjectKey(key)) {
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(parent, key)) {
+      keyOverlap = true;
+      break;
+    }
+  }
+  if (!keyOverlap) {
+    for (const key in resolverResult) {
+      if (isDangerousObjectKey(key) || key === '__typename') {
+        continue;
+      }
+      parent[key] = resolverResult[key];
+    }
+    parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+    stampSubschema(parent, subschema, undefined, skipDeep);
+    if (skipDeep) {
+      return;
+    }
+    for (const key in resolverResult) {
+      if (key === '__typename') {
+        continue;
+      }
+      const v = parent[key];
+      if (v != null && typeof v === 'object') {
+        annotateValue(v, [], subschema);
+      }
+    }
+    return;
+  }
+  // Overlapping keys: first-writer shareable lists + in-place deep merge
+  // (avoid `{ ...parent }` + Object.assign that flips OnlyA ↔ OnlyB).
+  mergeEntityValuesInPlace(parent, resolverResult);
+  parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
   stampSubschema(parent, subschema, undefined, skipDeep);
-  // Annotate fresh nested objects from the hop so later entity hops can find
+  // Annotate fresh nested objects from the node so later entity nodes can find
   // OBJECT_SUBSCHEMA_SYMBOL on children (root-proxy / full project only).
   if (skipDeep) {
     return;

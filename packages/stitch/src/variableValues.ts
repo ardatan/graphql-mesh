@@ -1,57 +1,78 @@
-import {
-  getVariableValues,
-  versionInfo,
-  type GraphQLSchema,
-  type VariableDefinitionNode,
-} from 'graphql';
+import { versionInfo, type GraphQLSchema, type VariableDefinitionNode } from 'graphql';
+import type { QueryPlanVariableCoercers } from './backbone/plan/variableCoercers.js';
 
 function emptySources(): Record<string, unknown> {
   return Object.create(null);
 }
 
 /**
- * `info.variableValues` / `getArgumentValues` input for a subscription hop.
- * GraphQL 16: the flat coerced map. GraphQL 17: the `{ coerced, sources }`
- * envelope. `sources` (signatures + supplied values) come from the request's
- * own variable coercion when known; otherwise from a fresh coercion of the
- * wire variables, which also fills operation defaults. Either way variables
- * nested in literals (`filter: { topic: $topic }`) are substituted and
- * defaults apply when a variable is omitted. Values already coerced by the
- * request win. `major` is injectable for tests.
+ * Build GraphQL 17 `sources` from plan-compiled coercers + the execute bag.
+ * `replaceVariables` needs `signature.type` (the GraphQL input type object) to
+ * turn coerced values back into AST literals inside input / custom-scalar args.
+ * No runtime `getVariableValues`.
+ */
+function sourcesFromPlanCoercers(
+  coercers: QueryPlanVariableCoercers | undefined,
+  coerced: Record<string, any>,
+): Record<string, unknown> {
+  const sources = emptySources();
+  if (coercers == null) {
+    return sources;
+  }
+  for (const [name, coercer] of coercers) {
+    const signature: {
+      name: string;
+      type: (typeof coercer)['type'];
+      default?: { literal: NonNullable<(typeof coercer)['def']['defaultValue']> };
+    } = {
+      name: coercer.name,
+      type: coercer.type,
+    };
+    if (coercer.def.defaultValue != null) {
+      signature.default = { literal: coercer.def.defaultValue };
+    }
+    sources[name] = {
+      signature,
+      value: Object.prototype.hasOwnProperty.call(coerced, name) ? coerced[name] : undefined,
+    };
+  }
+  return sources;
+}
+
+/**
+ * Shape the execute variable bag for subscription `getArgumentValues` / info.
+ * GraphQL 16: the flat coerced map. GraphQL 17: `{ coerced, sources }`.
  *
- * For GraphQL 16/17 `getArgumentValues` variable shaping, use
- * `asGetArgumentValuesVariables` from `@graphql-tools/utils`.
+ * Does not coerce. Callers must materialize values first through the plan
+ * compiled lazy bag (`ensureUsedVariableValues`). Request-supplied `sources`
+ * are reused when present; otherwise sources are built from plan coercers.
  */
 export function variableValuesForSubscription(
-  schema: GraphQLSchema,
+  _schema: GraphQLSchema,
   variableDefinitions: readonly VariableDefinitionNode[] | undefined,
   flatCoercedValues: Record<string, any>,
   options: {
     wireValues?: Record<string, any>;
     sources?: Record<string, unknown>;
+    variableCoercers?: QueryPlanVariableCoercers;
     major?: number;
   } = {},
 ): any {
   if ((options.major ?? versionInfo.major) < 17) {
     return flatCoercedValues;
   }
-  let sources = options.sources;
   // Null prototype: a variable named `__proto__` is a regular own key.
   const coerced: Record<string, any> = Object.create(null);
-  if (sources == null) {
-    sources = emptySources();
-    if (variableDefinitions?.length) {
-      const fresh = getVariableValues(
-        schema,
-        variableDefinitions,
-        options.wireValues ?? flatCoercedValues,
-        { maxErrors: 50 },
-      ) as {
-        variableValues?: { coerced: Record<string, any>; sources: Record<string, unknown> };
-      };
-      if (fresh.variableValues != null) {
-        sources = fresh.variableValues.sources;
-        Object.assign(coerced, fresh.variableValues.coerced);
+  // Prefer operation defs so lazy bags materialize used names (Object.keys on
+  // a lazy proxy only lists already-cached target keys).
+  if (variableDefinitions?.length) {
+    for (const def of variableDefinitions) {
+      const name = def.variable.name.value;
+      if (
+        Object.prototype.hasOwnProperty.call(flatCoercedValues, name) &&
+        flatCoercedValues[name] !== undefined
+      ) {
+        coerced[name] = flatCoercedValues[name];
       }
     }
   }
@@ -60,5 +81,9 @@ export function variableValuesForSubscription(
       coerced[name] = flatCoercedValues[name];
     }
   }
+  const sources =
+    options.sources != null
+      ? options.sources
+      : sourcesFromPlanCoercers(options.variableCoercers, coerced);
   return { coerced, sources };
 }

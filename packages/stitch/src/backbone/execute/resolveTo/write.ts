@@ -9,17 +9,14 @@ import {
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import {
-  annotateValue,
-  isGraphQLErrorLike,
-  stampConcreteTypename,
-} from '../../executeStitchPlan.js';
-import {
   applyResolveToJsonSelection,
   isResolveToDottedResultSelection,
 } from '../../plan/resolveTo/jsonSelection/index.js';
+import { isGraphQLErrorLike } from '../errors.js';
+import { annotateValue, stampConcreteTypename } from '../mergeResults.js';
 
 /**
- * Return type for `@resolveTo` hops that call `delegateToSchema` with a
+ * Return type for `@resolveTo` nodes that call `delegateToSchema` with a
  * transformed (public) field name. `getDelegationContext` looks up the field
  * on the raw transport schema unless `returnType` / `info.returnType` is set;
  * rename transforms expose public names (`writers`) that only exist on
@@ -27,7 +24,7 @@ import {
  * (encapsulate/prefix stamps the transport name). Never use the gateway
  * field's type here — that skips remote type validation.
  */
-export function resolveToHopReturnType(
+export function resolveToNodeReturnType(
   subschema: Subschema,
   operation: OperationTypeNode,
   fieldName: string,
@@ -196,7 +193,7 @@ export function coerceProjectedResolveToLeaf(
 
 /**
  * Prepare an extracted resolveToWrite value: annotate composites for later
- * entity hops. Leaves from `delegateToSchema` are already gateway-internal
+ * entity nodes. Leaves from `delegateToSchema` are already gateway-internal
  * (delegation completed parseValue); do not parse again.
  */
 export function prepareResolveToWriteValue(

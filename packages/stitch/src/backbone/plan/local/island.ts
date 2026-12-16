@@ -2,7 +2,7 @@ import { getNamedType, isInterfaceType, isObjectType, Kind, OperationTypeNode } 
 import type { ArgumentNode, FieldNode, FragmentDefinitionNode, GraphQLSchema } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { stampRunIf } from '../../runIf.js';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { stripOwnSkipIncludeDirectives } from '../complete/runIfRoot.js';
 import { islandFlattenPaths } from '../optimize/paths.js';
 import {
@@ -34,15 +34,15 @@ import {
   remapJsonSelectionParentRefs,
   subgraphArgNamesFromJsonSelection,
 } from '../resolveTo/jsonSelection/index.js';
-import { descendGuardScope, resolveHopTypeGuards } from '../typeGuards.js';
-import type { LocalHopGuardScope } from '../typeGuards.js';
+import { descendGuardScope, resolveNodeTypeGuards } from '../typeGuards.js';
+import type { LocalNodeGuardScope } from '../typeGuards.js';
 import { planContinueAfterLocalField } from './continue.js';
 import { findSubschemaByName, isGatewayListField } from './continueHelpers.js';
-import { skipIncludeGateFromDirectives } from './hopMetaMore.js';
+import { skipIncludeGateFromDirectives } from './nodeMetaMore.js';
 
 /**
  * Gateway-local field (additionalResolvers / @resolveTo).
- * Prefer a first-class Fetch hop when `@resolveTo` names a subgraph field;
+ * Prefer a first-class Fetch node when `@resolveTo` names a subgraph field;
  * `__typename` (encapsulate) stays an Island. Nested locals hang on `continue`.
  */
 export function planLocalFieldIsland(
@@ -50,8 +50,8 @@ export function planLocalFieldIsland(
   fieldNode: FieldNode,
   flattenPath: PathSegment[],
   planCtx: PlanCtx,
-  guardScope?: LocalHopGuardScope,
-): StitchPlanNode {
+  guardScope?: LocalNodeGuardScope,
+): PlanDraftNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
   const fragments = planCtx.fragments;
@@ -63,7 +63,7 @@ export function planLocalFieldIsland(
       : undefined;
   const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
   const childPath = [...flattenPath, responseKey];
-  const hopTypeGuards = resolveHopTypeGuards(schema, parentTypeName, guardScope);
+  const nodeTypeGuards = resolveNodeTypeGuards(schema, parentTypeName, guardScope);
   const childGuardScope = field
     ? descendGuardScope(
         schema,
@@ -74,7 +74,7 @@ export function planLocalFieldIsland(
       )
     : undefined;
 
-  // Field @skip/@include → hop runIf (AND with any parent fragment stampRunIf).
+  // Field @skip/@include → node runIf (AND with any parent fragment stampRunIf).
   // Strip own gates from the stored fieldNode — runIf owns gating (avoids
   // repeating non-repeatable directives when parents were also stamped on).
   const gate = skipIncludeGateFromDirectives(fieldNode.directives);
@@ -120,10 +120,10 @@ export function planLocalFieldIsland(
           childGuardScope,
         )
       : undefined;
-    const island: StitchPlanNode = {
+    const island: PlanDraftNode = {
       kind: 'Island',
       parentTypeName,
-      ...hopTypeGuards,
+      ...nodeTypeGuards,
       fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
       flattenPaths: islandFlattenPaths,
       // Encapsulate namespace: write sourceTypeName without additionalResolvers.
@@ -225,7 +225,7 @@ export function planLocalFieldIsland(
       // `sourceSelectionSet` supplies the full remote selection. Prefer the
       // abstract-result wrapper when schemas are available.
       // JSON resultSelection must go through resolveToSourceSelection so remote
-      // source fields (e.g. `name: displayName`) are fetched on BatchFetch hops.
+      // source fields (e.g. `name: displayName`) are fetched on BatchFetch nodes.
       const sourceSelection =
         resolveTo.sourceSelectionSet || resolveTo.resultSelection
           ? resolveToSourceSelection(
@@ -335,10 +335,10 @@ export function planLocalFieldIsland(
             childGuardScope,
           )
         : undefined;
-      const batch: StitchPlanNode = {
+      const batch: PlanDraftNode = {
         kind: 'BatchFetch',
         subschema,
-        ...hopTypeGuards,
+        ...nodeTypeGuards,
         aliases: [
           {
             alias: responseKey,
@@ -439,14 +439,14 @@ export function planLocalFieldIsland(
       // still derives join paths from the remapped `{root.*}` strings.
       const remappedSourceArgs: Record<string, ResolveToArgValue> | undefined =
         flatTemplates && Object.keys(flatTemplates).length ? flatTemplates : undefined;
-      const fetch: StitchPlanNode = {
+      const fetch: PlanDraftNode = {
         kind: 'Fetch',
         subschema,
         rootField: sourceFieldNode,
         selectionSet: sourceSelection,
         flattenPaths: [flattenPath],
         parentTypeName,
-        ...hopTypeGuards,
+        ...nodeTypeGuards,
         resolveToWrite: {
           responseKey,
           argsFromParent: remappedSourceArgs
@@ -482,7 +482,7 @@ export function planLocalFieldIsland(
         }
       } else {
         planCtx.incompleteReasons.add(
-          `@resolveTo for ${parentTypeName}.${fieldNode.name.value} could not be planned as a Fetch/BatchFetch hop`,
+          `@resolveTo for ${parentTypeName}.${fieldNode.name.value} could not be planned as a Fetch/BatchFetch node`,
         );
       }
     }
@@ -491,10 +491,10 @@ export function planLocalFieldIsland(
   const continuePlan = field
     ? planContinueAfterLocalField(field, fieldNode, childPath, planCtx, undefined, childGuardScope)
     : undefined;
-  const island: StitchPlanNode = {
+  const island: PlanDraftNode = {
     kind: 'Island',
     parentTypeName,
-    ...hopTypeGuards,
+    ...nodeTypeGuards,
     fieldNode: stripOwnSkipIncludeDirectives(fieldNode),
     flattenPaths: islandFlattenPaths,
     continue: continuePlan,

@@ -3,9 +3,9 @@ import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import {
-  buildStitchPlan,
+  buildQueryPlan,
   getBackboneExecutorBySchema,
-  type StitchPlanNode,
+  type PlanDraftNode,
 } from '../../../../../src/backbone/index';
 import { stitchSchemas } from '../../../../../src/stitchSchemas';
 
@@ -16,11 +16,11 @@ export async function exec(
   return (await executor(request)) as ExecutionResult;
 }
 
-export function findResolveToHop(
-  node: StitchPlanNode | undefined,
+export function findResolveToNode(
+  node: PlanDraftNode | undefined,
   responseKey: string,
   parentTypeName?: string,
-): StitchPlanNode | null {
+): PlanDraftNode | null {
   if (!node) return null;
   if (node.kind === 'Fetch' && node.resolveToWrite?.responseKey === responseKey) {
     if (!parentTypeName || node.parentTypeName === parentTypeName) {
@@ -33,19 +33,19 @@ export function findResolveToHop(
     }
   }
   if ('continue' in node && node.continue) {
-    const found = findResolveToHop(node.continue, responseKey, parentTypeName);
+    const found = findResolveToNode(node.continue, responseKey, parentTypeName);
     if (found) return found;
   }
   if ('nodes' in node) {
     for (const child of node.nodes) {
-      const found = findResolveToHop(child, responseKey, parentTypeName);
+      const found = findResolveToNode(child, responseKey, parentTypeName);
       if (found) return found;
     }
   }
   if (node.kind === 'Condition') {
     return (
-      findResolveToHop(node.ifClause, responseKey, parentTypeName) ??
-      findResolveToHop(node.elseClause, responseKey, parentTypeName)
+      findResolveToNode(node.ifClause, responseKey, parentTypeName) ??
+      findResolveToNode(node.elseClause, responseKey, parentTypeName)
     );
   }
   return null;

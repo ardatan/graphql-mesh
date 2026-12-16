@@ -2,7 +2,7 @@ import type { QueryPlannerOptions } from '@graphql-hive/router-query-planner';
 
 /**
  * Options passed to every `new QueryPlanner(...)` used for Mesh vs Hive Router
- * QP hop / plan comparisons (fold-gates, planning-large hop sidecar).
+ * QP node / plan comparisons (fold-gates, planning-large node sidecar).
  *
  * `entityReuse: true` matches Mesh stitch/backbone (on for queries) and the
  * bench Router QP path (`createUnifiedGraphHandler({ entityReuse: true })` /

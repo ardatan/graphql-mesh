@@ -6,8 +6,8 @@ import { stitchSchemas } from '../src/index.js';
 /**
  * Mirrors schema-stitching examples/federation-to-stitching-sdl:
  * Product.acceptsNewReviews @requires(fields: "unitsInStock") must not resolve
- * on a User `_entities` hop. Reviews should see product { upc } first; a later
- * Product merge hop supplies { upc, unitsInStock } for the computed field.
+ * on a User `_entities` node. Reviews should see product { upc } first; a later
+ * Product merge node supplies { upc, unitsInStock } for the computed field.
  */
 describe('federation @requires deferral across shared _entities', () => {
   const { stitchingDirectivesTransformer } = stitchingDirectives();
@@ -210,7 +210,7 @@ describe('federation @requires deferral across shared _entities', () => {
     });
 
     // acceptsNewReviews must see unitsInStock on the Product representation
-    // (Product `_entities` hop), not a bare `{ upc }` from a User hop.
+    // (Product `_entities` node), not a bare `{ upc }` from a User node.
     const acceptsParents = reviewsSeenParents.filter(
       p => p.upc != null && Object.prototype.hasOwnProperty.call(p, 'unitsInStock'),
     );

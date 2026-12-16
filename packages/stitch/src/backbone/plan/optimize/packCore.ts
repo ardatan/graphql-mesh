@@ -1,6 +1,6 @@
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectBatchLocs, selectionIsLeafOnly, splitSeqAroundLoc } from './batchShape.js';
 import { collectRequiresDeps, fetchDependsOn } from './dependsOnCore.js';
@@ -12,7 +12,7 @@ import {
   selectionSetKey,
   subschemaObjectId,
 } from './fetchKeys.js';
-import type { BatchLoc } from './hopTypes.js';
+import type { BatchLoc } from './nodeTypes.js';
 import {
   fetchFlattenPaths,
   flattenSequenceNodes,
@@ -31,11 +31,11 @@ export { coalesceSamePathEntityFields } from './packCoalesce.js';
  * products ∥ accounts). Stops before any depends-on edge.
  */
 export function packIndependentSequenceFetches(
-  nodes: StitchPlanNode[],
+  nodes: PlanDraftNode[],
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
-): StitchPlanNode[] {
-  const out: StitchPlanNode[] = [];
+): PlanDraftNode[] {
+  const out: PlanDraftNode[] = [];
   let i = 0;
   while (i < nodes.length) {
     const n = nodes[i]!;
@@ -44,7 +44,7 @@ export function packIndependentSequenceFetches(
       i++;
       continue;
     }
-    const group: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [n];
+    const group: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [n];
     let j = i + 1;
     while (j < nodes.length) {
       const m = nodes[j]!;
@@ -69,8 +69,8 @@ export function packIndependentSequenceFetches(
             if (!pathIsPrefix(gp, mp) && !pathIsPrefix(mp, gp)) {
               continue;
             }
-            // @requires hops stay strictly sequenced vs nested neighbors
-            // (requires-circular). Leaf entity hops may share a wave when
+            // @requires nodes stay strictly sequenced vs nested neighbors
+            // (requires-circular). Leaf entity nodes may share a wave when
             // paths nest (Hive accounts∥products).
             if (eitherHasRequires) {
               return true;
@@ -107,7 +107,7 @@ export function packIndependentSequenceFetches(
   return out;
 }
 
-export function packIndependentWaves(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function packIndependentWaves(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -143,17 +143,17 @@ export function packIndependentWaves(node: StitchPlanNode, planCtx: PlanCtx): St
 
 /**
  * Trailing inventory inside Parallel(Sequence…) forces the join to wait on
- * I_user even though deep accounts/products don't need it. Lift that hop out
+ * I_user even though deep accounts/products don't need it. Lift that node out
  * and BatchFetch it with the post-join inventory wave when selections match.
  *
  *   Parallel(Seq(A,R,P,I_user), Seq(Pt,…)) ; Parallel(acc,prod) ; I_deep
  * -> Parallel(Seq(A,R,P), Seq(Pt,…)) ; Parallel(acc,prod) ; Batch(I_user,I_deep)
  */
 export function liftTrailingInventoryPastParallelJoin(
-  node: StitchPlanNode,
+  node: PlanDraftNode,
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
-): StitchPlanNode {
+): PlanDraftNode {
   if (node.kind !== 'Sequence' || node.nodes.length < 2) {
     return node;
   }
@@ -162,15 +162,15 @@ export function liftTrailingInventoryPastParallelJoin(
     return node;
   }
 
-  const lifted: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
-  const rewrittenBranches: StitchPlanNode[] = [];
+  const lifted: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
+  const rewrittenBranches: PlanDraftNode[] = [];
   for (const branch of first.nodes) {
     if (branch.kind !== 'Sequence' || branch.nodes.length < 2) {
       rewrittenBranches.push(branch);
       continue;
     }
     const last = branch.nodes[branch.nodes.length - 1]!;
-    // Lift trailing leaf entity hops (e.g. inventory {inStock,shippingEstimate})
+    // Lift trailing leaf entity nodes (e.g. inventory {inStock,shippingEstimate})
     // that sibling branches don't need - they only delay the Parallel join.
     if (
       last.kind !== 'Fetch' ||
@@ -194,7 +194,7 @@ export function liftTrailingInventoryPastParallelJoin(
     return node;
   }
 
-  const newFirst: StitchPlanNode =
+  const newFirst: PlanDraftNode =
     rewrittenBranches.length === 1
       ? rewrittenBranches[0]!
       : { kind: 'Parallel', nodes: rewrittenBranches };
@@ -219,12 +219,12 @@ export function liftTrailingInventoryPastParallelJoin(
     }
   }
   if (!merged) {
-    // Place lifted hops just before the first post-join node that any of them
+    // Place lifted nodes just before the first post-join node that any of them
     // don't depend on - typically Parallel(accounts, products) then inventory.
     // Full compat key (subschema object id, entity, selection, gate) before
     // merge — selection-only grouping would collapse Book+Magazine or same-name
     // subschema clones into one Fetch and drop the other path.
-    const byCompat = new Map<string, Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>>();
+    const byCompat = new Map<string, Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>>();
     for (const l of lifted) {
       const ck =
         fetchMergeCompatKey(l) ??
@@ -266,8 +266,8 @@ export function liftTrailingInventoryPastParallelJoin(
 }
 
 export function sequenceContainsFetchDependingOn(
-  node: StitchPlanNode,
-  earlier: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  node: PlanDraftNode,
+  earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   stitchingInfo: StitchingInfo,
   planCtx?: PlanCtx,
 ): boolean {
@@ -296,9 +296,9 @@ export function sequenceContainsFetchDependingOn(
  * Fetch between the prefixes and suffixes of those sequences.
  */
 export function tryCrossBatchSequences(
-  parallelNodes: StitchPlanNode[],
+  parallelNodes: PlanDraftNode[],
   stitchingInfo?: StitchingInfo,
-): StitchPlanNode | null {
+): PlanDraftNode | null {
   if (parallelNodes.length < 2) {
     return null;
   }
@@ -310,7 +310,7 @@ export function tryCrossBatchSequences(
     if (!key) {
       continue;
     }
-    // Keep @requires hops on their home branch (Hive: inventory@topProducts
+    // Keep @requires nodes on their home branch (Hive: inventory@topProducts
     // stays in wave 2 beside reviews; do not sink it past the users branch).
     if (stitchingInfo && collectRequiresDeps(stitchingInfo, loc.fetch).length > 0) {
       continue;
@@ -371,7 +371,7 @@ export function tryCrossBatchSequences(
   for (let i = 1; i < best.length; i++) {
     batchRunIf = orRunIf(batchRunIf, best[i]!.fetch.runIf);
   }
-  const batchFetch: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
+  const batchFetch: Extract<PlanDraftNode, { kind: 'Fetch' }> = {
     kind: 'Fetch',
     subschema: template.subschema,
     entityTypeName: template.entityTypeName,
@@ -381,9 +381,9 @@ export function tryCrossBatchSequences(
   };
 
   const locBySeq = new Map(best.map(l => [l.seqIdx, l]));
-  const prefixes: StitchPlanNode[] = [];
-  const suffixes: StitchPlanNode[] = [];
-  const untouched: StitchPlanNode[] = [];
+  const prefixes: PlanDraftNode[] = [];
+  const suffixes: PlanDraftNode[] = [];
+  const untouched: PlanDraftNode[] = [];
 
   for (let si = 0; si < seqs.length; si++) {
     const loc = locBySeq.get(si);
@@ -401,7 +401,7 @@ export function tryCrossBatchSequences(
     }
   }
 
-  const batchChain: StitchPlanNode[] = [];
+  const batchChain: PlanDraftNode[] = [];
   if (prefixes.length) {
     batchChain.push(toParOrSingle(prefixes));
   }
@@ -419,14 +419,14 @@ export function tryCrossBatchSequences(
 /**
  * Within one Sequence, merge identical entity selections at different paths
  * into one multi-path Fetch. Non-requires batches still land at the latest
- * loc (all prefixes ready). @requires batches refuse to move an early hop
+ * loc (all prefixes ready). @requires batches refuse to move an early node
  * past intervening work - that delayed topProducts inventory behind the
  * users branch and widened the Hive gap.
  */
 export function tryBatchWithinSequence(
-  nodes: StitchPlanNode[],
+  nodes: PlanDraftNode[],
   stitchingInfo: StitchingInfo,
-): StitchPlanNode[] | null {
+): PlanDraftNode[] | null {
   const locs = collectBatchLocs([nodes]);
   const byKey = new Map<string, BatchLoc[]>();
   for (const loc of locs) {
@@ -495,7 +495,7 @@ export function tryBatchWithinSequence(
   }
   const dedupedPaths = [...pathMap.values()];
   const template = latest.fetch;
-  const batchFetch: Extract<StitchPlanNode, { kind: 'Fetch' }> = {
+  const batchFetch: Extract<PlanDraftNode, { kind: 'Fetch' }> = {
     kind: 'Fetch',
     subschema: template.subschema,
     entityTypeName: template.entityTypeName,
@@ -505,7 +505,7 @@ export function tryBatchWithinSequence(
 
   // Rebuild sequence: walk positions, skip removed fetches, insert batch at latest.
   const removeSet = new Set(best);
-  const out: StitchPlanNode[] = [];
+  const out: PlanDraftNode[] = [];
   for (let pos = 0; pos < nodes.length; pos++) {
     const n = nodes[pos]!;
     const locsAtPos = best.filter(l => l.pos === pos);

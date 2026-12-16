@@ -1,44 +1,74 @@
 import {
-  getVariableValues as coerceVariableValues,
   getNamedType,
   isInterfaceType,
   isLeafType,
   isListType,
   isNonNullType,
   isObjectType,
-  Kind,
-  visit,
-  type DocumentNode,
-  type GraphQLError,
+  type GraphQLError as GraphQLErrorType,
   type GraphQLOutputType,
   type GraphQLSchema,
-  type SelectionNode,
-  type SelectionSetNode,
-  type VariableDefinitionNode,
+  type OperationDefinitionNode,
 } from 'graphql';
-import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
+import { getCoercedVariableValues } from '@graphql-tools/delegate';
 import type { ExecutionRequest } from '@graphql-tools/utils';
+import { coerceLazyVariableValue, createLazyVariableValues } from '../lazyVariables.js';
+import {
+  compileVariableCoercers,
+  type QueryPlanVariableCoercers,
+} from '../plan/variableCoercers.js';
 import { ensureVariableValue } from '../runIf.js';
 import type { BackboneExecutionContext } from '../types.js';
-import { hopVariableValue } from './hopVariableValue.js';
-import { LOCAL_ROOT_LEAF_KEYS, WIRE_VARIABLE_VALUES } from './symbols.js';
-
-export const EMPTY_SUPPLIED_VARIABLE_NAMES: ReadonlySet<string> = new Set();
+import { nodeVariableValue } from './nodeVariableValue.js';
+import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
 /**
- * Whether a hop variable should be forwarded on a raw subgraph request.
- * Typed plan defaults stay in `variableValues` for local evaluation; omit
- * originally absent names when the prepared document carries the default so
- * the subgraph sees the AST default (e.g. enum name) rather than a coerced
- * internal value.
+ * Raw node value for one name. A flat wire map is read directly. When that map
+ * is absent, GraphQL 17 sources are read on demand: only an own `value` that
+ * is not undefined counts as client input.
  */
-export function shouldForwardRawHopVariable(ctx: BackboneExecutionContext, name: string): boolean {
-  if ((ctx.suppliedVariableNames ?? EMPTY_SUPPLIED_VARIABLE_NAMES).has(name)) {
-    return true;
+export function nodeWireValue(ctx: BackboneExecutionContext, name: string): unknown {
+  const wire = ctx.wireVariableValues;
+  if (wire != null) {
+    return wire[name];
   }
-  return !(
-    ctx.variableDefaults != null && Object.prototype.hasOwnProperty.call(ctx.variableDefaults, name)
-  );
+  const sources = ctx.variableSources;
+  if (sources == null) {
+    return undefined;
+  }
+  const src = sources[name];
+  if (src == null || typeof src !== 'object') {
+    return undefined;
+  }
+  if (!Object.prototype.hasOwnProperty.call(src, 'value')) {
+    return undefined;
+  }
+  const value = (src as { value: unknown }).value;
+  return value === undefined ? undefined : value;
+}
+
+/**
+ * True when the client supplied this name (wire own-key, or GQL17 source with
+ * own `value`). Checked on demand — no separate supplied-name Set iteration.
+ * Plan defaults stay local so the subgraph can apply its AST default.
+ */
+export function shouldForwardRawNodeVariable(ctx: BackboneExecutionContext, name: string): boolean {
+  const wire = ctx.wireVariableValues;
+  if (wire != null) {
+    return Object.prototype.hasOwnProperty.call(wire, name) && wire[name] !== undefined;
+  }
+  const sources = ctx.variableSources;
+  if (sources == null) {
+    return false;
+  }
+  const src = sources[name];
+  if (src == null || typeof src !== 'object') {
+    return false;
+  }
+  if (!Object.prototype.hasOwnProperty.call(src, 'value')) {
+    return false;
+  }
+  return (src as { value: unknown }).value !== undefined;
 }
 
 /** True when the named type (after non-null / list wrappers) is a leaf. */
@@ -60,18 +90,6 @@ export function markLocalRootLeafKey(data: Record<string, any>, responseKey: str
   keys.add(responseKey);
 }
 
-/** Drop @skip/@include - already evaluated at plan time. */
-
-export function collectUsedVariableNames(node: SelectionNode): Set<string> {
-  const used = new Set<string>();
-  visit(node, {
-    Variable(v) {
-      used.add(v.name.value);
-    },
-  });
-  return used;
-}
-
 export function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
@@ -82,19 +100,54 @@ export function isPlainObject(value: object): boolean {
  *
  * Preserves shared object identity: when the same plain object / array appears
  * at multiple response positions (subgraph returned one shared ref), the
- * unwrapped tree keeps one shared copy so contextual hops can detect the
+ * unwrapped tree keeps one shared copy so contextual nodes can detect the
  * shared parent and fork. A fresh WeakMap is used per root call.
  *
  * When `type` is provided, leaf values (scalars / enums / JSON scalars) are
  * left untouched so payload keys like `message` / `extensions` are not
  * rewritten as if they were nullability aliases.
  */
+function hasNullabilityAliasKey(value: any, seen: WeakSet<object>): boolean {
+  if (value == null || typeof value !== 'object') {
+    return false;
+  }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (hasNullabilityAliasKey(item, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value) as string[]) {
+    if (key.startsWith('_nullable_') || key.startsWith('_nonNullable_')) {
+      return true;
+    }
+    if (hasNullabilityAliasKey(value[key], seen)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function unwrapNullabilityAliases(
   value: any,
   seen?: WeakMap<object, any>,
   type?: GraphQLOutputType | null,
 ): any {
   if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  // Lean / federation payloads almost never use nullability aliases. Avoid a
+  // full deep clone when the tree has no `_nullable_` / `_nonNullable_` keys.
+  if (!hasNullabilityAliasKey(value, new WeakSet())) {
     return value;
   }
   const cache = seen ?? new WeakMap<object, any>();
@@ -146,13 +199,36 @@ export function unwrapNullabilityAliases(
 }
 
 export function ensureUsedVariableValues(
-  names: Iterable<string>,
+  names: Iterable<string> | null | undefined,
   variableValues: Record<string, any>,
-  variableDefaults?: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
 ): void {
-  for (const name of names) {
-    ensureVariableValue(variableValues, name, variableDefaults);
+  if (names == null) {
+    return;
   }
+  if (Array.isArray(names) && names.length === 0) {
+    return;
+  }
+  for (const name of names) {
+    ensureVariableValue(variableValues, name, variableCoercers);
+  }
+}
+
+/** True when wire has a defined own key that the coerced bag does not. */
+export function wireHasNamesMissingFromCoerced(
+  wire: Record<string, any>,
+  coerced: Record<string, any>,
+  names: Iterable<string>,
+): boolean {
+  for (const name of names) {
+    if (!Object.prototype.hasOwnProperty.call(wire, name) || wire[name] === undefined) {
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(coerced, name) || coerced[name] === undefined) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Allocate a collision-free merge-arg variable name (master uses `_stitch_*`). */
@@ -184,143 +260,158 @@ export function remapMergeArgsToVariables(
   return out;
 }
 
-export function filterVariableDefinitions(
-  defs: readonly VariableDefinitionNode[] | undefined,
-  used: Set<string>,
-): VariableDefinitionNode[] | undefined {
-  if (!defs?.length) {
+/**
+ * Bind plan-stamped client variable names for a hop. No document AST walk —
+ * names come from the QueryPlan (Island.variableNames, etc.).
+ */
+export function pickClientVariables(
+  names: readonly string[] | null | undefined,
+  ctx: BackboneExecutionContext,
+): Record<string, unknown> | undefined {
+  if (names == null || names.length === 0) {
     return undefined;
   }
-  const filtered = defs.filter(d => used.has(d.variable.name.value));
-  return filtered.length ? filtered : undefined;
-}
-
-/**
- * When sibling inline fragments select the same field with conflicting
- * nullability (User.id: ID! vs Admin.id: ID), rewrite with `_nullable_` /
- * `_nonNullable_` aliases - same as finalizeGatewayRequest.
- */
-
-export function addClientVariableDefinitions(
-  document: DocumentNode,
-  selectionSet: SelectionSetNode,
-  ctx: BackboneExecutionContext,
-): DocumentNode {
-  const used = new Set<string>();
-  visit(
-    { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '_' }, selectionSet },
-    {
-      Variable(v) {
-        used.add(v.name.value);
-      },
-    },
-  );
-  const clientDefs = filterVariableDefinitions(ctx.operation.variableDefinitions, used);
-  if (!clientDefs?.length) {
-    return document;
-  }
-  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
-  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
-    return document;
-  }
-  const existing = new Set((op.variableDefinitions ?? []).map(v => v.variable.name.value));
-  const extra = clientDefs.filter(d => !existing.has(d.variable.name.value));
-  if (!extra.length) {
-    return document;
-  }
-  return {
-    kind: Kind.DOCUMENT,
-    definitions: document.definitions.map(def => {
-      if (def.kind !== Kind.OPERATION_DEFINITION) {
-        return def;
-      }
-      return {
-        ...def,
-        variableDefinitions: [...(def.variableDefinitions ?? []), ...extra],
-      };
-    }),
-  };
-}
-
-export function pickClientVariables(
-  document: DocumentNode,
-  ctx: BackboneExecutionContext,
-): Record<string, unknown> {
-  const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
-  const out: Record<string, unknown> = {};
-  if (!op || op.kind !== Kind.OPERATION_DEFINITION) {
-    return out;
-  }
-  const wire = ctx.wireVariableValues;
-  for (const def of op.variableDefinitions ?? []) {
-    const name = def.variable.name.value;
-    // Same raw-hop rules: only forward client-supplied names; prefer wire
+  const out: Record<string, unknown> = Object.create(null);
+  let wrote = false;
+  for (const name of names) {
+    // Same raw-node rules: only forward client-supplied names; prefer wire
     // form (enum names / JSON) over coerced internals, with coerced fallback
     // for non-plain runtime objects (Upload-like); keep explicit nulls.
-    if (!shouldForwardRawHopVariable(ctx, name)) {
+    // Wire may use hop-remapped names (`$input`) while the upstream coerced
+    // bag still has the client names (`$deviceInput`) — still forward wire.
+    if (!shouldForwardRawNodeVariable(ctx, name)) {
       continue;
     }
-    if (
+    const wireVal = nodeWireValue(ctx, name);
+    const hasCoerced =
       Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      out[name] = hopVariableValue(
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-        ctx.variableValues[name],
-      );
+      ctx.variableValues[name] !== undefined;
+    const value = nodeVariableValue(wireVal, hasCoerced ? ctx.variableValues[name] : undefined);
+    if (value !== undefined) {
+      out[name] = value;
+      wrote = true;
     }
   }
-  return out;
+  return wrote ? out : undefined;
 }
 
 /**
- * Dual wire/coerced bags for execute and projection. Request identity is
- * unchanged - callers pass `request` through and read bags from the result.
+ * GQL16 has no `sources[].value`. Serialize coerced runtime values back to
+ * wire/input form via plan-compiled per-variable {@link CompiledVariableCoercer.toWire}.
+ * Execute does not re-walk input type kinds.
+ */
+export function wireValuesFromCoerced(
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+  coerced: Record<string, any>,
+  variableCoercers?: QueryPlanVariableCoercers,
+): Record<string, any> {
+  const names = Object.keys(coerced);
+  if (names.length === 0) {
+    return Object.create(null);
+  }
+  const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
+  const wire: Record<string, any> = Object.create(null);
+  for (const name of names) {
+    const coercer = coercers?.get(name);
+    wire[name] = coercer != null ? coercer.toWire(coerced[name]) : coerced[name];
+  }
+  return wire;
+}
+
+/**
+ * Dual wire/coerced bags for execute and projection.
  *
- * - `wire`: client/source values for raw subgraph hops (enum names, JSON)
+ * - `info.variableValues` present: already coerced upstream. Do not coerce again.
+ *   Wire is `request.variables` when the proxy passed Yoga's uncoerced map.
+ *   Otherwise GraphQL 17 hops read `sources[].value` on demand. GraphQL 16
+ *   serialize-back still builds the wire map once.
+ * - `info.variableValues` missing: `request.variables` is the raw client map.
+ *   Each variable is coerced once, on first read, and the result is cached.
+ *
+ * - `wire`: client/source values for raw subgraph nodes (enum names, JSON)
  * - `coerced`: runtime values for Island / local `getArgumentValues`, and for
- *   Upload-like non-plain wire fallbacks on raw hops
+ *   Upload-like non-plain wire fallbacks on raw nodes
  */
 export function buildDualVariableBags(
   schema: GraphQLSchema,
-  operation: { variableDefinitions?: readonly VariableDefinitionNode[] | null },
+  operation: OperationDefinitionNode,
   request: ExecutionRequest,
+  variableCoercers?: QueryPlanVariableCoercers,
 ):
   | {
       ok: true;
-      wire: Record<string, any>;
+      wire: Record<string, any> | undefined;
       coerced: Record<string, any>;
       sources?: Record<string, unknown>;
     }
-  | { ok: false; errors: GraphQLError[] } {
-  const requestVariables: Record<string, any> = { ...(request.variables ?? {}) };
-  const wireAttached = (request as any)[WIRE_VARIABLE_VALUES] as Record<string, any> | undefined;
+  | { ok: false; errors: GraphQLErrorType[] } {
+  // No client variable definitions: skip coerce / serialize-back / lazy proxy.
+  // Hop-generated variables (merge keys, context args, resolveTo binds) still
+  // build their own maps at the hop — they do not use this dual bag.
+  const varDefs = operation.variableDefinitions;
+  if (varDefs == null || varDefs.length === 0) {
+    return { ok: true, wire: undefined, coerced: Object.create(null) };
+  }
 
-  // Root-proxy attaches explicit wire and leaves `request.variables` as the
-  // graphql-js coerced bag. Keep that coerced map — re-coercing from
-  // serialize-back wire breaks GQL16 asymmetric custom scalars (serialize
-  // output is not always a valid parseValue input).
-  if (wireAttached != null) {
+  const infoValues = request.info?.variableValues;
+  if (infoValues != null) {
+    const coercedMap = getCoercedVariableValues(infoValues);
+    // Mutable bag: ensureVariableValue may fill defaults onto it. Do not share
+    // frozen EMPTY_OBJECT.
+    const coerced =
+      coercedMap != null ? { ...coercedMap } : (Object.create(null) as Record<string, any>);
+    // Genuine GraphQL 17 wrapper: getCoercedVariableValues returns the inner
+    // coerced map, not the info object itself. Keep sources for subscription
+    // and publish even when the wire bag is request.variables.
+    // Compare through unknown: getCoercedVariableValues returns a plain map,
+    // while GraphQL 17 info.variableValues is a VariableValues wrapper.
+    const sources =
+      coercedMap != null &&
+      (coercedMap as unknown) !== (infoValues as unknown) &&
+      typeof infoValues === 'object'
+        ? (infoValues as { sources?: Record<string, unknown> }).sources
+        : undefined;
+    // Proxying resolvers forward Yoga's uncoerced map as request.variables.
+    // info.variableValues means upstream already coerced - do not coerce again
+    // when the maps share names. If wire has client-supplied names the coerced
+    // bag lacks (empty upstream bag, or hop remap), use the plan-compiled lazy
+    // bag over wire so ensure / subscription share one coerce path.
+    if (request.variables != null) {
+      const wire = request.variables;
+      const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
+      if (coercers != null && wireHasNamesMissingFromCoerced(wire, coerced, coercers.keys())) {
+        return {
+          ok: true,
+          wire,
+          coerced: createLazyVariableValues(coercers, wire),
+          sources,
+        };
+      }
+      return { ok: true, wire, coerced, sources };
+    }
+    if (sources != null && typeof sources === 'object' && !Array.isArray(sources)) {
+      return { ok: true, wire: undefined, coerced, sources };
+    }
+    const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
     return {
       ok: true,
-      wire: { ...wireAttached },
-      coerced: requestVariables,
+      wire: wireValuesFromCoerced(schema, operation, coerced, coercers),
+      coerced,
     };
   }
 
-  // Direct executor: `request.variables` is client/wire JSON — coerce once for
-  // Island / local getArgumentValues; hops still use the wire copy.
-  const wire: Record<string, any> = { ...requestVariables };
-  const varDefs = operation.variableDefinitions ?? [];
-  if (!varDefs.length) {
-    return { ok: true, wire, coerced: { ...requestVariables } };
-  }
+  const wire = request.variables;
 
-  const coercedResult = coerceVariableValues(schema, varDefs, wire, { maxErrors: 50 });
-  const normalized = coerceGetVariableValuesResult(coercedResult);
-  if ('errors' in normalized) {
-    return { ok: false, errors: [...normalized.errors] };
+  // Plain executor: keep the raw map. Each variable coerces once on first read
+  // through the plan-compiled coercer (or a one-shot compile if the plan has none).
+  const coercers = variableCoercers ?? compileVariableCoercers(schema, operation);
+  if (coercers == null) {
+    return {
+      ok: true,
+      wire,
+      coerced: wire != null ? { ...wire } : Object.create(null),
+    };
   }
-  const coerced = { ...normalized.variableValues.coerced };
-  return { ok: true, wire, coerced, sources: normalized.variableValues.sources };
+  return { ok: true, wire, coerced: createLazyVariableValues(coercers, wire) };
 }

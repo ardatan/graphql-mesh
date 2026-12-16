@@ -1,4 +1,4 @@
-import type { PathSegment, StitchPlanNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { resolveToBatchInputPathSuffixes } from '../resolveTo/planBatch/deps.js';
 import { wireResolveToBatchArgDeps } from '../resolveTo/planBatch/wire.js';
 import { collectAnnotatedIds } from './annotateHelpers.js';
@@ -6,15 +6,15 @@ import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 
 export function assignDepsOnly(
-  root: StitchPlanNode,
+  root: PlanDraftNode,
   fetchDepMap: Map<number, { id: string; dependsOn: string[] }>,
   opts: { serializeSequences: boolean },
-): StitchPlanNode {
+): PlanDraftNode {
   // First pass: materialize Fetch nodes with ids so Islands can depend on
-  // path-producing hops (nested Island under books[] waits for books Fetch).
+  // path-producing nodes (nested Island under books[] waits for books Fetch).
   // Ordinals follow {@link forEachExecutableFetchOccurrence} (same order as
   // collectExecutableFetches) so fetchDepMap slots stay aligned.
-  type AnnotatedFetch = Extract<StitchPlanNode, { kind: 'Fetch' }> & {
+  type AnnotatedFetch = Extract<PlanDraftNode, { kind: 'Fetch' }> & {
     id: string;
   };
   const annotatedFetches: AnnotatedFetch[] = [];
@@ -62,7 +62,7 @@ export function assignDepsOnly(
     return [...new Set(ids)];
   };
 
-  const assign = (node: StitchPlanNode, islandBarrier: string[]): StitchPlanNode => {
+  const assign = (node: PlanDraftNode, islandBarrier: string[]): PlanDraftNode => {
     if (node.kind === 'Fetch') {
       const meta = fetchDepMap.get(counter) ?? {
         id: `f${counter}`,
@@ -96,7 +96,7 @@ export function assignDepsOnly(
       // resolveToBatch only: wait for parent-producing Fetches (Book.author
       // waits for books) and for descendant producers of keyField / `{root.*}`
       // paths (books waits for books.account when keyField is account.num).
-      // Skip for entity-merge BatchFetch; path producers there inflate hops.
+      // Skip for entity-merge BatchFetch; path producers there inflate nodes.
       if (node.resolveToBatch) {
         const batch = node.resolveToBatch;
         const inputSuffixes = resolveToBatchInputPathSuffixes(batch);
@@ -151,7 +151,7 @@ export function assignDepsOnly(
       };
     }
     if (node.kind === 'Subscription') {
-      // Subscribe itself is not a ScheduledHop; annotate continue Fetches only.
+      // Subscribe itself is not a ScheduledNode; annotate continue Fetches only.
       return {
         ...node,
         continue: node.continue ? assign(node.continue, islandBarrier) : undefined,
@@ -177,8 +177,8 @@ export function assignDepsOnly(
           nodes: node.nodes.map(c => assign(c, islandBarrier)),
         };
       }
-      // Mutation document order: each sibling waits on prior siblings' hops.
-      const next: StitchPlanNode[] = [];
+      // Mutation document order: each sibling waits on prior siblings' nodes.
+      const next: PlanDraftNode[] = [];
       let barrier = islandBarrier;
       for (const child of node.nodes) {
         const assigned = assign(child, barrier);

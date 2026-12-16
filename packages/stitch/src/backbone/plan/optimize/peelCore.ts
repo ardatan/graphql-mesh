@@ -2,17 +2,18 @@ import { isInterfaceType, isObjectType, isUnionType, Kind } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { selectionHasContextArguments } from '../../contextArguments.js';
 import { orRunIf } from '../../runIf.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { allKnownSubschemas } from '../ownership.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectRequiresDeps, fetchDependsOn, tryUnionEntityFetches } from './dependsOnCore.js';
 import { selectionSetKey } from './fetchKeys.js';
 import {
-  batchAliasFromEntityHop,
-  hopCompletesIdList,
-  mergeHopScheduleMeta,
+  batchAliasFromEntityNode,
+  mergeNodeDependencyMeta,
+  nodeCompletesIdList,
+  unionCompletesIdList,
 } from './foldHelpers.js';
-import type { EntityFetchHop } from './hopTypes.js';
+import type { EntityFetchNode } from './nodeTypes.js';
 import { sequenceContainsFetchDependingOn } from './packCore.js';
 import { fetchFlattenPaths, pathsHaveNesting, toSeqOrSingle } from './paths.js';
 import {
@@ -24,11 +25,11 @@ import { unionSelectionSets } from './requiresMore.js';
 
 /**
  * Parallel(Sequence(entityFetch, …rest), siblings…) ->
- * Sequence(Parallel(entityFetch, siblings…), rest) when the entity hop does
+ * Sequence(Parallel(entityFetch, siblings…), rest) when the entity node does
  * not depend on any sibling. Pulls reviews@users into the same wave as
  * inventory∥reviews@TP (Hive wave 2).
  */
-export function peelLeadingEntityFetches(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function peelLeadingEntityFetches(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -60,9 +61,9 @@ export function peelLeadingEntityFetches(node: StitchPlanNode, planCtx: PlanCtx)
   }
   const children = node.nodes.map(c => peelLeadingEntityFetches(c, planCtx));
 
-  const lifted: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
-  const rests: StitchPlanNode[] = [];
-  const kept: StitchPlanNode[] = [];
+  const lifted: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
+  const rests: PlanDraftNode[] = [];
+  const kept: PlanDraftNode[] = [];
   let changed = false;
   for (const child of children) {
     if (child.kind !== 'Sequence' || child.nodes.length < 2) {
@@ -74,7 +75,7 @@ export function peelLeadingEntityFetches(node: StitchPlanNode, planCtx: PlanCtx)
       kept.push(child);
       continue;
     }
-    // Never peel @requires-bearing hops - providers must stay ordered.
+    // Never peel @requires-bearing nodes - providers must stay ordered.
     if (collectRequiresDeps(stitchingInfo, head).length > 0) {
       kept.push(child);
       continue;
@@ -105,7 +106,7 @@ export function peelLeadingEntityFetches(node: StitchPlanNode, planCtx: PlanCtx)
   // (products@users must not race its reviews@users provider).
   // Unwrap Parallel-of-Fetches siblings so reviews@TP sits next to
   // reviews@users for BatchFetch - without flattening arbitrary nests.
-  const wave: StitchPlanNode[] = [...lifted];
+  const wave: PlanDraftNode[] = [...lifted];
   for (const k of kept) {
     if (
       k.kind === 'Parallel' &&
@@ -127,9 +128,9 @@ export function peelLeadingEntityFetches(node: StitchPlanNode, planCtx: PlanCtx)
 }
 
 export function collectFetchesDeep(
-  node: StitchPlanNode,
-): Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> {
-  const out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>> = [];
+  node: PlanDraftNode,
+): Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> {
+  const out: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>> = [];
   collectExecutableFetches(node, out);
   return out;
 }
@@ -139,10 +140,7 @@ export function collectFetchesDeep(
  * -> Sequence(…, Parallel(products@users, accounts, products_deep), …)
  * when products@users is independent of the Parallel children.
  */
-export function compressProductsIntoDeepWave(
-  node: StitchPlanNode,
-  planCtx: PlanCtx,
-): StitchPlanNode {
+export function compressProductsIntoDeepWave(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -175,7 +173,7 @@ export function compressProductsIntoDeepWave(
     return node;
   }
   const nodes = node.nodes.map(c => compressProductsIntoDeepWave(c, planCtx));
-  const flat: StitchPlanNode[] = [];
+  const flat: PlanDraftNode[] = [];
   for (const n of nodes) {
     if (n.kind === 'Sequence') {
       flat.push(...n.nodes);
@@ -190,7 +188,7 @@ export function compressProductsIntoDeepWave(
       continue;
     }
     // Only fold into a deep wave that already has the same entity selection
-    // (Hive products@users ∪ products_deep). Avoid lifting unrelated hops
+    // (Hive products@users ∪ products_deep). Avoid lifting unrelated nodes
     // into arbitrary Parallels (complex-entity-call).
     const curKey = `${cur.subschema.name}|${cur.entityTypeName}|${selectionSetKey(cur.selectionSet)}`;
     const hasMatch = next.nodes.some(
@@ -214,9 +212,9 @@ export function compressProductsIntoDeepWave(
     }
     // Merge same-type same-selection entity Fetches into multi-path (Hive
     // products wave) while keeping other Parallel children.
-    const parallelNodes: StitchPlanNode[] = [cur, ...next.nodes];
-    const byKey = new Map<string, Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>>();
-    const others: StitchPlanNode[] = [];
+    const parallelNodes: PlanDraftNode[] = [cur, ...next.nodes];
+    const byKey = new Map<string, Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>>();
+    const others: PlanDraftNode[] = [];
     for (const n of parallelNodes) {
       if (n.kind === 'Fetch' && n.entityTypeName && !n.rootField) {
         const key = `${n.subschema.name}|${n.entityTypeName}|${selectionSetKey(n.selectionSet)}`;
@@ -230,7 +228,7 @@ export function compressProductsIntoDeepWave(
         others.push(n);
       }
     }
-    const mergedParallel: StitchPlanNode[] = [...others];
+    const mergedParallel: PlanDraftNode[] = [...others];
     for (const group of byKey.values()) {
       mergedParallel.push(group.length > 1 ? mergeMultiPathFetches(group) : group[0]!);
     }
@@ -244,7 +242,7 @@ export function compressProductsIntoDeepWave(
 }
 
 /**
- * Possible runtime object type names for an entity hop type. Concrete → self;
+ * Possible runtime object type names for an entity node type. Concrete → self;
  * interface/union → possible types from the first subschema that defines it.
  */
 export function possibleEntityTypeNames(
@@ -294,16 +292,16 @@ export function possibleEntityTypeNames(
 /**
  * When entity types nest (Book possibles ⊆ Product possibles) under the same
  * flatten paths, merge into one Fetch on the covering type with inline
- * fragments for more-specific selections (Product||Book → one hop).
+ * fragments for more-specific selections (Product||Book → one node).
  *
  * Same concrete type twice (Post comments-bridge ‖ Post.author @requires) must
  * stay split — covering coalescence would wrap author in `... on Post` and
- * schedule it before nested requires providers.
+ * dependencies it before nested requires providers.
  */
 export function tryCoalesceOverlappingEntityFetches(
   stitchingInfo: StitchingInfo,
-  fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> | null {
+  fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> | null {
   if (fetches.length < 2) {
     return null;
   }
@@ -336,7 +334,7 @@ export function tryCoalesceOverlappingEntityFetches(
     // Wider when possibles are a strict superset, or when an abstract
     // (interface/union) covers a concrete with the same possible set —
     // Product possibles === Book possibles === {Book} still needs one
-    // covering Product hop (fold-reuse). Same concrete twice (Post||Post)
+    // covering Product node (fold-reuse). Same concrete twice (Post||Post)
     // stays split: neither side is abstract.
     const strictlyWider = annotated.some(o => {
       if (o === cand) {
@@ -369,7 +367,7 @@ export function tryCoalesceOverlappingEntityFetches(
   }
   // Same flatten-path set (same-root Product||Book). Multi-path unions stay
   // on BatchFetch / mergeMultiPathFetches.
-  const pathKey = (f: Extract<StitchPlanNode, { kind: 'Fetch' }>) =>
+  const pathKey = (f: Extract<PlanDraftNode, { kind: 'Fetch' }>) =>
     fetchFlattenPaths(f)
       .map(p => p.join('\0'))
       .sort()
@@ -413,7 +411,7 @@ export function tryCoalesceOverlappingEntityFetches(
     runIf = orRunIf(runIf, o.f.runIf);
   }
 
-  return mergeHopScheduleMeta(
+  return mergeNodeDependencyMeta(
     {
       kind: 'Fetch',
       subschema: cover.f.subschema,
@@ -432,8 +430,8 @@ export function tryCoalesceOverlappingEntityFetches(
  */
 export function collapseSameSubschemaEntityFetches(
   stitchingInfo: StitchingInfo,
-  group: EntityFetchHop[],
-): StitchPlanNode {
+  group: EntityFetchNode[],
+): PlanDraftNode {
   if (group.length === 0) {
     throw new Error('collapseSameSubschemaEntityFetches: empty group');
   }
@@ -441,7 +439,7 @@ export function collapseSameSubschemaEntityFetches(
     return group[0]!;
   }
 
-  const byEntityType = new Map<string, EntityFetchHop[]>();
+  const byEntityType = new Map<string, EntityFetchNode[]>();
   for (const g of group) {
     const tk = g.entityTypeName;
     let list = byEntityType.get(tk);
@@ -451,11 +449,11 @@ export function collapseSameSubschemaEntityFetches(
     }
     list.push(g);
   }
-  const collapsed: EntityFetchHop[] = [];
+  const collapsed: EntityFetchNode[] = [];
   for (const typeGroup of byEntityType.values()) {
     const united = tryUnionEntityFetches(stitchingInfo, typeGroup);
     if (united) {
-      collapsed.push(united as EntityFetchHop);
+      collapsed.push(united as EntityFetchNode);
       continue;
     }
     if (typeGroup.length === 1) {
@@ -467,7 +465,7 @@ export function collapseSameSubschemaEntityFetches(
         g => selectionSetKey(g.selectionSet) === selectionSetKey(typeGroup[0]!.selectionSet),
       ) && !pathsHaveNesting(typeGroup.flatMap(fetchFlattenPaths));
     if (sameSel) {
-      collapsed.push(mergeMultiPathFetches(typeGroup) as EntityFetchHop);
+      collapsed.push(mergeMultiPathFetches(typeGroup) as EntityFetchNode);
     } else {
       collapsed.push(...typeGroup);
     }
@@ -482,9 +480,9 @@ export function collapseSameSubschemaEntityFetches(
     return covering;
   }
 
-  // Keep contextual hops out of shared BatchFetch (no arg injection there).
-  const ordinary: EntityFetchHop[] = [];
-  const contextual: EntityFetchHop[] = [];
+  // Keep contextual nodes out of shared BatchFetch (no arg injection there).
+  const ordinary: EntityFetchNode[] = [];
+  const contextual: EntityFetchNode[] = [];
   for (const g of collapsed) {
     if (
       selectionHasContextArguments(stitchingInfo, g.subschema, g.entityTypeName, g.selectionSet)
@@ -498,37 +496,39 @@ export function collapseSameSubschemaEntityFetches(
     return contextual.length === 1 ? contextual[0]! : { kind: 'Parallel', nodes: contextual };
   }
   if (contextual.length && ordinary.length) {
-    // Ordinary BatchFetch must own only ordinary hops' completion IDs so
-    // withFoldScheduleMeta does not give contextual completesIds to both
+    // Ordinary BatchFetch must own only ordinary nodes' completion IDs so
+    // withFoldDependencyMeta does not give contextual completesIds to both
     // Parallel children.
-    const ordinaryCompletesIds = [...new Set(ordinary.flatMap(hopCompletesIdList))];
+    const ordinaryCompletesIds = unionCompletesIdList(ordinary);
     const batchOrdinary =
       ordinary.length === 1
         ? ordinary[0]!
         : ({
             kind: 'BatchFetch' as const,
             id: ordinaryCompletesIds[0],
-            completesIds: ordinaryCompletesIds.length ? ordinaryCompletesIds : undefined,
+            completesIds: ordinaryCompletesIds.length
+              ? (ordinaryCompletesIds as string[])
+              : undefined,
             subschema: ordinary[0]!.subschema,
-            aliases: ordinary.map((g, i) => batchAliasFromEntityHop(g, i)),
+            aliases: ordinary.map((g, i) => batchAliasFromEntityNode(g, i)),
             runIf: ordinary.reduce(
               (acc: ReturnType<typeof orRunIf>, g) => orRunIf(acc, g.runIf),
               ordinary[0]!.runIf as ReturnType<typeof orRunIf>,
             ),
-          } satisfies StitchPlanNode);
+          } satisfies PlanDraftNode);
     return {
       kind: 'Parallel',
       nodes: [batchOrdinary, ...contextual],
     };
   }
 
-  const batchCompletesIds = [...new Set(collapsed.flatMap(hopCompletesIdList))];
+  const batchCompletesIds = unionCompletesIdList(collapsed);
   return {
     kind: 'BatchFetch',
     id: batchCompletesIds[0],
-    completesIds: batchCompletesIds.length ? batchCompletesIds : undefined,
+    completesIds: batchCompletesIds.length ? (batchCompletesIds as string[]) : undefined,
     subschema: collapsed[0]!.subschema,
-    aliases: collapsed.map((g, i) => batchAliasFromEntityHop(g, i)),
+    aliases: collapsed.map((g, i) => batchAliasFromEntityNode(g, i)),
     runIf: collapsed.reduce(
       (acc: ReturnType<typeof orRunIf>, g) => orRunIf(acc, g.runIf),
       collapsed[0]!.runIf as ReturnType<typeof orRunIf>,

@@ -1,15 +1,9 @@
-import { Kind } from 'graphql';
 import { UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
-import {
-  buildPlanSchedule,
-  collectExecutableHops,
-  freshWaits,
-  type ScheduledHop,
-} from '../planSchedule.js';
+import { freshWaits, type ScheduledNode } from '../planDependencies.js';
 import { evaluateRunIf } from '../runIf.js';
-import type { BackboneExecutionContext, StitchPlanNode, StitchPlanSchedule } from '../types.js';
+import type { BackboneExecutionContext, QueryPlanNode, QueryPlanNodes } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
@@ -21,60 +15,85 @@ const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 export { allMaybePromises, awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 
-type ExecutableHop = ScheduledHop;
+type ExecutableNode = ScheduledNode;
 
-export function rootResponseKey(hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
-  if (!hop.rootField) {
+export function rootResponseKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
+  if (!node.rootField) {
     return null;
   }
-  // Per-parent `@resolveTo` hops look like root Fetches (rootField set) but
+  // Per-parent `@resolveTo` nodes look like root Fetches (rootField set) but
   // must not enter runSameKeyRootFetches (that replaces ctx.data with {}).
-  if (hop.resolveToWrite) {
+  if (node.resolveToWrite) {
     return null;
   }
-  return hop.rootField.alias?.value ?? hop.rootField.name.value;
+  return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 
-export function entityPathKey(hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): string | null {
-  if (!hop.entityTypeName) {
+export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
+  if (!node.entityTypeName) {
     return null;
   }
-  return JSON.stringify(hop.flattenPaths ?? null);
+  if (node.entityPathKey != null) {
+    return node.entityPathKey;
+  }
+  const paths = node.flattenPaths;
+  return paths == null ? 'null' : JSON.stringify(paths);
 }
 
-export function selectedEntityFields(hop: Extract<StitchPlanNode, { kind: 'Fetch' }>): Set<string> {
-  const names = new Set<string>();
-  for (const sel of hop.selectionSet.selections) {
-    if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-      names.add(sel.name.value);
+const EMPTY_FIELD_SET: ReadonlySet<string> = new Set();
+
+export function selectedEntityFields(
+  node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): ReadonlySet<string> {
+  const names = node.selectedFieldNames;
+  if (names == null || names.length === 0) {
+    return EMPTY_FIELD_SET;
+  }
+  return new Set(names);
+}
+
+/** True when two selected-field name lists share any name (no Set allocate). */
+export function selectedFieldsOverlap(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a == null || b == null || a.length === 0 || b.length === 0) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const name = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      if (b[j] === name) {
+        return true;
+      }
     }
   }
-  return names;
+  return false;
 }
 
-export function runOneHop(hop: ExecutableHop, ctx: BackboneExecutionContext): MaybePromise<void> {
-  if (!evaluateRunIf(hop.runIf, ctx.variableValues, ctx.variableDefaults)) {
+export function runOneNode(
+  node: ExecutableNode,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableCoercers)) {
     return;
   }
-  if (hop.kind === 'BatchFetch') {
-    return executeBatchFetchNode(hop, ctx);
+  if (node.kind === 'BatchFetch') {
+    return executeBatchFetchNode(node, ctx);
   }
-  if (hop.kind === 'Island') {
-    return executeIslandNode(hop, ctx);
+  if (node.kind === 'Island') {
+    return executeIslandNode(node, ctx);
   }
-  return executeFetchNode(hop, ctx);
+  return executeFetchNode(node, ctx);
 }
 
+const EMPTY_ROOT_TOP_KEYS: readonly string[] = Object.freeze([]);
+
 /** Top-level response keys selected under a root Fetch (skip __typename). */
-export function rootFetchTopFields(fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>): string[] {
-  const sels = fetch.rootField?.selectionSet?.selections ?? [];
-  const names: string[] = [];
-  for (const s of sels) {
-    if (s.kind === Kind.FIELD && s.name.value !== '__typename') {
-      names.push(s.alias?.value ?? s.name.value);
-    }
-  }
-  return names;
+export function rootFetchTopFields(
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+): readonly string[] {
+  return fetch.rootTopResponseKeys ?? EMPTY_ROOT_TOP_KEYS;
 }
 
 /**
@@ -83,7 +102,7 @@ export function rootFetchTopFields(fetch: Extract<StitchPlanNode, { kind: 'Fetch
  * another sibling already filled do not count as holes.
  */
 export function failedFetchExplainsHole(
-  fetch: Extract<StitchPlanNode, { kind: 'Fetch' }>,
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   merged: any,
 ): boolean {
   if (merged == null) {
@@ -112,12 +131,12 @@ export function failedFetchExplainsHole(
  * already filled the selection (@provides / union probes).
  */
 export function runSameKeyRootFetches(
-  fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+  fetches: Array<Extract<QueryPlanNode, { kind: 'Fetch' }>>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  // Grouped shared-root path bypasses executeHop's runIf check; filter here.
+  // Grouped shared-root path bypasses executeNode's runIf check; filter here.
   const runnable = fetches.filter(child =>
-    evaluateRunIf(child.runIf, ctx.variableValues, ctx.variableDefaults),
+    evaluateRunIf(child.runIf, ctx.variableValues, ctx.variableCoercers),
   );
   if (!runnable.length) {
     return;
@@ -180,30 +199,35 @@ export function runSameKeyRootFetches(
 /**
  * Continuous dataflow dispatch from `dependsOn` / `completesIds`.
  *
- * Uses a cached {@link StitchPlanSchedule} when the hop set matches the plan
- * (no Condition). Same-key root Fetches that become ready together still share
+ * Uses the flat plan execution when the node set matches (no Condition).
+ * Subscription continue reads that execution only when the caller passes it,
+ * which is the case when the plan root is the subscription. Otherwise the
+ * continue nodes are collected for this event.
+ * Same-key root Fetches that become ready together still share
  * isolated merge; overlapping same-path entity field writes in one ready flush
  * stay serialized so leaf merges cannot clobber each other.
  */
 export function executeDataflowPlan(
-  root: StitchPlanNode,
+  execution: QueryPlanNodes,
   ctx: BackboneExecutionContext,
-  cachedSchedule?: StitchPlanSchedule,
 ): MaybePromise<void> {
-  const hops: ExecutableHop[] = [];
-  collectExecutableHops(root, hops, ctx.variableValues ?? {}, ctx.variableDefaults);
-  if (!hops.length) {
+  const nodes = execution.nodes;
+  if (!nodes.length) {
     return;
   }
-  if (!hops.every(h => h.id != null && h.dependsOn != null)) {
-    throw new Error('Stitch plan hops missing id/dependsOn; annotateFetchDeps required');
+  // Root / no-pred nodes leave `dependsOn` undefined (no empty-array alloc).
+  // Execution still needs plan ids; waits come from `execution.dependencies`.
+  if (!nodes.every(h => h.id != null)) {
+    throw new Error('Stitch plan nodes missing id; annotateFetchDeps required');
+  }
+  if (execution.dependencies.waits.length !== nodes.length) {
+    throw new Error('Stitch plan dependencies/waits length mismatch; annotateFetchDeps required');
   }
 
-  const n = hops.length;
-  const schedule =
-    cachedSchedule && cachedSchedule.waits.length === n ? cachedSchedule : buildPlanSchedule(hops);
-  const waits = freshWaits(schedule);
-  const dependents = schedule.dependents;
+  const n = nodes.length;
+  const dependencies = execution.dependencies;
+  const waits = freshWaits(dependencies);
+  const dependents = dependencies.dependents;
 
   const ready: number[] = [];
   for (let i = 0; i < n; i++) {
@@ -306,9 +330,9 @@ export function executeDataflowPlan(
         // and overlapping entity writes can be batched / serialized.
         const flush = ready.splice(0, ready.length);
 
-        // After a non-null mutation root failure, skip remaining hops without
+        // After a non-null mutation root failure, skip remaining nodes without
         // running them (no further side effects; data will be null anyway).
-        if (ctx.abortRemainingHops) {
+        if (ctx.abortRemainingNodes) {
           for (const index of flush) {
             release(index);
           }
@@ -319,25 +343,25 @@ export function executeDataflowPlan(
           string,
           Array<{
             index: number;
-            hop: Extract<StitchPlanNode, { kind: 'Fetch' }>;
+            node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
           }>
         >();
-        const rest: Array<{ index: number; hop: ExecutableHop }> = [];
+        const rest: Array<{ index: number; node: ExecutableNode }> = [];
         for (const index of flush) {
-          const hop = hops[index]!;
-          if (hop.kind === 'Fetch') {
-            const key = rootResponseKey(hop);
+          const node = nodes[index]!;
+          if (node.kind === 'Fetch') {
+            const key = rootResponseKey(node);
             if (key != null) {
               let list = rootGroups.get(key);
               if (!list) {
                 list = [];
                 rootGroups.set(key, list);
               }
-              list.push({ index, hop });
+              list.push({ index, node });
               continue;
             }
           }
-          rest.push({ index, hop });
+          rest.push({ index, node });
         }
 
         for (const group of rootGroups.values()) {
@@ -346,7 +370,7 @@ export function executeDataflowPlan(
               group.map(g => g.index),
               () =>
                 runSameKeyRootFetches(
-                  group.map(g => g.hop),
+                  group.map(g => g.node),
                   ctx,
                 ),
             );
@@ -359,13 +383,13 @@ export function executeDataflowPlan(
           string,
           Array<{
             index: number;
-            hop: Extract<StitchPlanNode, { kind: 'Fetch' }>;
+            node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
           }>
         >();
-        const nonEntity: Array<{ index: number; hop: ExecutableHop }> = [];
+        const nonEntity: Array<{ index: number; node: ExecutableNode }> = [];
         for (const item of rest) {
-          if (item.hop.kind === 'Fetch') {
-            const pk = entityPathKey(item.hop);
+          if (item.node.kind === 'Fetch') {
+            const pk = entityPathKey(item.node);
             if (pk != null) {
               let list = entityByPath.get(pk);
               if (!list) {
@@ -374,7 +398,7 @@ export function executeDataflowPlan(
               }
               list.push({
                 index: item.index,
-                hop: item.hop,
+                node: item.node,
               });
               continue;
             }
@@ -385,21 +409,19 @@ export function executeDataflowPlan(
         for (const group of entityByPath.values()) {
           let overlapping = false;
           if (group.length > 1) {
-            const fieldSets = group.map(g => selectedEntityFields(g.hop));
-            outer: for (let i = 0; i < fieldSets.length; i++) {
-              for (let j = i + 1; j < fieldSets.length; j++) {
-                for (const name of fieldSets[i]!) {
-                  if (fieldSets[j]!.has(name)) {
-                    overlapping = true;
-                    break outer;
-                  }
+            outer: for (let i = 0; i < group.length; i++) {
+              const a = group[i]!.node.selectedFieldNames;
+              for (let j = i + 1; j < group.length; j++) {
+                if (selectedFieldsOverlap(a, group[j]!.node.selectedFieldNames)) {
+                  overlapping = true;
+                  break outer;
                 }
               }
             }
           }
           if (overlapping) {
             // Serialize overlapping same-path writers; release as one unit.
-            // Use runOneHop so runIf gates apply (same as non-overlapping path).
+            // Use runOneNode so runIf gates apply (same as non-overlapping path).
             track(
               group.map(g => g.index),
               () => {
@@ -407,7 +429,7 @@ export function executeDataflowPlan(
                 for (const item of group) {
                   chain = handleMaybePromise(
                     () => chain,
-                    () => runOneHop(item.hop, ctx),
+                    () => runOneNode(item.node, ctx),
                   );
                 }
                 return chain;
@@ -421,15 +443,15 @@ export function executeDataflowPlan(
         }
 
         for (const item of nonEntity) {
-          track([item.index], () => runOneHop(item.hop, ctx));
+          track([item.index], () => runOneNode(item.node, ctx));
         }
       }
 
       if (remaining > 0 && inFlight === 0 && !ready.length) {
-        // Incomplete dependsOn / schedule bug - do not hang.
+        // Incomplete dependsOn / dependencies bug - do not hang.
         fail(
           new Error(
-            'Stitch dataflow stalled: hops remain but none are ready (missing dependsOn edge?)',
+            'Stitch dataflow stalled: nodes remain but none are ready (missing dependsOn edge?)',
           ),
         );
       }

@@ -1,22 +1,22 @@
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
-import type { StitchPlanNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import { allKnownSubschemas } from '../ownership.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
-import { mergeHopScheduleMeta } from './foldHelpers.js';
+import { mergeNodeDependencyMeta } from './foldHelpers.js';
 import { fetchFlattenPaths, toSeqOrSingle } from './paths.js';
 
 export function mergeMultiPathFetches(
-  fetches: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
-): Extract<StitchPlanNode, { kind: 'Fetch' }> {
+  fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
   const paths = fetches.flatMap(fetchFlattenPaths);
   const template = fetches[0]!;
   let runIf = template.runIf;
   for (let i = 1; i < fetches.length; i++) {
     runIf = orRunIf(runIf, fetches[i]!.runIf);
   }
-  return mergeHopScheduleMeta(
+  return mergeNodeDependencyMeta(
     {
       kind: 'Fetch',
       subschema: template.subschema,
@@ -30,8 +30,8 @@ export function mergeMultiPathFetches(
 }
 
 export function collectExecutableFetches(
-  node: StitchPlanNode,
-  out: Array<Extract<StitchPlanNode, { kind: 'Fetch' }>>,
+  node: PlanDraftNode,
+  out: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
 ): void {
   forEachExecutableFetchOccurrence(node, occ => {
     if (occ.kind === 'Fetch') {
@@ -46,9 +46,9 @@ export function collectExecutableFetches(
 /**
  * One-level Hive peel: Parallel(Sequence(root,…), Sequence(root,…)) ->
  * Sequence(Parallel(roots), Parallel(rests)) when heads are independent
- * root Fetches. Does not peel entity hops (that starved overlapping work).
+ * root Fetches. Does not peel entity nodes (that starved overlapping work).
  */
-export function peelRootParallelHeads(node: StitchPlanNode, planCtx: PlanCtx): StitchPlanNode {
+export function peelRootParallelHeads(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -82,7 +82,7 @@ export function peelRootParallelHeads(node: StitchPlanNode, planCtx: PlanCtx): S
   }
 
   const children = node.nodes.map(c => peelRootParallelHeads(c, planCtx));
-  type Peel = { head: StitchPlanNode; rest: StitchPlanNode | null };
+  type Peel = { head: PlanDraftNode; rest: PlanDraftNode | null };
   const peels: Array<Peel | null> = children.map(child => {
     if (child.kind === 'Sequence' && child.nodes.length > 0) {
       const head = child.nodes[0]!;
@@ -105,8 +105,8 @@ export function peelRootParallelHeads(node: StitchPlanNode, planCtx: PlanCtx): S
 
   const heads = peels.map(p => p!.head);
   // Root heads never depend on each other via requires.
-  const rests = peels.map(p => p!.rest).filter((r): r is StitchPlanNode => r != null);
-  const next: StitchPlanNode[] = [{ kind: 'Parallel', nodes: heads }];
+  const rests = peels.map(p => p!.rest).filter((r): r is PlanDraftNode => r != null);
+  const next: PlanDraftNode[] = [{ kind: 'Parallel', nodes: heads }];
   if (rests.length === 1) {
     next.push(rests[0]!);
   } else if (rests.length > 1) {
@@ -133,20 +133,23 @@ export function resolveEntityGraphqlType(stitchingInfo: StitchingInfo, typeName:
  * Prefer per-alias `completesIds` (same-type coalesce folded into the batch).
  * Fall back to one node-level id per alias only when counts match.
  */
+const EMPTY_ALIAS_COMPLETES: readonly string[] = Object.freeze([]);
+
 export function completesIdsForBatchAlias(
-  hop: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+  node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
   aliasIndex: number,
-): string[] {
-  const alias = hop.aliases[aliasIndex]!;
+): readonly string[] {
+  const alias = node.aliases[aliasIndex]!;
   if (alias.completesIds?.length) {
-    return [...alias.completesIds];
+    // Alias owns this list; callers must not mutate.
+    return alias.completesIds;
   }
-  const nodeIds = hop.completesIds?.length ? hop.completesIds : hop.id ? [hop.id] : [];
-  if (nodeIds.length === hop.aliases.length) {
+  const nodeIds = node.completesIds?.length ? node.completesIds : node.id ? [node.id] : [];
+  if (nodeIds.length === node.aliases.length) {
     const id = nodeIds[aliasIndex];
-    return id ? [id] : [];
+    return id ? [id] : EMPTY_ALIAS_COMPLETES;
   }
   // Mismatched counts without per-alias sets: do not assign by position
   // (that would steal another alias's id). Leave empty; callers keep node id.
-  return [];
+  return EMPTY_ALIAS_COMPLETES;
 }

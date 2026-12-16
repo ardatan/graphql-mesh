@@ -1,5 +1,5 @@
-import { isInterfaceType, isObjectType, isUnionType, Kind, OperationTypeNode } from 'graphql';
-import type { FieldNode, GraphQLInterfaceType, GraphQLSchema, SelectionSetNode } from 'graphql';
+import { isInterfaceType, isObjectType, isUnionType, OperationTypeNode } from 'graphql';
+import type { FieldNode, GraphQLInterfaceType, GraphQLSchema } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDirectiveExtensions, isDangerousObjectKey } from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
@@ -8,31 +8,35 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
-import { ensureVariableValue, evaluateRunIf } from '../runIf.js';
+import { evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, PathSegment, StitchPlanNode } from '../types.js';
-import { collectEntitiesAtPath } from './entitiesAtPath.js';
+import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
+import { collectEntitiesAtPath as collectEntitiesAtPathImport } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
   batchedKeyIdentity,
-  beginEntityReuseHop,
+  beginEntityReuseNode,
   entityReuseAllowed,
+  registerReuseProducer,
   rememberEntityForReuse,
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
-  undoEntityReuseHop,
+  undoEntityReuseNode,
 } from './entityReuse.js';
 import { errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
-import { hopVariableValue } from './hopVariableValue.js';
+import { compileFlattenCollector } from './flattenProgram.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
-import { mergeVariableName, shouldForwardRawHopVariable } from './variables.js';
+import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const collectEntitiesAtPath = collectEntitiesAtPathImport;
 
 export type BatchAliasPrep = {
   alias: string;
+  /** Index into `node.aliases` so null-stamp / merge use the matching alias. */
+  aliasIndex: number;
   entityTypeName: string;
   parents: Array<Record<string, any>>;
   parentKeyIndex: number[];
@@ -61,7 +65,7 @@ export function matchEntityParent(
   if (isUnionType(entityType)) {
     return true;
   }
-  // Typeless parents: only valid for @interfaceObject interface hops.
+  // Typeless parents: only valid for @interfaceObject interface nodes.
   // Concrete Cast (Cat vs Dog) must not claim every typeless list item.
   if (parent.__typename == null) {
     return isInterfaceType(entityType);
@@ -74,9 +78,9 @@ export function matchEntityParent(
 }
 
 /**
- * When an abstract resolveToWrite hop runs, detect concretes whose own field
- * `@resolveTo` names a different subgraph source than this hop (after stripping
- * `_encapsulated_<sourceName>_`). Also treat a different `sourceName` vs hop
+ * When an abstract resolveToWrite node runs, detect concretes whose own field
+ * `@resolveTo` names a different subgraph source than this node (after stripping
+ * `_encapsulated_<sourceName>_`). Also treat a different `sourceName` vs node
  * subschema as a different source.
  */
 export function resolveToSourceTypeNameAsOperation(
@@ -110,10 +114,10 @@ export function clientFieldHasDifferentResolveToSource(
   parent: Record<string, any>,
   declaringType: GraphQLInterfaceType,
   schema: GraphQLSchema,
-  hopRootField: FieldNode,
+  nodeRootField: FieldNode,
   clientFieldNode: FieldNode | undefined,
-  hopSubschema: Subschema,
-  hopOperation?: OperationTypeNode,
+  nodeSubschema: Subschema,
+  nodeOperation?: OperationTypeNode,
 ): boolean {
   const tn = parent.__typename;
   if (tn == null || tn === declaringType.name) {
@@ -123,7 +127,7 @@ export function clientFieldHasDifferentResolveToSource(
   if (!isObjectType(concrete)) {
     return false;
   }
-  const clientFieldName = clientFieldNode?.name.value ?? hopRootField.name.value;
+  const clientFieldName = clientFieldNode?.name.value ?? nodeRootField.name.value;
   const field = concrete.getFields()[clientFieldName];
   if (!field) {
     return false;
@@ -142,19 +146,19 @@ export function clientFieldHasDifferentResolveToSource(
   }
   if (
     concreteResolveTo.sourceName &&
-    hopSubschema.name &&
-    concreteResolveTo.sourceName !== hopSubschema.name
+    nodeSubschema.name &&
+    concreteResolveTo.sourceName !== nodeSubschema.name
   ) {
     return true;
   }
   // Query vs Mutation (incl. renamed roots) with the same field name are
   // different sources — match planner identity via sourceTypeName / operation.
-  if (hopOperation) {
+  if (nodeOperation) {
     const concreteOp = resolveToSourceTypeNameAsOperation(
       concreteResolveTo.sourceTypeName,
-      hopSubschema,
+      nodeSubschema,
     );
-    if (concreteOp != null && concreteOp !== hopOperation) {
+    if (concreteOp != null && concreteOp !== nodeOperation) {
       return true;
     }
   }
@@ -162,7 +166,7 @@ export function clientFieldHasDifferentResolveToSource(
   const normalizedConcreteSource = concreteSource.startsWith(encPrefix)
     ? concreteSource.slice(encPrefix.length)
     : concreteSource;
-  return normalizedConcreteSource !== hopRootField.name.value;
+  return normalizedConcreteSource !== nodeRootField.name.value;
 }
 
 export function collectAliasParents(
@@ -172,6 +176,18 @@ export function collectAliasParents(
 ): Array<Record<string, any>> {
   const parents: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
+  // Lean wire: one compiled Router-style walk across all flatten paths.
+  if (ctx.leanWire === true && flattenPaths.length) {
+    const located: Array<Record<string, any>> = [];
+    compileFlattenCollector(flattenPaths).collect(ctx.data, located);
+    for (const p of located) {
+      if (matchEntityParent(p, entityTypeName, ctx.schema) && !seen.has(p)) {
+        seen.add(p);
+        parents.push(p);
+      }
+    }
+    return parents;
+  }
   for (const path of flattenPaths) {
     const located = collectEntitiesAtPath(ctx.data, path);
     for (const p of located) {
@@ -186,7 +202,7 @@ export function collectAliasParents(
 
 export function projectRepresentations(
   parents: Array<Record<string, any>>,
-  hopSubschema: Subschema,
+  nodeSubschema: Subschema,
   entityTypeName: string,
   preboundEntry?: ReturnType<typeof getBatchedMergeEntry>,
 ): {
@@ -198,7 +214,7 @@ export function projectRepresentations(
     argsFromKeys: (keys: ReadonlyArray<any>) => Record<string, any>;
   };
 } | null {
-  const entry = preboundEntry ?? getBatchedMergeEntry(hopSubschema, entityTypeName);
+  const entry = preboundEntry ?? getBatchedMergeEntry(nodeSubschema, entityTypeName);
   if (!entry) {
     return null;
   }
@@ -232,39 +248,12 @@ export function projectRepresentations(
 }
 
 /**
- * True when selection is only scalar/enum fields (+ __typename) - no nests or
- * field args. Inline fragments and `@include`/`@skip` are allowed: prebuilt
- * merge docs declare client variable defs (see buildBatchedMergeDocument).
- * Nested selections / field args still need Transformer / merge resolvers.
- */
-export function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (!sel.selectionSet || !isLeafOnlySelection(sel.selectionSet)) {
-        return false;
-      }
-      continue;
-    }
-    if (sel.kind !== Kind.FIELD) {
-      return false;
-    }
-    if (sel.name.value === '__typename') {
-      continue;
-    }
-    if (sel.selectionSet || sel.arguments?.length) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
  * Bind client vars from ctx onto merge-arg variables from argsFromKeys.
  * When the document uses a collision-free `mergeVariableName`, remap the
  * single argsFromKeys key onto that name before binding client variables so a
  * colliding client name cannot overwrite the merge keys.
  */
-export function bindMergeHopVariables(
+export function bindMergeNodeVariables(
   mergeArgs: Record<string, any>,
   clientVariableNames: readonly string[] | undefined,
   ctx: BackboneExecutionContext,
@@ -281,22 +270,10 @@ export function bindMergeHopVariables(
   if (!clientVariableNames?.length) {
     return variables;
   }
-  for (const name of clientVariableNames) {
-    ensureVariableValue(ctx.variableValues, name, ctx.variableDefaults);
-    if (!shouldForwardRawHopVariable(ctx, name)) {
-      continue;
-    }
-    // `!== undefined` skips Yoga own-prop ghosts (no need to delete them).
-    if (
-      Object.prototype.hasOwnProperty.call(ctx.variableValues, name) &&
-      ctx.variableValues[name] !== undefined
-    ) {
-      const wire = ctx.wireVariableValues;
-      variables[name] = hopVariableValue(
-        wire != null && Object.prototype.hasOwnProperty.call(wire, name) ? wire[name] : undefined,
-        ctx.variableValues[name],
-      );
-    }
+  ensureUsedVariableValues(clientVariableNames, ctx.variableValues, ctx.variableCoercers);
+  const clientVars = pickClientVariables(clientVariableNames, ctx);
+  if (clientVars != null) {
+    Object.assign(variables, clientVars);
   }
   return variables;
 }
@@ -369,11 +346,11 @@ export function deepSetPath(obj: Record<string, any>, path: string, value: any):
 }
 
 export function executeBatchFetchNode(
-  node: Extract<StitchPlanNode, { kind: 'BatchFetch' }>,
+  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
   if (node.resolveToBatch) {
-    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableDefaults)) {
+    if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableCoercers)) {
       return;
     }
     return executeResolveToBatchFetch(node, ctx);
@@ -382,7 +359,7 @@ export function executeBatchFetchNode(
     return;
   }
   const activeAliases = node.aliases.filter(a =>
-    evaluateRunIf(a.runIf ?? node.runIf, ctx.variableValues, ctx.variableDefaults),
+    evaluateRunIf(a.runIf ?? node.runIf, ctx.variableValues, ctx.variableCoercers),
   );
   if (!activeAliases.length) {
     return;
@@ -392,12 +369,12 @@ export function executeBatchFetchNode(
   // and the raw path is safe:
   // - leaf-only aliases (scalars / @include/@skip), or
   // - mixed entity types (optimizations: User.reviews + Product.reviews → one
-  //   hop; each `_entities` result matches one type inline fragment).
+  //   node; each `_entities` result matches one type inline fragment).
   // Same-type nested multi-alias BatchFetch stays on parallel Fetch: the
   // prebuilt doc unions same-type inline fragments for every key, which
   // mis-merges deep many-plans trees (n1.n0.n4.n5.f6). Gateway `batch`
   // still collapses same-tick Fetches.
-  const allLeafOnly = activeAliases.every(a => isLeafOnlySelection(a.selectionSet));
+  const allLeafOnly = activeAliases.every(a => a.leafOnly === true);
   const mixedEntityTypes = activeAliases.some(
     a => a.entityTypeName !== activeAliases[0]!.entityTypeName,
   );
@@ -420,19 +397,45 @@ export function executeBatchFetchNode(
       let parents = collectAliasParents(ctx, a.entityTypeName, a.flattenPaths);
       let rememberEntities = true;
       if (entityReuseAllowed(ctx) && parents.length) {
-        const phase = beginEntityReuseHop(ctx, node.subschema, a.entityTypeName);
+        const phase = beginEntityReuseNode(ctx, node.subschema, a.entityTypeName);
         begunTypes.push(a.entityTypeName);
         rememberEntities = phase.remember;
-        if (phase.tryReuse) {
+        if (phase.tryReuse || (node.reuseFrom?.length ?? 0) > 0) {
           parents = parents.filter(
             p =>
-              !tryReuseEntityIntoParent(ctx, node.subschema, a.entityTypeName, p, a.selectionSet),
+              !tryReuseEntityIntoParent(
+                ctx,
+                node.subschema,
+                a.entityTypeName,
+                p,
+                a.selectionSet,
+                undefined,
+                a.reuseSelection,
+                node.reuseFrom,
+              ),
           );
         }
+      } else if (parents.length && (node.reuseFrom?.length ?? 0) > 0) {
+        // Hash reuse off but plan-stamped sources still apply.
+        parents = parents.filter(
+          p =>
+            !tryReuseEntityIntoParent(
+              ctx,
+              node.subschema,
+              a.entityTypeName,
+              p,
+              a.selectionSet,
+              undefined,
+              a.reuseSelection,
+              node.reuseFrom,
+            ),
+        );
       }
+      const aliasIndex = node.aliases.findIndex(alias => alias.alias === a.alias);
       if (!parents.length) {
         prepared.push({
           alias: a.alias,
+          aliasIndex: aliasIndex < 0 ? i : aliasIndex,
           entityTypeName: a.entityTypeName,
           parents: [],
           parentKeyIndex: [],
@@ -465,6 +468,7 @@ export function executeBatchFetchNode(
       }
       prepared.push({
         alias: a.alias,
+        aliasIndex: aliasIndex < 0 ? i : aliasIndex,
         entityTypeName: a.entityTypeName,
         parents,
         parentKeyIndex: projected.parentKeyIndex,
@@ -479,7 +483,7 @@ export function executeBatchFetchNode(
         return;
       }
       const fieldName = mergeEntry.fieldName;
-      const variables = bindMergeHopVariables(
+      const variables = bindMergeNodeVariables(
         mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
         node.variableNames,
         ctx,
@@ -522,31 +526,33 @@ export function executeBatchFetchNode(
                 ctx.errors.push(entity);
                 continue;
               }
+              const aliasMeta = node.aliases[prep.aliasIndex];
               if (entity == null || typeof entity !== 'object') {
                 markNullEntityKeys(
                   prep.parents[i]!,
                   node.subschema,
                   prep.entityTypeName,
                   getStitchingInfo(ctx.schema),
-                  // Alias selection may differ; stamp from type keys only.
+                  undefined,
+                  aliasMeta?.nullEntityLeafNames,
+                  aliasMeta?.allMergeKeyNames,
                 );
                 continue;
               }
-              const aliasSelection = node.aliases.find(
-                a => a.alias === prep.alias || a.entityTypeName === prep.entityTypeName,
-              )?.selectionSet;
               mergeEntityIntoParent(
                 prep.parents[i]!,
                 entity as Record<string, any>,
                 ctx.schema,
                 node.subschema,
                 ctx,
-                aliasSelection,
+                aliasMeta?.selectionSet,
+                aliasMeta?.stitchKeyInjects,
               );
               if (prep.rememberEntities !== false) {
                 rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
               }
             }
+            registerReuseProducer(ctx, node.id, prep.parents);
           }
         },
         err => {
@@ -557,7 +563,7 @@ export function executeBatchFetchNode(
       );
     }
     for (const typeName of begunTypes) {
-      undoEntityReuseHop(ctx, node.subschema, typeName);
+      undoEntityReuseNode(ctx, node.subschema, typeName);
     }
   }
 
@@ -572,6 +578,14 @@ export function executeBatchFetchNode(
         selectionSet: a.selectionSet,
         flattenPaths: a.flattenPaths,
         runIf: a.runIf,
+        leafOnly: a.leafOnly,
+        leafKeySelection: a.leafKeySelection,
+        reuseSelection: a.reuseSelection,
+        stitchKeyInjects: a.stitchKeyInjects,
+        nullEntityLeafNames: a.nullEntityLeafNames,
+        mergeKeyNames: a.mergeKeyNames,
+        allMergeKeyNames: a.allMergeKeyNames,
+        contextArguments: a.contextArguments,
       },
       ctx,
     ),

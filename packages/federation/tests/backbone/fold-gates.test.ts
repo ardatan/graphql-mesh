@@ -2,16 +2,17 @@
  * Federation backbone fold coverage:
  * - wave-per-subgraph fold on a minimal dual-root inventory supergraph
  * - planning-large fetch-count gates vs the Hive Router Rust query planner
- *   (sole hop-quality authority: Mesh hops must be <= QP fetches on every
+ *   (sole node-quality authority: Mesh nodes must be <= QP fetches on every
  *   query; no slack band)
  *
  * Hive Router QP is constructed with {@link ROUTER_QP_OPTIONS} (`entityReuse:
- * true`) so hop ceilings match the entity-reuse-on bench / runtime path.
+ * true`) so node ceilings match the entity-reuse-on bench / runtime path.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Kind, parse } from 'graphql';
-import { buildStitchPlan, collectExecutableHops, type StitchPlanNode } from '@graphql-tools/stitch';
+import { buildQueryPlan, collectExecutableNodes, type PlanDraftNode } from '@graphql-tools/stitch';
+import { planTree } from '../../../stitch/tests/backbone/planTree';
 import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
 import { DESCRIPTIONS, QUERIES } from '../fixtures/planning-large/queries.js';
 import { ROUTER_QP_OPTIONS } from '../fixtures/routerQpOptions.js';
@@ -19,7 +20,7 @@ import { ROUTER_QP_OPTIONS } from '../fixtures/routerQpOptions.js';
 /**
  * Minimal federation supergraph where inventory resolves fields on two entity
  * types under separate root branches. Wave-per-subgraph fold should emit one
- * inventory hop (BatchFetch / covering), not two.
+ * inventory node (BatchFetch / covering), not two.
  */
 const MINIMAL_DUAL_ROOT_SDL = /* GraphQL */ `
   schema
@@ -82,17 +83,17 @@ const MINIMAL_DUAL_ROOT_SDL = /* GraphQL */ `
   }
 `;
 
-function countPlanHttpHops(root: StitchPlanNode) {
-  const hops: Parameters<typeof collectExecutableHops>[1] = [];
-  collectExecutableHops(root, hops, {});
+function countPlanHttpNodes(root: PlanDraftNode) {
+  const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
+  collectExecutableNodes(root, nodes, {});
   return {
-    http: hops.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length,
-    batch: hops.filter(h => h.kind === 'BatchFetch').length,
+    http: nodes.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length,
+    batch: nodes.filter(h => h.kind === 'BatchFetch').length,
   };
 }
 
 describe('backbone wave-per-subgraph fold (federation)', () => {
-  it('folds Book||Magazine inventory under separate roots to ≤1 inventory hop', () => {
+  it('folds Book||Magazine inventory under separate roots to ≤1 inventory node', () => {
     const schema = getStitchedSchemaFromSupergraphSdl({
       supergraphSdl: MINIMAL_DUAL_ROOT_SDL,
     });
@@ -111,15 +112,15 @@ describe('backbone wave-per-subgraph fold (federation)', () => {
       }
     `);
     const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-    const plan = buildStitchPlan(schema, op, {});
+    const plan = buildQueryPlan(schema, op, {});
     expect(plan.incomplete).toBe(false);
-    const { http } = countPlanHttpHops(plan.root);
+    const { http } = countPlanHttpNodes(planTree(plan));
     // Known target: 2 root Fetches + ≤1 inventory wave (wave fold).
     // Without wave fold this was 2 entity Fetches (http ≥ 4).
     expect(http).toBeLessThanOrEqual(3);
-    const hops: Parameters<typeof collectExecutableHops>[1] = [];
-    collectExecutableHops(plan.root, hops, {});
-    const inventoryHops = hops.filter(
+    const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
+    collectExecutableNodes(planTree(plan), nodes, {});
+    const inventoryNodes = nodes.filter(
       h =>
         (h.kind === 'BatchFetch' &&
           h.aliases.some(a => a.entityTypeName === 'Book') &&
@@ -128,7 +129,7 @@ describe('backbone wave-per-subgraph fold (federation)', () => {
           !h.rootField &&
           (h.entityTypeName === 'Book' || h.entityTypeName === 'Magazine')),
     );
-    expect(inventoryHops.length).toBeLessThanOrEqual(1);
+    expect(inventoryNodes.length).toBeLessThanOrEqual(1);
   });
 });
 
@@ -137,7 +138,7 @@ const PLANNING_LARGE_SDL = readFileSync(
   'utf8',
 );
 
-/** Pre-fold hop floors (ff83774a) — fold must stay well below these. */
+/** Pre-fold node floors (ff83774a) — fold must stay well below these. */
 const PRE_FOLD_HTTP = {
   product_page: 331,
   search: 274,
@@ -152,7 +153,7 @@ const PRE_FOLD_HTTP = {
  */
 const EXACT_DEPS_HTTP = {
   // Nested @provides / abstract-root re-partition (provides-on-interface) needs
-  // two extra entity hops vs the older exact-deps-only baseline of 66.
+  // two extra entity nodes vs the older exact-deps-only baseline of 66.
   product_page: 68,
   search: 80,
   checkout: 71,
@@ -160,8 +161,8 @@ const EXACT_DEPS_HTTP = {
 } as const;
 
 /**
- * Sticky hop ceilings (Mesh must not regress vs these). Updated when Mesh
- * catches Hive Router Rust query planner hop quality on planning-large.
+ * Sticky node ceilings (Mesh must not regress vs these). Updated when Mesh
+ * catches Hive Router Rust query planner node quality on planning-large.
  */
 const MASTER_STICKY_HTTP = {
   product_page: 53,
@@ -170,10 +171,10 @@ const MASTER_STICKY_HTTP = {
   order_history: 57,
 } as const;
 
-function countBackboneHttp(root: Parameters<typeof collectExecutableHops>[0]) {
-  const hops: Parameters<typeof collectExecutableHops>[1] = [];
-  collectExecutableHops(root, hops, {});
-  return hops.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length;
+function countBackboneHttp(root: Parameters<typeof collectExecutableNodes>[0]) {
+  const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
+  collectExecutableNodes(root, nodes, {});
+  return nodes.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length;
 }
 
 function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): number {
@@ -191,7 +192,7 @@ function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): numbe
 }
 
 describe('planning-large fold gates vs Hive Router Rust query planner', () => {
-  it('keeps Mesh hop counts at or below Hive Router Rust query planner fetches on every query', async () => {
+  it('keeps Mesh node counts at or below Hive Router Rust query planner fetches on every query', async () => {
     const { QueryPlanner } = await import('@graphql-hive/router-query-planner');
     const schema = getStitchedSchemaFromSupergraphSdl({
       supergraphSdl: PLANNING_LARGE_SDL,
@@ -212,12 +213,12 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
     for (const name of names) {
       const document = parse(QUERIES[name].replaceAll('__ID__', '1'));
       const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      const plan = buildStitchPlan(schema, op, {});
+      const plan = buildQueryPlan(schema, op, {});
       expect(plan.incomplete).toBe(false);
       if (plan.incomplete) {
         throw new Error(`${name} incomplete: ${[...plan.incompleteReasons].join('; ')}`);
       }
-      const backbone = countBackboneHttp(plan.root);
+      const backbone = countBackboneHttp(planTree(plan));
       const opName = op.name?.value ?? null;
       const hiveRouterRustQpPlan = hiveRouterRustQp.plan(
         QUERIES[name].replaceAll('__ID__', '1'),
@@ -234,7 +235,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       // vs pre-fold: fold must be active on every scenario (all drop ≥2×)
       expect(backbone).toBeLessThanOrEqual(Math.floor(PRE_FOLD_HTTP[name] / 2));
 
-      // Strict hop-quality gate: Mesh must match or beat the Hive Router Rust
+      // Strict node-quality gate: Mesh must match or beat the Hive Router Rust
       // query planner on every planning-large query (no slack band).
       expect(backbone).toBeLessThanOrEqual(hiveRouterRustQpFetches);
     }
@@ -248,7 +249,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       expect(results[name]!.backbone).toBeLessThanOrEqual(EXACT_DEPS_HTTP[name]);
     }
 
-    // Sticky hop gate: must not exceed the caught-up Mesh hop ceilings.
+    // Sticky node gate: must not exceed the caught-up Mesh node ceilings.
     for (const name of names) {
       expect(results[name]!.backbone).toBeLessThanOrEqual(MASTER_STICKY_HTTP[name]);
     }
@@ -267,7 +268,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
       for (let run = 0; run < 2; run++) {
         const started = Date.now();
-        const plan = buildStitchPlan(schema, op, {});
+        const plan = buildQueryPlan(schema, op, {});
         const elapsed = Date.now() - started;
         expect(plan.incomplete).toBe(false);
         expect(elapsed).toBeLessThan(bounds[name]);
