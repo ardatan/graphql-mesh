@@ -1,7 +1,6 @@
 import { isInterfaceType, isObjectType, isUnionType, OperationTypeNode } from 'graphql';
 import type { FieldNode, GraphQLInterfaceType, GraphQLSchema } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
-import { markNoFiles } from '@graphql-tools/executor-common';
 import { getDirectiveExtensions, isDangerousObjectKey } from '@graphql-tools/utils';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
@@ -493,17 +492,16 @@ export function executeBatchFetchNode(
       const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
       return handleMaybePromise(
         () =>
-          executor(
-            markNoFiles({
-              document: node.document!,
-              variables,
-              context: ctx.contextValue,
-              rootValue: node.subschema.rootValue ?? ctx.rootValue,
-              operationType: OperationTypeNode.QUERY,
-              signal: ctx.signal,
-              subgraphName: node.subschema.name,
-            } satisfies ExecutionRequest),
-          ) as MaybePromise<ExecutionResult>,
+          executor({
+            document: node.document!,
+            variables,
+            context: ctx.contextValue,
+            rootValue: node.subschema.rootValue ?? ctx.rootValue,
+            operationType: OperationTypeNode.QUERY,
+            signal: ctx.signal,
+            subgraphName: node.subschema.name,
+            noFiles: true,
+          } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
             ctx.errors.push(...result.errors);

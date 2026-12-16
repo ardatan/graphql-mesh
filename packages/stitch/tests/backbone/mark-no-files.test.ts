@@ -1,13 +1,12 @@
 import { parse, print } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import { hasNoFiles } from '@graphql-tools/executor-common';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionRequest } from '@graphql-tools/utils';
 import { stitchSchemas } from '../../src/index.js';
 
-describe('markNoFiles on entity hops', () => {
-  it('marks _entities hop requests and leaves root hops unmarked', async () => {
+describe('noFiles on entity hops', () => {
+  it('sets noFiles on _entities hop requests and leaves root hops unmarked', async () => {
     const vehiclesSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
@@ -113,13 +112,13 @@ describe('markNoFiles on entity hops', () => {
 
     expect(vehiclesRequests.length).toBeGreaterThan(0);
     for (const request of vehiclesRequests) {
-      expect(hasNoFiles(request)).toBe(false);
+      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBeUndefined();
     }
 
     expect(licenseRequests.length).toBeGreaterThan(0);
     for (const request of licenseRequests) {
       expect(print(request.document)).toContain('_entities');
-      expect(hasNoFiles(request)).toBe(true);
+      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBe(true);
     }
   });
 });

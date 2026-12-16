@@ -13,7 +13,6 @@ import {
 } from 'graphql';
 import { getBatchingExecutor } from '@graphql-tools/batch-execute';
 import { executorFromSchema } from '@graphql-tools/executor';
-import { markNoFiles } from '@graphql-tools/executor-common';
 import {
   getDefinedRootType,
   getOperationASTFromRequest,
@@ -21,6 +20,7 @@ import {
   isSafeObjectKey,
   memoize1,
   mergeDeep,
+  type ExecutionRequest,
   type ExecutionResult,
   type Executor,
   type Maybe,
@@ -131,11 +131,11 @@ export function delegateRequest<
 
   const transformer = new Transformer<TContext>(delegationContext);
 
-  let processedRequest = transformer.transformRequest(options.request);
-  // Mark after transformRequest: that path spreads a new object and would drop a
-  // WeakSet mark set on the original request.
+  const processedRequest = transformer.transformRequest(options.request);
+  // Set after transformRequest so a rebuild that dropped the flag still skips the
+  // upload scan. Spreads of `{ ...request }` keep `noFiles` when it was already set.
   if (options.noFiles) {
-    processedRequest = markNoFiles(processedRequest);
+    (processedRequest as ExecutionRequest & { noFiles?: boolean }).noFiles = true;
   }
 
   if (options.validateRequest) {

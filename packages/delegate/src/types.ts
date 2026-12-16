@@ -78,7 +78,7 @@ export interface IDelegateToSchemaOptions<
   validateRequest?: boolean;
   skipTypeMerging?: boolean;
   /**
-   * When true, the finalized request is registered with `markNoFiles` so HTTP
+   * When true, the finalized request sets `ExecutionRequest.noFiles` so HTTP
    * executors skip the upload scan. Use for merge hops whose variables the
    * gateway built (for example entity `representations`).
    */

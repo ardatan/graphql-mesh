@@ -104,13 +104,13 @@ export function createFormDataFromVariables(
     File?: typeof File;
     FormData?: typeof DefaultFormData;
     /**
-     * When true, skip the upload scan and send JSON. Set by the HTTP executor when the
-     * `ExecutionRequest` was registered with `markNoFiles`.
+     * When true, skip the upload scan and send JSON. Set by the HTTP executor when
+     * `ExecutionRequest.noFiles` is true.
      */
     noFiles?: boolean;
   },
 ) {
-  // Caller already knows these variables have no files (see markNoFiles).
+  // Caller already knows these variables have no files (see ExecutionRequest.noFiles).
   if (!body.variables || noFiles) {
     return JSON.stringify(body);
   }
