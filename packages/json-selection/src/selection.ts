@@ -711,9 +711,15 @@ export function evalMatchMethod(
     const keyRaw = comma >= 0 ? inner.slice(0, comma).trim() : inner.trim();
     if (keyRaw === '@') {
       const valueRaw = comma >= 0 ? inner.slice(comma + 1).trim() : 'null';
-      // Missing left: omit (undefined) so nested body fields stay absent.
+      // Missing left: omit for passthrough `@` / object-literal projection so
+      // nested body fields stay absent. Explicit defaults (`$("x")`, literals)
+      // still evaluate — caller-authored mappings must keep their default arm.
       if (left === undefined) {
-        fallback = undefined;
+        if (valueRaw === '@' || valueRaw.startsWith('{')) {
+          fallback = undefined;
+          continue;
+        }
+        fallback = parseMatchValue(valueRaw, root, extras, vars);
         continue;
       }
       if (valueRaw === '@') {

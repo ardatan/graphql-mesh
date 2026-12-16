@@ -2015,24 +2015,94 @@ function rebuildSelectionLeavesOnly(
   }
 }
 
-/** Body inside the outermost `{ … }` of a field block, or undefined if leaf. */
-function extractFieldSubselectionBody(block: string): string | undefined {
-  const open = block.indexOf('{');
-  if (open < 0) {
-    return undefined;
+/**
+ * Advance `i` past a quoted string starting at `s[i]` (`"` / `'`), honoring `\`.
+ * Returns the index of the closing quote (or `s.length - 1` if unclosed).
+ */
+function skipQuotedSelectionString(s: string, i: number): number {
+  const quote = s[i];
+  i++;
+  while (i < s.length) {
+    if (s[i] === '\\' && i + 1 < s.length) {
+      i += 2;
+      continue;
+    }
+    if (s[i] === quote) {
+      return i;
+    }
+    i++;
+  }
+  return s.length - 1;
+}
+
+/**
+ * Index of the matching closer for `{` / `(` / `[` at `open`, skipping quotes.
+ * Returns -1 when unbalanced.
+ */
+function findMatchingSelectionCloser(s: string, open: number): number {
+  const openCh = s[open];
+  const closeCh = openCh === '{' ? '}' : openCh === '(' ? ')' : openCh === '[' ? ']' : '';
+  if (!closeCh) {
+    return -1;
   }
   let depth = 0;
-  for (let i = open; i < block.length; i++) {
-    const ch = block[i];
-    if (ch === '{') depth++;
-    else if (ch === '}') {
+  for (let i = open; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedSelectionString(s, i);
+      continue;
+    }
+    if (ch === openCh) depth++;
+    else if (ch === closeCh) {
       depth--;
       if (depth === 0) {
-        return block.slice(open + 1, i).trim();
+        return i;
       }
     }
   }
-  return undefined;
+  return -1;
+}
+
+/** True when a field block is a Connectors abstract-type / spread expression. */
+function isAbstractSpreadSelectionBlock(block: string): boolean {
+  return block.trimStart().startsWith('...');
+}
+
+/**
+ * Body inside the outermost field `{ … }` subselection, or undefined if leaf.
+ * Ignores braces inside quoted strings (enum JSON values like `"{a}"`).
+ */
+function extractFieldSubselectionBody(block: string): string | undefined {
+  // Abstract spreads are atomic — never treat their match `{ … }` arms as a field body.
+  if (isAbstractSpreadSelectionBlock(block)) {
+    return undefined;
+  }
+  let open = -1;
+  for (let i = 0; i < block.length; i++) {
+    const ch = block[i];
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedSelectionString(block, i);
+      continue;
+    }
+    if (ch === '{') {
+      open = i;
+      break;
+    }
+  }
+  if (open < 0) {
+    return undefined;
+  }
+  // Field subselection is `{ … }` immediately after the field/alias path — not
+  // braces that only appear later inside `->match([...])` string/object arms.
+  const before = block.slice(0, open).trimEnd();
+  if (/->\w*$/.test(before) || before.endsWith('(') || before.endsWith('[')) {
+    return undefined;
+  }
+  const close = findMatchingSelectionCloser(block, open);
+  if (close < 0) {
+    return undefined;
+  }
+  return block.slice(open + 1, close).trim();
 }
 
 function normalizeSelectionBlock(block: string): string {
@@ -2045,9 +2115,9 @@ function selectionBlockHasValueTransform(block: string): boolean {
 
 /**
  * Merge one member field block into a shared map for plain-union flatten.
- * Compatible nested selections merge recursively; remapped-vs-bare leaf
- * conflicts prefer the bare form so a sibling member's raw value is not
- * rewritten (Architecture Finding / outside-diff on #10198).
+ * Compatible nested selections merge recursively. Remapped enum leaves keep
+ * their `->match(..., [@, @])` so sibling Int values still pass through.
+ * Distinct abstract spreads stay whole (appended); never collapse to bare `...`.
  */
 function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, block: string): void {
   const existing = merged.get(key);
@@ -2056,6 +2126,15 @@ function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, bl
     return;
   }
   if (normalizeSelectionBlock(existing) === normalizeSelectionBlock(block)) {
+    return;
+  }
+  // Abstract spreads are atomic units — keep both complete expressions.
+  if (
+    key === '...' ||
+    isAbstractSpreadSelectionBlock(existing) ||
+    isAbstractSpreadSelectionBlock(block)
+  ) {
+    merged.set(key, `${existing}\n${block}`);
     return;
   }
   const existingBody = extractFieldSubselectionBody(existing);
@@ -2068,28 +2147,44 @@ function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, bl
     for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(incomingBody)) {
       mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
     }
-    const prefix = existing.slice(0, existing.indexOf('{')).trimEnd();
+    let prefixEnd = existing.indexOf('{');
+    for (let i = 0; i < existing.length; i++) {
+      const ch = existing[i];
+      if (ch === '"' || ch === "'") {
+        i = skipQuotedSelectionString(existing, i);
+        continue;
+      }
+      if (ch === '{') {
+        prefixEnd = i;
+        break;
+      }
+    }
+    const prefix = existing.slice(0, prefixEnd).trimEnd();
     merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
     return;
   }
   const existingRemap = selectionBlockHasValueTransform(existing);
   const incomingRemap = selectionBlockHasValueTransform(block);
-  if (existingRemap && !incomingRemap) {
+  // Prefer remapped enum/`->match` with passthrough fallback over bare: non-matching
+  // values (e.g. Int sibling) still flow through `[@, @]`, while the enum member keeps
+  // its JSON→GQL mapping after `@enum` is stripped (Architecture Finding on #10198).
+  if (!existingRemap && incomingRemap) {
     merged.set(key, block);
     return;
   }
-  if (!existingRemap && incomingRemap) {
+  if (existingRemap && !incomingRemap) {
     return;
   }
   if (existingRemap && incomingRemap) {
-    // Conflicting transforms: keep the GraphQL field name as a raw path.
-    merged.set(key, key);
+    // Distinct transforms: keep the first complete expression (do not emit bare key).
+    return;
   }
   // Else both bare/alias differ — keep first.
 }
 
 /**
- * Split a Connectors selection into top-level field blocks, preserving nested `{ … }`.
+ * Split a Connectors selection into top-level field blocks, preserving nested `{ … }`
+ * and multiline abstract spreads. Brace/paren counts ignore quoted strings.
  */
 function extractTopLevelSelectionFields(selection: string): Array<[string, string]> {
   const fields: Array<[string, string]> = [];
@@ -2104,11 +2199,25 @@ function extractTopLevelSelectionFields(selection: string): Array<[string, strin
     }
     const key = trimmed.split(/[\s:{]/)[0];
     let block = line;
-    let depth = (line.match(/{/g) || []).length - (line.match(/}/g) || []).length;
+    // Quote-aware nesting: `{…}`, `(…)`, `[…]` so `->match(` spreads stay one block.
+    const nestingDelta = (text: string): number => {
+      let delta = 0;
+      for (let j = 0; j < text.length; j++) {
+        const ch = text[j];
+        if (ch === '"' || ch === "'") {
+          j = skipQuotedSelectionString(text, j);
+          continue;
+        }
+        if (ch === '{' || ch === '(' || ch === '[') delta++;
+        else if (ch === '}' || ch === ')' || ch === ']') delta--;
+      }
+      return delta;
+    };
+    let depth = nestingDelta(line);
     i++;
     while (depth > 0 && i < lines.length) {
       block += '\n' + lines[i];
-      depth += (lines[i].match(/{/g) || []).length - (lines[i].match(/}/g) || []).length;
+      depth += nestingDelta(lines[i]);
       i++;
     }
     if (key) {

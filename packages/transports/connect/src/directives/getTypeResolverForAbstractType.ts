@@ -1,4 +1,5 @@
 import {
+  defaultFieldResolver,
   getNullableType,
   GraphQLError,
   isAbstractType,
@@ -9,17 +10,35 @@ import {
 } from 'graphql';
 import { getConnectArgsFromNode } from './connect.js';
 
+function fieldResolvedIndependently(field: {
+  resolve?: unknown;
+  astNode?: unknown;
+  extensions?: unknown;
+}): boolean {
+  if (getConnectArgsFromNode(field as any)?.length) {
+    return true;
+  }
+  const resolve = field.resolve;
+  // Application / Mesh field resolvers run after type selection; they need not
+  // be present on the parent payload. Keep GraphQL's defaultFieldResolver in.
+  return (
+    typeof resolve === 'function' &&
+    resolve !== defaultFieldResolver &&
+    (resolve as { name?: string }).name !== 'defaultFieldResolver'
+  );
+}
+
 /**
  * True when every payload-backed NonNull GraphQL field has a non-null value.
  * Key presence alone is not enough: `{ name: null }` must not satisfy `name: String!`.
- * Fields with their own `@connect` are resolved after type selection — skip them.
+ * Fields with their own `@connect` or a non-default field resolver are skipped.
  */
 function payloadHasRequiredFields(
   possibleType: GraphQLObjectType,
   data: Record<string, unknown>,
 ): boolean {
   for (const [fieldName, field] of Object.entries(possibleType.getFields())) {
-    if (!isNonNullType(field.type) || getConnectArgsFromNode(field as any)?.length) {
+    if (!isNonNullType(field.type) || fieldResolvedIndependently(field as any)) {
       continue;
     }
     if (!(fieldName in data) || data[fieldName] == null) {

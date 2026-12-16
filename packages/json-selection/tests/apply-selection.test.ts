@@ -182,6 +182,20 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     });
   });
 
+  it('keeps explicit match defaults when the left value is missing', () => {
+    const sel = 'label: missing->match([null, null], [@, $("fallback")])';
+    expect(applySelection(sel, {}, extras)).toEqual({ label: 'fallback' });
+    // Object-literal / `@` arms still omit when left is absent.
+    expect(applySelection('n: missing->match([@, @])', {}, extras)).toStrictEqual({});
+    expect(applySelection('n: missing->match([@, { id }])', {}, extras)).toStrictEqual({});
+  });
+
+  it('enum match with [@,@] passthrough remaps JSON enum and keeps sibling Int', () => {
+    const sel = 'code: code->match([30, "_30"], [@, @])';
+    expect(applySelection(sel, { code: 30 }, extras)).toEqual({ code: '_30' });
+    expect(applySelection(sel, { code: 7 }, extras)).toEqual({ code: 7 });
+  });
+
   it('match null arm does not treat string "null" as JSON null', () => {
     const sel =
       '... $(id ?? null)->match([null, { __typename: $("Error"), errorCode }], [@, { __typename: $("Customer"), id }])';

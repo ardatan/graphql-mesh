@@ -238,6 +238,28 @@ describe('abstract resolveType __throw_* discriminators', () => {
     expect(ab(payload, null as any, null as any, null as any)).toBe('ConnectA');
   });
 
+  it('open oneOf: skips NonNull fields with application resolvers (#10198)', () => {
+    const A = new GraphQLObjectType({
+      name: 'AppResolveA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        computed: {
+          type: new GraphQLNonNull(GraphQLString),
+          resolve: () => 'from-app',
+        },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'AppResolveB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    const payload = { x: 'v' };
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('AppResolveA');
+  });
+
   it('open oneOf: extra keys do not beat a valid member missing required fields (#10198)', () => {
     const A = new GraphQLObjectType({
       name: 'OpenA',

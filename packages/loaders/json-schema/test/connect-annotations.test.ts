@@ -533,11 +533,12 @@ describe('Federation Connectors annotations', () => {
     expect(selection).toMatch(/\bsecond\b/);
   });
 
-  it('prefers bare shared leaf over remapped when open members conflict (#10198)', () => {
+  it('keeps remapped enum on shared leaf when the sibling is bare Int (#10198)', () => {
+    // Loader-style name-valued enum + `@enum` JSON value (not GraphQL value === 30).
     const CodeEnum = new GraphQLEnumType({
       name: 'SharedCodeEnum',
       values: {
-        _30: { value: 30, extensions: { directives: { enum: [{ value: '30' }] } } },
+        _30: { extensions: { directives: { enum: [{ value: 30 }] } } },
       },
     });
     const A = new GraphQLObjectType({
@@ -554,14 +555,114 @@ describe('Federation Connectors annotations', () => {
         code: { type: GraphQLInt },
       },
     });
-    const U = new GraphQLUnionType({ name: 'RemapConflictU', types: [A, B] });
-    const selection = buildSelectionForType(U as any, {
-      limit: resolveConnectSelectionLimit(),
-      expandPlainUnions: true,
+    const ab = buildSelectionForType(
+      new GraphQLUnionType({ name: 'RemapConflictAB', types: [A, B] }) as any,
+      { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+    );
+    const ba = buildSelectionForType(
+      new GraphQLUnionType({ name: 'RemapConflictBA', types: [B, A] }) as any,
+      { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+    );
+    // `->match(..., [@, @])` keeps A's JSON→GQL mapping and still passes B's Int through.
+    for (const selection of [ab, ba]) {
+      expect(selection).toMatch(/code:\s*code->match/);
+      expect(selection).toMatch(/\[@,\s*@\]/);
+    }
+  });
+
+  it('keeps distinct nested abstract spreads intact when open members share a field (#10198)', () => {
+    const Phone = new GraphQLObjectType({
+      name: 'SpreadPhone',
+      extensions: { additionalProperties: false },
+      fields: {
+        phone: { type: new GraphQLNonNull(GraphQLString) },
+        label: { type: GraphQLString },
+      },
     });
-    // First member would emit `code: code->match(...)`; prefer bare so B's int is not rewritten.
-    expect(selection).toMatch(/\bcode\b/);
-    expect(selection).not.toMatch(/code:\s*code->match/);
+    const Email = new GraphQLObjectType({
+      name: 'SpreadEmail',
+      extensions: { additionalProperties: false },
+      fields: {
+        email: { type: new GraphQLNonNull(GraphQLString) },
+        label: { type: GraphQLString },
+      },
+    });
+    const ContactA = new GraphQLUnionType({ name: 'ContactA', types: [Phone, Email] });
+    const Fax = new GraphQLObjectType({
+      name: 'SpreadFax',
+      extensions: { additionalProperties: false },
+      fields: {
+        fax: { type: new GraphQLNonNull(GraphQLString) },
+        label: { type: GraphQLString },
+      },
+    });
+    const Pager = new GraphQLObjectType({
+      name: 'SpreadPager',
+      extensions: { additionalProperties: false },
+      fields: {
+        pager: { type: new GraphQLNonNull(GraphQLString) },
+        label: { type: GraphQLString },
+      },
+    });
+    const ContactB = new GraphQLUnionType({ name: 'ContactB', types: [Fax, Pager] });
+    const A = new GraphQLObjectType({
+      name: 'SpreadParentA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        contact: { type: ContactA },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'SpreadParentB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+        contact: { type: ContactB },
+      },
+    });
+    const selection = buildSelectionForType(
+      new GraphQLUnionType({ name: 'SpreadParents', types: [A, B] }) as any,
+      { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+    );
+    // Must not collapse conflicting nested abstract spreads to a bare `...` key.
+    expect(selection).not.toMatch(/(?:^|\n)\s*\.\.\.\s*(?:\n|$)/);
+    expect(selection).toMatch(/\.\.\.\s*\$\(/);
+  });
+
+  it('does not treat quoted braces inside enum match arms as nested field bodies (#10198)', () => {
+    const CodeA = new GraphQLEnumType({
+      name: 'BraceCodeA',
+      values: {
+        A: { extensions: { directives: { enum: [{ value: '{a}' }] } } },
+      },
+    });
+    const CodeB = new GraphQLEnumType({
+      name: 'BraceCodeB',
+      values: {
+        B: { extensions: { directives: { enum: [{ value: '{b}' }] } } },
+      },
+    });
+    const Left = new GraphQLObjectType({
+      name: 'BraceLeft',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: CodeA },
+      },
+    });
+    const Right = new GraphQLObjectType({
+      name: 'BraceRight',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: CodeB },
+      },
+    });
+    const selection = buildSelectionForType(
+      new GraphQLUnionType({ name: 'BraceCodes', types: [Left, Right] }) as any,
+      { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+    );
+    // Must keep a complete `code: code->match(...)` expression (not a broken `{` prefix).
+    expect(selection).toMatch(/code:\s*code->match\(/);
+    expect(selection).not.toMatch(/code:\s*code->match\([^)]*\{[^}]*$/m);
+    expect(selection).toContain('{a}');
   });
 
   it('does not emit abstract spreads when oneOf members allow additional properties (#10198)', () => {
