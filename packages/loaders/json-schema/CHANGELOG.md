@@ -1,5 +1,18 @@
 # @omnigraph/json-schema
 
+## 0.114.2
+
+### Patch Changes
+
+- [#10221](https://github.com/ardatan/graphql-mesh/pull/10221)
+  [`0658641`](https://github.com/ardatan/graphql-mesh/commit/065864143f10f7545626f9e55afaaeb391ab6143)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`qs@^6.17.2` ↗︎](https://www.npmjs.com/package/qs/v/6.17.2) (from `^6.17.1`,
+    in `dependencies`)
+- Updated dependencies
+  [[`0658641`](https://github.com/ardatan/graphql-mesh/commit/065864143f10f7545626f9e55afaaeb391ab6143)]:
+  - @graphql-mesh/transport-connect@0.14.1
+
 ## 0.114.1
 
 ### Patch Changes

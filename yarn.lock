@@ -5412,7 +5412,7 @@ __metadata:
     "@graphql-codegen/cli": "npm:^8.0.0"
     "@graphql-hive/gateway": "npm:^3.1.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.0"
-    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.10"
+    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.11"
     "@omnigraph/openapi": "npm:^0.113.2"
     graphql: "npm:17.1.0"
     graphql-scalars: "npm:^2.0.1"
@@ -6492,7 +6492,7 @@ __metadata:
     "@envelop/auth0": "npm:^10.0.2"
     "@envelop/core": "npm:^6.0.1"
     "@graphql-hive/logger": "npm:^2.0.0"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@graphql-mesh/plugin-operation-field-permissions": "npm:0.108.1"
     graphql: "npm:17.1.0"
@@ -6505,7 +6505,7 @@ __metadata:
   resolution: "@examples/cloudflare-workers@workspace:examples/cloudflare-workers"
   dependencies:
     "@graphql-mesh/cache-cfw-kv": "npm:0.109.1"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@graphql-mesh/plugin-response-cache": "npm:0.108.1"
     graphql: "npm:17.1.0"
@@ -6517,7 +6517,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/fastify@workspace:examples/fastify"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@types/node": "npm:^26.6.12"
     fastify: "npm:5.12.9"
@@ -6532,7 +6532,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example-gateway-supergraph@workspace:examples/federation-example/gateway-supergraph"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/supergraph": "npm:0.14.1"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -6542,7 +6542,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/federation-example-gateway@workspace:examples/federation-example/gateway"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@graphql-mesh/transform-federation": "npm:0.108.2"
     graphql: "npm:17.1.0"
@@ -6634,7 +6634,7 @@ __metadata:
   resolution: "@examples/gcp-functions@workspace:examples/gcp-functions"
   dependencies:
     "@google-cloud/functions-framework": "npm:5.0.5"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:17.1.0"
@@ -6671,7 +6671,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/graphql-file-upload-example@workspace:examples/graphql-file-upload-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:10.1.0"
@@ -6689,7 +6689,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/grpc-example@workspace:examples/grpc-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/grpc": "npm:0.113.1"
     "@graphql-mesh/transform-naming-convention": "npm:0.109.1"
     "@grpc/grpc-js": "npm:1.14.7"
@@ -6709,7 +6709,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/grpc-reflection-example@workspace:examples/grpc-reflection-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/grpc": "npm:0.113.1"
     "@graphql-mesh/transform-naming-convention": "npm:0.109.1"
     "@grpc/grpc-js": "npm:1.14.7"
@@ -6728,7 +6728,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hasura-openbrewery-geodb@workspace:examples/hasura-openbrewery-geodb"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -6738,7 +6738,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hello-world-esm@workspace:examples/hello-world-esm"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@graphql-mesh/plugin-mock": "npm:0.109.1"
     "@types/node": "npm:^26.6.12"
@@ -6753,7 +6753,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hello-world@workspace:examples/hello-world"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@graphql-mesh/plugin-mock": "npm:0.109.1"
     "@graphql-yoga/plugin-sofa": "npm:4.2.0"
@@ -6767,7 +6767,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hive-example-gateway@workspace:examples/hive-example/gateway"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@graphql-mesh/plugin-hive": "npm:0.109.1"
     "@graphql-mesh/transform-hive": "npm:0.108.1"
@@ -6780,7 +6780,7 @@ __metadata:
   resolution: "@examples/hive-example-sources-authors@workspace:examples/hive-example/sources/authors"
   dependencies:
     "@graphql-hive/cli": "npm:0.69.1"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@types/node": "npm:^26.6.12"
     fets: "npm:^0.8.14"
@@ -6795,7 +6795,7 @@ __metadata:
   resolution: "@examples/hive-example-sources-books@workspace:examples/hive-example/sources/books"
   dependencies:
     "@graphql-hive/cli": "npm:0.69.1"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@types/node": "npm:^26.6.12"
     fets: "npm:^0.8.14"
@@ -6809,7 +6809,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/json-schema-complex-url@workspace:examples/json-schema-complex-url"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:10.1.0"
@@ -6822,7 +6822,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/json-schema-covid@workspace:examples/json-schema-covid"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     graphql: "npm:17.1.0"
@@ -6834,7 +6834,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/json-schema-example@workspace:examples/json-schema-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@graphql-mesh/plugin-mock": "npm:0.109.1"
     "@graphql-mesh/transform-naming-convention": "npm:0.109.1"
@@ -6847,7 +6847,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/json-schema-fhir@workspace:examples/json-schema-fhir"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@types/node": "npm:^26.6.12"
     "@types/unzip-stream": "npm:0.3.4"
@@ -6862,7 +6862,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/json-schema-file-upload@workspace:examples/json-schema-file-upload"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:10.1.0"
@@ -6877,7 +6877,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/json-schema-subscriptions@workspace:examples/json-schema-subscriptions"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@graphql-mesh/plugin-live-query": "npm:0.108.1"
     "@types/node": "npm:^26.6.12"
@@ -6895,7 +6895,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/mongoose-example@workspace:examples/mongoose-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/mongoose": "npm:0.108.1"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
@@ -6907,7 +6907,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/mysql-employees@workspace:examples/mysql-employees"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/mysql": "workspace:*"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -6917,7 +6917,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/mysql-rfam@workspace:examples/mysql-rfam"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/mysql": "workspace:*"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
@@ -6929,7 +6929,7 @@ __metadata:
   resolution: "@examples/neo4j-example@workspace:examples/neo4j-example"
   dependencies:
     "@graphql-mesh/cache-file": "npm:0.108.1"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/neo4j": "npm:0.111.1"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -6941,7 +6941,7 @@ __metadata:
   dependencies:
     "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch"
     "@as-integrations/next": "npm:^4.0.0"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/config": "npm:0.112.2"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@graphql-mesh/runtime": "npm:0.110.1"
@@ -6958,7 +6958,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/nextjs-sdk-example@workspace:examples/nextjs-sdk-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/config": "npm:0.112.2"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@graphql-mesh/runtime": "npm:0.110.1"
@@ -6977,7 +6977,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/odata-microsoft@workspace:examples/odata-microsoft"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/odata": "npm:0.110.2"
     cross-env: "npm:10.1.0"
     graphql: "npm:17.1.0"
@@ -6988,7 +6988,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/odata-msgraph-programmatic-ts@workspace:examples/odata-msgraph-programmatic-ts"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/config": "npm:0.112.2"
     "@graphql-mesh/odata": "npm:0.110.2"
     "@graphql-mesh/runtime": "npm:0.110.1"
@@ -7003,7 +7003,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/odata-msgraph-programmatic@workspace:examples/odata-msgraph-programmatic"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/config": "npm:0.112.2"
     "@graphql-mesh/odata": "npm:0.110.2"
     "@graphql-mesh/runtime": "npm:0.110.1"
@@ -7015,7 +7015,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/odata-trippin@workspace:examples/odata-trippin"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/odata": "npm:0.110.2"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -7025,7 +7025,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-filter-extend@workspace:examples/openapi-filter-extend"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@graphql-mesh/runtime": "npm:0.110.1"
     "@graphql-mesh/transform-extend": "npm:0.108.1"
@@ -7040,7 +7040,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-javascript-wiki@workspace:examples/openapi-javascript-wiki"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
@@ -7052,7 +7052,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-location-weather@workspace:examples/openapi-location-weather"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@graphql-mesh/plugin-response-cache": "npm:0.108.1"
     "@graphql-mesh/runtime": "npm:0.110.1"
@@ -7066,7 +7066,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-meilisearch@workspace:examples/openapi-meilisearch"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -7076,7 +7076,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-react-weatherbit@workspace:examples/openapi-react-weatherbit"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@types/react": "npm:19.3.3"
     "@types/react-dom": "npm:19.3.0"
     "@vitejs/plugin-react": "npm:6.3.1"
@@ -7092,7 +7092,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-resolver-selection-set@workspace:examples/openapi-resolver-selection-set"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@graphql-mesh/runtime": "npm:0.110.1"
     "@graphql-mesh/transform-extend": "npm:0.108.1"
@@ -7107,7 +7107,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-stackexchange@workspace:examples/openapi-stackexchange"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -7117,7 +7117,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-stripe@workspace:examples/openapi-stripe"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -7127,7 +7127,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-subscriptions@workspace:examples/openapi-subscriptions"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@types/node": "npm:^26.6.12"
     "@whatwg-node/fetch": "npm:^0.12.1"
@@ -7144,7 +7144,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openapi-youtrack@workspace:examples/openapi-youtrack"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@graphql-mesh/transform-resolvers-composition": "npm:0.108.1"
     graphql: "npm:17.1.0"
@@ -7156,7 +7156,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/openwhisk-example@workspace:examples/openwhisk-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
     esbuild: "npm:^0.28.2"
     graphql: "npm:17.1.0"
@@ -7168,7 +7168,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/persisted-operations@workspace:examples/persisted-operations"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     "@graphql-mesh/plugin-mock": "npm:0.109.1"
     "@graphql-yoga/plugin-sofa": "npm:4.2.0"
@@ -7183,7 +7183,7 @@ __metadata:
   resolution: "@examples/postgres-geodb@workspace:examples/postgres-geodb"
   dependencies:
     "@graphql-mesh/cache-file": "npm:0.108.1"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/config": "npm:0.112.2"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@graphql-mesh/postgraphile": "npm:0.108.1"
@@ -7201,7 +7201,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/programmatic-batching@workspace:examples/programmatic-batching"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@sinclair/typebox": "npm:0.34.52"
     "@types/node": "npm:^26.6.12"
@@ -7218,7 +7218,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/reddit-example@workspace:examples/reddit-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/json-schema": "npm:0.113.2"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -7228,7 +7228,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/soap-country-info@workspace:examples/soap-country-info"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/plugin-snapshot": "npm:0.108.1"
     "@graphql-mesh/soap": "npm:0.111.1"
     graphql: "npm:17.1.0"
@@ -7239,7 +7239,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/soap-demo@workspace:examples/soap-demo"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/soap": "npm:0.111.1"
     cross-env: "npm:10.1.0"
     graphql: "npm:17.1.0"
@@ -7250,7 +7250,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/soap-netsuite@workspace:examples/soap-netsuite"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/soap": "npm:0.111.1"
     cross-env: "npm:10.1.0"
     graphql: "npm:17.1.0"
@@ -7264,7 +7264,7 @@ __metadata:
     "@envelop/core": "npm:^6.0.1"
     "@envelop/depth-limit": "npm:^8.0.2"
     "@graphql-mesh/cache-cfw-kv": "npm:0.109.1"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@graphql-mesh/plugin-rate-limit": "npm:0.110.3"
     "@graphql-mesh/plugin-response-cache": "npm:0.108.1"
@@ -7277,7 +7277,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/sqlite-chinook@workspace:examples/sqlite-chinook"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/tuql": "npm:0.109.1"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -7667,7 +7667,7 @@ __metadata:
     "@creditkarma/thrift-server-core": "npm:1.0.4"
     "@creditkarma/thrift-server-express": "npm:1.0.4"
     "@creditkarma/thrift-typescript": "npm:3.7.6"
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/thrift": "npm:0.110.1"
     "@types/express": "npm:5.0.6"
     "@types/node": "npm:^26.6.12"
@@ -7684,7 +7684,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/type-merging-batching-example@workspace:examples/type-merging-batching-example"
   dependencies:
-    "@graphql-mesh/cli": "npm:0.104.3"
+    "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
     "@graphql-mesh/transform-rename": "npm:0.109.1"
     "@graphql-mesh/transform-type-merging": "npm:0.108.1"
@@ -8738,7 +8738,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/cli@npm:0.104.3, @graphql-mesh/cli@npm:^0.104.2, @graphql-mesh/cli@npm:^0.104.3, @graphql-mesh/cli@workspace:packages/legacy/cli":
+"@graphql-mesh/cli@npm:0.104.4, @graphql-mesh/cli@npm:^0.104.2, @graphql-mesh/cli@npm:^0.104.4, @graphql-mesh/cli@workspace:packages/legacy/cli":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/cli@workspace:packages/legacy/cli"
   dependencies:
@@ -8753,7 +8753,7 @@ __metadata:
     "@graphql-mesh/config": "npm:^0.112.2"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/http": "npm:^0.110.1"
-    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.9"
+    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.11"
     "@graphql-mesh/runtime": "npm:^0.110.1"
     "@graphql-mesh/store": "npm:^0.108.1"
     "@graphql-mesh/types": "npm:^0.108.1"
@@ -9076,7 +9076,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/incontext-sdk-codegen@npm:^0.4.10, @graphql-mesh/incontext-sdk-codegen@npm:^0.4.9, @graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen":
+"@graphql-mesh/incontext-sdk-codegen@npm:^0.4.11, @graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen"
   dependencies:
@@ -10095,7 +10095,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/transport-connect@npm:^0.14.0, @graphql-mesh/transport-connect@workspace:*, @graphql-mesh/transport-connect@workspace:packages/transports/connect":
+"@graphql-mesh/transport-connect@npm:^0.14.0, @graphql-mesh/transport-connect@npm:^0.14.1, @graphql-mesh/transport-connect@workspace:*, @graphql-mesh/transport-connect@workspace:packages/transports/connect":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/transport-connect@workspace:packages/transports/connect"
   dependencies:
@@ -13987,7 +13987,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@omnigraph/json-schema@npm:0.114.1, @omnigraph/json-schema@npm:^0.114.0, @omnigraph/json-schema@workspace:*, @omnigraph/json-schema@workspace:^, @omnigraph/json-schema@workspace:packages/loaders/json-schema":
+"@omnigraph/json-schema@npm:0.114.2, @omnigraph/json-schema@npm:^0.114.0, @omnigraph/json-schema@workspace:*, @omnigraph/json-schema@workspace:^, @omnigraph/json-schema@workspace:packages/loaders/json-schema":
   version: 0.0.0-use.local
   resolution: "@omnigraph/json-schema@workspace:packages/loaders/json-schema"
   dependencies:
@@ -13997,7 +13997,7 @@ __metadata:
     "@graphql-mesh/fusion-composition": "npm:^0.12.7"
     "@graphql-mesh/string-interpolation": "npm:^0.6.4"
     "@graphql-mesh/transport-common": "npm:^2.0.5"
-    "@graphql-mesh/transport-connect": "npm:^0.14.0"
+    "@graphql-mesh/transport-connect": "npm:^0.14.1"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.4"
     "@graphql-tools/delegate": "npm:^14.0.5"
@@ -14155,7 +14155,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.108.4"
     "@graphql-tools/delegate": "npm:^14.0.5"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@omnigraph/json-schema": "npm:0.114.1"
+    "@omnigraph/json-schema": "npm:0.114.2"
     "@whatwg-node/fetch": "npm:^0.12.1"
     change-case: "npm:4.1.2"
     graphql: "npm:17.1.0"
@@ -27065,7 +27065,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "example-response-cache@workspace:examples/response-cache"
   dependencies:
-    "@graphql-mesh/cli": "npm:^0.104.3"
+    "@graphql-mesh/cli": "npm:^0.104.4"
     "@graphql-mesh/json-schema": "npm:^0.113.2"
     "@graphql-mesh/plugin-mock": "npm:^0.109.1"
     "@graphql-mesh/plugin-response-cache": "npm:^0.108.1"
