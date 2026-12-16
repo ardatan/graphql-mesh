@@ -170,6 +170,9 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
+      // Classic merge keeps the upload scan: args / argsFromKeys / transforms
+      // can still introduce uploads. Opt in via batchDelegateToSchema({ noFiles })
+      // when the integration can vouch for the finalized request.
       return batchDelegateToSchema({
         schema: subschema,
         operation: getMergeOperation(info, subschema, fieldName),

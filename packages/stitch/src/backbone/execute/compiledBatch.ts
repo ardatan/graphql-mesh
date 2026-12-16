@@ -206,7 +206,8 @@ export function executeCompiledBatchFetch(
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-      } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+        noFiles: !node.variableNames?.length,
+      } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         ctx.errors.push(...result.errors);

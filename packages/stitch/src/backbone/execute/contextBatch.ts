@@ -531,7 +531,8 @@ export function tryExecuteEntitiesBatchWithContext(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: nodeSubschema.name,
-          } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+            noFiles: !node.variableNames?.length,
+          } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           const counts = prepared.map(p => p.keys.length);
           const unaliased = unaliasContextResult(
@@ -610,7 +611,8 @@ export function tryExecuteEntitiesBatchWithContext(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: nodeSubschema.name,
-          } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+            noFiles: !node.variableNames?.length,
+          } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
             pushMappedContextBatchErrors(

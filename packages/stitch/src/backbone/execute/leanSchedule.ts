@@ -26,7 +26,11 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
-import { getDefinedRootType, type ExecutionResult } from '@graphql-tools/utils';
+import {
+  getDefinedRootType,
+  type ExecutionRequest,
+  type ExecutionResult,
+} from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
   getBatchedMergeEntry as getBatchedMergeEntryImport,
@@ -438,7 +442,8 @@ function runEntityFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-      }) as MaybePromise<ExecutionResult>,
+        noFiles: !node.variableNames?.length,
+      } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         pushResultErrors(ctx, result.errors as GraphQLError[]);
@@ -554,7 +559,8 @@ function runBatchFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-      }) as MaybePromise<ExecutionResult>,
+        noFiles: !node.variableNames?.length,
+      } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         pushResultErrors(ctx, result.errors as GraphQLError[]);

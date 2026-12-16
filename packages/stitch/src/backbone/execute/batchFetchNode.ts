@@ -500,7 +500,9 @@ export function executeBatchFetchNode(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: node.subschema.name,
-          } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+            // Entity-merge hop: skip upload scan when no client vars are bound.
+            noFiles: !node.variableNames?.length,
+          } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
             ctx.errors.push(...result.errors);
