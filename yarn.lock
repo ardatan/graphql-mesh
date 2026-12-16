@@ -8675,7 +8675,7 @@ __metadata:
     mkdirp: "npm:^3.0.0"
     open: "npm:^11.0.4"
     pascal-case: "npm:^3.1.2"
-    rimraf: "npm:^6.1.4"
+    rimraf: "npm:^6.1.5"
     tslib: "npm:^2.9.1"
     typescript: "npm:^7.0.2"
     ws: "npm:^8.23.2"
@@ -39748,7 +39748,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rimraf@npm:*, rimraf@npm:^6.1.4":
+"rimraf@npm:*":
   version: 6.1.4
   resolution: "rimraf@npm:6.1.4"
   dependencies:
@@ -39790,6 +39790,18 @@ __metadata:
   bin:
     rimraf: dist/esm/bin.mjs
   checksum: 10c0/7da4fd0e15118ee05b918359462cfa1e7fe4b1228c7765195a45b55576e8c15b95db513b8466ec89129666f4af45ad978a3057a02139afba1a63512a2d9644cc
+  languageName: node
+  linkType: hard
+
+"rimraf@npm:^6.1.5":
+  version: 6.1.5
+  resolution: "rimraf@npm:6.1.5"
+  dependencies:
+    glob: "npm:^15.0.3"
+    package-json-from-dist: "npm:^1.0.1"
+  bin:
+    rimraf: dist/esm/bin.mjs
+  checksum: 10c0/fdc2cc99c629cb195bbc098f920e608394d37663bddca4100a3b3b6e2be4b838b8711a40433d8f0cf3243d0bcbfbc55d5815ef27082535029c71680292afdf3b
   languageName: node
   linkType: hard
 
