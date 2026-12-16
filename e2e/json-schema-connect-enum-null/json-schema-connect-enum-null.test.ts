@@ -23,30 +23,37 @@ describe('json-schema Connectors enum / null (#10198)', () => {
     });
   }, 60_000);
 
-  function postBodyCount(stdout: string): number {
-    return stdout
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => l.startsWith('POST_BODY ')).length;
+  /** Only complete newline-terminated `POST_BODY …\n` records (ignore a trailing partial chunk). */
+  function completePostBodies(stdout: string): string[] {
+    const lines: string[] = [];
+    let start = 0;
+    while (start < stdout.length) {
+      const nl = stdout.indexOf('\n', start);
+      if (nl < 0) {
+        break;
+      }
+      const line = stdout.slice(start, nl).trim();
+      if (line.startsWith('POST_BODY ')) {
+        lines.push(line);
+      }
+      start = nl + 1;
+    }
+    return lines;
   }
 
   function lastPostBody(stdout: string): unknown {
-    const line = stdout
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => l.startsWith('POST_BODY '))
-      .at(-1);
+    const line = completePostBodies(stdout).at(-1);
     expect(line).toBeTruthy();
     return JSON.parse(line!.slice('POST_BODY '.length));
   }
 
-  /** Shop logs POST_BODY before responding; wait so we never read a stale line. */
+  /** Shop logs POST_BODY before responding; wait so we never read a stale/partial line. */
   async function waitForPostBody(prevCount: number): Promise<unknown> {
     const deadline = Date.now() + 5_000;
     while (Date.now() < deadline) {
-      const stdout = shop.getStd('out');
-      if (postBodyCount(stdout) > prevCount) {
-        return lastPostBody(stdout);
+      const lines = completePostBodies(shop.getStd('out'));
+      if (lines.length > prevCount) {
+        return JSON.parse(lines.at(-1)!.slice('POST_BODY '.length));
       }
       await new Promise(resolve => setTimeout(resolve, 20));
     }
@@ -61,6 +68,7 @@ describe('json-schema Connectors enum / null (#10198)', () => {
     expect(sdl).toMatch(/__typename:\s*\\*"Customer\\*"/);
     expect(sdl).toMatch(/__typename:\s*\\*"ErrorResponse\\*"/);
     expect(sdl).toMatch(/\$\(id\s*\?\?\s*null\)->match\(/);
+    expect(sdl).toMatch(/\$\(errorCode\s*\?\?\s*null\)->match\(/);
   });
 
   describe.each(['hive', 'apollo-router'] as ServeRunner[])('execute with %s', runner => {
@@ -110,7 +118,7 @@ describe('json-schema Connectors enum / null (#10198)', () => {
         },
       });
 
-      const postsBeforeCustomer = postBodyCount(shop.getStd('out'));
+      const postsBeforeCustomer = completePostBodies(shop.getStd('out')).length;
       const mutation = await execute({
         query: /* GraphQL */ `
           mutation {
@@ -141,7 +149,7 @@ describe('json-schema Connectors enum / null (#10198)', () => {
         since: '2026-12-16',
       });
 
-      const postsBeforeError = postBodyCount(shop.getStd('out'));
+      const postsBeforeError = completePostBodies(shop.getStd('out')).length;
       const errMutation = await execute({
         query: /* GraphQL */ `
           mutation {

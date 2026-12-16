@@ -417,8 +417,9 @@ describe('Federation Connectors annotations', () => {
     });
     expect(selection).toBeTruthy();
     expect(selection).not.toBe('');
-    // Connectors v0.4 abstract-type spread (Router): literal __typename branches.
+    // Dual NonNull exclusives (id + errorCode): only-A / only-B / neither-or-both.
     expect(selection).toMatch(/\.\.\.\s*\$\(id\s*\?\?\s*null\)->match\(/);
+    expect(selection).toMatch(/\$\(errorCode\s*\?\?\s*null\)->match\(/);
     expect(selection).toContain('__typename: "Customer"');
     expect(selection).toContain('__typename: "ErrorResponse"');
     expect(selection).toMatch(

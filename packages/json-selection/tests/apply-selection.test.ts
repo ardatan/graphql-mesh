@@ -158,6 +158,15 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(applySelection(sel, { terms: null }, extras)).toEqual({ terms: null });
   });
 
+  it('nullable remapped nested object: null stays, missing omits, populated projects', () => {
+    const sel = 'settings: settings->match([null, null], [@, {\n  "postal-code": postal_code\n}])';
+    expect(applySelection(sel, { settings: { postal_code: '123' } }, extras)).toEqual({
+      settings: { 'postal-code': '123' },
+    });
+    expect(applySelection(sel, { settings: null }, extras)).toEqual({ settings: null });
+    expect(applySelection(sel, {}, extras)).toStrictEqual({});
+  });
+
   it('preserves match @ wildcard inside map element rewrite', () => {
     const items = [{ code: 2 }];
     expect(

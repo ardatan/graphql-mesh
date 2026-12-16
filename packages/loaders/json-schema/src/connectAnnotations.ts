@@ -1141,9 +1141,11 @@ function wrapFieldSubselection(prefix: string, nested: string): string {
 /**
  * Nested remapped input object that preserves explicit JSON null
  * (`{ settings: null }` stays in the body; missing stays omitted).
+ * Populated arm is an object literal so Hive evaluates the nested selection
+ * against the left value (not a stringified `settings { … }` path).
  */
 function wrapNullableObjectBodyField(lhs: string, valueExpr: string, nested: string): string {
-  return `${lhs}: ${valueExpr}->match([null, null], [@, ${valueExpr} {\n${indentNestedSelection(nested)}\n}])`;
+  return `${lhs}: ${valueExpr}->match([null, null], [@, {\n${indentNestedSelection(nested)}\n}])`;
 }
 
 /** JSON path for an object field, honoring `@resolveRootField`. */
@@ -1370,7 +1372,10 @@ export function buildPlainOneOfAbstractSelection(
   ): string | undefined => exclusive.find(name => isNonNullType(fields[name].type));
   const aKey = pickRequiredExclusive(aExclusive, aFields);
   const bKey = pickRequiredExclusive(bExclusive, bFields);
-  if (!aKey && !bKey) {
+  // A single exclusive key is not sound: JSON Schema allows additional
+  // properties by default, so the other member's payload may also carry that
+  // key. Require NonNull exclusives on *both* members and check both sides.
+  if (!aKey || !bKey) {
     return '';
   }
   const childOpts = {
@@ -1391,14 +1396,10 @@ export function buildPlainOneOfAbstractSelection(
   }
   const aLit = `{ __typename: ${JSON.stringify(a.name)}${aBody ? `, ${aBody}` : ''} }`;
   const bLit = `{ __typename: ${JSON.stringify(b.name)}${bBody ? `, ${bBody}` : ''} }`;
-  // Prefer A's required exclusive when present; else B's. JSON path honors
-  // `@resolveRootField` so remapped keys still discriminate.
-  if (aKey) {
-    const aPath = connectorsPathForObjectField(a, aKey);
-    return `... $(${aPath} ?? null)->match(\n  [null, ${bLit}],\n  [@, ${aLit}]\n)`;
-  }
-  const bPath = connectorsPathForObjectField(b, bKey!);
-  return `... $(${bPath} ?? null)->match(\n  [null, ${aLit}],\n  [@, ${bLit}]\n)`;
+  const aPath = connectorsPathForObjectField(a, aKey);
+  const bPath = connectorsPathForObjectField(b, bKey);
+  // only A → ALit; only B → BLit; neither / both → null (no wrong typename).
+  return `... $(${aPath} ?? null)->match(\n  [null, $(${bPath} ?? null)->match([null, null], [@, ${bLit}])],\n  [@, $(${bPath} ?? null)->match([null, ${aLit}], [@, null])]\n)`;
 }
 
 /**

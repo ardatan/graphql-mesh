@@ -710,7 +710,22 @@ export function evalMatchMethod(
     const keyRaw = comma >= 0 ? inner.slice(0, comma).trim() : inner.trim();
     if (keyRaw === '@') {
       const valueRaw = comma >= 0 ? inner.slice(comma + 1).trim() : 'null';
-      fallback = valueRaw === '@' ? left : parseMatchValue(valueRaw, root, extras, vars);
+      // Missing left: omit (undefined) so nested body fields stay absent.
+      if (left === undefined) {
+        fallback = undefined;
+        continue;
+      }
+      if (valueRaw === '@') {
+        fallback = left;
+        continue;
+      }
+      // Object-literal arms against an object left (e.g. remapped nested input
+      // `settings->match([null, null], [@, { "postal-code": postal_code }])`)
+      // must project from `left`, not the parent selection root. Scalar
+      // discriminators (abstract-type / status) keep projecting from `root`.
+      const valueRoot =
+        valueRaw.startsWith('{') && left !== null && typeof left === 'object' ? left : root;
+      fallback = parseMatchValue(valueRaw, valueRoot, extras, vars);
       continue;
     }
     if (comma < 0) continue;
