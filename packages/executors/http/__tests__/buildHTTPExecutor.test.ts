@@ -1,4 +1,5 @@
 import { parse } from 'graphql';
+import { markNoFiles } from '@graphql-tools/executor-common';
 import { DisposableSymbols } from '@whatwg-node/disposablestack';
 import { buildHTTPExecutor } from '../src/index.js';
 
@@ -6,6 +7,32 @@ const queryDoc = parse('{ hello }');
 const mutationDoc = parse('mutation { doWrite }');
 
 describe('buildHTTPExecutor', () => {
+  it('skips the upload scan for requests marked with markNoFiles', async () => {
+    const representation = { __typename: 'User', id: '1' };
+    Object.defineProperty(representation, 'then', {
+      get() {
+        throw new Error('the marked request was scanned');
+      },
+    });
+    let body: string | undefined;
+    const executor = buildHTTPExecutor({
+      endpoint: 'http://localhost/graphql',
+      fetch: async (_url, init) => {
+        body = String(init?.body);
+        return new Response(JSON.stringify({ data: { hello: 'world' } }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    await executor(
+      markNoFiles({
+        document: queryDoc,
+        variables: { representations: [representation] },
+      }),
+    );
+    expect(JSON.parse(body!).variables.representations).toEqual([{ __typename: 'User', id: '1' }]);
+  });
+
   it('does not enable APQ when apq is false', async () => {
     const fetches: Array<{ body: string }> = [];
     const executor = buildHTTPExecutor({

@@ -6,6 +6,7 @@ import {
   copyJson,
   createRawExecutionResult,
   defaultPrintFn,
+  hasNoFiles,
   serializeExecutionRequest,
   textDecoder,
   wantsRawResponse,
@@ -721,6 +722,7 @@ export function buildHTTPExecutor(
                 createFormDataFromVariables(body, {
                   File: options?.File,
                   FormData: options?.FormData,
+                  noFiles: hasNoFiles(request),
                 }),
               body => {
                 if (typeof body === 'string' && !headers['content-type']) {
