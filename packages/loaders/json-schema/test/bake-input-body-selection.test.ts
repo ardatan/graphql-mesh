@@ -204,24 +204,36 @@ describe('bakeInputBodySelection', () => {
 
     // Evaluate the generated requestBaseBody selection (not only its text).
     expect(
-      applySelection(bakedBase, {}, {
-        vars: { args: { input: { settings: null } }, thisValue: {}, env: {}, context: {} },
-      }),
+      applySelection(
+        bakedBase,
+        {},
+        {
+          vars: { args: { input: { settings: null } }, thisValue: {}, env: {}, context: {} },
+        },
+      ),
     ).toEqual({ api_key: 'secret', settings: null });
     expect(
-      applySelection(bakedBase, {}, {
-        vars: { args: { input: {} }, thisValue: {}, env: {}, context: {} },
-      }),
+      applySelection(
+        bakedBase,
+        {},
+        {
+          vars: { args: { input: {} }, thisValue: {}, env: {}, context: {} },
+        },
+      ),
     ).toEqual({ api_key: 'secret' });
     expect(
-      applySelection(bakedBase, {}, {
-        vars: {
-          args: { input: { settings: { terms: '_30' } } },
-          thisValue: {},
-          env: {},
-          context: {},
+      applySelection(
+        bakedBase,
+        {},
+        {
+          vars: {
+            args: { input: { settings: { terms: '_30' } } },
+            thisValue: {},
+            env: {},
+            context: {},
+          },
         },
-      }),
+      ),
     ).toEqual({ api_key: 'secret', settings: { terms: 30 } });
   });
 });
