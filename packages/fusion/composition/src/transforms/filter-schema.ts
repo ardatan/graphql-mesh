@@ -18,7 +18,6 @@ import {
   type SchemaMapper,
 } from '@graphql-tools/utils';
 import type { SubgraphTransform } from '../compose.js';
-import { stripFieldsFromConnectSelection } from './utils.js';
 
 export interface FilterTransformConfig {}
 
@@ -313,10 +312,12 @@ const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
 
 /**
  * Copy `@inaccessible` from a cycle-wrapper's source object fields onto the
- * matching wrapper fields (same GraphQL names).
+ * matching wrapper fields (same GraphQL names). If every wrapper field becomes
+ * inaccessible, hide the wrapper type and any fields that return it (avoids
+ * ONLY_INACCESSIBLE_CHILDREN / REFERENCED_INACCESSIBLE compose failures).
  */
 function propagateInaccessibleToConnectCycleWrappers(schema: GraphQLSchema): GraphQLSchema {
-  return mapSchema(schema, {
+  const withMirrored = mapSchema(schema, {
     [MapperKind.OBJECT_FIELD]: (fieldConfig, fieldName, typeName) => {
       const owner = schema.getType(typeName);
       if (!owner || !('getFields' in owner)) {
@@ -347,6 +348,41 @@ function propagateInaccessibleToConnectCycleWrappers(schema: GraphQLSchema): Gra
         return fieldConfig;
       }
       addInaccessibleDirective(fieldConfig);
+      return fieldConfig;
+    },
+  });
+
+  const emptyWrappers = new Set<string>();
+  for (const type of Object.values(withMirrored.getTypeMap())) {
+    if (!('getFields' in type)) continue;
+    const ext = (type.extensions || {}) as Record<string, unknown>;
+    if (ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] !== true) continue;
+    const fields = Object.values(type.getFields());
+    if (
+      fields.length === 0 ||
+      fields.every(f => getDirectiveExtensions(f as any)?.inaccessible?.length)
+    ) {
+      emptyWrappers.add(type.name);
+    }
+  }
+  if (!emptyWrappers.size) {
+    return withMirrored;
+  }
+  return mapSchema(withMirrored, {
+    [MapperKind.OBJECT_TYPE]: type => {
+      if (emptyWrappers.has(type.name)) {
+        addInaccessibleDirective(type);
+      }
+      return type;
+    },
+    [MapperKind.OBJECT_FIELD]: fieldConfig => {
+      const named = getNamedType(fieldConfig.type).name;
+      if (emptyWrappers.has(named)) {
+        const dirs = getDirectiveExtensions(fieldConfig);
+        if (!dirs?.inaccessible?.length) {
+          addInaccessibleDirective(fieldConfig);
+        }
+      }
       return fieldConfig;
     },
   });
@@ -382,13 +418,8 @@ function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLS
         if (typeof connectArgs?.selection !== 'string') {
           return connectArgs;
         }
-        const removed = inaccessibleByType.get(returnTypeName);
-        let selection = connectArgs.selection;
-        if (removed?.size) {
-          selection = stripFieldsFromConnectSelection(selection, removed);
-        }
-        selection = stripNestedInaccessibleFromConnectSelection(
-          selection,
+        const selection = stripInaccessibleSelectionForType(
+          connectArgs.selection,
           returnTypeName,
           schema,
           inaccessibleByType,
@@ -420,65 +451,214 @@ function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLS
 }
 
 /**
- * Strip inaccessible picks inside nested `{ … }` blocks using each nest field's
- * return type (e.g. `friends { secret }` when `User_friends.secret` is inaccessible).
+ * Strip inaccessible Connectors picks for `typeName` at this brace depth only,
+ * then recurse into nested blocks with each nest field's return type. Quote-aware
+ * so enum remaps like `["{", "OPEN"]` are left alone.
  */
-function stripNestedInaccessibleFromConnectSelection(
+function stripInaccessibleSelectionForType(
   selection: string,
   typeName: string,
   schema: GraphQLSchema,
   inaccessibleByType: Map<string, Set<string>>,
 ): string {
-  const type = schema.getType(typeName);
-  if (!type || !('getFields' in type)) {
+  if (!selectionNeedsInaccessibleStrip(selection, typeName, schema, inaccessibleByType)) {
     return selection;
   }
-  const fields = type.getFields();
-  let out = '';
-  let i = 0;
-  while (i < selection.length) {
-    const brace = selection.indexOf('{', i);
-    if (brace < 0) {
-      out += selection.slice(i);
-      break;
+  const removed = inaccessibleByType.get(typeName) || new Set<string>();
+  const type = schema.getType(typeName);
+  const fields = type && 'getFields' in type ? type.getFields() : undefined;
+  const kept: string[] = [];
+  for (const block of splitTopLevelConnectSelectionBlocks(selection)) {
+    const fieldName = connectSelectionBlockFieldName(block);
+    if (fieldName && removed.has(fieldName)) {
+      continue;
     }
-    // Field name immediately before `{` (skip whitespace).
-    let nameEnd = brace;
-    while (nameEnd > i && /\s/.test(selection[nameEnd - 1])) nameEnd--;
-    let nameStart = nameEnd;
-    while (nameStart > i && /[A-Za-z0-9_]/.test(selection[nameStart - 1])) nameStart--;
-    const fieldName = selection.slice(nameStart, nameEnd);
-    out += selection.slice(i, brace + 1);
-    let depth = 1;
-    let j = brace + 1;
-    while (j < selection.length && depth > 0) {
-      if (selection[j] === '{') depth++;
-      else if (selection[j] === '}') depth--;
-      j++;
+    const open = indexOfUnquoted(block, '{');
+    if (open < 0 || !fieldName || !fields?.[fieldName]) {
+      kept.push(block);
+      continue;
     }
-    const body = selection.slice(brace + 1, j - 1);
-    const field = fieldName ? fields[fieldName] : undefined;
-    if (field) {
-      const nestedTypeName = getNamedType(field.type).name;
-      const nestedRemoved = inaccessibleByType.get(nestedTypeName);
-      let nextBody = nestedRemoved?.size
-        ? stripFieldsFromConnectSelection(body, nestedRemoved)
-        : body;
-      nextBody = stripNestedInaccessibleFromConnectSelection(
-        nextBody,
-        nestedTypeName,
-        schema,
-        inaccessibleByType,
-      );
-      out += nextBody;
-    } else {
-      out += body;
+    const close = findMatchingBrace(block, open);
+    if (close < 0) {
+      kept.push(block);
+      continue;
     }
-    out += '}';
-    i = j;
+    const nestedTypeName = getNamedType(fields[fieldName].type).name;
+    const nestedBody = block.slice(open + 1, close);
+    const nextNested = stripInaccessibleSelectionForType(
+      nestedBody,
+      nestedTypeName,
+      schema,
+      inaccessibleByType,
+    );
+    if (!nextNested.trim()) {
+      continue;
+    }
+    kept.push(block.slice(0, open + 1) + nextNested + block.slice(close));
   }
-  return out
+  return kept
+    .join('\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function selectionNeedsInaccessibleStrip(
+  selection: string,
+  typeName: string,
+  schema: GraphQLSchema,
+  inaccessibleByType: Map<string, Set<string>>,
+  seen: Set<string> = new Set(),
+): boolean {
+  if (seen.has(typeName)) {
+    return false;
+  }
+  seen.add(typeName);
+  if (inaccessibleByType.get(typeName)?.size) {
+    return true;
+  }
+  const type = schema.getType(typeName);
+  if (!type || !('getFields' in type)) {
+    return false;
+  }
+  const fields = type.getFields();
+  for (const block of splitTopLevelConnectSelectionBlocks(selection)) {
+    const fieldName = connectSelectionBlockFieldName(block);
+    const open = indexOfUnquoted(block, '{');
+    if (!fieldName || open < 0 || !fields[fieldName]) continue;
+    const close = findMatchingBrace(block, open);
+    if (close < 0) continue;
+    if (
+      selectionNeedsInaccessibleStrip(
+        block.slice(open + 1, close),
+        getNamedType(fields[fieldName].type).name,
+        schema,
+        inaccessibleByType,
+        seen,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Top-level selection blocks (space- or newline-separated), brace/quote aware. */
+function splitTopLevelConnectSelectionBlocks(selection: string): string[] {
+  const blocks: string[] = [];
+  let i = 0;
+  const n = selection.length;
+  while (i < n) {
+    while (i < n && /\s/.test(selection[i])) i++;
+    if (i >= n) break;
+    const start = i;
+    let depth = 0;
+    let inQuote: '"' | "'" | null = null;
+    let escape = false;
+    while (i < n) {
+      const ch = selection[i];
+      if (inQuote) {
+        if (escape) {
+          escape = false;
+        } else if (ch === '\\') {
+          escape = true;
+        } else if (ch === inQuote) {
+          inQuote = null;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        i++;
+        continue;
+      }
+      if (ch === '{') {
+        depth++;
+        i++;
+        continue;
+      }
+      if (ch === '}') {
+        depth = Math.max(0, depth - 1);
+        i++;
+        continue;
+      }
+      if (depth === 0 && /\s/.test(ch)) {
+        // End of a bare pick when whitespace separates top-level fields.
+        // Alias/expression picks (`name: …`) continue until newline so quoted
+        // braces inside `->match(["{", …])` do not split the block.
+        const soFar = selection.slice(start, i);
+        if (soFar.includes(':')) {
+          if (ch === '\n') {
+            break;
+          }
+          i++;
+          continue;
+        }
+        break;
+      }
+      i++;
+    }
+    // Consume a following `{ … }` nest that belongs to this field name.
+    while (i < n && /\s/.test(selection[i]) && selection[i] !== '\n') i++;
+    if (i < n && selection[i] === '{') {
+      const close = findMatchingBrace(selection, i);
+      i = close < 0 ? n : close + 1;
+    }
+    const block = selection.slice(start, i).trim();
+    if (block) blocks.push(block);
+  }
+  return blocks;
+}
+
+function connectSelectionBlockFieldName(block: string): string | undefined {
+  const trimmed = block.trim();
+  if (!trimmed) return undefined;
+  const m = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
+  return m?.[1];
+}
+
+function indexOfUnquoted(source: string, needle: string): number {
+  let inQuote: '"' | "'" | null = null;
+  let escape = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (inQuote) {
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === needle) return i;
+  }
+  return -1;
+}
+
+function findMatchingBrace(source: string, openIndex: number): number {
+  let depth = 0;
+  let inQuote: '"' | "'" | null = null;
+  let escape = false;
+  for (let i = openIndex; i < source.length; i++) {
+    const ch = source[i];
+    if (inQuote) {
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
 }

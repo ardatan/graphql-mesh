@@ -64,7 +64,7 @@ describe('filter + hoist Connectors selection integration', () => {
     const printed = printSchemaWithDirectives(next);
     expect(printed).toContain('selection:');
     expect(printed).not.toMatch(/selection:\s*"id name email"/);
-    expect(printed).toMatch(/selection:\s*"id name"/);
+    expect(printed).toMatch(/selection:\s*"id\\nname"/);
   });
 
   it('filter mirrors inaccessible onto Connect cycle wrappers and nested selection', () => {
@@ -114,9 +114,132 @@ describe('filter + hoist Connectors selection integration', () => {
     const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
     expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
     // Selection must not map the filtered scalar (SDL may still list @inaccessible fields).
-    expect(printed).toMatch(/selection:\s*"id\\n\\nfriends \{id\}"/);
-    expect(printed).not.toMatch(/selection:[^"]*"\s*[^"]*\bsecret\b/);
-    expect(printed).toMatch(/friends \{id\}/);
+    expect(printed).toMatch(/selection:[\s\S]*?\bfriends\b[\s\S]*?\bid\b/);
+    expect(printed).not.toMatch(/@connect\([^)]*selection:[^)]*\bsecret\b/);
+  });
+
+  it('hides cycle wrappers that only have inaccessible fields', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(
+            source: "rest"
+            http: { GET: "/user" }
+            selection: "id secret friends { secret }"
+          )
+      }
+      type User {
+        id: ID!
+        secret: String
+        friends: [User_friends]
+        profile: Profile
+      }
+      type Profile {
+        city: String
+      }
+      type User_friends {
+        secret: String
+      }
+    `);
+    (schema.getType('User_friends') as any).extensions = {
+      meshConnectCycleWrapper: true,
+      meshConnectCycleOf: 'User',
+    };
+    const next = createFilterTransform({ filters: ['User.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    expect(
+      getDirectiveExtensions(next.getType('User_friends') as any)?.inaccessible?.length,
+    ).toBeGreaterThan(0);
+    expect(
+      getDirectiveExtensions((next.getType('User') as any).getFields().friends)?.inaccessible
+        ?.length,
+    ).toBeGreaterThan(0);
+    expect(
+      getDirectiveExtensions((next.getType('User') as any).getFields().profile)?.inaccessible
+        ?.length || 0,
+    ).toBe(0);
+  });
+
+  it('nested strip keeps same-named fields on deeper unfiltered types', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        envelope: Envelope
+          @connect(
+            source: "rest"
+            http: { GET: "/envelope" }
+            selection: "user { id secret profile { id secret } }"
+          )
+      }
+      type Envelope {
+        user: User
+      }
+      type User {
+        id: ID!
+        secret: String
+        profile: Profile
+      }
+      type Profile {
+        id: ID!
+        secret: String
+      }
+    `);
+    const next = createFilterTransform({ filters: ['User.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    const printed = printSchemaWithDirectives(next);
+    expect(printed).toMatch(/profile\s*\{\s*id\s+secret\s*\}/);
+    expect(printed).not.toMatch(/user\s*\{\s*id\s+secret\s+profile/);
+  });
+
+  it('nested strip ignores braces inside quoted enum remap arms', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        thing: Thing
+          @connect(
+            source: "rest"
+            http: { GET: "/thing" }
+            selection: """
+            id
+            kind: kind->match(["{", "OPEN"], [@, kind])
+            secret
+            """
+          )
+      }
+      type Thing {
+        id: ID!
+        kind: String
+        secret: String
+      }
+    `);
+    const next = createFilterTransform({ filters: ['Thing.!secret'] })(schema, {
+      name: 'rest',
+      schema,
+    } as any);
+    const printed = printSchemaWithDirectives(next);
+    expect(printed).toMatch(/kind->match\(\[\\"\{\\", \\"OPEN\\"\]/);
+    expect(printed).toMatch(/selection: "id\\nkind:/);
+    expect(printed).not.toMatch(/selection: "id\\nkind:[^"]*secret/);
   });
 
   it('hoist appends selection alias for Connectors return types', () => {

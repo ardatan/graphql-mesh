@@ -309,45 +309,48 @@ describe('Federation Connectors annotations', () => {
     expect(sel).not.toMatch(/\brecursive\b/);
   });
 
-  it('leavesOnly maxLength drops cycle-wrapper nests before sibling object nests', async () => {
-    // Base without the wrapper nest fits under the cap with profile { city }.
-    // Adding friends { id name } tips maxLength; prefer omitting the wrapper nest
-    // over a root leavesOnly rebuild that would also drop profile.
-    const { SchemaComposer } = await import('graphql-compose');
-    const { MESH_CONNECT_CYCLE_WRAPPER_EXT } = await import('../src/breakDirectConnectCycles.js');
+  it.each(['leavesOnly', 'passthrough'] as const)(
+    '%s maxLength drops cycle-wrapper nests before softDepth rebuild',
+    async overLimit => {
+      // Base without the wrapper nest fits under the cap with profile { city }.
+      // Adding friends { id name } tips maxLength; prefer omitting the wrapper nest
+      // over a softDepth/leavesOnly rebuild that would also drop profile.
+      const { SchemaComposer } = await import('graphql-compose');
+      const { MESH_CONNECT_CYCLE_WRAPPER_EXT } = await import('../src/breakDirectConnectCycles.js');
 
-    const sc = new SchemaComposer();
-    sc.createObjectTC({
-      name: 'User_friends',
-      fields: { id: 'String', name: 'String' },
-      extensions: { [MESH_CONNECT_CYCLE_WRAPPER_EXT]: true },
-    });
-    sc.createObjectTC({
-      name: 'Profile',
-      fields: { city: 'String' },
-    });
-    const user = sc.createObjectTC({
-      name: 'User',
-      fields: {
-        id: 'String',
-        friends: {
-          type: '[User_friends]',
-          extensions: { meshConnectCycleBroken: true },
+      const sc = new SchemaComposer();
+      sc.createObjectTC({
+        name: 'User_friends',
+        fields: { id: 'String', name: 'String' },
+        extensions: { [MESH_CONNECT_CYCLE_WRAPPER_EXT]: true },
+      });
+      sc.createObjectTC({
+        name: 'Profile',
+        fields: { city: 'String' },
+      });
+      const user = sc.createObjectTC({
+        name: 'User',
+        fields: {
+          id: 'String',
+          friends: {
+            type: '[User_friends]',
+            extensions: { meshConnectCycleBroken: true },
+          },
+          profile: 'Profile',
         },
-        profile: 'Profile',
-      },
-    });
-    const gqlUser = user.getType();
-    // Compact: sibling-only ≈ `idprofile{city}` (16); full adds `friends{idname}` (+14).
-    const maxLength = 22;
+      });
+      const gqlUser = user.getType();
+      // Compact: sibling-only ≈ `id profile { city }` (~19); full adds friends nest.
+      const maxLength = 22;
 
-    const selection = buildSelectionForType(gqlUser as any, {
-      limit: resolveConnectSelectionLimit({ maxLength, overLimit: 'leavesOnly' }),
-    });
-    expect(selection).toMatch(/\bprofile\b/);
-    expect(selection).toMatch(/\bcity\b/);
-    expect(selection).not.toMatch(/\bfriends\b/);
-  });
+      const selection = buildSelectionForType(gqlUser as any, {
+        limit: resolveConnectSelectionLimit({ maxLength, overLimit }),
+      });
+      expect(selection).toMatch(/\bprofile\b/);
+      expect(selection).toMatch(/\bcity\b/);
+      expect(selection).not.toMatch(/\bfriends\b/);
+    },
+  );
 
   it('connectSelection.overLimit leavesOnly keeps scalar leaves under maxLength', async () => {
     const deepSample: Record<string, unknown> = { id: '1', name: 'n' };

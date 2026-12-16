@@ -1618,6 +1618,14 @@ export function buildSelectionForType(
     });
   }
   if (compactSelectionLength(joined) > limit.maxLength) {
+    // Prefer dropping cycle-wrapper nests over softDepth / leavesOnly rebuilds that
+    // would also omit unrelated sibling objects that previously fitted.
+    if (!leavesOnly && cycleWrapperLineIndexes.size) {
+      const withoutWrappers = lines.filter((_, i) => !cycleWrapperLineIndexes.has(i)).join('\n');
+      if (withoutWrappers && compactSelectionLength(withoutWrappers) <= limit.maxLength) {
+        return withoutWrappers;
+      }
+    }
     if (limit.overLimit === 'passthrough') {
       // Prefer leavesOnly rebuild before `$` so Router keeps scalar leaf maps.
       if (!leavesOnly) {
@@ -1635,14 +1643,6 @@ export function buildSelectionForType(
       // Caller attaches `$` - Hive raw JSON; not Router-safe for object types.
       warnConnectSelectionPassthrough(limit, named.name);
       return '';
-    }
-    // leavesOnly: prefer dropping cycle-wrapper nests over a root leavesOnly
-    // rebuild that would also omit unrelated sibling objects that previously fitted.
-    if (!leavesOnly && cycleWrapperLineIndexes.size) {
-      const withoutWrappers = lines.filter((_, i) => !cycleWrapperLineIndexes.has(i)).join('\n');
-      if (withoutWrappers && compactSelectionLength(withoutWrappers) <= limit.maxLength) {
-        return withoutWrappers;
-      }
     }
     // Scalar/enum leaves under the cap when possible.
     // Use `visited` (not `nextVisited`) so this type can be re-entered for the rebuild.
