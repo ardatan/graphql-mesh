@@ -1,11 +1,16 @@
 import {
   buildSchema,
   GraphQLDirective,
+  GraphQLEnumType,
+  GraphQLInputObjectType,
+  GraphQLObjectType,
+  GraphQLScalarType,
   GraphQLSchema,
   GraphQLString,
   Kind,
   parse,
   print,
+  versionInfo,
   type FieldNode,
   type OperationDefinitionNode,
 } from 'graphql';
@@ -771,15 +776,6 @@ describe('CodeRabbit stitch regressions', () => {
     });
 
     it('keeps opaque scalar defaults without structuredClone', async () => {
-      const {
-        GraphQLEnumType,
-        GraphQLInputObjectType,
-        GraphQLObjectType,
-        GraphQLScalarType,
-        GraphQLSchema,
-        GraphQLString,
-        versionInfo,
-      } = await import('graphql');
       // `default: { value }` is GraphQL 17-only; GraphQL 16 discards it.
       if (versionInfo.major < 17) {
         return;
@@ -902,13 +898,6 @@ describe('CodeRabbit stitch regressions', () => {
     });
 
     it('preserves cycles when cloning legacy input defaults', async () => {
-      const {
-        GraphQLInputObjectType,
-        GraphQLObjectType,
-        GraphQLScalarType,
-        GraphQLSchema,
-        GraphQLString,
-      } = await import('graphql');
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
       const Any = new GraphQLScalarType({
