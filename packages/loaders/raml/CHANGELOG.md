@@ -1,5 +1,14 @@
 # @omnigraph/raml
 
+## 0.113.3
+
+### Patch Changes
+
+- Updated dependencies
+  [[`bedcda1`](https://github.com/ardatan/graphql-mesh/commit/bedcda1447b0dd9190609334535598fa7077b554)]:
+  - @graphql-tools/delegate@14.0.5
+  - @omnigraph/json-schema@0.114.1
+
 ## 0.113.2
 
 ### Patch Changes

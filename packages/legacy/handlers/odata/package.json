@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/odata",
-  "version": "0.110.1",
+  "version": "0.110.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -39,7 +39,7 @@
     "@graphql-hive/pubsub": "^3.0.0",
     "@graphql-mesh/store": "^0.108.1",
     "@graphql-mesh/types": "^0.108.1",
-    "@omnigraph/odata": "^0.6.1",
+    "@omnigraph/odata": "^0.7.0",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

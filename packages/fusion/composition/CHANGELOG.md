@@ -1,5 +1,12 @@
 # @graphql-mesh/fusion-composition
 
+## 0.12.7
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-tools/stitching-directives@5.0.6
+
 ## 0.12.6
 
 ### Patch Changes
