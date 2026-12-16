@@ -35,6 +35,7 @@ import {
 } from '@graphql-mesh/transport-connect';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
+import { MESH_CONNECT_CYCLE_WRAPPER_EXT } from './breakDirectConnectCycles.js';
 import { getMeshEntityKeyFields, getMeshEntityRef, isMeshEntityType } from './entityRefs.js';
 import type {
   ConnectSelectionOptions,
@@ -1539,7 +1540,6 @@ export function buildSelectionForType(
      */
     visited?: ReadonlySet<string>;
     /**
-     * Expand plain (non-status / non-discriminator) oneOf unions by merging
      * Expand plain unions into member field selections. Default false during
      * compose pass 1 so `getFields()` does not finalize graphql-compose object
      * types before pending link fields attach. Set from
@@ -1551,6 +1551,11 @@ export function buildSelectionForType(
      * foreign `__typename` onto a sibling member.
      */
     expandPlainUnions?: boolean | 'flat';
+    /**
+     * When true, omit cycle-wrapper field nests at every depth (used to recover
+     * a fitting enclosing selection before leavesOnly / `$` fallback).
+     */
+    omitCycleWrappers?: boolean;
   } = {},
 ): string {
   const limit = options.limit ?? resolveConnectSelectionLimit();
@@ -1561,10 +1566,11 @@ export function buildSelectionForType(
     leavesOnly = false,
     visited = new Set(),
     expandPlainUnions = false,
+    omitCycleWrappers = false,
   } = options;
   // Fresh traversal state per root build. Shared `selectionLimit` across ops
   // must not leak `visitBudgetExhausted` from a prior exhausted field.
-  if (depth === 0 && !leavesOnly) {
+  if (depth === 0 && !leavesOnly && !omitCycleWrappers) {
     limit.passthroughVisits = 0;
     limit.visitBudgetExhausted = false;
   }
@@ -1574,6 +1580,7 @@ export function buildSelectionForType(
     limit,
     visited,
     expandPlainUnions,
+    omitCycleWrappers,
   };
   // Soft depth only applies for `leavesOnly` overLimit (Router-oriented). With
   // default `passthrough`, expand until maxLength / visit budget then `$`.
@@ -1668,6 +1675,25 @@ export function buildSelectionForType(
       : discInfo
         ? connectorsJsonKeyPath(discInfo.field, { rootDollar: true })
         : '';
+    const wrapperKeys = new Set<string>();
+    const noteWrapperKeys = (
+      member: (typeof members)[number],
+      fields: Map<string, string>,
+    ): void => {
+      const memberFields =
+        isObjectType(member) || isInterfaceType(member) ? member.getFields() : {};
+      for (const key of fields.keys()) {
+        const mf = memberFields[key];
+        if (
+          mf &&
+          ((mf.extensions as { meshConnectCycleBroken?: boolean } | undefined)
+            ?.meshConnectCycleBroken === true ||
+            !!unwrapType(mf.type).extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT])
+        ) {
+          wrapperKeys.add(key);
+        }
+      }
+    };
     const buildMemberFieldMaps = (leafOnly: boolean) => {
       const byMember: Array<{ typeName: string; fields: Map<string, string> }> = [];
       for (const member of members) {
@@ -1678,9 +1704,11 @@ export function buildSelectionForType(
           expandPlainUnions: mergeExpand,
         });
         if (!part) continue;
+        const fields = new Map(extractTopLevelSelectionFields(part));
+        noteWrapperKeys(member, fields);
         byMember.push({
           typeName: member.name,
-          fields: new Map(extractTopLevelSelectionFields(part)),
+          fields,
         });
       }
       return byMember;
@@ -1700,37 +1728,50 @@ export function buildSelectionForType(
       return merged;
     };
     const merged = mergeMemberMaps(buildMemberFieldMaps(false));
-    const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
-      .filter(Boolean)
-      .join('\n');
+    const typenamePrefix = statusExtras?.typenameSelection || discTypename || '';
+    const mergedSelection = [typenamePrefix, ...merged.values()].filter(Boolean).join('\n');
     if (!mergedSelection) {
       // No expandable member fields (and no typename bake): empty selection becomes `$` at attach.
       return '';
     }
     if (compactSelectionLength(mergedSelection) > limit.maxLength) {
-      // Prefer `__typename` bake alone over `$` so status unions stay Connectors-native
-      // after `@statusCodeTypeName` is stripped (no Mesh runtime fallback).
-      if (limit.overLimit === 'passthrough') {
-        warnConnectSelectionPassthrough(limit, named.name);
-        return statusExtras?.typenameSelection || discTypename || '';
-      }
-      if (!leavesOnly) {
-        const leafMerged = mergeMemberMaps(buildMemberFieldMaps(true));
-        const leafSelection = [
-          statusExtras?.typenameSelection || discTypename,
-          ...leafMerged.values(),
+      // Prefer dropping cycle-wrapper nests before typename-only / leavesOnly fallback
+      // so ordinary member fields that still fit stay mapped.
+      if (wrapperKeys.size) {
+        const withoutWrappers = [
+          typenamePrefix,
+          ...[...merged.entries()]
+            .filter(([key]) => !wrapperKeys.has(key))
+            .map(([, block]) => block),
         ]
           .filter(Boolean)
           .join('\n');
         if (
+          withoutWrappers &&
+          compactSelectionLength(withoutWrappers) <= limit.maxLength &&
+          withoutWrappers !== typenamePrefix
+        ) {
+          return withoutWrappers;
+        }
+      }
+      // Prefer `__typename` bake alone over `$` so status unions stay Connectors-native
+      // after `@statusCodeTypeName` is stripped (no Mesh runtime fallback).
+      if (limit.overLimit === 'passthrough') {
+        warnConnectSelectionPassthrough(limit, named.name);
+        return typenamePrefix;
+      }
+      if (!leavesOnly) {
+        const leafMerged = mergeMemberMaps(buildMemberFieldMaps(true));
+        const leafSelection = [typenamePrefix, ...leafMerged.values()].filter(Boolean).join('\n');
+        if (
           leafSelection &&
           compactSelectionLength(leafSelection) <= limit.maxLength &&
-          leafSelection !== (statusExtras?.typenameSelection || discTypename || '')
+          leafSelection !== typenamePrefix
         ) {
           return leafSelection;
         }
       }
-      return statusExtras?.typenameSelection || discTypename || '';
+      return typenamePrefix;
     }
     return mergedSelection;
   }
@@ -1788,6 +1829,8 @@ export function buildSelectionForType(
     }
   }
   const lines: string[] = [];
+  /** Line indexes from Connect cycle-wrapper nests (prefer dropping these under maxLength). */
+  const cycleWrapperLineIndexes = new Set<number>();
   /**
    * True when an object/interface/union field was omitted because nested
    * expansion returned empty (visit budget / cycle / unresolved). Under
@@ -1864,18 +1907,31 @@ export function buildSelectionForType(
     // Entity ref: OpenAPI/HATEOAS links (`meshEntityRef`) or inferred FK
     // (`supplierId` + resolvable `Supplier`) → stub instead of inlining the tree.
     // https://www.apollographql.com/docs/graphos/connectors/entities/across-subgraphs
+    // Cycle wrappers must not read the process-wide entity-ref registry under a
+    // colliding type name from an earlier load (e.g. stale `User_friends.name`).
+    const ownerIsCycleWrapper = !!named.extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT];
     let entityRef =
       ((field.extensions as any)?.meshEntityRef as Record<string, string> | undefined) ||
-      getMeshEntityRef(named.name, fieldName);
-    if (!entityRef && isObjectType(named)) {
+      (ownerIsCycleWrapper ? undefined : getMeshEntityRef(named.name, fieldName));
+    if (!entityRef && !ownerIsCycleWrapper && isObjectType(named)) {
       for (const iface of named.getInterfaces()) {
         entityRef = getMeshEntityRef(iface.name, fieldName);
         if (entityRef) break;
       }
     }
     const fieldNamedEarly = unwrapType(field.type);
+    // Cycle wrappers can collide with a process-wide entity registry name from
+    // an earlier load; never infer an entity stub for a generated wrapper.
+    const fieldIsCycleWrapper =
+      !!fieldNamedEarly.extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT] ||
+      (field.extensions as { meshConnectCycleBroken?: boolean } | undefined)
+        ?.meshConnectCycleBroken === true;
+    if (omitCycleWrappers && fieldIsCycleWrapper) {
+      continue;
+    }
     if (
       !entityRef &&
+      !fieldIsCycleWrapper &&
       (isObjectType(fieldNamedEarly) || isInterfaceType(fieldNamedEarly)) &&
       isMeshEntityType(fieldNamedEarly.name)
     ) {
@@ -1942,6 +1998,9 @@ export function buildSelectionForType(
       }
       const nested = buildSelectionForType(field.type, { ...nestedOpts, depth: depth + 1 });
       if (nested) {
+        if (fieldIsCycleWrapper) {
+          cycleWrapperLineIndexes.add(lines.length);
+        }
         lines.push(wrapFieldSubselection(aliasPrefix, nested));
       } else if (isObjectLike) {
         // Empty object/interface/union expansion (cycle / budget / unresolved): omit -
@@ -1988,6 +2047,30 @@ export function buildSelectionForType(
     });
   }
   if (compactSelectionLength(joined) > limit.maxLength) {
+    // Prefer dropping cycle-wrapper nests over softDepth / leavesOnly rebuilds that
+    // would also omit unrelated sibling objects that previously fitted.
+    if (!leavesOnly && !omitCycleWrappers && cycleWrapperLineIndexes.size) {
+      const withoutWrappers = lines.filter((_, i) => !cycleWrapperLineIndexes.has(i)).join('\n');
+      if (withoutWrappers && compactSelectionLength(withoutWrappers) <= limit.maxLength) {
+        return withoutWrappers;
+      }
+    }
+    // Descendant wrappers (nested under ordinary fields) leave no direct index.
+    // Retry once with wrapper nests omitted at every depth before leavesOnly/`$`.
+    if (!leavesOnly && !omitCycleWrappers) {
+      const withoutNestedWrappers = buildSelectionForType(type, {
+        ...options,
+        omitCycleWrappers: true,
+        depth,
+        visited,
+      });
+      if (
+        withoutNestedWrappers &&
+        compactSelectionLength(withoutNestedWrappers) <= limit.maxLength
+      ) {
+        return withoutNestedWrappers;
+      }
+    }
     if (limit.overLimit === 'passthrough') {
       // Prefer leavesOnly rebuild before `$` so Router keeps scalar leaf maps.
       if (!leavesOnly) {
@@ -2006,14 +2089,11 @@ export function buildSelectionForType(
       warnConnectSelectionPassthrough(limit, named.name);
       return '';
     }
-    // leavesOnly: scalar/enum leaves under the cap when possible.
+    // Scalar/enum leaves under the cap when possible.
     // Use `visited` (not `nextVisited`) so this type can be re-entered for the rebuild.
     if (!leavesOnly) {
       return buildSelectionForType(type, {
-        skipFields,
-        implementations,
-        limit,
-        visited,
+        ...childOpts,
         depth,
         leavesOnly: true,
       });

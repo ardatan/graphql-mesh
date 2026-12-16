@@ -50,6 +50,11 @@ export function firePubSubPublish(
   schema: GraphQLSchema,
   /** Pre-strip value with inject aliases; falls back to `value`. */
   rawValue: unknown = value,
+  /**
+   * GraphQL parent for JSONSelection `$this` (same as `@connect`).
+   * Root mutation/query fields typically pass `{}` or the operation rootValue.
+   */
+  thisValue: unknown = {},
 ) {
   try {
     // Materialize / keyed stubs read raw (inject aliases). Unkeyed projection
@@ -61,6 +66,9 @@ export function firePubSubPublish(
       injectCtx.typenameAlias,
       { schema, outputType, selections: clientSelections, fragments },
     );
+    // Topic templates keep the field result as Mesh `root` so {$root.*} / embedded
+    // lookups still route to the same topic as before this $this fix. JSONSelection
+    // `$this` is bound separately to the GraphQL parent (`thisValue`).
     const resolverData = {
       root: materialized,
       args,
@@ -74,6 +82,7 @@ export function firePubSubPublish(
     let payload: unknown;
     if (meta.selection != null && meta.selection !== '') {
       payload = applyPubSubSelection(meta.selection, materialized, {
+        thisValue,
         args,
         context: request.context,
         env: process.env,
@@ -276,6 +285,12 @@ export function visitPublishObject(
     const publishMeta = typeMeta?.get(fieldName);
     if (publishMeta) {
       const args = resolvePublishArgs(runtime, fieldDef, fieldNode, publishMeta);
+      // Root operation fields: GraphQL parent is the operation rootValue (often
+      // empty). Nested object fields: parent is the enclosing result object.
+      const thisValue =
+        responsePath.length === 0
+          ? ((runtime.request as { rootValue?: unknown }).rootValue ?? {})
+          : object;
       firePubSubPublish(
         publishMeta,
         fieldValue,
@@ -288,6 +303,7 @@ export function visitPublishObject(
         fieldDef.type,
         runtime.schema,
         rawFieldValue === undefined ? fieldValue : rawFieldValue,
+        thisValue,
       );
     }
     visitPublishValue(runtime, fieldValue, fieldDef.type, fieldNodes, nextPath);

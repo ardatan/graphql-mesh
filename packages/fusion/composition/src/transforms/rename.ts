@@ -388,6 +388,11 @@ export function createRenameTransform(opts: RenameTransformConfig) {
       return [newFieldName, withOriginalKeyFallback(field, fieldName, newFieldName)];
     };
     let nextSchema = mapSchema(schema, schemaMapper);
+    // Keep in-memory wrapper provenance (`meshConnectCycleOf`) aligned after type renames
+    // so Fusion filters can still mirror `@inaccessible` onto wrapper copies.
+    if (typeRenameMap.size) {
+      nextSchema = rewriteMeshConnectCycleWrapperSources(nextSchema, typeRenameMap);
+    }
     // Object/input field renames: rewrite `@protobuf__rpc` args/selection path segments
     // across the subgraph (Connect-like; no Mesh `@source` fallback).
     // Keep renames type-scoped so `Review.year→publicationYear` does not rewrite `Movie.year`.
@@ -747,8 +752,46 @@ export function createRenameTypeTransform(
         });
       },
     });
-    return renamedFieldAndTypes;
+    if (!renamedTypeMap.size) {
+      return renamedFieldAndTypes;
+    }
+    return rewriteMeshConnectCycleWrapperSources(renamedFieldAndTypes, renamedTypeMap);
   };
+}
+
+/**
+ * Remap in-memory `meshConnectCycleOf` when the source object type was renamed
+ * so filter visibility mirroring stays valid. Wrappers are not a public SDL directive.
+ */
+function rewriteMeshConnectCycleWrapperSources(
+  schema: GraphQLSchema,
+  typeRenameMap: Map<string, string>,
+): GraphQLSchema {
+  return mapSchema(schema, {
+    [MapperKind.OBJECT_TYPE]: type => {
+      const ext = (type.extensions || {}) as Record<string, any>;
+      if (ext.meshConnectCycleWrapper !== true) {
+        return type;
+      }
+      const ofExt = ext.meshConnectCycleOf;
+      if (typeof ofExt !== 'string' || !typeRenameMap.has(ofExt)) {
+        return type;
+      }
+      const nextOf = typeRenameMap.get(ofExt)!;
+      const config = type.toConfig();
+      return new GraphQLObjectType({
+        ...config,
+        extensions: {
+          ...config.extensions,
+          meshConnectCycleWrapper: true,
+          meshConnectCycleOf: nextOf,
+          ...(ext.meshConnectCycleField
+            ? { meshConnectCycleField: ext.meshConnectCycleField }
+            : {}),
+        },
+      });
+    },
+  });
 }
 
 export type MapperFieldKind =

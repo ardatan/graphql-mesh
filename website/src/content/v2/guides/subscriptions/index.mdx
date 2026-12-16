@@ -59,24 +59,26 @@ extend schema
 
 directive @pubsubOperation(
   pubsubTopic: String!
+  selection: String
   filterBy: String
   result: String
   subgraph: String
 ) on FIELD_DEFINITION
 
-directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
 ```
 
-| Argument      | On                 | Meaning                                                                                                                                                                  |
-| ------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pubsubTopic` | both               | Topic name. On `@pubsubOperation` it may interpolate `{$args.*}`, `{$context.*}`, `{$env.*}`, `{$request.headers.*}` ([Variables and methods](/v2/guides/interpolation)) |
-| `filterBy`    | `@pubsubOperation` | JavaScript expression over `root` (the event payload), `args`, `context`, `info`; must be `true`                                                                         |
-| `result`      | `@pubsubOperation` | Path into the event payload to use as the field value (applied by Hive Gateway)                                                                                          |
-| `subgraph`    | `@pubsubOperation` | Subgraph name stamp that loaders add; hand-written SDL can omit it                                                                                                       |
+| Argument      | On                 | Meaning                                                                                                                                                                                                                                                                                                                                       |
+| ------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pubsubTopic` | both               | Topic name. On `@pubsubOperation` it may interpolate `{$args.*}`, `{$context.*}`, `{$env.*}`, `{$request.headers.*}` ([Variables and methods](/v2/guides/interpolation))                                                                                                                                                                      |
+| `selection`   | both               | Optional Connect JSONSelection (same unbraced top-level form as `@connect`, e.g. `id title: name`; `$.product` for a single-path value projection). Root = bus payload or field result; `$this` = GraphQL parent; `$args` = field args. See [EDFS: selection](/v2/guides/subscriptions/edfs#jsonselection-selection-same-language-as-connect) |
+| `filterBy`    | `@pubsubOperation` | JavaScript expression over `root` (the event payload), `args`, `context`, `info`; must be `true`                                                                                                                                                                                                                                              |
+| `result`      | `@pubsubOperation` | Path into the event payload to use as the field value (applied by Hive Gateway)                                                                                                                                                                                                                                                               |
+| `subgraph`    | `@pubsubOperation` | Subgraph name stamp that loaders add; hand-written SDL can omit it                                                                                                                                                                                                                                                                            |
 
-Loaders emit the directive definition with only `subgraph` and `pubsubTopic`. `filterBy` and
-`result` are read by the runtime when you declare them in your own definition (see the argument
-table).
+Loaders emit the directive definition with only `subgraph` and `pubsubTopic`. `selection`,
+`filterBy`, and `result` are read by the runtime when you declare them in your own definition (see
+the argument table).
 
 <Callout type="warning">
   `filterBy` is compiled with `new Function`, so subgraph SDL counts as trusted code. A filter that

@@ -541,13 +541,71 @@ describe('toPubSubTopicKey', () => {
 });
 
 describe('applyPubSubSelection', () => {
-  it('maps payload with shared pubsub vars ($args / $this)', () => {
-    const extras = pubSubSelectionExtras({ id: '1', name: 'Lamp' }, { args: { id: '1' } });
+  it('maps payload with bare paths and $args; $this is GraphQL parent not payload', () => {
+    const payload = { id: '1', name: 'Lamp' };
+    const parent = { tenantId: 'acme', role: 'admin' };
+    const extras = pubSubSelectionExtras({
+      thisValue: parent,
+      args: { id: '1' },
+    });
     expect(extras.vars?.args).toEqual({ id: '1' });
-    expect(extras.vars?.thisValue).toEqual({ id: '1', name: 'Lamp' });
+    expect(extras.vars?.thisValue).toEqual(parent);
     expect(
-      applyPubSubSelection('{ id title: name }', { id: '1', name: 'Lamp' }, { args: { id: '1' } }),
+      applyPubSubSelection('id title: name', payload, {
+        thisValue: parent,
+        args: { id: '1' },
+      }),
     ).toEqual({ id: '1', title: 'Lamp' });
+    expect(
+      applyPubSubSelection('id tenant: $this.tenantId argId: $args.id', payload, {
+        thisValue: parent,
+        args: { id: '1' },
+      }),
+    ).toEqual({ id: '1', tenant: 'acme', argId: '1' });
+  });
+
+  it('defaults $this to {} when GraphQL parent is omitted', () => {
+    const extras = pubSubSelectionExtras({ args: { id: '1' } });
+    expect(extras.vars?.thisValue).toEqual({});
+    expect(applyPubSubSelection('id missing: $this.x', { id: '1' }, { args: { id: '1' } })).toEqual(
+      { id: '1', missing: undefined },
+    );
+  });
+
+  it('preserves legacy pubSubSelectionExtras(payload, opts) env override', () => {
+    const payload = { id: '1' };
+    const allowlist = { ONLY: 'yes' };
+    const extras = pubSubSelectionExtras(payload, { env: allowlist, args: { id: '1' } });
+    expect(extras.vars?.thisValue).toEqual(payload);
+    expect(extras.vars?.env).toEqual(allowlist);
+    expect(extras.vars?.env).not.toBe(process.env);
+  });
+
+  it('treats one-arg payload objects as payload, not as opts', () => {
+    const payload = { id: '1', env: 'prod', args: 'nope' };
+    const extras = pubSubSelectionExtras(payload);
+    expect(extras.vars?.thisValue).toEqual(payload);
+    expect(extras.vars?.args).toEqual({});
+    expect(extras.vars?.env).not.toBe('prod');
+  });
+
+  it('applyPubSubSelection keeps typed opts with extra metadata keys', () => {
+    const payload = { id: '1', name: 'Lamp' };
+    const parent = { tenantId: 'acme' };
+    const allowlist = { ONLY: 'yes' };
+    expect(
+      applyPubSubSelection(
+        'id tenant: $this.tenantId argId: $args.id',
+        payload,
+        // Extra own key must not trigger legacy payload classification.
+        {
+          thisValue: parent,
+          args: { id: '1' },
+          env: allowlist,
+          info: {},
+        } as Parameters<typeof applyPubSubSelection>[2],
+      ),
+    ).toEqual({ id: '1', tenant: 'acme', argId: '1' });
   });
 });
 
