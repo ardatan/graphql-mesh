@@ -137,8 +137,18 @@ export function executeQueryPlan(
         }
         if (alreadyLocated) {
           // Keep a pre-pathed throw once; still null every active root.
-          const first = active[0]!;
-          errors.push(errorFromFetchThrow(err, subschema, first.responseKey, first.rootField));
+          // Match fallback AST node to path[0] so locations do not point at a
+          // different root when the throw had no nodes of its own.
+          const pathKey = String(err.path![0]);
+          const matched = active.find(root => root.responseKey === pathKey);
+          errors.push(
+            errorFromFetchThrow(
+              err,
+              subschema,
+              matched?.responseKey ?? pathKey,
+              matched?.rootField,
+            ),
+          );
         } else {
           for (const { responseKey, rootField } of active) {
             errors.push(errorFromFetchThrow(err, subschema, responseKey, rootField));

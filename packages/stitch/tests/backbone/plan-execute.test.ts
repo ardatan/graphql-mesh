@@ -9735,6 +9735,32 @@ describe('backbone plan quality', () => {
         message: 'failed',
         path: ['hello'],
       });
+
+      const schemaAliasPath = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async () => {
+              throw new GraphQLError('failed', { path: ['alias'] });
+            },
+          },
+        ],
+      });
+      const aliasPathed = await exec(getBackboneExecutorBySchema(schemaAliasPath), {
+        document,
+        variables: { s: false },
+        context: {},
+      });
+      expect(aliasPathed.data).toEqual({ hello: null, alias: null });
+      expect(aliasPathed.errors).toHaveLength(1);
+      expect(aliasPathed.errors?.[0]).toMatchObject({
+        message: 'failed',
+        path: ['alias'],
+      });
+      // Location comes from the alias field AST, not the first root (hello).
+      expect(aliasPathed.errors?.[0]?.locations?.[0]?.line).toBeGreaterThan(
+        both.errors?.[0]?.locations?.[0]?.line ?? 0,
+      );
     });
   });
 });
