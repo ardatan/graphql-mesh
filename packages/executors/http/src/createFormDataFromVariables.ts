@@ -1,6 +1,6 @@
 import extractFiles from 'extract-files/extractFiles.mjs';
 import isExtractableFile from 'extract-files/isExtractableFile.mjs';
-import { type SerializedExecutionRequest } from '@graphql-tools/executor-common';
+import { isJsonValue, type SerializedExecutionRequest } from '@graphql-tools/executor-common';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { File as DefaultFile, FormData as DefaultFormData } from '@whatwg-node/fetch';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
@@ -111,7 +111,8 @@ export function createFormDataFromVariables(
   // Nearly every request has no files; finding that out should not clone all its variables.
   let mayHaveFiles = false;
   for (const key in vars) {
-    if (mayHaveUpload(vars[key], 0)) {
+    // a value the caller built from JSON, like entity representations, has no file
+    if (!isJsonValue(vars[key]) && mayHaveUpload(vars[key], 0)) {
       mayHaveFiles = true;
       break;
     }

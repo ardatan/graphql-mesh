@@ -1,3 +1,4 @@
+import { markJsonValue } from '@graphql-tools/executor-common';
 import { File, FormData } from '@whatwg-node/fetch';
 import { createFormDataFromVariables } from '../src/createFormDataFromVariables.js';
 
@@ -129,5 +130,37 @@ describe('createFormDataFromVariables', () => {
     const file = (form as FormData).get('0') as File;
     const bytes = Buffer.from(await file.arrayBuffer());
     expect(bytes.toString('utf8')).toBe('ABCD');
+  });
+
+  it('does not look through a variable marked as built from JSON', () => {
+    const representation = { __typename: 'User', id: '1' };
+    // the upload scan would read it
+    Object.defineProperty(representation, 'then', {
+      get() {
+        throw new Error('the marked variable was scanned');
+      },
+    });
+    const body = {
+      query: '{ a }',
+      variables: { representations: markJsonValue([representation]), id: '1' },
+    };
+    const sent = createFormDataFromVariables(body, opts);
+    expect(sent).toBe(
+      '{"query":"{ a }","variables":{"representations":[{"__typename":"User","id":"1"}],"id":"1"}}',
+    );
+  });
+
+  it('still finds a file in another variable next to a marked one', async () => {
+    const form = await createFormDataFromVariables(
+      {
+        query: 'mutation($file: Upload) { upload(file: $file) }',
+        variables: {
+          representations: markJsonValue([{ __typename: 'User', id: '1' }]),
+          file: new File(['x'], 'a.txt'),
+        },
+      },
+      opts,
+    );
+    expect(formMap(form)).toEqual({ 0: ['variables.file'] });
   });
 });

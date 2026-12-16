@@ -75,6 +75,7 @@ export interface UpstreamErrorExtensions {
 }
 
 export { copyJson } from './copyJson.js';
+export * from './jsonValue.js';
 export * from './rawExecutionResult.js';
 
 export const textDecoder = new TextDecoder();
