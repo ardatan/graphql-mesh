@@ -91,7 +91,12 @@ export default class RedisCache<V = string>
                 // connect only after the token is populated so slot discovery authenticates correctly
                 return clusterRef.connect();
               })
-              .then(() => {
+              // ioredis keeps reconnecting in the background, so a failed first attempt must
+              // not stick around and fail every later call
+              .catch(err => {
+                options.log.error('Failed to connect to the Redis cluster:', err);
+              })
+              .finally(() => {
                 // no need to keep this promise around after init is complete
                 // it will speed up subsequent get/set calls that would otherwise
                 // await it unnecessarily

@@ -308,6 +308,55 @@ describe('redis', () => {
       expect(cache['iamRefreshTimer']).toBeUndefined();
     });
 
+    it('does not keep a failed first cluster connection attempt around', async () => {
+      (Redis.Cluster as unknown as jest.Mock).mockImplementationOnce(() => ({
+        connect: jest.fn().mockRejectedValue(new Error('None of startup nodes is available')),
+        disconnect: jest.fn(),
+        nodes: jest.fn(() => []),
+        on: jest.fn(),
+        once: jest.fn(),
+      }));
+      using cache = new RedisCache({
+        startupNodes: [{ host: '127.0.0.1', port: '6379' }],
+        username: 'iam-user-01',
+        log,
+        iamAuth: { region: 'us-east-1', clusterName: 'my-cluster', userId: 'iam-user-01' },
+      });
+
+      await expect(cache['iamInitPromise']).resolves.toBeUndefined();
+      expect(cache['iamInitPromise']).toBeUndefined();
+    });
+
+    it('starts the refresh timer even if the first iam token fails', async () => {
+      jest.useFakeTimers();
+      const { SignatureV4 } = await import('@smithy/signature-v4');
+      (SignatureV4 as jest.Mock).mockImplementationOnce(() => ({
+        presign: jest.fn().mockRejectedValue(new Error('no credentials')),
+      }));
+      const redisOptions: Record<string, unknown> = {};
+
+      const timer = await setupIamAuthForCluster(
+        { nodes: () => [] } as any,
+        redisOptions,
+        {
+          region: 'us-east-1',
+          clusterName: 'my-cluster',
+          userId: 'iam-user-01',
+          tokenExpirySeconds: 60,
+        },
+        'iam-user-01',
+      );
+      expect(redisOptions['password']).toBe('');
+
+      await jest.advanceTimersByTimeAsync(48_000);
+      expect(redisOptions['password']).toBe(
+        'my-cluster/?Action=connect&User=iam-user-01&X-Amz-Signature=abc123',
+      );
+
+      clearInterval(timer);
+      jest.useRealTimers();
+    });
+
     it('new node connections of a real cluster get the iam token', async () => {
       const { Cluster } = jest.requireActual<typeof import('ioredis')>('ioredis');
       const redisOptions = { username: 'iam-user-01', password: undefined };

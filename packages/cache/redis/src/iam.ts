@@ -280,7 +280,11 @@ export async function setupIamAuthForCluster(
   };
 
   // await the initial token so it is set before cluster.connect() triggers slot discovery
-  await refreshToken();
+  // a failed first token must not prevent the refresh timer from starting, otherwise the
+  // cluster would never get a token and never recover
+  await refreshToken().catch(err => {
+    log?.error('Failed to get the first IAM token for Redis cluster:', err);
+  });
 
   const timer = setInterval(() => {
     refreshToken().catch(err => {
