@@ -49,6 +49,71 @@ describe('createBatchingExecutor', () => {
   });
 });
 
+describe('createBatchingExecutor noFiles', () => {
+  it('keeps noFiles on a single request', async () => {
+    let seen: ExecutionRequest | undefined;
+    const executor: Executor = request => {
+      seen = request;
+      return { data: { field: 'value' } } as ExecutionResult<any>;
+    };
+    const batchingExecutor = createBatchingExecutor(executor);
+    await batchingExecutor({
+      document: parse('{ field }'),
+      noFiles: true,
+    } as ExecutionRequest & { noFiles?: boolean });
+    expect((seen as ExecutionRequest & { noFiles?: boolean }).noFiles).toBe(true);
+  });
+
+  it('keeps noFiles when every batched request opted in', async () => {
+    let seen: ExecutionRequest | undefined;
+    const executor: Executor = request => {
+      seen = request;
+      return {
+        data: {
+          _v0_field: 'a',
+          _v1_field: 'b',
+        },
+      } as ExecutionResult<any>;
+    };
+    const batchingExecutor = createBatchingExecutor(executor);
+    await Promise.all([
+      batchingExecutor({
+        document: parse('{ field }'),
+        noFiles: true,
+      } as ExecutionRequest & { noFiles?: boolean }),
+      batchingExecutor({
+        document: parse('{ field }'),
+        noFiles: true,
+      } as ExecutionRequest & { noFiles?: boolean }),
+    ]);
+    expect((seen as ExecutionRequest & { noFiles?: boolean }).noFiles).toBe(true);
+  });
+
+  it('drops noFiles when any batched request did not opt in', async () => {
+    let seen: ExecutionRequest | undefined;
+    const executor: Executor = request => {
+      seen = request;
+      return {
+        data: {
+          _v0_field: 'a',
+          _v1_field: 'b',
+        },
+      } as ExecutionResult<any>;
+    };
+    const batchingExecutor = createBatchingExecutor(executor);
+    await Promise.all([
+      batchingExecutor({
+        document: parse('{ field }'),
+        noFiles: true,
+      } as ExecutionRequest & { noFiles?: boolean }),
+      batchingExecutor({
+        document: parse('{ field }'),
+      }),
+    ]);
+    expect((seen as ExecutionRequest & { noFiles?: boolean }).noFiles).toBeUndefined();
+  });
+});
+
 describe('getBatchingExecutor', () => {
   it('keeps distinct DataLoader options on distinct loaders', async () => {
     const context: Record<string, any> = {};
