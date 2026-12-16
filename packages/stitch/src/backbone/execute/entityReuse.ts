@@ -806,15 +806,15 @@ export function tryReuseFromPlanSources(
   if (mergeHasAmbiguousEntryPoints(nodeSubschema, entityTypeName)) {
     return false;
   }
-  // Classic selectionSet fingerprint ignores args(). When args can distinguish
-  // parents (e.g. sku + variant), decline plan-source copy rather than calling
-  // call-count-sensitive args() for identity. Hash-path reuse still uses
-  // selectionSet fields only.
+  // Classic selectionSet fingerprint ignores args()/resolve(). When either can
+  // distinguish parents beyond selected fields, decline plan-source copy rather
+  // than calling call-count-sensitive callbacks for identity. Hash-path reuse
+  // still uses selectionSet fields only.
   const classicMerge = nodeSubschema.merge?.[entityTypeName];
   if (
     getBatchedMergeEntry(nodeSubschema, entityTypeName) == null &&
     classicMerge?.selectionSet != null &&
-    typeof classicMerge.args === 'function'
+    (typeof classicMerge.args === 'function' || typeof classicMerge.resolve === 'function')
   ) {
     return false;
   }

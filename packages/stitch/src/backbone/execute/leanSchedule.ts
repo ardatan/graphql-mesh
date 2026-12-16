@@ -53,6 +53,7 @@ import {
 import { markNullEntityKeys as markNullEntityKeysImport } from './entityBatch.js';
 import {
   batchedKeyIdentity as batchedKeyIdentityImport,
+  entityMergeKeyFieldNames as entityMergeKeyFieldNamesImport,
   registerReuseProducer as registerReuseProducerImport,
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
 } from './entityReuse.js';
@@ -86,6 +87,7 @@ const runOneNode = runOneNodeImport;
 const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
 const markNullEntityKeys = markNullEntityKeysImport;
 const batchedKeyIdentity = batchedKeyIdentityImport;
+const entityMergeKeyFieldNames = entityMergeKeyFieldNamesImport;
 const registerReuseProducer = registerReuseProducerImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 const errorFromFetchThrow = errorFromFetchThrowImport;
@@ -473,12 +475,9 @@ function ensurePrepPathMap(ctx: BackboneExecutionContext, prep: ThinBatchPrep): 
   prep.pathMap = gatewayPathByParent(ctx.data, prep.flattenPaths, prep.entityTypeName, ctx);
 }
 
-/** Non-enumerable stamp for raw subgraph result slots before valuesFromResults. */
-const MESH_RAW_IDX = Symbol('meshRawIdx');
-
 /**
- * Stamp each object slot with its raw index, invoke `valuesFromResults` once on
- * the real payload, then recover raw→key provenance from surviving stamps.
+ * Invoke `valuesFromResults` once on the real payload and recover raw→key
+ * provenance via a per-call WeakMap (no mutation of executor-owned rows).
  * Synthetic probes are never used: field-dependent reorder callbacks can leave
  * probes in order while reordering real rows, and WeakMap memoization keyed by
  * `keys` would cache the probe payload for the real merge.
@@ -495,19 +494,20 @@ function applyValuesFromResultsOnce(
   if (valuesFromResults == null) {
     return { entities, rawToKeyIndices: null };
   }
+  // Error-only subgraph responses leave the merge field absent/null: skip the
+  // callback so list mappers cannot throw before errors are recorded.
+  if (entities == null) {
+    return { entities, rawToKeyIndices: new Map() };
+  }
   if (!Array.isArray(entities)) {
     return { entities: valuesFromResults(entities, keys), rawToKeyIndices: new Map() };
   }
   const rawLen = entities.length;
+  const rawByObj = new WeakMap<object, number>();
   for (let i = 0; i < rawLen; i++) {
     const item = entities[i];
     if (item != null && typeof item === 'object') {
-      Object.defineProperty(item, MESH_RAW_IDX, {
-        value: i,
-        configurable: true,
-        enumerable: false,
-        writable: false,
-      });
+      rawByObj.set(item, i);
     }
   }
   const mapped = valuesFromResults(entities, keys);
@@ -520,8 +520,8 @@ function applyValuesFromResultsOnce(
     if (item == null || typeof item !== 'object') {
       continue;
     }
-    const rawIdx = (item as Record<PropertyKey, unknown>)[MESH_RAW_IDX];
-    if (typeof rawIdx !== 'number' || rawIdx < 0 || rawIdx >= rawLen) {
+    const rawIdx = rawByObj.get(item);
+    if (rawIdx == null || rawIdx < 0 || rawIdx >= rawLen) {
       continue;
     }
     let list = rawToKeyIndices.get(rawIdx);
@@ -613,17 +613,35 @@ function remapThinBatchErrors(
   }
 }
 
-/** Reject keys that carry explicit null merge fields (incl. markNullEntityKeys). */
-function mergeKeyHasNullField(key: unknown): boolean {
+/**
+ * Reject keys whose configured merge-key fields are null (incl. after
+ * markNullEntityKeys). Nullable callback metadata outside those fields is OK.
+ */
+function mergeKeyHasNullField(
+  key: unknown,
+  mergeKeyNames: ReadonlySet<string> | readonly string[],
+): boolean {
   if (key == null || typeof key !== 'object') {
     return false;
   }
-  for (const value of Object.values(key as Record<string, unknown>)) {
-    if (value === null) {
+  const rec = key as Record<string, unknown>;
+  for (const name of mergeKeyNames) {
+    if (rec[name] === null) {
       return true;
     }
   }
   return false;
+}
+
+function thinMergeKeyNames(
+  nodeSubschema: Subschema,
+  entityTypeName: string,
+  allMergeKeyNames: readonly string[] | undefined,
+): ReadonlySet<string> | readonly string[] {
+  if (allMergeKeyNames != null && allMergeKeyNames.length > 0) {
+    return allMergeKeyNames;
+  }
+  return entityMergeKeyFieldNames(nodeSubschema, entityTypeName);
 }
 
 function runEntityFetch(
@@ -657,9 +675,14 @@ function runEntityFetch(
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex = new Array<number>(parents.length);
+  const mergeKeyNames = thinMergeKeyNames(
+    node.subschema,
+    node.entityTypeName!,
+    node.allMergeKeyNames,
+  );
   for (let i = 0; i < parents.length; i++) {
     const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
-    if (key == null || mergeKeyHasNullField(key)) {
+    if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
       parentKeyIndex[i] = -1;
       continue;
     }
@@ -843,9 +866,10 @@ function runBatchFetch(
     const keys: any[] = [];
     const identityToIndex = new Map<string, number>();
     const parentKeyIndex = new Array<number>(parents.length);
+    const mergeKeyNames = thinMergeKeyNames(node.subschema, a.entityTypeName, a.allMergeKeyNames);
     for (let i = 0; i < parents.length; i++) {
       const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
-      if (key == null || mergeKeyHasNullField(key)) {
+      if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
         parentKeyIndex[i] = -1;
         continue;
       }

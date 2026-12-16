@@ -1352,8 +1352,8 @@ describe('CodeRabbit stitch regressions', () => {
     it('uses cacheKeyFn for plan-source representation identity', async () => {
       const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
       const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
-      // Composite selection bypasses the single-field prefilter so identity
-      // comparison reaches the cacheKeyFn branch (number vs string id).
+      // Composite selection bypasses the single-field prefilter; key returns
+      // only id so identity hits the single-scalar cacheKeyFn branch.
       const subschema = {
         name: 'inventory',
         merge: {
@@ -1363,12 +1363,10 @@ describe('CodeRabbit stitch regressions', () => {
             key: (obj: { id: string | number; tenant: string }) => ({
               __typename: 'Product',
               id: obj.id,
-              tenant: obj.tenant,
             }),
             argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
             dataLoaderOptions: {
-              cacheKeyFn: (key: { id: string | number; tenant: string }) =>
-                `id:${typeof key.id}:${key.id}:${key.tenant}`,
+              cacheKeyFn: (key: { id: string | number }) => `id:${typeof key.id}:${key.id}`,
             },
           },
         },
@@ -1458,6 +1456,38 @@ describe('CodeRabbit stitch regressions', () => {
         variant: 'b',
       };
       const source = { __typename: 'Product', sku: 'S1', variant: 'a', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('declines plan-source reuse when classic selectionSet coexists with resolve()', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            resolve: () => {
+              throw new Error('custom resolve must own the lookup');
+            },
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; sku: string; id: string; price?: number } = {
+        __typename: 'Product',
+        sku: 'S1',
+        id: 'b',
+      };
+      const source = { __typename: 'Product', sku: 'S1', id: 'a', price: 10 };
       const ctx = {
         errors: [],
         schema: buildSchema('type Query { ping: String }'),
