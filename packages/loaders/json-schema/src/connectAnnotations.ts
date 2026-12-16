@@ -1485,10 +1485,13 @@ export function buildSelectionForType(
     // Entity ref: OpenAPI/HATEOAS links (`meshEntityRef`) or inferred FK
     // (`supplierId` + resolvable `Supplier`) → stub instead of inlining the tree.
     // https://www.apollographql.com/docs/graphos/connectors/entities/across-subgraphs
+    // Cycle wrappers must not read the process-wide entity-ref registry under a
+    // colliding type name from an earlier load (e.g. stale `User_friends.name`).
+    const ownerIsCycleWrapper = !!named.extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT];
     let entityRef =
       ((field.extensions as any)?.meshEntityRef as Record<string, string> | undefined) ||
-      getMeshEntityRef(named.name, fieldName);
-    if (!entityRef && isObjectType(named)) {
+      (ownerIsCycleWrapper ? undefined : getMeshEntityRef(named.name, fieldName));
+    if (!entityRef && !ownerIsCycleWrapper && isObjectType(named)) {
       for (const iface of named.getInterfaces()) {
         entityRef = getMeshEntityRef(iface.name, fieldName);
         if (entityRef) break;

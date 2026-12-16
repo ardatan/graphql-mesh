@@ -176,6 +176,87 @@ describe('breakDirectConnectCycles', () => {
     expect(sc.isObjectType('User_manager')).toBe(false);
   });
 
+  it('traverses nested discriminator unions so member self-refs are wrapped', async () => {
+    const { SchemaComposer } = await import('graphql-compose');
+    const { breakDirectConnectCycles, collectObjectTypeClosure } =
+      await import('../src/breakDirectConnectCycles.js');
+
+    const sc = new SchemaComposer();
+    sc.createObjectTC({
+      name: 'User',
+      fields: {
+        id: 'String',
+        name: 'String',
+        friends: () => '[User]',
+      },
+    });
+    sc.createObjectTC({
+      name: 'Other',
+      fields: { id: 'String', label: 'String' },
+    });
+    const utc = sc.createUnionTC({
+      name: 'Result',
+      types: [sc.getOTC('User'), sc.getOTC('Other')],
+    });
+    utc.setExtensions({
+      directives: {
+        discriminator: [
+          {
+            field: 'kind',
+            mapping: [
+              ['user', 'User'],
+              ['other', 'Other'],
+            ],
+          },
+        ],
+      },
+    } as any);
+    sc.createObjectTC({
+      name: 'Envelope',
+      fields: {
+        result: () => sc.getUTC('Result'),
+      },
+    });
+
+    const closure = collectObjectTypeClosure(sc, ['Envelope']);
+    expect(closure.has('User')).toBe(true);
+    expect(closure.has('Other')).toBe(true);
+    expect(breakDirectConnectCycles(sc, { typeNames: closure })).toBe(1);
+    const friendsType = String(
+      (
+        sc.getOTC('User').getField('friends').type as { getTypeName?: () => string }
+      ).getTypeName?.() ?? sc.getOTC('User').getField('friends').type,
+    );
+    expect(friendsType.replace(/[![\]]/g, '')).toBe('User_friends');
+  });
+
+  it('does not enqueue members of plain nested multi-member unions', async () => {
+    const { SchemaComposer } = await import('graphql-compose');
+    const { collectObjectTypeClosure } = await import('../src/breakDirectConnectCycles.js');
+
+    const sc = new SchemaComposer();
+    sc.createObjectTC({
+      name: 'User',
+      fields: {
+        id: 'String',
+        friends: () => '[User]',
+      },
+    });
+    sc.createObjectTC({ name: 'Other', fields: { id: 'String' } });
+    sc.createUnionTC({
+      name: 'Result',
+      types: [sc.getOTC('User'), sc.getOTC('Other')],
+    });
+    sc.createObjectTC({
+      name: 'Envelope',
+      fields: { result: () => sc.getUTC('Result') },
+    });
+
+    const closure = collectObjectTypeClosure(sc, ['Envelope']);
+    expect(closure.has('User')).toBe(false);
+    expect(closure.has('Envelope')).toBe(true);
+  });
+
   it('traverses interface roots so reachable object self-refs are wrapped', async () => {
     const { SchemaComposer } = await import('graphql-compose');
     const { breakDirectConnectCycles, collectObjectTypeClosure } =
@@ -246,6 +327,41 @@ describe('breakDirectConnectCycles', () => {
     );
     expect(nextType.replace(/[![\]]/g, '')).toBe('Alpha');
     expect(sc.isObjectType('Alpha_next')).toBe(false);
+  });
+
+  it('skips process-wide entity-ref lookup when the owning type is a cycle wrapper', async () => {
+    const { buildSchema } = await import('graphql');
+    const { buildSelectionForType, resolveConnectSelectionLimit } =
+      await import('../src/connectAnnotations.js');
+    const { clearMeshEntityRegistries, setMeshEntityRef } = await import('../src/entityRefs.js');
+    const { MESH_CONNECT_CYCLE_WRAPPER_EXT } = await import('../src/breakDirectConnectCycles.js');
+
+    clearMeshEntityRegistries();
+    // Stale HATEOAS registry entry under the wrapper type name.
+    setMeshEntityRef('User_friends', 'name', { id: 'nameId' });
+
+    const schema = buildSchema(/* GraphQL */ `
+      type User_friends {
+        id: ID
+        name: String
+        nameId: ID
+      }
+      type Query {
+        _empty: String
+      }
+    `);
+    const wrapper = schema.getType('User_friends') as any;
+    wrapper.extensions = {
+      ...(wrapper.extensions || {}),
+      [MESH_CONNECT_CYCLE_WRAPPER_EXT]: true,
+    };
+
+    const selection = buildSelectionForType(schema.getType('User_friends') as any, {
+      limit: resolveConnectSelectionLimit(),
+    });
+    expect(selection).toMatch(/\bname\b/);
+    expect(selection).not.toMatch(/name:\s*\{\s*__typename:/);
+    clearMeshEntityRegistries();
   });
 
   it('skips inferred entity stub when the field type is a cycle wrapper', async () => {

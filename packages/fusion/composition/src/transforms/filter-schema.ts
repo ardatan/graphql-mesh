@@ -298,9 +298,58 @@ export function createFilterTransform({
       filteredSchema,
       typesMadeUnreachable,
     );
+    // Connect cycle wrappers copy scalar leaves onto a new type name; mirror
+    // `@inaccessible` from the source type so filters on `User.secret` also hide
+    // `User_friends.secret` without operators tracking generated names.
+    const withWrapperVisibility = propagateInaccessibleToConnectCycleWrappers(withInaccessible);
     // Strip inaccessible fields from `@connect(selection:)` so Connectors don't over-fetch.
-    return stripInaccessibleFromConnectSelections(withInaccessible);
+    return stripInaccessibleFromConnectSelections(withWrapperVisibility);
   };
+}
+
+/** Extension keys stamped by json-schema Connect cycle wrappers. */
+const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
+const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
+
+/**
+ * Copy `@inaccessible` from a cycle-wrapper's source object fields onto the
+ * matching wrapper fields (same GraphQL names).
+ */
+function propagateInaccessibleToConnectCycleWrappers(schema: GraphQLSchema): GraphQLSchema {
+  return mapSchema(schema, {
+    [MapperKind.OBJECT_FIELD]: (fieldConfig, fieldName, typeName) => {
+      const owner = schema.getType(typeName);
+      if (!owner || !('getFields' in owner)) {
+        return fieldConfig;
+      }
+      const ext = (owner.extensions || {}) as Record<string, unknown>;
+      if (ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] !== true) {
+        return fieldConfig;
+      }
+      const sourceName = ext[MESH_CONNECT_CYCLE_OF_EXT];
+      if (typeof sourceName !== 'string') {
+        return fieldConfig;
+      }
+      const sourceType = schema.getType(sourceName);
+      if (!sourceType || !('getFields' in sourceType)) {
+        return fieldConfig;
+      }
+      const sourceField = sourceType.getFields()[fieldName];
+      if (!sourceField) {
+        return fieldConfig;
+      }
+      const sourceDirs = getDirectiveExtensions(sourceField as any);
+      if (!sourceDirs?.inaccessible?.length) {
+        return fieldConfig;
+      }
+      const dirs = getDirectiveExtensions(fieldConfig);
+      if (dirs?.inaccessible?.length) {
+        return fieldConfig;
+      }
+      addInaccessibleDirective(fieldConfig);
+      return fieldConfig;
+    },
+  });
 }
 
 function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLSchema {
@@ -329,19 +378,32 @@ function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLS
         return fieldConfig;
       }
       const returnTypeName = getNamedType(fieldConfig.type).name;
-      const removed = inaccessibleByType.get(returnTypeName);
-      if (!removed?.size) {
-        return fieldConfig;
-      }
       const nextConnect = connectList.map((connectArgs: any) => {
         if (typeof connectArgs?.selection !== 'string') {
           return connectArgs;
         }
+        const removed = inaccessibleByType.get(returnTypeName);
+        let selection = connectArgs.selection;
+        if (removed?.size) {
+          selection = stripFieldsFromConnectSelection(selection, removed);
+        }
+        selection = stripNestedInaccessibleFromConnectSelection(
+          selection,
+          returnTypeName,
+          schema,
+          inaccessibleByType,
+        );
+        if (selection === connectArgs.selection) {
+          return connectArgs;
+        }
         return {
           ...connectArgs,
-          selection: stripFieldsFromConnectSelection(connectArgs.selection, removed),
+          selection,
         };
       });
+      if (nextConnect.every((c: any, i: number) => c === connectList[i])) {
+        return fieldConfig;
+      }
       return {
         ...fieldConfig,
         extensions: {
@@ -355,4 +417,68 @@ function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLS
       };
     },
   });
+}
+
+/**
+ * Strip inaccessible picks inside nested `{ … }` blocks using each nest field's
+ * return type (e.g. `friends { secret }` when `User_friends.secret` is inaccessible).
+ */
+function stripNestedInaccessibleFromConnectSelection(
+  selection: string,
+  typeName: string,
+  schema: GraphQLSchema,
+  inaccessibleByType: Map<string, Set<string>>,
+): string {
+  const type = schema.getType(typeName);
+  if (!type || !('getFields' in type)) {
+    return selection;
+  }
+  const fields = type.getFields();
+  let out = '';
+  let i = 0;
+  while (i < selection.length) {
+    const brace = selection.indexOf('{', i);
+    if (brace < 0) {
+      out += selection.slice(i);
+      break;
+    }
+    // Field name immediately before `{` (skip whitespace).
+    let nameEnd = brace;
+    while (nameEnd > i && /\s/.test(selection[nameEnd - 1])) nameEnd--;
+    let nameStart = nameEnd;
+    while (nameStart > i && /[A-Za-z0-9_]/.test(selection[nameStart - 1])) nameStart--;
+    const fieldName = selection.slice(nameStart, nameEnd);
+    out += selection.slice(i, brace + 1);
+    let depth = 1;
+    let j = brace + 1;
+    while (j < selection.length && depth > 0) {
+      if (selection[j] === '{') depth++;
+      else if (selection[j] === '}') depth--;
+      j++;
+    }
+    const body = selection.slice(brace + 1, j - 1);
+    const field = fieldName ? fields[fieldName] : undefined;
+    if (field) {
+      const nestedTypeName = getNamedType(field.type).name;
+      const nestedRemoved = inaccessibleByType.get(nestedTypeName);
+      let nextBody = nestedRemoved?.size
+        ? stripFieldsFromConnectSelection(body, nestedRemoved)
+        : body;
+      nextBody = stripNestedInaccessibleFromConnectSelection(
+        nextBody,
+        nestedTypeName,
+        schema,
+        inaccessibleByType,
+      );
+      out += nextBody;
+    } else {
+      out += body;
+    }
+    out += '}';
+    i = j;
+  }
+  return out
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

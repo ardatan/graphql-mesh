@@ -1,5 +1,5 @@
 import { buildSchema } from 'graphql';
-import { printSchemaWithDirectives } from '@graphql-tools/utils';
+import { getDirectiveExtensions, printSchemaWithDirectives } from '@graphql-tools/utils';
 import { createFilterTransform } from '../../src/transforms/filter-schema.js';
 import { createHoistFieldTransform } from '../../src/transforms/hoist-field.js';
 import {
@@ -65,6 +65,58 @@ describe('filter + hoist Connectors selection integration', () => {
     expect(printed).toContain('selection:');
     expect(printed).not.toMatch(/selection:\s*"id name email"/);
     expect(printed).toMatch(/selection:\s*"id name"/);
+  });
+
+  it('filter mirrors inaccessible onto Connect cycle wrappers and nested selection', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(
+            source: "rest"
+            http: { GET: "/user" }
+            selection: """
+            id
+            secret
+            friends {
+              id
+              secret
+            }
+            """
+          )
+      }
+      type User {
+        id: ID!
+        secret: String
+        friends: [User_friends]
+      }
+      type User_friends {
+        id: ID!
+        secret: String
+      }
+    `);
+    const friends = schema.getType('User_friends') as any;
+    friends.extensions = {
+      ...(friends.extensions || {}),
+      meshConnectCycleWrapper: true,
+      meshConnectCycleOf: 'User',
+    };
+    const filter = createFilterTransform({
+      filters: ['User.!secret'],
+    });
+    const next = filter(schema, { name: 'rest', schema } as any);
+    const printed = printSchemaWithDirectives(next);
+    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
+    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
+    // Selection must not map the filtered scalar (SDL may still list @inaccessible fields).
+    expect(printed).toMatch(/selection:\s*"id\\n\\nfriends \{id\}"/);
+    expect(printed).not.toMatch(/selection:[^"]*"\s*[^"]*\bsecret\b/);
+    expect(printed).toMatch(/friends \{id\}/);
   });
 
   it('hoist appends selection alias for Connectors return types', () => {

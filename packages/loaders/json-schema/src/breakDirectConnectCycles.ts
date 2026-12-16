@@ -7,20 +7,24 @@ import {
   ObjectTypeComposer,
   ScalarTypeComposer,
   ThunkComposer,
+  UnionTypeComposer,
   type ObjectTypeComposerFieldConfig,
   type SchemaComposer,
 } from 'graphql-compose';
 import { inferEntityRefFromParentFkNames } from '@graphql-mesh/fusion-composition';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
+import { getDirectiveExtensions } from '@graphql-tools/utils';
 import { getMeshEntityKeyFields, getMeshEntityRef, isMeshEntityType } from './entityRefs.js';
 
 const ROOT_TYPE_NAMES = new Set(['Query', 'Mutation', 'Subscription']);
 
 export const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
+/** Source object type name this wrapper was emitted for (`User` for `User_friends`). */
+export const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
 
 const WRAPPER_EXT = {
   flag: MESH_CONNECT_CYCLE_WRAPPER_EXT,
-  of: 'meshConnectCycleOf',
+  of: MESH_CONNECT_CYCLE_OF_EXT,
   field: 'meshConnectCycleField',
 } as const;
 
@@ -89,12 +93,74 @@ function unwrapNamedCompositeTC(
   return undefined;
 }
 
+/** True when selection emit expands this union (single-member, status, or discriminator). */
+function isExpandableUnionTC(utc: UnionTypeComposer): boolean {
+  const gqlUnion = utc.getType();
+  const members = gqlUnion.getTypes();
+  if (members.length <= 1) {
+    return true;
+  }
+  // Prefer composer extensions: GraphQL type extensions may lag until rebuild.
+  const utcDirs = (
+    (utc.getExtensions() || {}) as unknown as { directives?: Record<string, unknown[]> }
+  ).directives;
+  if (utcDirs?.statusCodeTypeName?.length) {
+    return true;
+  }
+  const utcDisc = utcDirs?.discriminator as
+    Array<{ field?: string; mapping?: unknown[] }> | undefined;
+  if (utcDisc?.[0]?.field && utcDisc[0]?.mapping?.length) {
+    return true;
+  }
+  const dirs = getDirectiveExtensions(gqlUnion as any);
+  if (dirs?.statusCodeTypeName?.length) {
+    return true;
+  }
+  const discExt = dirs?.discriminator as Array<{ field?: string; mapping?: unknown[] }> | undefined;
+  if (discExt?.[0]?.field && discExt[0]?.mapping?.length) {
+    return true;
+  }
+  const fromAst = gqlUnion.astNode?.directives?.find(d => d.name.value === 'discriminator');
+  if (fromAst) {
+    const hasField = fromAst.arguments?.some(a => a.name.value === 'field');
+    const hasMapping = fromAst.arguments?.some(a => a.name.value === 'mapping');
+    if (hasField && hasMapping) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function unwrapNamedUnionTC(
+  schemaComposer: SchemaComposer,
+  type: unknown,
+): UnionTypeComposer | undefined {
+  const { named } = peelComposers(type);
+  if (typeof named === 'string') {
+    return schemaComposer.isUnionType(named) ? schemaComposer.getUTC(named) : undefined;
+  }
+  return named instanceof UnionTypeComposer ? named : undefined;
+}
+
 function enqueueCompositeTarget(
   schemaComposer: SchemaComposer,
   fieldType: unknown,
   queue: string[],
   seen: Set<string>,
 ): void {
+  const utc = unwrapNamedUnionTC(schemaComposer, fieldType);
+  if (utc) {
+    // Same rules as automatic Connect roots: expand mapped unions only.
+    if (!isExpandableUnionTC(utc)) {
+      return;
+    }
+    for (const member of utc.getType().getTypes()) {
+      if (!seen.has(member.name)) {
+        queue.push(member.name);
+      }
+    }
+    return;
+  }
   const target = unwrapNamedCompositeTC(schemaComposer, fieldType);
   if (!target) return;
   const targetName = target.getTypeName();
@@ -256,9 +322,11 @@ function isEntityBackedSelfRef(
 
 /**
  * Object-type closure reachable from `roots` (BFS over object/interface field
- * targets). Interface roots are traversed so shared fields (e.g. `Asset.owner:
- * User`) pull reachable objects into rewrite scope; only object names are
- * returned (rewrite applies to objects; interface-contract fields stay skipped).
+ * targets and expandable nested unions). Interface roots are traversed so
+ * shared fields (e.g. `Asset.owner: User`) pull reachable objects into rewrite
+ * scope; mapped unions (status/discriminator/single-member) enqueue members.
+ * Only object names are returned (rewrite applies to objects;
+ * interface-contract fields stay skipped).
  */
 export function collectObjectTypeClosure(
   schemaComposer: SchemaComposer,
