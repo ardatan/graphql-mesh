@@ -251,15 +251,21 @@ export async function setupIamAuthForCluster(
   const refreshIntervalMs = expiryMs * 0.8;
   let currentToken = '';
 
+  // since ioredis 6 the connection pool creates node connections from its own copy of
+  // redisOptions, so the getter must go on that copy too. connectionPool is ts-private only
+  const poolOptions = (cluster as unknown as { connectionPool?: { redisOptions?: RedisOptions } })
+    .connectionPool?.redisOptions;
   // password getter - called each time ioredis sets condition.auth on a new node connection
-  Object.defineProperty(redisOptions, 'password', {
-    get: () => currentToken,
-    set: (v: string) => {
-      currentToken = v;
-    },
-    enumerable: true,
-    configurable: true,
-  });
+  for (const target of new Set([redisOptions, poolOptions].filter(Boolean))) {
+    Object.defineProperty(target, 'password', {
+      get: () => currentToken,
+      set: (v: string) => {
+        currentToken = v;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
 
   const refreshToken = async () => {
     currentToken = await generateIamToken(cfg);

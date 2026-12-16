@@ -285,6 +285,30 @@ describe('redis', () => {
       clearInterval(timer);
     });
 
+    it('new node connections of a real cluster get the iam token', async () => {
+      const { Cluster } = jest.requireActual<typeof import('ioredis')>('ioredis');
+      const redisOptions = { username: 'iam-user-01', password: undefined };
+      const cluster = new Cluster([{ host: '127.0.0.1', port: 6379 }], {
+        redisOptions,
+        lazyConnect: true,
+      });
+
+      const timer = await setupIamAuthForCluster(
+        cluster,
+        redisOptions,
+        { region: 'us-east-1', clusterName: 'my-cluster', userId: 'iam-user-01' },
+        'iam-user-01',
+      );
+
+      const node = (cluster as any).connectionPool.findOrCreate({ host: '127.0.0.1', port: 6379 });
+      expect(node.options.password).toBe(
+        'my-cluster/?Action=connect&User=iam-user-01&X-Amz-Signature=abc123',
+      );
+
+      clearInterval(timer);
+      cluster.disconnect();
+    });
+
     it('token is populated before setupIamAuthForCluster resolves', async () => {
       // simulates a slow token generation - if the old fire-and-forget approach were used,
       // the password getter would still return '' when the caller tries to connect
