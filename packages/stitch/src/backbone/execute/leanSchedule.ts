@@ -1227,10 +1227,10 @@ export function executeLeanScheduleSelection(
   const producerIdsNeeded = reuseProducerIdsNeeded(nodes);
   const waits = execution.dependencies.waits.slice();
   const dependents = execution.dependencies.dependents;
-  // reuseFrom-only leanWire: skip prefetch so one entity Fetch batches
-  // root+nested parents (hash Map not needed).
-  const prefetch =
-    ctx.leanSkipHashRemember === true ? null : prefetchPlanFor(execution);
+  // Keep prefetch even on reuseFrom-only leanWire: force-seed still warms the
+  // hash store so nested inventory can skip HTTP, and Hive GW can overlap
+  // inventory with reviews. After prefetch, start() uses classic Fetch (below).
+  const prefetch = prefetchPlanFor(execution);
   const prefetchWaits = prefetch ? prefetch.waits.slice() : null;
   // 0 = idle/skipped, 1 = finished, 2 = in flight
   const prefetchDone = prefetch ? new Uint8Array(nodes.length) : null;

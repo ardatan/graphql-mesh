@@ -73,9 +73,9 @@ export function executeQueryPlanSelection(
     }
     if (allThin) {
       // All-thin federation: leanWire (plain bag, one root stamp) +
-      // reuseFrom-only (no hash Map). Prefetch is skipped on the lean schedule
-      // when leanSkipHashRemember is set so a single entity Fetch covers
-      // root+nested without a hash seed.
+      // reuseFrom-only (skip non-forced hash remember). Prefetch may still
+      // force-seed the hash store so nested entity HTTP can be skipped and
+      // inventory can overlap reviews under Hive GW.
       ctx.leanWire = true;
       ctx.leanSkipHashRemember = true;
       ctx.entityByRepHash = undefined;

@@ -870,9 +870,9 @@ export interface BackboneExecutionContext {
    */
   leanWire?: boolean;
   /**
-   * When true, {@link rememberEntityForReuse} skips the hash store (reuseFrom /
-   * presence only) and the lean schedule skips prefetch so one entity Fetch
-   * batches root+nested parents. Natural leanWire and all-thin reclaim set this.
+   * When true, {@link rememberEntityForReuse} skips the hash store except when
+   * prefetch force-seeds it (reuseFrom / presence otherwise). Natural leanWire
+   * and all-thin federation schedules set this.
    */
   leanSkipHashRemember?: boolean;
   /**
