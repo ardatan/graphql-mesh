@@ -65,16 +65,26 @@ function resolveInputDefaultValue(
 
 /**
  * Per-request copy so resolvers cannot mutate plan-held list/input defaults.
- * Plain data objects and arrays are deep-copied. Opaque scalar runtime values
- * (class instances, method-bearing plain objects) keep identity —
- * `structuredClone` would throw `DataCloneError` on those.
+ * Plain data objects and arrays are deep-copied (cycle-safe via one identity
+ * map per top-level copy). Opaque scalar runtime values (class instances,
+ * method-bearing plain objects) keep identity — `structuredClone` would throw
+ * `DataCloneError` on those.
  */
-function cloneDefaultValue(value: unknown): unknown {
+function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
   }
+  if (seen?.has(value)) {
+    return seen.get(value);
+  }
   if (Array.isArray(value)) {
-    return value.map(cloneDefaultValue);
+    const out: unknown[] = [];
+    const map = seen ?? new Map<object, unknown>();
+    map.set(value, out);
+    for (const entry of value) {
+      out.push(cloneDefaultValue(entry, map));
+    }
+    return out;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
@@ -91,10 +101,28 @@ function cloneDefaultValue(value: unknown): unknown {
     }
   }
   const out: Record<string, unknown> = Object.create(null);
+  const map = seen ?? new Map<object, unknown>();
+  map.set(value, out);
   for (const key of keys) {
-    out[key] = cloneDefaultValue(record[key]);
+    out[key] = cloneDefaultValue(record[key], map);
   }
   return out;
+}
+
+/** True when `inputType` (after NonNull / List wrappers) is `target`. */
+function inputTypeRefersTo(inputType: GraphQLInputType, target: GraphQLInputType): boolean {
+  let current: GraphQLInputType = inputType;
+  for (;;) {
+    if (isNonNullType(current)) {
+      current = current.ofType;
+      continue;
+    }
+    if (isListType(current)) {
+      current = current.ofType;
+      continue;
+    }
+    return current === target;
+  }
 }
 
 export type VariableCoerceResult =
@@ -276,13 +304,25 @@ function compileType(
       return out;
     };
 
-    for (let i = 0; i < fieldDefs.length; i++) {
+    const finalizeFieldDefault = (i: number) => {
       const { field, coerce } = fieldDefs[i]!;
       const defaultValue = resolveInputDefaultValue(field, field.type, value => coerce(value, []));
       const entry = fields[i]!;
       entry.defaultValue = defaultValue;
       entry.hasDefault = defaultValue !== undefined;
       entry.required = isNonNullType(field.type) && defaultValue === undefined;
+    };
+    // Non-self-referential defaults first so a later recursive default can
+    // pick up sibling field defaults regardless of SDL / config field order.
+    for (let i = 0; i < fieldDefs.length; i++) {
+      if (!inputTypeRefersTo(fieldDefs[i]!.field.type, type)) {
+        finalizeFieldDefault(i);
+      }
+    }
+    for (let i = 0; i < fieldDefs.length; i++) {
+      if (inputTypeRefersTo(fieldDefs[i]!.field.type, type)) {
+        finalizeFieldDefault(i);
+      }
     }
   } else if (isLeafType(type)) {
     const leaf = type;

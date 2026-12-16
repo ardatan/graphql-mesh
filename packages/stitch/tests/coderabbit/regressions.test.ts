@@ -778,7 +778,12 @@ describe('CodeRabbit stitch regressions', () => {
         GraphQLScalarType,
         GraphQLSchema,
         GraphQLString,
+        versionInfo,
       } = await import('graphql');
+      // `default: { value }` is GraphQL 17-only; GraphQL 16 discards it.
+      if (versionInfo.major < 17) {
+        return;
+      }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
 
@@ -826,13 +831,17 @@ describe('CodeRabbit stitch regressions', () => {
           EXTERNAL: { value: 'internal' },
         },
       });
+      // `next` before `mode`: recursive default must still see sibling defaults.
       const NodeInput: GraphQLInputObjectType = new GraphQLInputObjectType({
         name: 'NodeInput',
         fields: () => ({
-          mode: { type: Mode },
           next: {
             type: NodeInput,
-            default: { value: { mode: 'EXTERNAL', next: null } },
+            default: { value: { next: null } },
+          },
+          mode: {
+            type: Mode,
+            default: { value: 'EXTERNAL' },
           },
         }),
       });
@@ -877,16 +886,72 @@ describe('CodeRabbit stitch regressions', () => {
       expect(outer.bag).toEqual({ n: 'keep-mutable' });
       expect(outer.bag).not.toBe(outerAgain.bag);
 
-      const fromDefault = coercers.get('node')!.coerce({});
-      const explicitNext = coercers.get('node')!.coerce({
-        next: { mode: 'EXTERNAL', next: null },
-      });
+      const fromDefault = coercers!.get('node')!.coerce({});
+      // Same shape as the recursive field default (`{ next: null }`) — sibling
+      // `mode` must still apply when that object is supplied explicitly.
+      const explicitNext = coercers!.get('node')!.coerce({ next: { next: null } });
       expect(fromDefault.ok && explicitNext.ok).toBe(true);
       if (!fromDefault.ok || !explicitNext.ok) {
         return;
       }
-      expect((fromDefault.value as { next: { mode: string } }).next.mode).toBe('internal');
-      expect((explicitNext.value as { next: { mode: string } }).next.mode).toBe('internal');
+      const defaulted = fromDefault.value as { mode: string; next: { mode: string; next: null } };
+      const explicit = explicitNext.value as typeof defaulted;
+      expect(defaulted.mode).toBe('internal');
+      expect(defaulted.next).toEqual({ mode: 'internal', next: null });
+      expect(explicit).toEqual(defaulted);
+    });
+
+    it('preserves cycles when cloning legacy input defaults', async () => {
+      const {
+        GraphQLInputObjectType,
+        GraphQLObjectType,
+        GraphQLScalarType,
+        GraphQLSchema,
+        GraphQLString,
+      } = await import('graphql');
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+      const Any = new GraphQLScalarType({
+        name: 'Any',
+        serialize: value => value,
+        parseValue: value => value,
+      });
+      const cyclic: Record<string, unknown> = {};
+      cyclic.self = cyclic;
+      const Holder = new GraphQLInputObjectType({
+        name: 'Holder',
+        fields: () => ({
+          leaf: { type: Any, defaultValue: cyclic },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: { holder: { type: Holder } },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [Holder, Any] });
+      const operation = parse(/* GraphQL */ `
+        query ($holder: Holder) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const coercers = compileVariableCoercers(schema, operation)!;
+      const first = coercers.get('holder')!.coerce({});
+      const second = coercers.get('holder')!.coerce({});
+      expect(first.ok && second.ok).toBe(true);
+      if (!first.ok || !second.ok) {
+        return;
+      }
+      const a = first.value as { leaf: { self: unknown } };
+      const b = second.value as typeof a;
+      expect(a.leaf.self).toBe(a.leaf);
+      expect(b.leaf.self).toBe(b.leaf);
+      expect(a.leaf).not.toBe(b.leaf);
+      expect(a.leaf).not.toBe(cyclic);
     });
 
     it('does not forward inherited Object.constructor as a wire value', async () => {
