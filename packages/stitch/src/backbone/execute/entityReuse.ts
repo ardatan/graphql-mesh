@@ -236,13 +236,12 @@ export function representationKeyParts(
       const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
       const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
       if (scalarField != null) {
-        // Plan-source / hash identity must honor cacheKeyFn when present so
-        // `{id:1}` and `{id:"1"}` do not collide. batchedKeyIdentity keeps the
-        // String(scalar) shortcut for hot-path batch dedupe only.
-        if (cacheKeyFn != null) {
-          return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
-        }
-        return { kind: 'rep', identity: String((key as Record<string, unknown>)[scalarField]) };
+        // Always use representationIdentity so number `1` and string `"1"` stay
+        // distinct even without cacheKeyFn (typed compact encoding). Do not
+        // String(scalar) here — that collapsed types and let plan-source reuse
+        // copy across distinct destination identities. batchedKeyIdentity may
+        // still String(scalar) for hot-path batch dedupe only.
+        return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
       }
       // Scope by subgraph + type + key (+ context when contextual). Keep
       // representationIdentity inside the try so a rejecting cacheKeyFn is a

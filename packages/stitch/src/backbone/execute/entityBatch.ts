@@ -49,6 +49,9 @@ export { parentHasMergeKeys, parentHasNullMergeKey } from './mergeKeys.js';
  * node as `null` on the parent so later nodes see explicit null-keys (not "never
  * fetched") and skip without SATISFIABILITY_ERROR.
  */
+/** Parents a prior hop marked unavailable (null entity). */
+const nullEntityParents = new WeakSet<object>();
+
 export function markNullEntityKeys(
   parent: Record<string, any>,
   nodeSubschema: Subschema,
@@ -74,6 +77,13 @@ export function markNullEntityKeys(
       parent[name] = null;
     }
   }
+  // Cheap skip signal for later thin hops: key callbacks that rename null
+  // placeholders into other argument fields must not submit the parent.
+  nullEntityParents.add(parent);
+}
+
+export function isNullEntityParent(parent: Record<string, any>): boolean {
+  return nullEntityParents.has(parent);
 }
 
 export function normalizeExecutorRejection(err: unknown): Error {

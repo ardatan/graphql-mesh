@@ -1389,6 +1389,43 @@ describe('CodeRabbit stitch regressions', () => {
       expect(parent.price).toBeUndefined();
     });
 
+    it('keeps number vs string key identity without cacheKeyFn', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      // Composite selection forces representationKeyParts (not stamped-field
+      // fast path). No cacheKeyFn — identity must still distinguish 1 from "1".
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id tenant }',
+            fieldName: '_entities',
+            key: (obj: { id: string | number; tenant: string }) => ({
+              __typename: 'Product',
+              id: obj.id,
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: number; tenant: string; price?: number } = {
+        __typename: 'Product',
+        id: 1,
+        tenant: 'eu',
+      };
+      const source = { __typename: 'Product', id: '1', tenant: 'eu', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
     it('treats rejecting cacheKeyFn on a producer as a reuse miss', async () => {
       const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
       const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
