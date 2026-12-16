@@ -237,29 +237,33 @@ types. See [Protobuf / gRPC](/v2/protocols/protobuf) / [Thrift](/v2/protocols/th
 ## PubSub (`@pubsubPublish` / `@pubsubOperation` `selection`)
 
 <DirectiveRef name="pubsubPublish" /> and <DirectiveRef name="pubsubOperation" /> take an optional
-`selection` in the **same Connect JSONSelection language** as `@connect`. Multi-field maps use a
-`{ ... }` mapping block; a path with no braces (`product`) is a single-value projection.
+`selection` in the **same Connect JSONSelection language** as `@connect` above: top-level
+multi-field maps are unbraced field lists; `{ ... }` is only for nested object sub-selections.
 
-| Form                 | Meaning                                                                  |
-| -------------------- | ------------------------------------------------------------------------ |
-| `{ id title: name }` | Mapping block over the bus payload (subscribe) or field result (publish) |
-| `product`            | Single path from that root (intentional; not a multi-field map)          |
-| `$this`              | GraphQL parent of the annotated field (not the payload/result)           |
-| `$args`              | Arguments on that field                                                  |
+| Form             | Meaning                                                                    |
+| ---------------- | -------------------------------------------------------------------------- |
+| `id title: name` | Multi-field map over the bus payload (subscribe) or field result (publish) |
+| `product`        | Single path from that root                                                 |
+| `$this`          | GraphQL parent of the annotated field (not the payload/result)             |
+| `$args`          | Arguments on that field                                                    |
 
 ```graphql
 type Mutation {
   updateProduct(id: ID!, name: String!): Product!
     @pubsubPublish(
       pubsubTopic: "product_updated.{$args.id}"
-      selection: "{ id title: name matchedArg: $args.id }"
+      selection: """
+      id
+      title: name
+      matchedArg: $args.id
+      """
     )
 }
 ```
 
-`{ id title: name }` reads the mutation result inside a mapping block. `$args.id` is the field
-argument (also valid in `pubsubTopic` as `{$args.id}`). Use `$this` paths only for the GraphQL
-parent. Full EDFS walkthrough:
+That `selection` reads the mutation result the same way `@connect` maps an HTTP body. `$args.id` is
+the field argument (also valid in `pubsubTopic` as `{$args.id}`). Use `$this` paths only for the
+GraphQL parent. Full EDFS walkthrough:
 [Event-Driven Federated Subscriptions](/v2/guides/subscriptions/edfs#jsonselection-selection-same-language-as-connect).
 
 ## Conventions that help

@@ -454,13 +454,13 @@ describe('applyPubSubSelection', () => {
     expect(extras.vars?.args).toEqual({ id: '1' });
     expect(extras.vars?.thisValue).toEqual(parent);
     expect(
-      applyPubSubSelection('{ id title: name }', payload, {
+      applyPubSubSelection('id title: name', payload, {
         thisValue: parent,
         args: { id: '1' },
       }),
     ).toEqual({ id: '1', title: 'Lamp' });
     expect(
-      applyPubSubSelection('{ id tenant: $this.tenantId argId: $args.id }', payload, {
+      applyPubSubSelection('id tenant: $this.tenantId argId: $args.id', payload, {
         thisValue: parent,
         args: { id: '1' },
       }),
@@ -470,8 +470,8 @@ describe('applyPubSubSelection', () => {
   it('defaults $this to {} when GraphQL parent is omitted', () => {
     const extras = pubSubSelectionExtras({ args: { id: '1' } });
     expect(extras.vars?.thisValue).toEqual({});
-    expect(
-      applyPubSubSelection('{ id missing: $this.x }', { id: '1' }, { args: { id: '1' } }),
-    ).toEqual({ id: '1', missing: undefined });
+    expect(applyPubSubSelection('id missing: $this.x', { id: '1' }, { args: { id: '1' } })).toEqual(
+      { id: '1', missing: undefined },
+    );
   });
 });

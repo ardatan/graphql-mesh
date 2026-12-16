@@ -443,7 +443,7 @@ describe('buildSubgraphSchema pubsub option', () => {
         updateProduct(id: ID!, name: String!): Product!
           @pubsubPublish(
             pubsubTopic: "product_updated.{$args.id}"
-            selection: "{ id title: name matchedArg: $args.id }"
+            selection: "id title: name matchedArg: $args.id"
           )
       }
 
@@ -451,7 +451,7 @@ describe('buildSubgraphSchema pubsub option', () => {
         productUpdated(id: ID!): ProductPayload!
           @pubsubOperation(
             pubsubTopic: "product_updated.{$args.id}"
-            selection: "{ id title matchedArg }"
+            selection: "id title matchedArg"
           )
       }
 
@@ -542,7 +542,7 @@ describe('buildSubgraphSchema pubsub option', () => {
         updateProduct(id: ID!, name: String!): Product!
           @pubsubPublish(
             pubsubTopic: "nested_product.{$args.id}"
-            selection: "{ id title: name parentKey: $this.key matchedArg: $args.id }"
+            selection: "id title: name parentKey: $this.key matchedArg: $args.id"
           )
       }
 
@@ -550,7 +550,7 @@ describe('buildSubgraphSchema pubsub option', () => {
         nestedProduct(id: ID!): NestedPayload!
           @pubsubOperation(
             pubsubTopic: "nested_product.{$args.id}"
-            selection: "{ id title parentKey matchedArg }"
+            selection: "id title parentKey matchedArg"
           )
       }
 
