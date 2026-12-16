@@ -692,6 +692,96 @@ describe('buildSubgraphSchema pubsub option', () => {
     });
   }, 15_000);
 
+  it('keeps the raw bus event as info.rootValue for child resolvers', async () => {
+    await using pubsub = new MemPubSub();
+    const seenRootValues: unknown[] = [];
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(pubsubTopic: "rootvalue_product")
+      }
+
+      type Subscription {
+        productWithMeta: Product! @pubsubOperation(pubsubTopic: "rootvalue_product")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+        metaFromRoot: String
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { id, name }) => ({ id, name, source: 'bus' }),
+          },
+          Product: {
+            metaFromRoot: (_parent, _args, _ctx, info) => {
+              seenRootValues.push(info.rootValue);
+              const root = info.rootValue as { source?: string } | null;
+              return root?.source ?? null;
+            },
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productWithMeta {
+            id
+            name
+            metaFromRoot
+          }
+        }
+      `),
+    });
+    expect(Symbol.asyncIterator in Object(subResult)).toBe(true);
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(id: "3", name: "RootLamp") {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+
+    const next = await nextPromise;
+    expect(next.done).toBe(false);
+    expect(next.value.data).toEqual({
+      productWithMeta: { id: '3', name: 'RootLamp', metaFromRoot: 'bus' },
+    });
+    expect(seenRootValues).toHaveLength(1);
+    expect(seenRootValues[0]).toEqual({ id: '3', name: 'RootLamp', source: 'bus' });
+  }, 15_000);
+
   it('subscribe+republish topic routing uses the raw bus event, not the envelope', async () => {
     await using pubsub = new MemPubSub();
     const typeDefs = /* GraphQL */ `

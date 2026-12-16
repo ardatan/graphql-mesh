@@ -62,15 +62,29 @@ export type PubSubSelectionOpts = {
   env?: Record<string, string | undefined>;
 };
 
+const pubSubSelectionOptKeys = new Set(['thisValue', 'args', 'context', 'env']);
+
+/** True when `value` looks like the new opts object (only known keys), not a payload. */
+function isPubSubSelectionOptsObject(value: unknown): value is PubSubSelectionOpts {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const keys = Object.keys(value);
+  // `{}` and `{ thisValue|args|context|env only }` are opts; anything else is a payload.
+  return keys.every(key => pubSubSelectionOptKeys.has(key));
+}
+
 /**
  * JSONSelection extras for pubsub `selection` (publish payload or subscribe
  * resolve). Selection root (`$` / bare paths) is the bus payload / field result.
  * `$this` is the GraphQL parent, matching `@connect` (not the payload).
  *
  * New form: `pubSubSelectionExtras({ thisValue, args, context, env })`.
- * Legacy form still accepted: `pubSubSelectionExtras(payload, { args, context, env })`
- * where `$this` was the payload and `env` came from the second argument — so an
- * explicit empty/allowlisted `env` is not silently replaced by `process.env`.
+ * Legacy forms still accepted:
+ * - `pubSubSelectionExtras(payload, { args, context, env })` — `$this` was the
+ *   payload; `env` from the second argument (explicit allowlists are preserved).
+ * - `pubSubSelectionExtras(payload)` — one-arg payload (not decoded as opts unless
+ *   every own key is an opts field).
  */
 export function pubSubSelectionExtras(
   optsOrPayload: PubSubSelectionOpts | unknown = {},
@@ -91,13 +105,23 @@ export function pubSubSelectionExtras(
       },
     };
   }
-  const opts = (optsOrPayload ?? {}) as PubSubSelectionOpts;
+  if (isPubSubSelectionOptsObject(optsOrPayload)) {
+    return {
+      vars: {
+        args: optsOrPayload.args ?? {},
+        thisValue: optsOrPayload.thisValue ?? {},
+        env: optsOrPayload.env ?? defaultPubSubEnv(),
+        context: optsOrPayload.context,
+      },
+    };
+  }
+  // Legacy one-arg: first argument is the payload (`$this` = payload).
   return {
     vars: {
-      args: opts.args ?? {},
-      thisValue: opts.thisValue ?? {},
-      env: opts.env ?? defaultPubSubEnv(),
-      context: opts.context,
+      args: {},
+      thisValue: optsOrPayload,
+      env: defaultPubSubEnv(),
+      context: undefined,
     },
   };
 }

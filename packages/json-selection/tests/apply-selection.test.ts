@@ -483,4 +483,12 @@ describe('applyPubSubSelection', () => {
     expect(extras.vars?.env).toEqual(allowlist);
     expect(extras.vars?.env).not.toBe(process.env);
   });
+
+  it('treats one-arg payload objects as payload, not as opts', () => {
+    const payload = { id: '1', env: 'prod', args: 'nope' };
+    const extras = pubSubSelectionExtras(payload);
+    expect(extras.vars?.thisValue).toEqual(payload);
+    expect(extras.vars?.args).toEqual({});
+    expect(extras.vars?.env).not.toBe('prod');
+  });
 });
