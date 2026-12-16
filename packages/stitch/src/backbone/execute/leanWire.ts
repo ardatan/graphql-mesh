@@ -34,8 +34,8 @@ export function planEnablesLeanWire(plan: QueryPlan): boolean {
     return false;
   }
   // Cross-node hash reuse still needs the full store/try path for mixed /
-  // abstract plans. All-thin federation forces leanWire in runQueryPlan with
-  // reuseFrom-only (+ prefetch hash force-seed when needed).
+  // abstract plans. All-thin schedules without prefetch may still force
+  // leanWire + reuseFrom-only in runQueryPlan.
   if (planCanCrossEntityReuse(plan.entityReusePlanIndex)) {
     return false;
   }

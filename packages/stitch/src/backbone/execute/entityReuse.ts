@@ -573,10 +573,7 @@ export function rememberEntityForReuse(
     return;
   }
   // reuseFrom-only plans skip the hash store (`leanSkipHashRemember`).
-  // Presence tryReuse stays on. Prefetch force-seed still writes when
-  // leanSkipHashRemember is off (legacy all-thin + prefetch). When
-  // leanSkipHashRemember is on, lean schedule skips prefetch so a single
-  // entity Fetch covers root+nested without the Map.
+  // Presence tryReuse stays on. Prefetch force-seed still writes (`force`).
   if (ctx.leanSkipHashRemember === true && force !== true) {
     return;
   }
