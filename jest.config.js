@@ -244,7 +244,7 @@ for (const baseName of GRAPHQL_VARIANT_PROJECTS) {
   for (const version of GRAPHQL_VERSIONS) {
     const base = projects[baseName];
     const graphqlDir = `<rootDir>/node_modules/graphql-v${version}`;
-    const project = {
+    projects[`${baseName}-gql${version}`] = {
       ...base,
       moduleNameMapper: {
         ...base.moduleNameMapper,
@@ -252,15 +252,6 @@ for (const baseName of GRAPHQL_VARIANT_PROJECTS) {
         '^graphql/(.*)$': `${graphqlDir}/$1`,
       },
     };
-    // Apollo Server 6 requires GraphQL.js v17 (`AbortedGraphQLExecutionError`, etc.).
-    // Skip request-serving AS6 fixture suites on gql16; keep polling (no AS execute path).
-    if (version === '16') {
-      project.testPathIgnorePatterns = [
-        ...(base.testPathIgnorePatterns || []),
-        'examples/federation-example/tests/federation-example\\.test\\.ts$',
-      ];
-    }
-    projects[`${baseName}-gql${version}`] = project;
   }
 }
 

@@ -1,0 +1,370 @@
+diff --git a/dist/esm/requestPipeline.js b/dist/esm/requestPipeline.js
+index 0722a19fa8ec4e0868179e6f1f1967d2693a3957..e486ba8e759ae30f9b951ea3d365157c972f7f4c 100644
+--- a/dist/esm/requestPipeline.js
++++ b/dist/esm/requestPipeline.js
+@@ -1,5 +1,6 @@
+ import { createHash } from '@apollo/utils.createhash';
+-import { specifiedRules, getOperationAST, GraphQLError, validate, parse, AbortedGraphQLExecutionError, experimentalExecuteRootSelectionSet, validateExecutionArgs, } from 'graphql';
++import { specifiedRules, getOperationAST, GraphQLError, validate, parse, execute as graphqlExecute, } from 'graphql';
++import * as graphql from 'graphql';
+ import { symbolExecutionDispatcherWillResolveField, enablePluginsForSchemaResolvers, symbolUserFieldResolver, } from './utils/schemaInstrumentation.js';
+ import { PersistedQueryNotSupportedError, PersistedQueryNotFoundError, UserInputError, BadRequestError, RequestAbortedError, ValidationError, SyntaxError, OperationResolutionError, } from './internalErrorClasses.js';
+ import { ensureError, normalizeAndFormatErrors, ensureGraphQLError, } from './errorNormalize.js';
+@@ -10,6 +11,23 @@ import { isDefined } from './utils/isDefined.js';
+ import { HeaderMap } from './utils/HeaderMap.js';
+ import { mapAsyncIterable } from './utils/mapAsyncIterable.js';
+ import { completePendingOnAbort } from './utils/completePendingOnAbort.js';
++// GraphQL.js v17 APIs - absent on v16 (Apollo Server 6 officially requires v17).
++// Access via namespace so a missing export is `undefined` instead of a hard ESM import error.
++const AbortedGraphQLExecutionError = graphql.AbortedGraphQLExecutionError;
++const experimentalExecuteRootSelectionSet = graphql.experimentalExecuteRootSelectionSet;
++const validateExecutionArgs = graphql.validateExecutionArgs;
++const supportsGraphQL17Execution = typeof validateExecutionArgs === 'function' &&
++    typeof experimentalExecuteRootSelectionSet === 'function';
++function isAbortedGraphQLExecutionError(error) {
++    // `instanceof` throws when the RHS is undefined (GraphQL 16) and returns false across
++    // dual graphql package realms; fall back to the stable error name either way.
++    if (AbortedGraphQLExecutionError != null && error instanceof AbortedGraphQLExecutionError) {
++        return true;
++    }
++    return (error != null &&
++        typeof error === 'object' &&
++        error.name === 'AbortedGraphQLExecutionError');
++}
+ export const APQ_CACHE_PREFIX = 'apq:';
+ function computeQueryHash(query) {
+     return createHash('sha256').update(query).digest('hex');
+@@ -207,7 +225,7 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
+         catch (executionMaybeError) {
+             const executionError = ensureError(executionMaybeError);
+             await Promise.all(executionListeners.map((l) => l.executionDidEnd?.(executionError)));
+-            if (executionError instanceof AbortedGraphQLExecutionError) {
++            if (isAbortedGraphQLExecutionError(executionError)) {
+                 return await sendErrorResponse([
+                     new RequestAbortedError(executionError.cause),
+                 ]);
+@@ -223,28 +241,50 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
+     return requestContext.response;
+     async function execute(requestContext) {
+         const { request, document } = requestContext;
+-        const validatedArgs = validateExecutionArgs({
+-            schema: schemaDerivedData.schema,
+-            document,
+-            rootValue: internals.gatewayExecutor
+-                ? undefined
+-                : typeof internals.rootValue === 'function'
+-                    ? internals.rootValue(document)
+-                    : internals.rootValue,
+-            contextValue: requestContext.contextValue,
+-            variableValues: request.variables,
+-            operationName: request.operationName,
+-            fieldResolver: internals.fieldResolver,
+-            hideSuggestions: internals.validationOptions.hideSuggestions,
+-            abortSignal: request.http?.signal,
+-            options: internals.executionOptions,
+-        });
+-        if (!('schema' in validatedArgs)) {
+-            return {
+-                singleResult: { errors: validatedArgs },
+-                executionArgValidationErrors: true,
+-            };
++        const rootValue = internals.gatewayExecutor
++            ? undefined
++            : typeof internals.rootValue === 'function'
++                ? internals.rootValue(document)
++                : internals.rootValue;
++        // GraphQL.js v17 path (validateExecutionArgs + experimentalExecuteRootSelectionSet).
++        if (supportsGraphQL17Execution) {
++            const validatedArgs = validateExecutionArgs({
++                schema: schemaDerivedData.schema,
++                document,
++                rootValue,
++                contextValue: requestContext.contextValue,
++                variableValues: request.variables,
++                operationName: request.operationName,
++                fieldResolver: internals.fieldResolver,
++                hideSuggestions: internals.validationOptions.hideSuggestions,
++                abortSignal: request.http?.signal,
++                options: internals.executionOptions,
++            });
++            if (!('schema' in validatedArgs)) {
++                return {
++                    singleResult: { errors: validatedArgs },
++                    executionArgValidationErrors: true,
++                };
++            }
++            if (internals.gatewayExecutor) {
++                const result = await internals.gatewayExecutor(makeGatewayGraphQLRequestContext(requestContext, server, internals));
++                return { singleResult: result };
++            }
++            if (signal?.aborted) {
++                throw new RequestAbortedError(signal.reason);
++            }
++            const resultOrResults = await experimentalExecuteRootSelectionSet(validatedArgs);
++            if ('initialResult' in resultOrResults) {
++                return {
++                    initialResult: resultOrResults.initialResult,
++                    subsequentResults: formatErrorsInSubsequentResults(resultOrResults.subsequentResults, resultOrResults.initialResult.pending),
++                };
++            }
++            else {
++                return { singleResult: resultOrResults };
++            }
+         }
++        // GraphQL.js v16 fallback: classic `execute` (no abort-aware incremental APIs).
+         if (internals.gatewayExecutor) {
+             const result = await internals.gatewayExecutor(makeGatewayGraphQLRequestContext(requestContext, server, internals));
+             return { singleResult: result };
+@@ -252,16 +292,16 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
+         if (signal?.aborted) {
+             throw new RequestAbortedError(signal.reason);
+         }
+-        const resultOrResults = await experimentalExecuteRootSelectionSet(validatedArgs);
+-        if ('initialResult' in resultOrResults) {
+-            return {
+-                initialResult: resultOrResults.initialResult,
+-                subsequentResults: formatErrorsInSubsequentResults(resultOrResults.subsequentResults, resultOrResults.initialResult.pending),
+-            };
+-        }
+-        else {
+-            return { singleResult: resultOrResults };
+-        }
++        const result = await graphqlExecute({
++            schema: schemaDerivedData.schema,
++            document,
++            rootValue,
++            contextValue: requestContext.contextValue,
++            variableValues: request.variables,
++            operationName: request.operationName,
++            fieldResolver: internals.fieldResolver,
++        });
++        return { singleResult: result };
+     }
+     function formatErrorsInSubsequentResults(results, initiallyPending) {
+         const formatted = mapAsyncIterable(results, formatSubsequentResult);
+diff --git a/package.json b/package.json
+index 585189008fa869ccbfd715c58227a4bb4a679297..7fa097dbd1f06bd108a294a6ceb7cc06a00179d8 100644
+--- a/package.json
++++ b/package.json
+@@ -106,6 +106,6 @@
+     "whatwg-mimetype": "^5.0.0"
+   },
+   "peerDependencies": {
+-    "graphql": "^17.1.0"
++    "graphql": "^16.11.0 || ^17.1.0"
+   }
+ }
+diff --git a/src/requestPipeline.ts b/src/requestPipeline.ts
+index a448be62da0d352356137e3286d80b9a8088603f..f073c527f24c41ef70840ab9907aec833691e67e 100644
+--- a/src/requestPipeline.ts
++++ b/src/requestPipeline.ts
+@@ -5,15 +5,14 @@ import {
+   GraphQLError,
+   validate,
+   parse,
+-  AbortedGraphQLExecutionError,
+-  experimentalExecuteRootSelectionSet,
+-  validateExecutionArgs,
++  execute as graphqlExecute,
+   type ExecutionResult,
+   type FormattedExperimentalIncrementalExecutionResults,
+   type FormattedSubsequentIncrementalExecutionResult,
+   type InitialIncrementalExecutionResult,
+   type SubsequentIncrementalExecutionResult,
+ } from 'graphql';
++import * as graphql from 'graphql';
+ import {
+   symbolExecutionDispatcherWillResolveField,
+   enablePluginsForSchemaResolvers,
+@@ -29,6 +28,35 @@ import {
+   SyntaxError,
+   OperationResolutionError,
+ } from './internalErrorClasses.js';
++
++// GraphQL.js v17 APIs - absent on v16 (Apollo Server 6 officially requires v17).
++// Access via namespace so a missing export is `undefined` instead of a hard ESM import error.
++const AbortedGraphQLExecutionError = (graphql as any)
++  .AbortedGraphQLExecutionError as
++  | (new (...args: any[]) => Error & { cause?: unknown })
++  | undefined;
++const experimentalExecuteRootSelectionSet = (graphql as any)
++  .experimentalExecuteRootSelectionSet as
++  | ((args: any) => Promise<any>)
++  | undefined;
++const validateExecutionArgs = (graphql as any).validateExecutionArgs as
++  | ((args: any) => any)
++  | undefined;
++const supportsGraphQL17Execution =
++  typeof validateExecutionArgs === 'function' &&
++  typeof experimentalExecuteRootSelectionSet === 'function';
++
++function isAbortedGraphQLExecutionError(error: Error): boolean {
++  // `instanceof` throws when the RHS is undefined (GraphQL 16) and returns false across
++  // dual graphql package realms; fall back to the stable error name either way.
++  if (
++    AbortedGraphQLExecutionError != null &&
++    error instanceof AbortedGraphQLExecutionError
++  ) {
++    return true;
++  }
++  return error.name === 'AbortedGraphQLExecutionError';
++}
+ import {
+   ensureError,
+   normalizeAndFormatErrors,
+@@ -515,13 +543,13 @@ export async function processGraphQLRequest<TContext extends BaseContext>(
+         executionListeners.map((l) => l.executionDidEnd?.(executionError)),
+       );
+ 
+-      if (executionError instanceof AbortedGraphQLExecutionError) {
++      if (isAbortedGraphQLExecutionError(executionError)) {
+         // The request's abort signal fired mid-execution (usually because the
+         // client went away). graphql-js attaches whatever partial result it
+         // had, but nobody is waiting for it, so we discard it and respond
+         // with a single error that plugins can recognize.
+         return await sendErrorResponse([
+-          new RequestAbortedError(executionError.cause),
++          new RequestAbortedError((executionError as any).cause),
+         ]);
+       }
+ 
+@@ -542,65 +570,91 @@ export async function processGraphQLRequest<TContext extends BaseContext>(
+   ): Promise<SemiFormattedExecuteIncrementallyResults> {
+     const { request, document } = requestContext;
+ 
+-    // graphql-js splits execution into two steps: validateExecutionArgs
+-    // selects the operation and coerces the variables, returning request
+-    // errors if either fails, and only then do we execute the operation. We
+-    // run the first step even when a gateway will do the execution: the
+-    // gateway coerces variables itself, but reports failures as plain errors,
+-    // and doing it here is what lets us give them the BAD_USER_INPUT code.
+-    const validatedArgs = validateExecutionArgs({
+-      schema: schemaDerivedData.schema,
+-      document,
+-      rootValue: internals.gatewayExecutor
+-        ? undefined
+-        : typeof internals.rootValue === 'function'
+-          ? internals.rootValue(document)
+-          : internals.rootValue,
+-      contextValue: requestContext.contextValue,
+-      variableValues: request.variables,
+-      operationName: request.operationName,
+-      fieldResolver: internals.fieldResolver,
+-      // `validationOptions.hideSuggestions` is graphql-js's own option for
+-      // leaving "Did you mean ...?" suggestions out of validation errors; we
+-      // forward it here too, so it also covers variable coercion errors.
+-      hideSuggestions: internals.validationOptions.hideSuggestions,
+-      abortSignal: request.http?.signal,
+-      options: internals.executionOptions,
+-    });
+-    if (!('schema' in validatedArgs)) {
+-      return {
+-        singleResult: { errors: validatedArgs },
+-        executionArgValidationErrors: true,
+-      };
++    const rootValue = internals.gatewayExecutor
++      ? undefined
++      : typeof internals.rootValue === 'function'
++        ? internals.rootValue(document)
++        : internals.rootValue;
++
++    // GraphQL.js v17 path (validateExecutionArgs + experimentalExecuteRootSelectionSet).
++    if (supportsGraphQL17Execution) {
++      // graphql-js splits execution into two steps: validateExecutionArgs
++      // selects the operation and coerces the variables, returning request
++      // errors if either fails, and only then do we execute the operation. We
++      // run the first step even when a gateway will do the execution: the
++      // gateway coerces variables itself, but reports failures as plain errors,
++      // and doing it here is what lets us give them the BAD_USER_INPUT code.
++      const validatedArgs = validateExecutionArgs!({
++        schema: schemaDerivedData.schema,
++        document,
++        rootValue,
++        contextValue: requestContext.contextValue,
++        variableValues: request.variables,
++        operationName: request.operationName,
++        fieldResolver: internals.fieldResolver,
++        // `validationOptions.hideSuggestions` is graphql-js's own option for
++        // leaving "Did you mean ...?" suggestions out of validation errors; we
++        // forward it here too, so it also covers variable coercion errors.
++        hideSuggestions: internals.validationOptions.hideSuggestions,
++        abortSignal: request.http?.signal,
++        options: internals.executionOptions,
++      });
++      if (!('schema' in validatedArgs)) {
++        return {
++          singleResult: { errors: validatedArgs },
++          executionArgValidationErrors: true,
++        };
++      }
++
++      if (internals.gatewayExecutor) {
++        const result = await internals.gatewayExecutor(
++          makeGatewayGraphQLRequestContext(requestContext, server, internals),
++        );
++        return { singleResult: result };
++      }
++
++      // If the signal is already aborted, experimentalExecuteRootSelectionSet
++      // throws its raw reason (via signal.throwIfAborted()) rather than an
++      // AbortedGraphQLExecutionError, so check for that case first. Keep this
++      // check synchronously right before the call.
++      if (signal?.aborted) {
++        throw new RequestAbortedError(signal.reason);
++      }
++      const resultOrResults =
++        await experimentalExecuteRootSelectionSet!(validatedArgs);
++      if ('initialResult' in resultOrResults) {
++        return {
++          initialResult: resultOrResults.initialResult,
++          subsequentResults: formatErrorsInSubsequentResults(
++            resultOrResults.subsequentResults,
++            resultOrResults.initialResult.pending,
++          ),
++        };
++      } else {
++        return { singleResult: resultOrResults };
++      }
+     }
+ 
++    // GraphQL.js v16 fallback: classic `execute` (no abort-aware incremental APIs).
+     if (internals.gatewayExecutor) {
+       const result = await internals.gatewayExecutor(
+         makeGatewayGraphQLRequestContext(requestContext, server, internals),
+       );
+       return { singleResult: result };
+     }
+-
+-    // If the signal is already aborted, experimentalExecuteRootSelectionSet
+-    // throws its raw reason (via signal.throwIfAborted()) rather than an
+-    // AbortedGraphQLExecutionError, so check for that case first. Keep this
+-    // check synchronously right before the call.
+     if (signal?.aborted) {
+       throw new RequestAbortedError(signal.reason);
+     }
+-    const resultOrResults =
+-      await experimentalExecuteRootSelectionSet(validatedArgs);
+-    if ('initialResult' in resultOrResults) {
+-      return {
+-        initialResult: resultOrResults.initialResult,
+-        subsequentResults: formatErrorsInSubsequentResults(
+-          resultOrResults.subsequentResults,
+-          resultOrResults.initialResult.pending,
+-        ),
+-      };
+-    } else {
+-      return { singleResult: resultOrResults };
+-    }
++    const result = await graphqlExecute({
++      schema: schemaDerivedData.schema,
++      document,
++      rootValue,
++      contextValue: requestContext.contextValue,
++      variableValues: request.variables,
++      operationName: request.operationName,
++      fieldResolver: internals.fieldResolver,
++    });
++    return { singleResult: result };
+   }
+ 
+   function formatErrorsInSubsequentResults(

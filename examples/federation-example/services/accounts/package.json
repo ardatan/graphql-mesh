@@ -6,7 +6,7 @@
     "start": "ts-node index.ts"
   },
   "dependencies": {
-    "@apollo/server": "6.0.0",
+    "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch",
     "@types/node": "^26.6.12",
     "graphql": "17.1.0",
     "ts-node": "^10.9.2",
