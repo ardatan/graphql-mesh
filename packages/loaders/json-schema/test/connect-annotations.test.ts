@@ -646,6 +646,66 @@ describe('Federation Connectors annotations', () => {
     ).toMatchObject({ detail: 'boom' });
   });
 
+  it('keeps distinct enum remaps when JSON values differ only by quoted spaces (#10198)', () => {
+    const SpaceA = new GraphQLEnumType({
+      name: 'SpaceEnumA',
+      values: {
+        a: { extensions: { directives: { enum: [{ value: ' a' }] } } },
+      },
+    });
+    const SpaceB = new GraphQLEnumType({
+      name: 'SpaceEnumB',
+      values: {
+        a: { extensions: { directives: { enum: [{ value: '  a' }] } } },
+      },
+    });
+    const A = new GraphQLObjectType({
+      name: 'SpaceDiscA',
+      fields: { code: { type: SpaceA }, x: { type: GraphQLString } },
+    });
+    const B = new GraphQLObjectType({
+      name: 'SpaceDiscB',
+      fields: { code: { type: SpaceB }, y: { type: GraphQLString } },
+    });
+    const makeU = (types: GraphQLObjectType[]) =>
+      new GraphQLUnionType({
+        name: `SpaceDiscU_${types.map(t => t.name).join('_')}`,
+        types,
+        extensions: {
+          directives: {
+            discriminator: [
+              {
+                field: 'kind',
+                mapping: [
+                  ['a', 'SpaceDiscA'],
+                  ['b', 'SpaceDiscB'],
+                ],
+              },
+            ],
+          },
+        },
+      });
+    for (const types of [
+      [A, B],
+      [B, A],
+    ]) {
+      const selection = buildSelectionForType(makeU(types) as any, {
+        limit: resolveConnectSelectionLimit(),
+        expandPlainUnions: true,
+      });
+      // Both spaced JSON values must keep their own ->match arms (not collapse).
+      expect(selection).toMatch(/" a"/);
+      expect(selection).toMatch(/" {2}a"/);
+      const emptyVars = { args: {}, thisValue: {}, env: {}, context: {} };
+      expect(
+        applySelection(selection, { kind: 'a', code: ' a' }, { vars: emptyVars }),
+      ).toMatchObject({ code: 'a' });
+      expect(
+        applySelection(selection, { kind: 'b', code: '  a' }, { vars: emptyVars }),
+      ).toMatchObject({ code: 'a' });
+    }
+  });
+
   it('discriminator unions bind remapped vs bare shared leaves per disc value (#10198)', () => {
     const CodeEnum = new GraphQLEnumType({
       name: 'DiscSharedCode',

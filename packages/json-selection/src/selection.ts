@@ -685,12 +685,26 @@ export function evalMatchMethod(
   extras: JSONSelectionExtras = {},
   vars?: JSONSelectionVars,
 ): any {
-  // Split top-level `[...]` groups (ignore brackets inside nested match args).
+  // Split top-level `[...]` groups (ignore brackets inside nested match args
+  // and inside quoted string keys such as `"[pending"`).
   const groups: string[] = [];
   let depth = 0;
   let start = -1;
   for (let i = 0; i < rawArgs.length; i++) {
     const ch = rawArgs[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < rawArgs.length) {
+        if (rawArgs[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (rawArgs[i] === quote) break;
+        i++;
+      }
+      continue;
+    }
     if (ch === '[') {
       if (depth === 0) start = i;
       depth++;
@@ -858,10 +872,23 @@ function splitPathAndObjectSubselection(raw: string): { path: string; sub: strin
   const rest = raw.slice(braceAt).trim();
   if (!path || !rest.startsWith('{') || !rest.endsWith('}')) return null;
   if (!/^[@$A-Za-z_]/.test(path)) return null;
-  // Method chains keep trailing `{…}` out of NamedSelection (lists use
-  // `->map(@->{…})`). Only plain paths like `$.detail { id: raw }` apply.
-  if (path.includes('->')) return null;
+  // Object-valued getters (`$->get("detail-key")`) may carry a NamedSelection.
+  // List/map/filter/slice/match chains keep trailing `{…}` out of this path
+  // (those use `->map(@->{…})` instead).
+  if (!isObjectValuedPathBeforeSubselection(path)) return null;
   return { path, sub: rest.slice(1, -1).trim() };
+}
+
+/** Plain paths or `$…->get(…)` only (no map/filter/slice/match). */
+function isObjectValuedPathBeforeSubselection(path: string): boolean {
+  if (!path.includes('->')) {
+    return true;
+  }
+  const withoutGets = path.replace(
+    /->get\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\d+)\s*\)/g,
+    '',
+  );
+  return !withoutGets.includes('->');
 }
 
 function rewriteObjectLitStringDefaults(inner: string): string {

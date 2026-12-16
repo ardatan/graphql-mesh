@@ -2170,8 +2170,45 @@ function extractFieldSubselectionBody(block: string): string | undefined {
   return block.slice(open + 1, close).trim();
 }
 
+/**
+ * Collapse whitespace for selection equality, preserving spaces inside quotes
+ * so enum remaps for JSON values like `" a"` vs `"  a"` stay distinct.
+ */
 function normalizeSelectionBlock(block: string): string {
-  return block.replace(/\s+/g, ' ').trim();
+  let out = '';
+  let i = 0;
+  while (i < block.length) {
+    const ch = block[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < block.length) {
+        if (block[i] === '\\' && i + 1 < block.length) {
+          out += block[i] + block[i + 1];
+          i += 2;
+          continue;
+        }
+        out += block[i];
+        if (block[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      while (i < block.length && /\s/.test(block[i])) i++;
+      if (out.length > 0 && out[out.length - 1] !== ' ') {
+        out += ' ';
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out.trim();
 }
 
 function selectionBlockHasValueTransform(block: string): boolean {

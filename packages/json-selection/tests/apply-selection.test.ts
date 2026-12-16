@@ -571,4 +571,23 @@ describe('match-arm path + object subselection', () => {
     });
     expect(applySelection(sel, {}, extrasWithArgs({ input: null }))).toEqual({ body: null });
   });
+
+  it('applies $->get("key") { nest } object getter arms', () => {
+    const sel =
+      'detail: $status->match([200, $->get("detail-key") { id: raw }], [500, $->get("detail-key")], [@, $->get("detail-key")])';
+    expect(applySelection(sel, { 'detail-key': { raw: 'a' } }, { ...extras, status: 200 })).toEqual(
+      { detail: { id: 'a' } },
+    );
+    expect(applySelection(sel, { 'detail-key': 'boom' }, { ...extras, status: 500 })).toEqual({
+      detail: 'boom',
+    });
+  });
+
+  it('match arms keep quoted keys that contain brackets', () => {
+    const expr = 'status->match(["[pending", "PENDING"], ["ok", "OK"], [@, @])';
+    expect(applySelection(`v: ${expr}`, { status: '[pending' }, extras)).toEqual({
+      v: 'PENDING',
+    });
+    expect(applySelection(`v: ${expr}`, { status: 'ok' }, extras)).toEqual({ v: 'OK' });
+  });
 });
