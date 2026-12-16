@@ -771,11 +771,53 @@ function mergeHasAmbiguousEntryPoints(nodeSubschema: Subschema, entityTypeName: 
 }
 
 /**
+ * True when a one-shot `entry.key(parent)` is a single-scalar projection of the
+ * merge selection field (value-equal). Plan-source reuse can then match sources
+ * by stamped field alone. Multi-field keys, cacheKeyFn, and transforming keys
+ * (value ≠ stamped field) return false so identity stays on
+ * {@link representationKeyParts}.
+ */
+function keyProjectsStampedField(
+  entry: {
+    key: (parent: any) => any;
+    dataLoaderOptions?: { cacheKeyFn?: ((key: any) => any) | null };
+  },
+  stampedParent: Record<string, any>,
+  simpleField: string,
+): boolean {
+  if (entry.dataLoaderOptions?.cacheKeyFn != null) {
+    return false;
+  }
+  const parentVal = stampedParent[simpleField];
+  if (parentVal == null) {
+    return false;
+  }
+  let key: unknown;
+  try {
+    key = entry.key(stampedParent);
+  } catch {
+    return false;
+  }
+  if (key == null) {
+    return false;
+  }
+  const scalarField = detectSingleScalarField(key);
+  if (scalarField == null) {
+    return false;
+  }
+  return (key as Record<string, unknown>)[scalarField] === parentVal;
+}
+
+/**
  * Plan-stamped sources/copy: copy from objects registered under `reuseFrom`
  * node ids when type + merge-key identity match and the reuse selection is
- * satisfied. Identity always comes from {@link representationKeyParts}. A
- * single plain key field is only a stamped-key prefilter so mismatched
- * sources skip the callback; multi-entryPoint namespaces decline reuse.
+ * satisfied.
+ *
+ * Hot path: when the merge selection is a single plain field and the batched
+ * `key()` (or classic selectionSet fingerprint) is a value-equal projection of
+ * that stamped field, match sources by stamped field only (federation `id` /
+ * `upc`). Otherwise identity always goes through {@link representationKeyParts}.
+ * Multi-entryPoint namespaces decline reuse.
  */
 export function tryReuseFromPlanSources(
   ctx: BackboneExecutionContext,
@@ -810,20 +852,59 @@ export function tryReuseFromPlanSources(
   // distinguish parents beyond selected fields, decline plan-source copy rather
   // than calling call-count-sensitive callbacks for identity. Hash-path reuse
   // still uses selectionSet fields only.
+  const batchedEntry = getBatchedMergeEntry(nodeSubschema, entityTypeName);
   const classicMerge = nodeSubschema.merge?.[entityTypeName];
   if (
-    getBatchedMergeEntry(nodeSubschema, entityTypeName) == null &&
+    batchedEntry == null &&
     classicMerge?.selectionSet != null &&
     (typeof classicMerge.args === 'function' || typeof classicMerge.resolve === 'function')
   ) {
     return false;
   }
+  const parentType = parent.__typename;
+  const simpleField = singleKeyFieldFromMerge(nodeSubschema, entityTypeName);
+  if (simpleField != null) {
+    const stampedParent = parentWithStitchKeysAsFields(parent);
+    const parentFastKey = stampedParent[simpleField];
+    if (parentFastKey != null) {
+      const canFastMatch =
+        batchedEntry != null
+          ? keyProjectsStampedField(batchedEntry, stampedParent, simpleField)
+          : // Classic selectionSet identity is the selected fields themselves.
+            true;
+      if (canFastMatch) {
+        for (const id of reuseFrom) {
+          const sources = producers.get(id);
+          if (!sources?.length) {
+            continue;
+          }
+          for (const source of sources) {
+            if (
+              parentType != null &&
+              source.__typename != null &&
+              source.__typename !== parentType
+            ) {
+              continue;
+            }
+            const stampedSource = parentWithStitchKeysAsFields(source);
+            if (stampedSource[simpleField] !== parentFastKey) {
+              continue;
+            }
+            if (!reuseSelectionSatisfiedBy(source, reuseSelection, ctx.schema)) {
+              continue;
+            }
+            copyReuseSelection(parent, source, reuseSelection, ctx.schema);
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+  }
   const parentParts = representationKeyParts(parent, nodeSubschema, entityTypeName);
   if (parentParts == null) {
     return false;
   }
-  const parentType = parent.__typename;
-  const simpleField = singleKeyFieldFromMerge(nodeSubschema, entityTypeName);
   const stampedParent = simpleField != null ? parentWithStitchKeysAsFields(parent) : null;
   const parentFastKey =
     simpleField != null && stampedParent != null ? stampedParent[simpleField] : undefined;
