@@ -5,6 +5,7 @@ const { compose, container, serve } = createTenv(__dirname);
 /**
  * Upstream: mock-sap 0.23.0 (S/4HANA-like OData V4 product API).
  * Image: python:3.12-slim + pip install (no published mock-sap registry tag).
+ * Compose loads `$metadata` from the live container (not a checked-in fixture).
  * See ./Dockerfile for a bakeable image.
  */
 describe('SAP S/4HANA-like OData V4 product service (parentheses keys, multipart batch)', () => {

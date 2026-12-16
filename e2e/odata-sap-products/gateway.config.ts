@@ -1,9 +1,9 @@
 import { defineConfig } from '@graphql-hive/gateway';
-import { useSapODataCsrf } from '@graphql-mesh/plugin-sap-odata-csrf';
+import { useSapODataCsrf } from './useSapODataCsrf.js';
 
 /**
- * CSRF for mutating OData / `$batch` against mock-sap via the Mesh/Gateway
- * `@graphql-mesh/plugin-sap-odata-csrf` package (not transport-connect).
+ * Inline SAP Gateway CSRF `onFetch` pattern (copy-paste from docs Examples).
+ * Not a published plugin package; transport-connect stays CSRF-free.
  */
 export const gatewayConfig = defineConfig({
   maskedErrors: false,

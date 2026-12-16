@@ -1,7 +1,7 @@
 ---
 description:
   S/4HANA-like OData V4 product service -- parentheses entity keys, multipart batch, and CSRF as a
-  Gateway plugin (e2e fixture with mock-sap)
+  copy-paste Gateway onFetch example (e2e against live mock-sap)
 ---
 
 import { Callout } from '@theguild/components'
@@ -18,15 +18,19 @@ import { ConceptRef } from '../../../components/v2-directive-ref'
 
 How we wire Mesh Compose + Hive Gateway to an S/4-style **API_PRODUCT** OData V4 service:
 
-| Concern                                       | Where                                                     |
-| --------------------------------------------- | --------------------------------------------------------- |
-| Parentheses entity keys (`Product('…')`)      | `entityKeyFormat: 'parentheses'` on `loadODataSubgraph`   |
-| Multipart `$batch` (CRLF, path-relative URLs) | `batch: 'multipart'` + `transport-connect`                |
-| CSRF for POST / `$batch`                      | `@graphql-mesh/plugin-sap-odata-csrf` (Gateway `onFetch`) |
+| Concern                                       | Where                                                   |
+| --------------------------------------------- | ------------------------------------------------------- |
+| Parentheses entity keys (`Product('…')`)      | `entityKeyFormat: 'parentheses'` on `loadODataSubgraph` |
+| Multipart `$batch` (CRLF, path-relative URLs) | `batch: 'multipart'` + `transport-connect`              |
+| CSRF for POST / `$batch`                      | Copy-paste Hive Gateway `onFetch` helper (below)        |
 
-CSRF is **not** baked into `@omnigraph/odata` or `transport-connect`.
+CSRF is **not** a published Mesh package and is **not** baked into `@omnigraph/odata` or
+`transport-connect`.
 
 ## Compose
+
+`$metadata` is loaded from the live service (`{endpoint}/$metadata`). Do not pin a checked-in
+metadata file for this flow.
 
 ```ts
 import { defineConfig } from '@graphql-mesh/compose-cli'
@@ -37,6 +41,7 @@ export const composeConfig = defineConfig({
     {
       sourceHandler: loadODataSubgraph('ProductService', {
         endpoint: 'https://host/sap/opu/odata4/sap/api_product/srvd_a2x/sap/api_product/0001/',
+        // no `source:` — fetch $metadata from the endpoint
         entityKeyFormat: 'parentheses',
         batch: 'multipart',
         expandNavProps: true
@@ -49,24 +54,91 @@ export const composeConfig = defineConfig({
 Emitted entity lookup paths look like `/Product('{$args.Product}')` instead of the historical
 `/Product/{$args.Product}/` key-as-segment form.
 
-## Gateway CSRF plugin
+## Gateway CSRF (`onFetch` copy-paste)
+
+Drop this helper into your `gateway.config.ts` (or adapt it). There is **no**
+`@graphql-mesh/plugin-sap-odata-csrf` package.
 
 ```ts
+import type { GatewayPlugin } from '@graphql-hive/gateway'
 import { defineConfig } from '@graphql-hive/gateway'
-import { useSapODataCsrf } from '@graphql-mesh/plugin-sap-odata-csrf'
+import { getHeadersObj } from '@graphql-mesh/utils'
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MERGE'])
+
+function useSapODataCsrf(): GatewayPlugin {
+  const headerName = 'x-csrf-token'
+  let cached: { token: string; cookie?: string; root: string } | undefined
+  let inflight: Promise<{ token: string; cookie?: string; root: string }> | undefined
+
+  function csrfRootFromRequestUrl(requestUrl: string): string {
+    try {
+      const u = new URL(requestUrl)
+      u.pathname = u.pathname.replace(/\/\$batch\/?$/i, '')
+      u.search = ''
+      u.hash = ''
+      return u.toString().replace(/\/+$/, '')
+    } catch {
+      return String(requestUrl)
+        .replace(/\/\$batch\/?$/i, '')
+        .replace(/\/+$/, '')
+    }
+  }
+
+  return {
+    onFetch({ url, options, setOptions, fetchFn }) {
+      const method = (options.method || 'GET').toUpperCase()
+      if (!MUTATING.has(method)) return
+      const headers = getHeadersObj(options.headers || {})
+      const existing = headers[headerName] || headers['X-CSRF-Token']
+      if (existing && !/^(fetch|required)$/i.test(String(existing))) return
+      const root = csrfRootFromRequestUrl(String(url))
+      if (!inflight) {
+        inflight = (async () => {
+          if (cached?.token && cached.root === root) return cached
+          const res = await fetchFn(root, {
+            method: 'GET',
+            headers: { ...headers, [headerName]: 'Fetch' },
+            signal: options.signal || undefined
+          })
+          const token = res.headers.get(headerName) || res.headers.get('X-CSRF-Token')
+          if (!token || /^(fetch|required)$/i.test(token)) {
+            throw new Error(`SAP OData CSRF fetch did not return ${headerName} from ${root}`)
+          }
+          const setCookie =
+            typeof (res.headers as any).getSetCookie === 'function'
+              ? (res.headers as any).getSetCookie().map((c: string) => c.split(';')[0])
+              : [res.headers.get('set-cookie')?.split(';')[0]].filter(Boolean)
+          cached = {
+            token,
+            cookie: setCookie.length ? setCookie.join('; ') : undefined,
+            root
+          }
+          return cached
+        })().finally(() => {
+          inflight = undefined
+        })
+      }
+      return inflight.then(entry => {
+        const next = { ...headers, [headerName]: entry.token }
+        if (entry.cookie) {
+          next.cookie = [headers.cookie, entry.cookie].filter(Boolean).join('; ')
+        }
+        setOptions({ ...options, headers: next })
+      })
+    }
+  }
+}
 
 export const gatewayConfig = defineConfig({
   plugins: () => [useSapODataCsrf()]
 })
 ```
 
-The plugin fetches `X-CSRF-Token: Fetch` against the service root (or strips `/$batch` from the
-outgoing URL), then attaches the token and session cookies on mutating upstream calls.
-
 ## Local mock / e2e
 
-No published Docker Hub image for mock-sap. The e2e spins up **`python:3.12-slim`** and
-`pip install mock-sap==0.23.0` (S/4-like product URLs, multipart `$batch`, CSRF).
+No published Docker Hub image for mock-sap. The e2e spins up **`python:3.12-slim`**,
+`pip install mock-sap==0.23.0`, and composes against that container’s live `$metadata`.
 
 ```sh
 yarn test:e2e e2e/odata-sap-products

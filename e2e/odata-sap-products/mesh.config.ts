@@ -8,14 +8,15 @@ const productServiceRoot = `http://127.0.0.1:${opts.getServicePort('mock-sap')}/
 
 /**
  * SAP S/4HANA-like OData V4 product service (mock-sap) → Connectors.
- * Parentheses entity keys + multipart `$batch`. CSRF is
- * `@graphql-mesh/plugin-sap-odata-csrf` on the gateway (see gateway.config.ts).
+ * `$metadata` is fetched live from `{endpoint}/$metadata` (no pinned fixture).
+ * CSRF is an inline Hive Gateway onFetch helper (see gateway.config.ts / docs Examples).
  */
 export const composeConfig = defineConfig({
   subgraphs: [
     {
       sourceHandler: loadODataSubgraph('ProductService', {
         endpoint: `${productServiceRoot}/`,
+        // No `source:` — compose pulls $metadata from the running mock-sap container.
         entityKeyFormat: 'parentheses',
         batch: 'multipart',
         expandNavProps: true,

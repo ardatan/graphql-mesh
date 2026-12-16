@@ -5230,7 +5230,7 @@ __metadata:
   resolution: "@e2e/odata-sap-products@workspace:e2e/odata-sap-products"
   dependencies:
     "@graphql-hive/gateway": "npm:^3.1.0"
-    "@graphql-mesh/plugin-sap-odata-csrf": "workspace:*"
+    "@graphql-mesh/utils": "workspace:*"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -9440,21 +9440,6 @@ __metadata:
     cache-control-parser: "npm:^2.2.0"
     graphql: "npm:17.1.0"
     graphql-yoga: "npm:^6.1.1"
-    tslib: "npm:^2.9.1"
-  peerDependencies:
-    graphql: ^16.0.0 || ^17.0.0
-  languageName: unknown
-  linkType: soft
-
-"@graphql-mesh/plugin-sap-odata-csrf@workspace:*, @graphql-mesh/plugin-sap-odata-csrf@workspace:packages/plugins/sap-odata-csrf":
-  version: 0.0.0-use.local
-  resolution: "@graphql-mesh/plugin-sap-odata-csrf@workspace:packages/plugins/sap-odata-csrf"
-  dependencies:
-    "@graphql-mesh/runtime": "workspace:*"
-    "@graphql-mesh/types": "npm:^0.108.1"
-    "@graphql-mesh/utils": "npm:^0.108.4"
-    "@whatwg-node/fetch": "npm:^0.12.1"
-    graphql: "npm:17.1.0"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
