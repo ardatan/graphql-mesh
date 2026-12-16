@@ -22,4 +22,9 @@ export type JSONSelectionExtras = {
    * `$` stays the enclosing selection root / parent; only `@` moves with the method.
    */
   at?: any;
+  /**
+   * Object-literal match arms (`[@, { postal_code }]`) project bare fields from this
+   * value while `$` / `$.…` keep the enclosing selection root.
+   */
+  objectLitRoot?: any;
 };

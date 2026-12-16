@@ -314,6 +314,25 @@ function isJsonPrimitiveSchema(schema: JSONSchemaObject): boolean {
   );
 }
 
+/**
+ * Membership extensions for Connectors closed-union emit.
+ * `patternProperties` still admit undeclared keys, so stamp them when present
+ * even alongside `additionalProperties: false`.
+ */
+function objectMembershipExtensions(subSchema: {
+  additionalProperties?: unknown;
+  patternProperties?: unknown;
+}): { additionalProperties?: false; patternProperties?: true } {
+  return {
+    ...(subSchema.additionalProperties === false ? { additionalProperties: false as const } : {}),
+    ...(subSchema.patternProperties &&
+    typeof subSchema.patternProperties === 'object' &&
+    Object.keys(subSchema.patternProperties as object).length > 0
+      ? { patternProperties: true as const }
+      : {}),
+  };
+}
+
 export function getComposerFromJSONSchema({
   subgraphName,
   schema,
@@ -1007,6 +1026,7 @@ export function getComposerFromJSONSchema({
             deprecated: subSchema.deprecated,
           };
         }
+        const closedObjectExtensions = objectMembershipExtensions(subSchema);
         const config = {
           name: getValidTypeName({
             schemaComposer,
@@ -1018,6 +1038,7 @@ export function getComposerFromJSONSchema({
           directives: [] as Directive[],
           extensions: {
             default: subSchema.default,
+            ...closedObjectExtensions,
           },
         };
 
@@ -1062,6 +1083,7 @@ export function getComposerFromJSONSchema({
             directives,
             extensions: {
               default: subSchema.default,
+              ...closedObjectExtensions,
             },
           }),
           output: subSchema.discriminator
@@ -1070,12 +1092,16 @@ export function getComposerFromJSONSchema({
           ...subSchema,
           ...(subSchema.properties ? { properties: { ...subSchema.properties } } : {}),
           ...(subSchema.allOf ? { allOf: [...subSchema.allOf] } : {}),
-          ...(subSchema.additionalProperties
+          // Keep `additionalProperties: false` (falsy) so closed oneOf members
+          // can be detected later for Connectors abstract-type emit.
+          ...('additionalProperties' in subSchema
             ? {
                 additionalProperties:
                   subSchema.additionalProperties === true
                     ? true
-                    : { ...subSchema.additionalProperties },
+                    : subSchema.additionalProperties === false
+                      ? false
+                      : { ...(subSchema.additionalProperties as object) },
               }
             : {}),
           ...(subSchema.discriminatorMapping
@@ -1334,6 +1360,7 @@ export function getComposerFromJSONSchema({
         (subSchemaAndTypeComposers.output as ObjectTypeComposer).setExtensions({
           // validateWithJSONSchema,
           default: subSchemaAndTypeComposers.default,
+          ...objectMembershipExtensions(subSchemaAndTypeComposers),
         });
 
         if (ableToUseGraphQLInputObjectType) {
@@ -1355,6 +1382,7 @@ export function getComposerFromJSONSchema({
           }
           (subSchemaAndTypeComposers.input as InputTypeComposer).setExtensions({
             default: subSchemaAndTypeComposers.default,
+            ...objectMembershipExtensions(subSchemaAndTypeComposers),
           });
         } else {
           subSchemaAndTypeComposers.input = schemaComposer.getAnyTC(GraphQLJSON);
@@ -1522,6 +1550,7 @@ export function getComposerFromJSONSchema({
         (outputTypeComposer as ObjectTypeComposer).setExtensions({
           // validateWithJSONSchema,
           default: subSchemaAndTypeComposers.default,
+          ...objectMembershipExtensions(subSchemaAndTypeComposers),
         });
 
         let inputTypeComposer = subSchemaAndTypeComposers.input;
@@ -1548,6 +1577,7 @@ export function getComposerFromJSONSchema({
           }
           (inputTypeComposer as InputTypeComposer).setExtensions({
             default: subSchemaAndTypeComposers.default,
+            ...objectMembershipExtensions(subSchemaAndTypeComposers),
           });
         } else {
           subSchemaAndTypeComposers.input = schemaComposer.getAnyTC(GraphQLJSON);
@@ -1756,6 +1786,17 @@ export function getComposerFromJSONSchema({
                 (output as ObjectTypeComposer).makeFieldNonNull(requiredFieldName);
               }
             }
+            // Plain `type: object` (no allOf/anyOf) must keep closed-membership on the TC
+            // so Connectors abstract oneOf emit can require `additionalProperties: false`.
+            {
+              const membership = objectMembershipExtensions(subSchemaAndTypeComposers);
+              if (Object.keys(membership).length) {
+                (output as ObjectTypeComposer).setExtensions({
+                  ...((output as ObjectTypeComposer).getExtensions() || {}),
+                  ...membership,
+                });
+              }
+            }
           }
           let input = subSchemaAndTypeComposers.input;
           if (Object.keys(inputFieldMap).length === 0) {
@@ -1768,6 +1809,15 @@ export function getComposerFromJSONSchema({
               const field = (input as InputTypeComposer).getField(sanitizedFieldName);
               if (!isNonNullType(field.type.getType()) && !field.extensions?.nullable) {
                 (input as InputTypeComposer).makeFieldNonNull(requiredFieldName);
+              }
+            }
+            {
+              const membership = objectMembershipExtensions(subSchemaAndTypeComposers);
+              if (Object.keys(membership).length) {
+                (input as InputTypeComposer).setExtensions({
+                  ...((input as InputTypeComposer).getExtensions() || {}),
+                  ...membership,
+                });
               }
             }
           }

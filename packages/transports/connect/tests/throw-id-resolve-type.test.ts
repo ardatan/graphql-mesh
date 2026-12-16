@@ -1,5 +1,6 @@
 import {
   buildSchema,
+  GraphQLNonNull,
   GraphQLObjectType,
   GraphQLString,
   GraphQLUnionType,
@@ -204,6 +205,139 @@ describe('abstract resolveType __throw_* discriminators', () => {
     const first = union.resolveType!;
     processDirectives(schema, { preserveExistingFieldResolvers: true });
     expect(union.resolveType).toBe(first);
+  });
+
+  it('open oneOf: skips NonNull fields that have their own @connect (#10198)', () => {
+    const Foo = new GraphQLObjectType({
+      name: 'FooLink',
+      fields: { id: { type: GraphQLString } },
+    });
+    const A = new GraphQLObjectType({
+      name: 'ConnectA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        link: {
+          type: new GraphQLNonNull(Foo),
+          extensions: {
+            directives: {
+              connect: [{ source: 'S', http: { GET: '/foo' }, selection: 'id' }],
+            },
+          },
+        },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'ConnectB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    // Payload only has A's payload-backed required field; `link` is resolved later.
+    const payload = { x: 'v' };
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('ConnectA');
+  });
+
+  it('open oneOf: skips NonNull fields with application resolvers (#10198)', () => {
+    const A = new GraphQLObjectType({
+      name: 'AppResolveA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        computed: {
+          type: new GraphQLNonNull(GraphQLString),
+          resolve: () => 'from-app',
+        },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'AppResolveB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    const payload = { x: 'v' };
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('AppResolveA');
+  });
+
+  it('open oneOf: xmlScalarUnwrap still counts as payload-backed required (#10198)', () => {
+    const sdl = `
+      union Result = OpenA | OpenB
+      type OpenA { x: String! name: String! aux: String }
+      type OpenB { y: String! }
+      type Query { r: Result }
+    `;
+    const schema = processDirectives(buildSchema(sdl), {});
+    const OpenA = schema.getType('OpenA') as GraphQLObjectType;
+    const OpenB = schema.getType('OpenB') as GraphQLObjectType;
+    // processDirectives installs xmlScalarUnwrap on ordinary scalar fields.
+    expect(OpenA.getFields().name.resolve?.name).toBe('xmlScalarUnwrap');
+    const resolveType = getTypeResolverForAbstractType({ possibleTypes: [OpenA, OpenB] });
+    // Null-valued required `name` must still invalidate A despite xmlScalarUnwrap.
+    const payload = { x: 'extra', name: null, aux: 'extra', y: 'B' };
+    expect(resolveType(payload, null as any, null as any, null as any)).toBe('OpenB');
+  });
+
+  it('open oneOf: application resolver named xmlScalarUnwrap is not payload-backed (#10198)', () => {
+    function xmlScalarUnwrap() {
+      return 'app';
+    }
+    const A = new GraphQLObjectType({
+      name: 'NameCollideA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        computed: {
+          type: new GraphQLNonNull(GraphQLString),
+          resolve: xmlScalarUnwrap,
+        },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'NameCollideB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    // Unmarked app resolver keeps the same name but must not require payload keys.
+    const payload = { x: 'v' };
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('NameCollideA');
+  });
+
+  it('open oneOf: extra keys do not beat a valid member missing required fields (#10198)', () => {
+    const A = new GraphQLObjectType({
+      name: 'OpenA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        name: { type: new GraphQLNonNull(GraphQLString) },
+        aux: { type: GraphQLString },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'OpenB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    // Valid only for B (A requires name). Extra keys match A's optional/required-but-present fields.
+    const payload = { x: 'extra', aux: 'extra', y: 'B' };
+
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('OpenB');
+
+    // Reversed member order must still prefer the valid member (not last-with-same-score).
+    const ba = getTypeResolverForAbstractType({ possibleTypes: [B, A] });
+    expect(ba(payload, null as any, null as any, null as any)).toBe('OpenB');
+
+    // Null-valued required field on A still invalidates A (key present is not enough).
+    const nullName = { x: 'extra', name: null, aux: 'extra', y: 'B' };
+    expect(ab(nullName, null as any, null as any, null as any)).toBe('OpenB');
+    expect(ba(nullName, null as any, null as any, null as any)).toBe('OpenB');
+
+    // Reverse direction: valid only for A (no B-required `y`).
+    const aOnly = { x: 'ok', name: 'n', aux: 'extra' };
+    expect(ab(aOnly, null as any, null as any, null as any)).toBe('OpenA');
+    expect(ba(aOnly, null as any, null as any, null as any)).toBe('OpenA');
   });
 
   it('rebuilds generated resolveType when a member gains fields under preserveExisting', () => {
