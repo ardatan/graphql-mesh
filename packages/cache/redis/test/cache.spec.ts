@@ -10,6 +10,7 @@ jest.mock('ioredis', () => {
   const mockInstance = () => ({
     connect: jest.fn(),
     disconnect: jest.fn(),
+    nodes: jest.fn(() => []),
     on: jest.fn(),
     once: jest.fn(),
   });
