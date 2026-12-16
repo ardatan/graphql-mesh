@@ -1,5 +1,17 @@
 # @graphql-mesh/fusion-runtime
 
+## 3.0.10
+
+### Patch Changes
+
+- Updated dependencies
+  [[`bedcda1`](https://github.com/ardatan/graphql-mesh/commit/bedcda1447b0dd9190609334535598fa7077b554)]:
+  - @graphql-tools/stitch@12.0.9
+  - @graphql-tools/delegate@14.0.5
+  - @graphql-tools/federation@6.0.10
+  - @graphql-tools/wrap@12.0.6
+  - @graphql-tools/stitching-directives@5.0.6
+
 ## 3.0.9
 
 ### Patch Changes

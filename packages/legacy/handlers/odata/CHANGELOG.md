@@ -1,5 +1,13 @@
 # @graphql-mesh/odata
 
+## 0.110.2
+
+### Patch Changes
+
+- Updated dependencies
+  [[`ae16378`](https://github.com/ardatan/graphql-mesh/commit/ae16378da44fa81793097dd2c0a2f79765c9b912)]:
+  - @omnigraph/odata@0.7.0
+
 ## 0.110.1
 
 ### Patch Changes

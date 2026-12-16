@@ -1,5 +1,13 @@
 # @omnigraph/thrift
 
+## 0.13.1
+
+### Patch Changes
+
+- Updated dependencies
+  [[`ae16378`](https://github.com/ardatan/graphql-mesh/commit/ae16378da44fa81793097dd2c0a2f79765c9b912)]:
+  - @graphql-mesh/transport-connect@0.14.0
+
 ## 0.13.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@omnigraph/raml",
-  "version": "0.113.2",
+  "version": "0.113.3",
   "type": "module",
   "repository": {
     "type": "git",
@@ -41,9 +41,9 @@
     "@graphql-mesh/string-interpolation": "^0.6.4",
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.4",
-    "@graphql-tools/delegate": "^14.0.4",
+    "@graphql-tools/delegate": "^14.0.5",
     "@graphql-tools/utils": "^13.2.3",
-    "@omnigraph/json-schema": "0.114.0",
+    "@omnigraph/json-schema": "0.114.1",
     "@whatwg-node/fetch": "^0.12.1",
     "change-case": "4.1.2",
     "json-machete": "^0.98.1",

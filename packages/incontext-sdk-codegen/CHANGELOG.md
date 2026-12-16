@@ -1,5 +1,14 @@
 # @graphql-mesh/incontext-sdk-codegen
 
+## 0.4.10
+
+### Patch Changes
+
+- Updated dependencies
+  [[`bedcda1`](https://github.com/ardatan/graphql-mesh/commit/bedcda1447b0dd9190609334535598fa7077b554)]:
+  - @graphql-tools/wrap@12.0.6
+  - @graphql-mesh/fusion-runtime@3.0.10
+
 ## 0.4.9
 
 ### Patch Changes

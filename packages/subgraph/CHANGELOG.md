@@ -1,5 +1,16 @@
 # @graphql-mesh/subgraph
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies
+  [[`ae16378`](https://github.com/ardatan/graphql-mesh/commit/ae16378da44fa81793097dd2c0a2f79765c9b912),
+  [`bedcda1`](https://github.com/ardatan/graphql-mesh/commit/bedcda1447b0dd9190609334535598fa7077b554)]:
+  - @graphql-mesh/transport-connect@0.14.0
+  - @graphql-tools/delegate@14.0.5
+  - @graphql-tools/wrap@12.0.6
+
 ## 0.1.5
 
 ### Patch Changes

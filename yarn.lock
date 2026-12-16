@@ -5305,7 +5305,7 @@ __metadata:
     "@graphql-codegen/cli": "npm:^8.0.0"
     "@graphql-hive/gateway": "npm:^3.1.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.0"
-    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.9"
+    "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.10"
     "@omnigraph/openapi": "npm:^0.113.2"
     graphql: "npm:17.1.0"
     graphql-scalars: "npm:^2.0.1"
@@ -5551,7 +5551,7 @@ __metadata:
     "@creditkarma/thrift-server-express": "npm:^1.0.4"
     "@creditkarma/thrift-typescript": "npm:^3.7.6"
     "@graphql-hive/gateway": "npm:^3.1.0"
-    "@omnigraph/thrift": "npm:^0.13.0"
+    "@omnigraph/thrift": "npm:^0.13.1"
     "@types/express": "npm:^5.0.6"
     express: "npm:^5.3.0"
     graphql: "npm:^17.1.0"
@@ -6871,7 +6871,7 @@ __metadata:
   resolution: "@examples/odata-microsoft@workspace:examples/odata-microsoft"
   dependencies:
     "@graphql-mesh/cli": "npm:0.104.3"
-    "@graphql-mesh/odata": "npm:0.110.1"
+    "@graphql-mesh/odata": "npm:0.110.2"
     cross-env: "npm:10.1.0"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -6883,7 +6883,7 @@ __metadata:
   dependencies:
     "@graphql-mesh/cli": "npm:0.104.3"
     "@graphql-mesh/config": "npm:0.112.2"
-    "@graphql-mesh/odata": "npm:0.110.1"
+    "@graphql-mesh/odata": "npm:0.110.2"
     "@graphql-mesh/runtime": "npm:0.110.1"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:17.1.0"
@@ -6898,7 +6898,7 @@ __metadata:
   dependencies:
     "@graphql-mesh/cli": "npm:0.104.3"
     "@graphql-mesh/config": "npm:0.112.2"
-    "@graphql-mesh/odata": "npm:0.110.1"
+    "@graphql-mesh/odata": "npm:0.110.2"
     "@graphql-mesh/runtime": "npm:0.110.1"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -6909,7 +6909,7 @@ __metadata:
   resolution: "@examples/odata-trippin@workspace:examples/odata-trippin"
   dependencies:
     "@graphql-mesh/cli": "npm:0.104.3"
-    "@graphql-mesh/odata": "npm:0.110.1"
+    "@graphql-mesh/odata": "npm:0.110.2"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -8786,7 +8786,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/fusion-composition@npm:^0.12.0, @graphql-mesh/fusion-composition@npm:^0.12.5, @graphql-mesh/fusion-composition@npm:^0.12.6, @graphql-mesh/fusion-composition@workspace:packages/fusion/composition":
+"@graphql-mesh/fusion-composition@npm:^0.12.0, @graphql-mesh/fusion-composition@npm:^0.12.5, @graphql-mesh/fusion-composition@npm:^0.12.6, @graphql-mesh/fusion-composition@npm:^0.12.7, @graphql-mesh/fusion-composition@workspace:packages/fusion/composition":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/fusion-composition@workspace:packages/fusion/composition"
   dependencies:
@@ -8969,7 +8969,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/incontext-sdk-codegen@npm:^0.4.9, @graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen":
+"@graphql-mesh/incontext-sdk-codegen@npm:^0.4.10, @graphql-mesh/incontext-sdk-codegen@npm:^0.4.9, @graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/incontext-sdk-codegen@workspace:packages/incontext-sdk-codegen"
   dependencies:
@@ -9144,7 +9144,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/odata@npm:0.110.1, @graphql-mesh/odata@workspace:packages/legacy/handlers/odata":
+"@graphql-mesh/odata@npm:0.110.2, @graphql-mesh/odata@workspace:packages/legacy/handlers/odata":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/odata@workspace:packages/legacy/handlers/odata"
   dependencies:
@@ -9152,7 +9152,7 @@ __metadata:
     "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/store": "npm:^0.108.1"
     "@graphql-mesh/types": "npm:^0.108.1"
-    "@omnigraph/odata": "npm:^0.6.1"
+    "@omnigraph/odata": "npm:^0.7.0"
     graphql: "npm:17.1.0"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -9610,7 +9610,7 @@ __metadata:
     "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "workspace:*"
     "@graphql-mesh/transport-common": "npm:^2.0.5"
-    "@graphql-mesh/transport-connect": "npm:^0.13.5"
+    "@graphql-mesh/transport-connect": "npm:^0.14.0"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.4"
     "@graphql-tools/delegate": "workspace:*"
@@ -9988,7 +9988,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/transport-connect@npm:^0.13.0, @graphql-mesh/transport-connect@npm:^0.13.4, @graphql-mesh/transport-connect@npm:^0.13.5, @graphql-mesh/transport-connect@workspace:*, @graphql-mesh/transport-connect@workspace:packages/transports/connect":
+"@graphql-mesh/transport-connect@npm:^0.14.0, @graphql-mesh/transport-connect@workspace:*, @graphql-mesh/transport-connect@workspace:packages/transports/connect":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/transport-connect@workspace:packages/transports/connect"
   dependencies:
@@ -13919,20 +13919,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@omnigraph/json-schema@npm:0.114.0, @omnigraph/json-schema@npm:^0.114.0, @omnigraph/json-schema@workspace:*, @omnigraph/json-schema@workspace:^, @omnigraph/json-schema@workspace:packages/loaders/json-schema":
+"@omnigraph/json-schema@npm:0.114.1, @omnigraph/json-schema@npm:^0.114.0, @omnigraph/json-schema@workspace:*, @omnigraph/json-schema@workspace:^, @omnigraph/json-schema@workspace:packages/loaders/json-schema":
   version: 0.0.0-use.local
   resolution: "@omnigraph/json-schema@workspace:packages/loaders/json-schema"
   dependencies:
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-hive/pubsub": "npm:^3.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
-    "@graphql-mesh/fusion-composition": "npm:^0.12.6"
+    "@graphql-mesh/fusion-composition": "npm:^0.12.7"
     "@graphql-mesh/string-interpolation": "npm:^0.6.4"
     "@graphql-mesh/transport-common": "npm:^2.0.5"
-    "@graphql-mesh/transport-connect": "npm:^0.13.5"
+    "@graphql-mesh/transport-connect": "npm:^0.14.0"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.4"
-    "@graphql-tools/delegate": "npm:^14.0.4"
+    "@graphql-tools/delegate": "npm:^14.0.5"
     "@graphql-tools/executor": "npm:^4.1.10"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@json-schema-tools/meta-schema": "npm:^1.8.3"
@@ -13996,7 +13996,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@omnigraph/odata@npm:^0.6.1, @omnigraph/odata@workspace:packages/loaders/odata":
+"@omnigraph/odata@npm:^0.7.0, @omnigraph/odata@workspace:packages/loaders/odata":
   version: 0.0.0-use.local
   resolution: "@omnigraph/odata@workspace:packages/loaders/odata"
   dependencies:
@@ -14005,10 +14005,10 @@ __metadata:
     "@graphql-mesh/store": "npm:^0.108.1"
     "@graphql-mesh/string-interpolation": "npm:^0.6.3"
     "@graphql-mesh/transport-common": "npm:^2.0.4"
-    "@graphql-mesh/transport-connect": "npm:^0.13.4"
+    "@graphql-mesh/transport-connect": "npm:^0.14.0"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.3"
-    "@graphql-tools/delegate": "npm:^14.0.3"
+    "@graphql-tools/delegate": "npm:^14.0.5"
     "@graphql-tools/utils": "npm:^13.2.3"
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
@@ -14085,9 +14085,9 @@ __metadata:
     "@graphql-mesh/string-interpolation": "npm:^0.6.4"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.4"
-    "@graphql-tools/delegate": "npm:^14.0.4"
+    "@graphql-tools/delegate": "npm:^14.0.5"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@omnigraph/json-schema": "npm:0.114.0"
+    "@omnigraph/json-schema": "npm:0.114.1"
     "@whatwg-node/fetch": "npm:^0.12.1"
     change-case: "npm:4.1.2"
     graphql: "npm:17.1.0"
@@ -14107,7 +14107,7 @@ __metadata:
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.0"
     "@graphql-mesh/transport-common": "npm:^2.0.1"
-    "@graphql-mesh/transport-connect": "npm:^0.13.0"
+    "@graphql-mesh/transport-connect": "npm:^0.14.0"
     "@graphql-mesh/types": "npm:^0.108.0"
     "@graphql-mesh/utils": "npm:^0.108.0"
     "@graphql-tools/utils": "npm:^13.2.3"
@@ -14148,7 +14148,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@omnigraph/thrift@npm:^0.13.0, @omnigraph/thrift@workspace:packages/loaders/thrift":
+"@omnigraph/thrift@npm:^0.13.0, @omnigraph/thrift@npm:^0.13.1, @omnigraph/thrift@workspace:packages/loaders/thrift":
   version: 0.0.0-use.local
   resolution: "@omnigraph/thrift@workspace:packages/loaders/thrift"
   dependencies:
@@ -14157,7 +14157,7 @@ __metadata:
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.0"
-    "@graphql-mesh/transport-connect": "npm:^0.13.0"
+    "@graphql-mesh/transport-connect": "npm:^0.14.0"
     "@graphql-mesh/transport-thrift": "npm:^0.13.0"
     "@graphql-mesh/types": "npm:^0.108.0"
     "@graphql-mesh/utils": "npm:^0.108.0"
