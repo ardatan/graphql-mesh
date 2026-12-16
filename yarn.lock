@@ -5242,6 +5242,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/openapi-connect-cycles@workspace:e2e/openapi-connect-cycles":
+  version: 0.0.0-use.local
+  resolution: "@e2e/openapi-connect-cycles@workspace:e2e/openapi-connect-cycles"
+  dependencies:
+    "@graphql-hive/gateway": "npm:^3.1.0"
+    "@graphql-mesh/compose-cli": "workspace:*"
+    "@omnigraph/openapi": "workspace:*"
+    fets: "npm:^0.8.14"
+    graphql: "npm:17.1.0"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/openapi-entity-stubs@workspace:e2e/openapi-entity-stubs":
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-entity-stubs@workspace:e2e/openapi-entity-stubs"

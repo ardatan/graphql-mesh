@@ -56,6 +56,19 @@ export interface ConnectSelectionOptions {
    * @example 'leavesOnly'
    */
   overLimit?: ConnectSelectionOverLimit;
+  /**
+   * When a field is a **direct self-ref** (`User.friends: [User]`), Mesh selection
+   * emit hits the cycle/`visited` limit and omits the nest — Apollo Router then
+   * fails with `CONNECTORS_UNRESOLVED_FIELD` or `CIRCULAR_REFERENCE`.
+   *
+   * When `true` (default), rewrite those fields to a scalar-leaf wrapper type
+   * (`User_friends`) so `@connect(selection:)` can map `friends { id name }`
+   * without a selection cycle. Set `false` to keep the GraphQL self-ref (Hive
+   * may still run; Router dual-run will not).
+   *
+   * @default true
+   */
+  breakCycles?: boolean;
 }
 
 /**
