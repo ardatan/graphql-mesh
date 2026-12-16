@@ -2168,18 +2168,10 @@ function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, bl
   // Prefer remapped enum/`->match` with passthrough fallback over bare: non-matching
   // values (e.g. Int sibling) still flow through `[@, @]`, while the enum member keeps
   // its JSON→GQL mapping after `@enum` is stripped (Architecture Finding on #10198).
+  // Else keep existing (remapped wins, conflicting remaps keep first, bare/alias keep first).
   if (!existingRemap && incomingRemap) {
     merged.set(key, block);
-    return;
   }
-  if (existingRemap && !incomingRemap) {
-    return;
-  }
-  if (existingRemap && incomingRemap) {
-    // Distinct transforms: keep the first complete expression (do not emit bare key).
-    return;
-  }
-  // Else both bare/alias differ — keep first.
 }
 
 /**
