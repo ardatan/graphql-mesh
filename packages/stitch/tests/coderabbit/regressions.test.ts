@@ -943,6 +943,65 @@ describe('CodeRabbit stitch regressions', () => {
       expect(a.leaf).not.toBe(cyclic);
     });
 
+    it('gives each request its own Date/Map default without sharing plan state', async () => {
+      const { compileVariableCoercers } =
+        await import('../../src/backbone/plan/variableCoercers.js');
+      const Any = new GraphQLScalarType({
+        name: 'Any',
+        serialize: value => value,
+        parseValue: value => value,
+      });
+      const planDate = new Date('2020-01-02T00:00:00.000Z');
+      const planMap = new Map<string, number>([['n', 1]]);
+      const Holder = new GraphQLInputObjectType({
+        name: 'Holder',
+        fields: () => ({
+          when: { type: Any, defaultValue: planDate },
+          bag: { type: Any, defaultValue: planMap },
+        }),
+      });
+      const Query = new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          ping: {
+            type: GraphQLString,
+            args: { holder: { type: Holder } },
+          },
+        },
+      });
+      const schema = new GraphQLSchema({ query: Query, types: [Holder, Any] });
+      const operation = parse(/* GraphQL */ `
+        query ($holder: Holder) {
+          ping
+        }
+      `).definitions[0] as OperationDefinitionNode;
+      const coercers = compileVariableCoercers(schema, operation)!;
+      const first = coercers.get('holder')!.coerce({});
+      expect(first.ok).toBe(true);
+      if (!first.ok) {
+        return;
+      }
+      const a = first.value as { when: Date; bag: Map<string, number> };
+      // Duck-type: Jest can see a different Date/Map realm than structuredClone.
+      expect(Object.prototype.toString.call(a.when)).toBe('[object Date]');
+      expect(a.when).not.toBe(planDate);
+      expect(typeof a.bag.get).toBe('function');
+      expect(a.bag).not.toBe(planMap);
+      a.when.setUTCFullYear(1999);
+      a.bag.set('n', 99);
+
+      const second = coercers.get('holder')!.coerce({});
+      expect(second.ok).toBe(true);
+      if (!second.ok) {
+        return;
+      }
+      const b = second.value as typeof a;
+      expect(b.when.getTime()).toBe(planDate.getTime());
+      expect(b.bag.get('n')).toBe(1);
+      expect(planDate.getUTCFullYear()).toBe(2020);
+      expect(planMap.get('n')).toBe(1);
+    });
+
     it('does not forward inherited Object.constructor as a wire value', async () => {
       const { nodeWireValue, shouldForwardRawNodeVariable } =
         await import('../../src/backbone/execute/variables.js');

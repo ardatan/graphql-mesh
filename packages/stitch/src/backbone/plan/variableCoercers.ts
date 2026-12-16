@@ -66,9 +66,10 @@ function resolveInputDefaultValue(
 /**
  * Per-request copy so resolvers cannot mutate plan-held list/input defaults.
  * Plain data objects and arrays are deep-copied (cycle-safe via one identity
- * map per top-level copy). Opaque scalar runtime values (class instances,
- * method-bearing plain objects) keep identity — `structuredClone` would throw
- * `DataCloneError` on those.
+ * map per top-level copy). Cloneable non-plain values (`Date`, `Map`, …) use
+ * `structuredClone` so each omit gets a fresh instance. Uncloneable opaque
+ * scalar runtimes (method-bearing objects, some class instances) keep identity
+ * — `structuredClone` would throw `DataCloneError` on those.
  */
 function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown {
   if (value == null || typeof value !== 'object') {
@@ -88,7 +89,11 @@ function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
-    return value;
+    try {
+      return structuredClone(value);
+    } catch {
+      return value;
+    }
   }
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
