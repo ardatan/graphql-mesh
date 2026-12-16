@@ -1,28 +1,188 @@
+diff --git a/dist/esm/ApolloServer.js b/dist/esm/ApolloServer.js
+index c3ece18004ee4261e746f33e29fd958abb5d18c3..2f5a5504bc6208a696ce41a336670fcaf0232e35 100644
+--- a/dist/esm/ApolloServer.js
++++ b/dist/esm/ApolloServer.js
+@@ -1,8 +1,8 @@
++import graphql from './loadGraphql.js';
+ import { isNodeLike } from '@apollo/utils.isnodelike';
+ import { InMemoryLRUCache, PrefixingKeyValueCache, } from '@apollo/utils.keyvaluecache';
+ import { makeExecutableSchema } from '@graphql-tools/schema';
+ import resolvable from './utils/resolvable.js';
+-import { GraphQLError, assertValidSchema, print, printSchema, } from 'graphql';
+ import loglevel from 'loglevel';
+ import Negotiator from 'negotiator';
+ import { newCachePolicy } from './cachePolicy.js';
+@@ -20,6 +20,7 @@ import { computeCoreSchemaHash } from './utils/computeCoreSchemaHash.js';
+ import { isDefined } from './utils/isDefined.js';
+ import { SchemaManager } from './utils/schemaManager.js';
+ import { NoIntrospection, createMaxRecursiveSelectionsRule, DEFAULT_MAX_RECURSIVE_SELECTIONS, } from './validationRules/index.js';
++const { GraphQLError, assertValidSchema, print, printSchema } = graphql;
+ function defaultLogger() {
+     const loglevelLogger = loglevel.getLogger('apollo-server');
+     loglevelLogger.setLevel(loglevel.levels.INFO);
+diff --git a/dist/esm/errorNormalize.js b/dist/esm/errorNormalize.js
+index 4ecd43cf3a08b852a8abff868b3677f7e254a716..23c8fd1b370f0b87abc590dce17ac545fdb70396 100644
+--- a/dist/esm/errorNormalize.js
++++ b/dist/esm/errorNormalize.js
+@@ -1,7 +1,8 @@
+-import { GraphQLError, } from 'graphql';
++import graphql from './loadGraphql.js';
+ import { ApolloServerErrorCode } from './errors/index.js';
+ import { mergeHTTPGraphQLHead, newHTTPGraphQLHead } from './runHttpQuery.js';
+ import { HeaderMap } from './utils/HeaderMap.js';
++const { GraphQLError } = graphql;
+ export function normalizeAndFormatErrors(errors, options = {}) {
+     const formatError = options.formatError ?? ((error) => error);
+     const httpFromErrors = newHTTPGraphQLHead();
+diff --git a/dist/esm/errors/index.js b/dist/esm/errors/index.js
+index ec97a832403126b5992c09eff8c7f71cd7ebc3e0..2d6b7cf1e72b197621c5b95e9bb6caf6c2d8e475 100644
+--- a/dist/esm/errors/index.js
++++ b/dist/esm/errors/index.js
+@@ -1,4 +1,5 @@
+-import { GraphQLError } from 'graphql';
++import graphql from '../loadGraphql.js';
++const { GraphQLError } = graphql;
+ export var ApolloServerErrorCode;
+ (function (ApolloServerErrorCode) {
+     ApolloServerErrorCode["INTERNAL_SERVER_ERROR"] = "INTERNAL_SERVER_ERROR";
+diff --git a/dist/esm/internalErrorClasses.js b/dist/esm/internalErrorClasses.js
+index 6cfe81efceaee8838855e64ecd37298f71742257..f13ae8c58384f3b85490a5b7d0acb1db39a8cc43 100644
+--- a/dist/esm/internalErrorClasses.js
++++ b/dist/esm/internalErrorClasses.js
+@@ -1,7 +1,8 @@
+-import { GraphQLError } from 'graphql';
++import graphql from './loadGraphql.js';
+ import { ApolloServerErrorCode } from './errors/index.js';
+ import { newHTTPGraphQLHead } from './runHttpQuery.js';
+ import { HeaderMap } from './utils/HeaderMap.js';
++const { GraphQLError } = graphql;
+ class GraphQLErrorWithCode extends GraphQLError {
+     constructor(message, code, options) {
+         super(message, {
+diff --git a/dist/esm/loadGraphql.js b/dist/esm/loadGraphql.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..26436701c049819e90cf19a1b8e4669151425e41
+--- /dev/null
++++ b/dist/esm/loadGraphql.js
+@@ -0,0 +1,7 @@
++import { createRequire } from 'node:module';
++
++// Force the CJS build of graphql. Apollo Server 6 is ESM-only and would otherwise
++// resolve graphql's ESM entry, while @apollo/subgraph (CJS) loads the CJS entry -
++// two type realms break assertSchema / @cacheControl / instanceof checks.
++const require = createRequire(import.meta.url);
++export default require('graphql');
+diff --git a/dist/esm/plugin/cacheControl/index.js b/dist/esm/plugin/cacheControl/index.js
+index df8a5df363a0d6b3907f82dc6e4c53dad6790164..6a1b126cfaadd1ba7b1261c26be69ab7436aae21 100644
+--- a/dist/esm/plugin/cacheControl/index.js
++++ b/dist/esm/plugin/cacheControl/index.js
+@@ -1,7 +1,8 @@
+-import { getNamedType, isCompositeType, isEnumType, isInterfaceType, isNonNullType, isObjectType, isScalarType, Kind, parse, responsePathAsArray, } from 'graphql';
++import graphql from '../../loadGraphql.js';
+ import { newCachePolicy } from '../../cachePolicy.js';
+ import { internalPlugin } from '../../internalPlugin.js';
+ import { LRUCache } from 'lru-cache';
++const { getNamedType, isCompositeType, isEnumType, isInterfaceType, isNonNullType, isObjectType, isScalarType, Kind, parse, responsePathAsArray } = graphql;
+ export const CACHE_CONTROL_DIRECTIVE_DEFINITION = `enum CacheControlScope {
+   PUBLIC
+   PRIVATE
+diff --git a/dist/esm/plugin/schemaIsSubgraph.js b/dist/esm/plugin/schemaIsSubgraph.js
+index 8a10079b881c43bfcfe009886fcfdb3428bdfc12..76166b7db966051b86e9ffbcb404828920c13f86 100644
+--- a/dist/esm/plugin/schemaIsSubgraph.js
++++ b/dist/esm/plugin/schemaIsSubgraph.js
+@@ -1,4 +1,5 @@
+-import { isObjectType, isScalarType, isNonNullType, } from 'graphql';
++import graphql from '../loadGraphql.js';
++const { isObjectType, isScalarType, isNonNullType } = graphql;
+ export function schemaIsSubgraph(schema) {
+     const serviceType = schema.getType('_Service');
+     if (!isObjectType(serviceType)) {
+diff --git a/dist/esm/plugin/schemaReporting/index.js b/dist/esm/plugin/schemaReporting/index.js
+index 6cf736a9c218af2a8105c6a50b3e696e75671d66..cbcf89c988f88e2ef9f27d85be0987d571c5a0d4 100644
+--- a/dist/esm/plugin/schemaReporting/index.js
++++ b/dist/esm/plugin/schemaReporting/index.js
+@@ -1,10 +1,11 @@
++import graphql from '../../loadGraphql.js';
+ import os from 'os';
+ import { internalPlugin } from '../../internalPlugin.js';
+-import { printSchema, validateSchema, buildSchema } from 'graphql';
+ import { SchemaReporter } from './schemaReporter.js';
+ import { schemaIsSubgraph } from '../schemaIsSubgraph.js';
+ import { packageVersion } from '../../generated/packageVersion.js';
+ import { computeCoreSchemaHash } from '../../utils/computeCoreSchemaHash.js';
++const { printSchema, validateSchema, buildSchema } = graphql;
+ export function ApolloServerPluginSchemaReporting({ initialDelayMaxMs, overrideReportedSchema, endpointUrl, fetcher, } = Object.create(null)) {
+     const bootId = crypto.randomUUID();
+     return internalPlugin({
+diff --git a/dist/esm/plugin/subscriptionCallback/index.js b/dist/esm/plugin/subscriptionCallback/index.js
+index 20e76b8814e89bc3f47d4da9fba80a40f9828aa9..417526d655c866454660c1d4d4a6cbb2eb6e4927 100644
+--- a/dist/esm/plugin/subscriptionCallback/index.js
++++ b/dist/esm/plugin/subscriptionCallback/index.js
+@@ -1,7 +1,8 @@
++import graphql from '../../loadGraphql.js';
+ import retry from 'async-retry';
+-import { subscribe } from 'graphql';
+ import { ensureError, ensureGraphQLError } from '../../errorNormalize.js';
+ import { HeaderMap } from '../../utils/HeaderMap.js';
++const { subscribe } = graphql;
+ export function ApolloServerPluginSubscriptionCallback(options = Object.create(null)) {
+     const subscriptionManager = new SubscriptionManager(options);
+     const logger = options.logger
+diff --git a/dist/esm/plugin/traceTreeBuilder.js b/dist/esm/plugin/traceTreeBuilder.js
+index e085ba9f8572f614a17fe702a51fabac6913c574..bbd4eb93e5475ecb1ac94dce44dfe59cf57a9ab9 100644
+--- a/dist/esm/plugin/traceTreeBuilder.js
++++ b/dist/esm/plugin/traceTreeBuilder.js
+@@ -1,6 +1,7 @@
+-import { GraphQLError, } from 'graphql';
++import graphql from '../loadGraphql.js';
+ import { Trace, google } from '@apollo/usage-reporting-protobuf';
+ import { UnreachableCaseError } from '../utils/UnreachableCaseError.js';
++const { GraphQLError } = graphql;
+ function internalError(message) {
+     return new Error(`[internal apollo-server error] ${message}`);
+ }
+diff --git a/dist/esm/plugin/usageReporting/plugin.js b/dist/esm/plugin/usageReporting/plugin.js
+index 4a9581b867480d8b0e8acfdc1ce7ca6ec9881a83..afc1074b3e1bf8004d631beabcafdb515ed0aeb5 100644
+--- a/dist/esm/plugin/usageReporting/plugin.js
++++ b/dist/esm/plugin/usageReporting/plugin.js
+@@ -1,7 +1,7 @@
++import graphql from '../../loadGraphql.js';
+ import { Report, ReportHeader, Trace } from '@apollo/usage-reporting-protobuf';
+ import { usageReportingSignature, calculateReferencedFieldsByType, } from '@apollo/utils.usagereporting';
+ import retry from 'async-retry';
+-import { printSchema } from 'graphql';
+ import os from 'os';
+ import { gzip } from 'zlib';
+ import { internalPlugin } from '../../internalPlugin.js';
+@@ -13,6 +13,7 @@ import { makeTraceDetails } from './traceDetails.js';
+ import { packageVersion } from '../../generated/packageVersion.js';
+ import { computeCoreSchemaHash } from '../../utils/computeCoreSchemaHash.js';
+ import { schemaIsSubgraph } from '../schemaIsSubgraph.js';
++const { printSchema } = graphql;
+ const reportHeaderDefaults = {
+     hostname: os.hostname(),
+     agentVersion: `@apollo/server@${packageVersion}`,
 diff --git a/dist/esm/requestPipeline.js b/dist/esm/requestPipeline.js
-index 0722a19fa8ec4e0868179e6f1f1967d2693a3957..e486ba8e759ae30f9b951ea3d365157c972f7f4c 100644
+index 0722a19fa8ec4e0868179e6f1f1967d2693a3957..74331eecd498deca89826d1104e464472addda40 100644
 --- a/dist/esm/requestPipeline.js
 +++ b/dist/esm/requestPipeline.js
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,5 @@
++import graphql from './loadGraphql.js';
  import { createHash } from '@apollo/utils.createhash';
 -import { specifiedRules, getOperationAST, GraphQLError, validate, parse, AbortedGraphQLExecutionError, experimentalExecuteRootSelectionSet, validateExecutionArgs, } from 'graphql';
-+import { specifiedRules, getOperationAST, GraphQLError, validate, parse, execute as graphqlExecute, } from 'graphql';
-+import * as graphql from 'graphql';
  import { symbolExecutionDispatcherWillResolveField, enablePluginsForSchemaResolvers, symbolUserFieldResolver, } from './utils/schemaInstrumentation.js';
  import { PersistedQueryNotSupportedError, PersistedQueryNotFoundError, UserInputError, BadRequestError, RequestAbortedError, ValidationError, SyntaxError, OperationResolutionError, } from './internalErrorClasses.js';
  import { ensureError, normalizeAndFormatErrors, ensureGraphQLError, } from './errorNormalize.js';
-@@ -10,6 +11,23 @@ import { isDefined } from './utils/isDefined.js';
+@@ -10,6 +10,20 @@ import { isDefined } from './utils/isDefined.js';
  import { HeaderMap } from './utils/HeaderMap.js';
  import { mapAsyncIterable } from './utils/mapAsyncIterable.js';
  import { completePendingOnAbort } from './utils/completePendingOnAbort.js';
-+// GraphQL.js v17 APIs - absent on v16 (Apollo Server 6 officially requires v17).
-+// Access via namespace so a missing export is `undefined` instead of a hard ESM import error.
-+const AbortedGraphQLExecutionError = graphql.AbortedGraphQLExecutionError;
-+const experimentalExecuteRootSelectionSet = graphql.experimentalExecuteRootSelectionSet;
-+const validateExecutionArgs = graphql.validateExecutionArgs;
++const { specifiedRules, getOperationAST, GraphQLError, validate, parse, execute: graphqlExecute, AbortedGraphQLExecutionError, experimentalExecuteRootSelectionSet, validateExecutionArgs } = graphql;
++
 +const supportsGraphQL17Execution = typeof validateExecutionArgs === 'function' &&
 +    typeof experimentalExecuteRootSelectionSet === 'function';
 +function isAbortedGraphQLExecutionError(error) {
-+    // `instanceof` throws when the RHS is undefined (GraphQL 16) and returns false across
++    // instanceof throws when RHS is undefined (GraphQL 16) and returns false across
 +    // dual graphql package realms; fall back to the stable error name either way.
 +    if (AbortedGraphQLExecutionError != null && error instanceof AbortedGraphQLExecutionError) {
 +        return true;
@@ -34,7 +194,7 @@ index 0722a19fa8ec4e0868179e6f1f1967d2693a3957..e486ba8e759ae30f9b951ea3d365157c
  export const APQ_CACHE_PREFIX = 'apq:';
  function computeQueryHash(query) {
      return createHash('sha256').update(query).digest('hex');
-@@ -207,7 +225,7 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
+@@ -207,7 +221,7 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
          catch (executionMaybeError) {
              const executionError = ensureError(executionMaybeError);
              await Promise.all(executionListeners.map((l) => l.executionDidEnd?.(executionError)));
@@ -43,7 +203,7 @@ index 0722a19fa8ec4e0868179e6f1f1967d2693a3957..e486ba8e759ae30f9b951ea3d365157c
                  return await sendErrorResponse([
                      new RequestAbortedError(executionError.cause),
                  ]);
-@@ -223,28 +241,50 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
+@@ -223,28 +237,50 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
      return requestContext.response;
      async function execute(requestContext) {
          const { request, document } = requestContext;
@@ -111,11 +271,11 @@ index 0722a19fa8ec4e0868179e6f1f1967d2693a3957..e486ba8e759ae30f9b951ea3d365157c
 +                return { singleResult: resultOrResults };
 +            }
          }
-+        // GraphQL.js v16 fallback: classic `execute` (no abort-aware incremental APIs).
++        // GraphQL.js v16 fallback: classic execute (no abort-aware incremental APIs).
          if (internals.gatewayExecutor) {
              const result = await internals.gatewayExecutor(makeGatewayGraphQLRequestContext(requestContext, server, internals));
              return { singleResult: result };
-@@ -252,16 +292,16 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
+@@ -252,16 +288,16 @@ export async function processGraphQLRequest(schemaDerivedData, server, internals
          if (signal?.aborted) {
              throw new RequestAbortedError(signal.reason);
          }
@@ -142,6 +302,57 @@ index 0722a19fa8ec4e0868179e6f1f1967d2693a3957..e486ba8e759ae30f9b951ea3d365157c
      }
      function formatErrorsInSubsequentResults(results, initiallyPending) {
          const formatted = mapAsyncIterable(results, formatSubsequentResult);
+diff --git a/dist/esm/runHttpQuery.js b/dist/esm/runHttpQuery.js
+index 1ef9a545d9ab240c8cbdc3b997fab44131f54763..e0afd112f12ecddb0c8ad9e6765c5878c5a2ca79 100644
+--- a/dist/esm/runHttpQuery.js
++++ b/dist/esm/runHttpQuery.js
+@@ -1,9 +1,10 @@
++import graphql from './loadGraphql.js';
+ import { chooseContentTypeForSingleResultResponse, internalExecuteOperation, MEDIA_TYPES, } from './ApolloServer.js';
+-import { Kind, } from 'graphql';
+ import { BadRequestError } from './internalErrorClasses.js';
+ import Negotiator from 'negotiator';
+ import { HeaderMap } from './utils/HeaderMap.js';
+ import { MIMEType } from 'whatwg-mimetype';
++const { Kind } = graphql;
+ function fieldIfString(o, fieldName) {
+     const value = o[fieldName];
+     if (typeof value === 'string') {
+diff --git a/dist/esm/utils/schemaInstrumentation.js b/dist/esm/utils/schemaInstrumentation.js
+index 152a52916167566964aa93b2266ed71e88bfc091..8d4ca49bfb4a82dcf800d333cdee6ff5c71d5fb2 100644
+--- a/dist/esm/utils/schemaInstrumentation.js
++++ b/dist/esm/utils/schemaInstrumentation.js
+@@ -1,4 +1,5 @@
+-import { getNamedType, GraphQLObjectType, defaultFieldResolver, } from 'graphql';
++import graphql from '../loadGraphql.js';
++const { getNamedType, GraphQLObjectType, defaultFieldResolver } = graphql;
+ export const symbolExecutionDispatcherWillResolveField = Symbol('apolloServerExecutionDispatcherWillResolveField');
+ export const symbolUserFieldResolver = Symbol('apolloServerUserFieldResolver');
+ const symbolPluginsEnabled = Symbol('apolloServerPluginsEnabled');
+diff --git a/dist/esm/validationRules/NoIntrospection.js b/dist/esm/validationRules/NoIntrospection.js
+index a49029265287f03522159007b152163bb63cef6a..721dfeafa79649d1218c67cd372c7008429fcba1 100644
+--- a/dist/esm/validationRules/NoIntrospection.js
++++ b/dist/esm/validationRules/NoIntrospection.js
+@@ -1,5 +1,6 @@
+-import { GraphQLError, } from 'graphql';
++import graphql from '../loadGraphql.js';
+ import { ApolloServerValidationErrorCode } from '../errors/index.js';
++const { GraphQLError } = graphql;
+ export const NoIntrospection = (context) => ({
+     Field(node) {
+         if (node.name.value === '__schema' || node.name.value === '__type') {
+diff --git a/dist/esm/validationRules/RecursiveSelectionsLimit.js b/dist/esm/validationRules/RecursiveSelectionsLimit.js
+index 283bf63ca38145698dce20caabc029429b2dc60f..1e4953d010d28ae21a47b4b3eb9e71c7473b1dd2 100644
+--- a/dist/esm/validationRules/RecursiveSelectionsLimit.js
++++ b/dist/esm/validationRules/RecursiveSelectionsLimit.js
+@@ -1,5 +1,6 @@
+-import { GraphQLError, } from 'graphql';
++import graphql from '../loadGraphql.js';
+ import { ApolloServerValidationErrorCode } from '../errors/index.js';
++const { GraphQLError } = graphql;
+ export const DEFAULT_MAX_RECURSIVE_SELECTIONS = 10_000_000;
+ class RecursiveSelectionValidationContext {
+     selectionCountLimit;
 diff --git a/package.json b/package.json
 index 585189008fa869ccbfd715c58227a4bb4a679297..7fa097dbd1f06bd108a294a6ceb7cc06a00179d8 100644
 --- a/package.json
@@ -154,217 +365,3 @@ index 585189008fa869ccbfd715c58227a4bb4a679297..7fa097dbd1f06bd108a294a6ceb7cc06
 +    "graphql": "^16.11.0 || ^17.1.0"
    }
  }
-diff --git a/src/requestPipeline.ts b/src/requestPipeline.ts
-index a448be62da0d352356137e3286d80b9a8088603f..f073c527f24c41ef70840ab9907aec833691e67e 100644
---- a/src/requestPipeline.ts
-+++ b/src/requestPipeline.ts
-@@ -5,15 +5,14 @@ import {
-   GraphQLError,
-   validate,
-   parse,
--  AbortedGraphQLExecutionError,
--  experimentalExecuteRootSelectionSet,
--  validateExecutionArgs,
-+  execute as graphqlExecute,
-   type ExecutionResult,
-   type FormattedExperimentalIncrementalExecutionResults,
-   type FormattedSubsequentIncrementalExecutionResult,
-   type InitialIncrementalExecutionResult,
-   type SubsequentIncrementalExecutionResult,
- } from 'graphql';
-+import * as graphql from 'graphql';
- import {
-   symbolExecutionDispatcherWillResolveField,
-   enablePluginsForSchemaResolvers,
-@@ -29,6 +28,35 @@ import {
-   SyntaxError,
-   OperationResolutionError,
- } from './internalErrorClasses.js';
-+
-+// GraphQL.js v17 APIs - absent on v16 (Apollo Server 6 officially requires v17).
-+// Access via namespace so a missing export is `undefined` instead of a hard ESM import error.
-+const AbortedGraphQLExecutionError = (graphql as any)
-+  .AbortedGraphQLExecutionError as
-+  | (new (...args: any[]) => Error & { cause?: unknown })
-+  | undefined;
-+const experimentalExecuteRootSelectionSet = (graphql as any)
-+  .experimentalExecuteRootSelectionSet as
-+  | ((args: any) => Promise<any>)
-+  | undefined;
-+const validateExecutionArgs = (graphql as any).validateExecutionArgs as
-+  | ((args: any) => any)
-+  | undefined;
-+const supportsGraphQL17Execution =
-+  typeof validateExecutionArgs === 'function' &&
-+  typeof experimentalExecuteRootSelectionSet === 'function';
-+
-+function isAbortedGraphQLExecutionError(error: Error): boolean {
-+  // `instanceof` throws when the RHS is undefined (GraphQL 16) and returns false across
-+  // dual graphql package realms; fall back to the stable error name either way.
-+  if (
-+    AbortedGraphQLExecutionError != null &&
-+    error instanceof AbortedGraphQLExecutionError
-+  ) {
-+    return true;
-+  }
-+  return error.name === 'AbortedGraphQLExecutionError';
-+}
- import {
-   ensureError,
-   normalizeAndFormatErrors,
-@@ -515,13 +543,13 @@ export async function processGraphQLRequest<TContext extends BaseContext>(
-         executionListeners.map((l) => l.executionDidEnd?.(executionError)),
-       );
- 
--      if (executionError instanceof AbortedGraphQLExecutionError) {
-+      if (isAbortedGraphQLExecutionError(executionError)) {
-         // The request's abort signal fired mid-execution (usually because the
-         // client went away). graphql-js attaches whatever partial result it
-         // had, but nobody is waiting for it, so we discard it and respond
-         // with a single error that plugins can recognize.
-         return await sendErrorResponse([
--          new RequestAbortedError(executionError.cause),
-+          new RequestAbortedError((executionError as any).cause),
-         ]);
-       }
- 
-@@ -542,65 +570,91 @@ export async function processGraphQLRequest<TContext extends BaseContext>(
-   ): Promise<SemiFormattedExecuteIncrementallyResults> {
-     const { request, document } = requestContext;
- 
--    // graphql-js splits execution into two steps: validateExecutionArgs
--    // selects the operation and coerces the variables, returning request
--    // errors if either fails, and only then do we execute the operation. We
--    // run the first step even when a gateway will do the execution: the
--    // gateway coerces variables itself, but reports failures as plain errors,
--    // and doing it here is what lets us give them the BAD_USER_INPUT code.
--    const validatedArgs = validateExecutionArgs({
--      schema: schemaDerivedData.schema,
--      document,
--      rootValue: internals.gatewayExecutor
--        ? undefined
--        : typeof internals.rootValue === 'function'
--          ? internals.rootValue(document)
--          : internals.rootValue,
--      contextValue: requestContext.contextValue,
--      variableValues: request.variables,
--      operationName: request.operationName,
--      fieldResolver: internals.fieldResolver,
--      // `validationOptions.hideSuggestions` is graphql-js's own option for
--      // leaving "Did you mean ...?" suggestions out of validation errors; we
--      // forward it here too, so it also covers variable coercion errors.
--      hideSuggestions: internals.validationOptions.hideSuggestions,
--      abortSignal: request.http?.signal,
--      options: internals.executionOptions,
--    });
--    if (!('schema' in validatedArgs)) {
--      return {
--        singleResult: { errors: validatedArgs },
--        executionArgValidationErrors: true,
--      };
-+    const rootValue = internals.gatewayExecutor
-+      ? undefined
-+      : typeof internals.rootValue === 'function'
-+        ? internals.rootValue(document)
-+        : internals.rootValue;
-+
-+    // GraphQL.js v17 path (validateExecutionArgs + experimentalExecuteRootSelectionSet).
-+    if (supportsGraphQL17Execution) {
-+      // graphql-js splits execution into two steps: validateExecutionArgs
-+      // selects the operation and coerces the variables, returning request
-+      // errors if either fails, and only then do we execute the operation. We
-+      // run the first step even when a gateway will do the execution: the
-+      // gateway coerces variables itself, but reports failures as plain errors,
-+      // and doing it here is what lets us give them the BAD_USER_INPUT code.
-+      const validatedArgs = validateExecutionArgs!({
-+        schema: schemaDerivedData.schema,
-+        document,
-+        rootValue,
-+        contextValue: requestContext.contextValue,
-+        variableValues: request.variables,
-+        operationName: request.operationName,
-+        fieldResolver: internals.fieldResolver,
-+        // `validationOptions.hideSuggestions` is graphql-js's own option for
-+        // leaving "Did you mean ...?" suggestions out of validation errors; we
-+        // forward it here too, so it also covers variable coercion errors.
-+        hideSuggestions: internals.validationOptions.hideSuggestions,
-+        abortSignal: request.http?.signal,
-+        options: internals.executionOptions,
-+      });
-+      if (!('schema' in validatedArgs)) {
-+        return {
-+          singleResult: { errors: validatedArgs },
-+          executionArgValidationErrors: true,
-+        };
-+      }
-+
-+      if (internals.gatewayExecutor) {
-+        const result = await internals.gatewayExecutor(
-+          makeGatewayGraphQLRequestContext(requestContext, server, internals),
-+        );
-+        return { singleResult: result };
-+      }
-+
-+      // If the signal is already aborted, experimentalExecuteRootSelectionSet
-+      // throws its raw reason (via signal.throwIfAborted()) rather than an
-+      // AbortedGraphQLExecutionError, so check for that case first. Keep this
-+      // check synchronously right before the call.
-+      if (signal?.aborted) {
-+        throw new RequestAbortedError(signal.reason);
-+      }
-+      const resultOrResults =
-+        await experimentalExecuteRootSelectionSet!(validatedArgs);
-+      if ('initialResult' in resultOrResults) {
-+        return {
-+          initialResult: resultOrResults.initialResult,
-+          subsequentResults: formatErrorsInSubsequentResults(
-+            resultOrResults.subsequentResults,
-+            resultOrResults.initialResult.pending,
-+          ),
-+        };
-+      } else {
-+        return { singleResult: resultOrResults };
-+      }
-     }
- 
-+    // GraphQL.js v16 fallback: classic `execute` (no abort-aware incremental APIs).
-     if (internals.gatewayExecutor) {
-       const result = await internals.gatewayExecutor(
-         makeGatewayGraphQLRequestContext(requestContext, server, internals),
-       );
-       return { singleResult: result };
-     }
--
--    // If the signal is already aborted, experimentalExecuteRootSelectionSet
--    // throws its raw reason (via signal.throwIfAborted()) rather than an
--    // AbortedGraphQLExecutionError, so check for that case first. Keep this
--    // check synchronously right before the call.
-     if (signal?.aborted) {
-       throw new RequestAbortedError(signal.reason);
-     }
--    const resultOrResults =
--      await experimentalExecuteRootSelectionSet(validatedArgs);
--    if ('initialResult' in resultOrResults) {
--      return {
--        initialResult: resultOrResults.initialResult,
--        subsequentResults: formatErrorsInSubsequentResults(
--          resultOrResults.subsequentResults,
--          resultOrResults.initialResult.pending,
--        ),
--      };
--    } else {
--      return { singleResult: resultOrResults };
--    }
-+    const result = await graphqlExecute({
-+      schema: schemaDerivedData.schema,
-+      document,
-+      rootValue,
-+      contextValue: requestContext.contextValue,
-+      variableValues: request.variables,
-+      operationName: request.operationName,
-+      fieldResolver: internals.fieldResolver,
-+    });
-+    return { singleResult: result };
-   }
- 
-   function formatErrorsInSubsequentResults(
