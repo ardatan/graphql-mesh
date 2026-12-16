@@ -1248,6 +1248,33 @@ export function buildStatusUnionConnectExtras(
 }
 
 /**
+ * True when `type` (or nested object/union members) has an enum whose JSON
+ * value differs from the GraphQL name - those need response `->match` arms.
+ */
+export function typeTreeHasRemappedEnum(
+  type: GraphQLOutputType,
+  visited: Set<string> = new Set(),
+): boolean {
+  const named = unwrapType(type);
+  if (visited.has(named.name)) {
+    return false;
+  }
+  visited.add(named.name);
+  if (isEnumType(named)) {
+    return getEnumNameToJsonRemap(named).length > 0;
+  }
+  if (isUnionType(named)) {
+    return named.getTypes().some(member => typeTreeHasRemappedEnum(member, visited));
+  }
+  if (isObjectType(named) || isInterfaceType(named)) {
+    return Object.values(named.getFields()).some(field =>
+      typeTreeHasRemappedEnum(field.type, visited),
+    );
+  }
+  return false;
+}
+
+/**
  * Build a Connectors selection that maps JSON fields with matching GraphQL names.
  * Skips fields that already have their own `@connect` (e.g. links).
  */
@@ -1270,6 +1297,14 @@ export function buildSelectionForType(
      * (`Volume` → `VolumeSource` → … → `Volume`) when softDepth is inactive.
      */
     visited?: ReadonlySet<string>;
+    /**
+     * Expand plain (non-status / non-discriminator) oneOf unions by merging
+     * member field selections. Default false during compose pass 1 so
+     * `getFields()` does not finalize graphql-compose object types before
+     * pending link fields attach. Set true from {@link bakePlainUnionEnumSelection}
+     * after the schema is built, or in unit tests that use plain GraphQL types.
+     */
+    expandPlainUnions?: boolean;
   } = {},
 ): string {
   const limit = options.limit ?? resolveConnectSelectionLimit();
@@ -1279,6 +1314,7 @@ export function buildSelectionForType(
     implementations = [],
     leavesOnly = false,
     visited = new Set(),
+    expandPlainUnions = false,
   } = options;
   // Fresh traversal state per root build. Shared `selectionLimit` across ops
   // must not leak `visitBudgetExhausted` from a prior exhausted field.
@@ -1291,6 +1327,7 @@ export function buildSelectionForType(
     implementations,
     limit,
     visited,
+    expandPlainUnions,
   };
   // Soft depth only applies for `leavesOnly` overLimit (Router-oriented). With
   // default `passthrough`, expand until maxLength / visit budget then `$`.
@@ -1333,8 +1370,13 @@ export function buildSelectionForType(
     // finalize graphql-compose object types before pending link fields are attached.
     const statusExtras = buildStatusUnionConnectExtras(named);
     const discTypename = buildDiscriminatorTypenameSelection(named);
-    // Merge member fields for all multi-member unions (status, discriminator, and
-    // plain oneOf). Bare `$` drops enum `->match` arms after `@enum` is stripped.
+    if (!statusExtras && !discTypename && !expandPlainUnions) {
+      // Plain oneOf: keep `$` during compose pass 1 (shape-based resolveType + links).
+      // Enum `->match` for these unions is applied later via bakePlainUnionEnumSelection.
+      return '';
+    }
+    // Merge member fields (status, discriminator, or expandPlainUnions for #10198).
+    // Bare `$` drops enum `->match` arms after `@enum` is stripped.
     // Merge by top-level field block (brace-aware). Line-by-line dedupe would
     // drop subsequent `}` closers and corrupt nested selections.
     const merged = new Map<string, string>();
@@ -2031,6 +2073,31 @@ export function bakeEnumRootSelection(selection: string, returnType: GraphQLOutp
     return `$->map(@->match(${arms}, [@, @]))`;
   }
   return `$->match(${arms}, [@, $])`;
+}
+
+/**
+ * After the schema is built (links attached), expand plain oneOf `$` selections
+ * whose member trees contain remapped enums so response `->match` survives
+ * `@enum` strip (#10198). Unions without remapped enums stay `$` for
+ * shape-based resolveType.
+ */
+export function bakePlainUnionEnumSelection(
+  selection: string,
+  returnType: GraphQLOutputType,
+  limit?: ResolvedConnectSelectionLimit,
+): string {
+  if (selection !== '$') return selection;
+  const named = unwrapType(returnType);
+  if (!isUnionType(named) || named.getTypes().length < 2) return selection;
+  if (buildStatusUnionConnectExtras(named) || buildDiscriminatorTypenameSelection(named)) {
+    return selection;
+  }
+  if (!typeTreeHasRemappedEnum(named)) return selection;
+  const expanded = buildSelectionForType(named, {
+    limit: limit ?? resolveConnectSelectionLimit(),
+    expandPlainUnions: true,
+  });
+  return expanded || selection;
 }
 
 /**

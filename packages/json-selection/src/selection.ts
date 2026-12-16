@@ -835,10 +835,20 @@ function evalSubSelection(selection: string, root: any, extras: JSONSelectionExt
     }
     if (token.sub) {
       const source = token.source === '$' ? root : evalPath(token.source, root, extras);
-      // Missing / null parent must stay null (not `{ leaf: null }` from recursing).
-      result[token.alias] = source == null ? null : evalSubSelection(token.sub, source, extras);
+      // Missing / null parent: omit the key (not `{ leaf: null }` from recursing).
+      // GraphQL default resolvers still yield null for the field; omitting keeps
+      // structural union resolveType from seeing phantom keys (#10198).
+      if (source == null) {
+        continue;
+      }
+      result[token.alias] = evalSubSelection(token.sub, source, extras);
     } else {
-      result[token.alias] = evalPath(token.source, root, extras);
+      const value = evalPath(token.source, root, extras);
+      // Omit undefined leaves so merged oneOf selections do not stamp every
+      // member field onto every payload (breaks shape-based resolveType).
+      if (value !== undefined) {
+        result[token.alias] = value;
+      }
     }
   }
   return result;

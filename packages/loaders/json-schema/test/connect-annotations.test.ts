@@ -403,8 +403,15 @@ describe('Federation Connectors annotations', () => {
       name: 'CustomerOrError',
       types: [Customer, ErrorResponse],
     });
+    // Compose pass 1 keeps `$` so OpenAPI link fields are not finalized early.
+    expect(
+      buildSelectionForType(CustomerOrError as any, {
+        limit: resolveConnectSelectionLimit(),
+      }),
+    ).toBe('');
     const selection = buildSelectionForType(CustomerOrError as any, {
       limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
     });
     expect(selection).toBeTruthy();
     expect(selection).not.toBe('');
