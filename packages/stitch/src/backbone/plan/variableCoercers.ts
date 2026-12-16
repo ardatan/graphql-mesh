@@ -65,11 +65,10 @@ function resolveInputDefaultValue(
 
 /**
  * Per-request copy so resolvers cannot mutate plan-held list/input defaults.
- * Plain data objects and arrays are deep-copied (cycle-safe via one identity
- * map per top-level copy). Cloneable non-plain values (`Date`, `Map`, …) use
- * `structuredClone` so each omit gets a fresh instance. Uncloneable opaque
- * scalar runtimes (method-bearing objects, some class instances) keep identity
- * — `structuredClone` would throw `DataCloneError` on those.
+ * Plain data / arrays / `Date` / `Map` / `Set` are copied through one identity
+ * map so cycles and shared refs stay shared within the copy. Opaque scalar
+ * runtimes (custom class instances, method-bearing plain objects) keep
+ * identity — `structuredClone` would drop their methods or throw.
  */
 function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown {
   if (value == null || typeof value !== 'object') {
@@ -89,11 +88,31 @@ function cloneDefaultValue(value: unknown, seen?: Map<object, unknown>): unknown
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
-    try {
-      return structuredClone(value);
-    } catch {
-      return value;
+    const map = seen ?? new Map<object, unknown>();
+    if (value instanceof Date) {
+      const out = new Date(value.getTime());
+      map.set(value, out);
+      return out;
     }
+    if (value instanceof Map) {
+      const out = new Map();
+      map.set(value, out);
+      for (const [key, entry] of value as Map<unknown, unknown>) {
+        out.set(cloneDefaultValue(key, map), cloneDefaultValue(entry, map));
+      }
+      return out;
+    }
+    if (value instanceof Set) {
+      const out = new Set();
+      map.set(value, out);
+      for (const entry of value as Set<unknown>) {
+        out.add(cloneDefaultValue(entry, map));
+      }
+      return out;
+    }
+    // Custom class / host object: keep identity and register the share.
+    map.set(value, value);
+    return value;
   }
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);

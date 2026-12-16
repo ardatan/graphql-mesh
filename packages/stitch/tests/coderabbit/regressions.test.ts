@@ -951,13 +951,30 @@ describe('CodeRabbit stitch regressions', () => {
         serialize: value => value,
         parseValue: value => value,
       });
+      class OpaqueScalar {
+        constructor(readonly label: string) {}
+        read() {
+          return this.label;
+        }
+      }
       const planDate = new Date('2020-01-02T00:00:00.000Z');
-      const planMap = new Map<string, number>([['n', 1]]);
+      const planMap = new Map<string, unknown>([
+        ['n', 1],
+        ['ref', planDate],
+      ]);
+      const planOpaque = new OpaqueScalar('x');
+      const sharedBag = {
+        when: planDate,
+        again: planDate,
+        nested: planMap,
+      };
       const Holder = new GraphQLInputObjectType({
         name: 'Holder',
         fields: () => ({
           when: { type: Any, defaultValue: planDate },
           bag: { type: Any, defaultValue: planMap },
+          opaque: { type: Any, defaultValue: planOpaque },
+          linked: { type: Any, defaultValue: sharedBag },
         }),
       });
       const Query = new GraphQLObjectType({
@@ -981,14 +998,26 @@ describe('CodeRabbit stitch regressions', () => {
       if (!first.ok) {
         return;
       }
-      const a = first.value as { when: Date; bag: Map<string, number> };
-      // Duck-type: Jest can see a different Date/Map realm than structuredClone.
+      const a = first.value as {
+        when: Date;
+        bag: Map<string, unknown>;
+        opaque: OpaqueScalar;
+        linked: { when: Date; again: Date; nested: Map<string, unknown> };
+      };
       expect(Object.prototype.toString.call(a.when)).toBe('[object Date]');
       expect(a.when).not.toBe(planDate);
       expect(typeof a.bag.get).toBe('function');
       expect(a.bag).not.toBe(planMap);
+      // Class instances keep identity (structuredClone would strip methods).
+      expect(a.opaque).toBe(planOpaque);
+      expect(a.opaque.read()).toBe('x');
+      // Shared Date refs stay shared within one omit copy, including Map edges.
+      expect(a.linked.when).toBe(a.linked.again);
+      expect(a.linked.when).toBe(a.linked.nested.get('ref'));
+      expect(a.linked.when).not.toBe(planDate);
       a.when.setUTCFullYear(1999);
       a.bag.set('n', 99);
+      a.linked.when.setUTCFullYear(1998);
 
       const second = coercers.get('holder')!.coerce({});
       expect(second.ok).toBe(true);
@@ -998,6 +1027,8 @@ describe('CodeRabbit stitch regressions', () => {
       const b = second.value as typeof a;
       expect(b.when.getTime()).toBe(planDate.getTime());
       expect(b.bag.get('n')).toBe(1);
+      expect(b.opaque).toBe(planOpaque);
+      expect(b.linked.when.getTime()).toBe(planDate.getTime());
       expect(planDate.getUTCFullYear()).toBe(2020);
       expect(planMap.get('n')).toBe(1);
     });
