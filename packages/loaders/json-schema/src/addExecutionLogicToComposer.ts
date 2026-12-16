@@ -38,6 +38,7 @@ import {
   bakeEnumRootSelection,
   bakeInputBodySelection,
   buildConnectHttpArgs,
+  buildDiscriminatorTypenameSelection,
   buildSelectionForType,
   buildSourceDirectiveArgs,
   buildStatusUnionConnectExtras,
@@ -257,8 +258,19 @@ export function addExecutionDirectivesToComposer(
     if (isObjectType(returnNamed) || isInterfaceType(returnNamed)) {
       autoConnectRoots.push(returnNamed.name);
     } else if (isUnionType(returnNamed)) {
-      for (const member of returnNamed.getTypes()) {
-        autoConnectRoots.push(member.name);
+      const members = returnNamed.getTypes();
+      // Selection expands single-member unions and status/discriminator unions only.
+      // Plain multi-member unions stay on `$` passthrough; do not rewrite their members.
+      if (members.length === 1) {
+        autoConnectRoots.push(members[0].name);
+      } else {
+        const statusExtras = buildStatusUnionConnectExtras(returnNamed);
+        const discTypename = buildDiscriminatorTypenameSelection(returnNamed);
+        if (statusExtras || discTypename) {
+          for (const member of members) {
+            autoConnectRoots.push(member.name);
+          }
+        }
       }
     }
   }

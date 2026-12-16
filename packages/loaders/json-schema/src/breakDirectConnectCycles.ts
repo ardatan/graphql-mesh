@@ -1,6 +1,7 @@
 import { getNamedType, isEnumType, isScalarType, type GraphQLOutputType } from 'graphql';
 import {
   EnumTypeComposer,
+  InterfaceTypeComposer,
   ListComposer,
   NonNullComposer,
   ObjectTypeComposer,
@@ -65,6 +66,41 @@ function peelComposers(type: unknown): {
 function unwrapNamedObjectTC(type: unknown): ObjectTypeComposer | undefined {
   const { named } = peelComposers(type);
   return named instanceof ObjectTypeComposer ? named : undefined;
+}
+
+/** Object or interface TC (or name resolved via `schemaComposer`). */
+function unwrapNamedCompositeTC(
+  schemaComposer: SchemaComposer,
+  type: unknown,
+): ObjectTypeComposer | InterfaceTypeComposer | undefined {
+  const { named } = peelComposers(type);
+  if (typeof named === 'string') {
+    if (schemaComposer.isObjectType(named)) {
+      return schemaComposer.getOTC(named);
+    }
+    if (schemaComposer.isInterfaceType(named)) {
+      return schemaComposer.getIFTC(named);
+    }
+    return undefined;
+  }
+  if (named instanceof ObjectTypeComposer || named instanceof InterfaceTypeComposer) {
+    return named;
+  }
+  return undefined;
+}
+
+function enqueueCompositeTarget(
+  schemaComposer: SchemaComposer,
+  fieldType: unknown,
+  queue: string[],
+  seen: Set<string>,
+): void {
+  const target = unwrapNamedCompositeTC(schemaComposer, fieldType);
+  if (!target) return;
+  const targetName = target.getTypeName();
+  if (!seen.has(targetName)) {
+    queue.push(targetName);
+  }
 }
 
 function resolveFieldType(field: ObjectTypeComposerFieldConfig<any, any>): unknown {
@@ -153,7 +189,7 @@ function implementsInterfaceWithField(otc: ObjectTypeComposer, fieldName: string
       if (!name) continue;
       const sc = otc.schemaComposer;
       if (!sc.isInterfaceType(name)) continue;
-      const itc = sc.getITC(name);
+      const itc = sc.getIFTC(name);
       if (itc.hasField(fieldName)) {
         return true;
       }
@@ -219,28 +255,70 @@ function isEntityBackedSelfRef(
 }
 
 /**
- * Object-type closure reachable from `roots` (BFS over object field targets).
+ * Object-type closure reachable from `roots` (BFS over object/interface field
+ * targets). Interface roots are traversed so shared fields (e.g. `Asset.owner:
+ * User`) pull reachable objects into rewrite scope; only object names are
+ * returned (rewrite applies to objects; interface-contract fields stay skipped).
  */
 export function collectObjectTypeClosure(
   schemaComposer: SchemaComposer,
   roots: Iterable<string>,
 ): Set<string> {
   const out = new Set<string>();
+  const seen = new Set<string>();
   const queue = [...roots];
   while (queue.length) {
     const name = queue.pop()!;
-    if (!name || out.has(name) || ROOT_TYPE_NAMES.has(name) || !schemaComposer.isObjectType(name)) {
+    if (!name || seen.has(name) || ROOT_TYPE_NAMES.has(name)) {
       continue;
     }
-    out.add(name);
-    const otc = schemaComposer.getOTC(name);
-    for (const fieldName of otc.getFieldNames()) {
-      if (fieldName.startsWith('__')) continue;
-      const target = unwrapNamedObjectTC(resolveFieldType(otc.getField(fieldName)));
-      if (!target) continue;
-      const targetName = target.getTypeName();
-      if (!out.has(targetName)) {
-        queue.push(targetName);
+    if (schemaComposer.isObjectType(name)) {
+      seen.add(name);
+      out.add(name);
+      const otc = schemaComposer.getOTC(name);
+      for (const fieldName of otc.getFieldNames()) {
+        if (fieldName.startsWith('__')) continue;
+        enqueueCompositeTarget(
+          schemaComposer,
+          resolveFieldType(otc.getField(fieldName)),
+          queue,
+          seen,
+        );
+      }
+      continue;
+    }
+    if (schemaComposer.isInterfaceType(name)) {
+      seen.add(name);
+      const itc = schemaComposer.getIFTC(name);
+      for (const fieldName of itc.getFieldNames()) {
+        if (fieldName.startsWith('__')) continue;
+        enqueueCompositeTarget(
+          schemaComposer,
+          resolveFieldType(itc.getField(fieldName) as ObjectTypeComposerFieldConfig<any, any>),
+          queue,
+          seen,
+        );
+      }
+      // Selection may flatten implementor-only fields; include those objects too.
+      for (const typeName of schemaComposer.types.keys()) {
+        if (typeof typeName !== 'string' || !schemaComposer.isObjectType(typeName)) {
+          continue;
+        }
+        if (seen.has(typeName)) continue;
+        const otc = schemaComposer.getOTC(typeName);
+        const ifaces = otc.getInterfaces?.() ?? [];
+        for (const iface of ifaces) {
+          const ifaceName =
+            typeof iface === 'string'
+              ? iface
+              : typeof (iface as { getTypeName?: () => string }).getTypeName === 'function'
+                ? (iface as { getTypeName: () => string }).getTypeName()
+                : undefined;
+          if (ifaceName === name) {
+            queue.push(typeName);
+            break;
+          }
+        }
       }
     }
   }

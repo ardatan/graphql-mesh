@@ -33,6 +33,7 @@ import {
 } from '@graphql-mesh/transport-connect';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
+import { MESH_CONNECT_CYCLE_WRAPPER_EXT } from './breakDirectConnectCycles.js';
 import { getMeshEntityKeyFields, getMeshEntityRef, isMeshEntityType } from './entityRefs.js';
 import type {
   ConnectSelectionOptions,
@@ -1406,6 +1407,8 @@ export function buildSelectionForType(
     }
   }
   const lines: string[] = [];
+  /** Line indexes from Connect cycle-wrapper nests (prefer dropping these under maxLength). */
+  const cycleWrapperLineIndexes = new Set<number>();
   /**
    * True when an object/interface/union field was omitted because nested
    * expansion returned empty (visit budget / cycle / unresolved). Under
@@ -1492,8 +1495,15 @@ export function buildSelectionForType(
       }
     }
     const fieldNamedEarly = unwrapType(field.type);
+    // Cycle wrappers can collide with a process-wide entity registry name from
+    // an earlier load; never infer an entity stub for a generated wrapper.
+    const fieldIsCycleWrapper =
+      !!fieldNamedEarly.extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT] ||
+      (field.extensions as { meshConnectCycleBroken?: boolean } | undefined)
+        ?.meshConnectCycleBroken === true;
     if (
       !entityRef &&
+      !fieldIsCycleWrapper &&
       (isObjectType(fieldNamedEarly) || isInterfaceType(fieldNamedEarly)) &&
       isMeshEntityType(fieldNamedEarly.name)
     ) {
@@ -1556,6 +1566,9 @@ export function buildSelectionForType(
       }
       const nested = buildSelectionForType(field.type, { ...nestedOpts, depth: depth + 1 });
       if (nested) {
+        if (fieldIsCycleWrapper) {
+          cycleWrapperLineIndexes.add(lines.length);
+        }
         lines.push(wrapFieldSubselection(aliasPrefix, nested));
       } else if (isObjectLike) {
         // Empty object/interface/union expansion (cycle / budget / unresolved): omit -
@@ -1620,7 +1633,15 @@ export function buildSelectionForType(
       warnConnectSelectionPassthrough(limit, named.name);
       return '';
     }
-    // leavesOnly: scalar/enum leaves under the cap when possible.
+    // leavesOnly: prefer dropping cycle-wrapper nests over a root leavesOnly
+    // rebuild that would also omit unrelated sibling objects that previously fitted.
+    if (!leavesOnly && cycleWrapperLineIndexes.size) {
+      const withoutWrappers = lines.filter((_, i) => !cycleWrapperLineIndexes.has(i)).join('\n');
+      if (withoutWrappers && compactSelectionLength(withoutWrappers) <= limit.maxLength) {
+        return withoutWrappers;
+      }
+    }
+    // Scalar/enum leaves under the cap when possible.
     // Use `visited` (not `nextVisited`) so this type can be re-entered for the rebuild.
     if (!leavesOnly) {
       return buildSelectionForType(type, {
