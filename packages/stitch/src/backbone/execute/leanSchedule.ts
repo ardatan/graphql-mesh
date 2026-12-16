@@ -471,42 +471,65 @@ function ensurePrepPathMap(ctx: BackboneExecutionContext, prep: ThinBatchPrep): 
   prep.pathMap = gatewayPathByParent(ctx.data, prep.flattenPaths, prep.entityTypeName, ctx);
 }
 
+/** Non-enumerable stamp for raw subgraph result slots before valuesFromResults. */
+const MESH_RAW_IDX = Symbol('meshRawIdx');
+
 /**
- * Map subgraph result indices (error.path[1] / raw list slots) onto the key
- * index used by parentKeyIndex after optional `valuesFromResults` reordering.
- * Returns null when the callback cannot be probed — callers then skip
- * key-index remapping rather than attributing errors to the wrong parent.
+ * Stamp each object slot with its raw index, invoke `valuesFromResults` once on
+ * the real payload, then recover raw→key provenance from surviving stamps.
+ * Synthetic probes are never used: field-dependent reorder callbacks can leave
+ * probes in order while reordering real rows, and WeakMap memoization keyed by
+ * `keys` would cache the probe payload for the real merge.
  */
-function rawIndexToKeyIndexFn(
+function applyValuesFromResultsOnce(
   valuesFromResults: ((results: any, keys?: ReadonlyArray<any>) => any) | undefined,
+  entities: any,
   keys: readonly any[],
-): ((rawIdx: number) => number) | null {
-  if (valuesFromResults == null || keys.length === 0) {
-    return (rawIdx: number) => rawIdx;
+): {
+  entities: any;
+  /** null = identity (no callback). Empty map = callback ran but no provenance. */
+  rawToKeyIndices: Map<number, number[]> | null;
+} {
+  if (valuesFromResults == null) {
+    return { entities, rawToKeyIndices: null };
   }
-  const probes = keys.map((_, i) => ({ __mesh_raw_idx: i }));
-  let out: any;
-  try {
-    out = valuesFromResults(probes, keys);
-  } catch {
-    return null;
+  if (!Array.isArray(entities)) {
+    return { entities: valuesFromResults(entities, keys), rawToKeyIndices: new Map() };
   }
-  if (!Array.isArray(out) || out.length !== keys.length) {
-    return null;
-  }
-  const rawToKey = new Array<number>(keys.length).fill(-1);
-  for (let keyIdx = 0; keyIdx < out.length; keyIdx++) {
-    const item = out[keyIdx];
-    if (item == null || typeof item !== 'object' || typeof item.__mesh_raw_idx !== 'number') {
-      return null;
+  const rawLen = entities.length;
+  for (let i = 0; i < rawLen; i++) {
+    const item = entities[i];
+    if (item != null && typeof item === 'object') {
+      Object.defineProperty(item, MESH_RAW_IDX, {
+        value: i,
+        configurable: true,
+        enumerable: false,
+        writable: false,
+      });
     }
-    const rawIdx = item.__mesh_raw_idx as number;
-    if (rawIdx < 0 || rawIdx >= keys.length) {
-      return null;
-    }
-    rawToKey[rawIdx] = keyIdx;
   }
-  return (rawIdx: number) => (rawIdx >= 0 && rawIdx < rawToKey.length ? rawToKey[rawIdx]! : -1);
+  const mapped = valuesFromResults(entities, keys);
+  if (!Array.isArray(mapped)) {
+    return { entities: mapped, rawToKeyIndices: new Map() };
+  }
+  const rawToKeyIndices = new Map<number, number[]>();
+  for (let keyIdx = 0; keyIdx < mapped.length; keyIdx++) {
+    const item = mapped[keyIdx];
+    if (item == null || typeof item !== 'object') {
+      continue;
+    }
+    const rawIdx = (item as Record<PropertyKey, unknown>)[MESH_RAW_IDX];
+    if (typeof rawIdx !== 'number' || rawIdx < 0 || rawIdx >= rawLen) {
+      continue;
+    }
+    let list = rawToKeyIndices.get(rawIdx);
+    if (list == null) {
+      list = [];
+      rawToKeyIndices.set(rawIdx, list);
+    }
+    list.push(keyIdx);
+  }
+  return { entities: mapped, rawToKeyIndices };
 }
 
 function remapThinBatchErrors(
@@ -515,51 +538,49 @@ function remapThinBatchErrors(
   mergeField: string,
   preps: readonly ThinBatchPrep[],
   keyIndicesWithLeafErrors: Set<number>,
-  keys: readonly any[],
-  valuesFromResults: ((results: any, keys?: ReadonlyArray<any>) => any) | undefined,
+  /** null = positional identity; missing raw slot = keep original path. */
+  rawToKeyIndices: Map<number, number[]> | null,
 ): void {
-  const toKeyIndex = rawIndexToKeyIndexFn(valuesFromResults, keys);
   for (const error of errors) {
     const path = error.path;
     if (path?.length && path[0] === mergeField && typeof path[1] === 'number') {
       const rawIdx = path[1] as number;
-      // When valuesFromResults reorders, refuse wrong-parent attribution.
-      if (toKeyIndex == null) {
-        ctx.errors.push(error);
-        continue;
-      }
-      const absKeyIdx = toKeyIndex(rawIdx);
-      if (absKeyIdx < 0) {
+      const absKeyIndices =
+        rawToKeyIndices == null ? [rawIdx] : (rawToKeyIndices.get(rawIdx) ?? []);
+      if (absKeyIndices.length === 0) {
+        // Provenance unavailable after valuesFromResults: keep the subgraph path.
         ctx.errors.push(error);
         continue;
       }
       let remapped = false;
-      for (const prep of preps) {
-        if (!prep.parents.length) continue;
-        const localKi = absKeyIdx - prep.keyOffset;
-        if (localKi < 0) continue;
-        for (let i = 0; i < prep.parents.length; i++) {
-          if (prep.parentKeyIndex[i] !== localKi) {
-            continue;
+      for (const absKeyIdx of absKeyIndices) {
+        for (const prep of preps) {
+          if (!prep.parents.length) continue;
+          const localKi = absKeyIdx - prep.keyOffset;
+          if (localKi < 0) continue;
+          for (let i = 0; i < prep.parents.length; i++) {
+            if (prep.parentKeyIndex[i] !== localKi) {
+              continue;
+            }
+            ensurePrepPathMap(ctx, prep);
+            const parent = prep.parents[i]!;
+            const gatewayPrefix = prep.pathMap!.get(parent) ?? [];
+            if (path.length === 2) {
+              const parentTypeName = parent.__typename;
+              pushMergeFailureErrors(
+                ctx,
+                error,
+                gatewayPrefix,
+                prep.selectionSet,
+                typeof parentTypeName === 'string' ? parentTypeName : undefined,
+                prep.leafKeySelection,
+              );
+              keyIndicesWithLeafErrors.add(absKeyIdx);
+            } else {
+              ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+            }
+            remapped = true;
           }
-          ensurePrepPathMap(ctx, prep);
-          const parent = prep.parents[i]!;
-          const gatewayPrefix = prep.pathMap!.get(parent) ?? [];
-          if (path.length === 2) {
-            const parentTypeName = parent.__typename;
-            pushMergeFailureErrors(
-              ctx,
-              error,
-              gatewayPrefix,
-              prep.selectionSet,
-              typeof parentTypeName === 'string' ? parentTypeName : undefined,
-              prep.leafKeySelection,
-            );
-            keyIndicesWithLeafErrors.add(absKeyIdx);
-          } else {
-            ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
-          }
-          remapped = true;
         }
       }
       if (!remapped) {
@@ -588,6 +609,19 @@ function remapThinBatchErrors(
       ctx.errors.push(error);
     }
   }
+}
+
+/** Reject keys that carry explicit null merge fields (incl. markNullEntityKeys). */
+function mergeKeyHasNullField(key: unknown): boolean {
+  if (key == null || typeof key !== 'object') {
+    return false;
+  }
+  for (const value of Object.values(key as Record<string, unknown>)) {
+    if (value === null) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function runEntityFetch(
@@ -623,7 +657,7 @@ function runEntityFetch(
   const parentKeyIndex = new Array<number>(parents.length);
   for (let i = 0; i < parents.length; i++) {
     const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
-    if (key == null) {
+    if (key == null || mergeKeyHasNullField(key)) {
       parentKeyIndex[i] = -1;
       continue;
     }
@@ -668,6 +702,9 @@ function runEntityFetch(
       }) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       const keyIndicesWithLeafErrors = new Set<number>();
+      let entities = result.data?.[entry.fieldName];
+      const applied = applyValuesFromResultsOnce(entry.valuesFromResults, entities, keys);
+      entities = applied.entities;
       if (result.errors?.length) {
         remapThinBatchErrors(
           ctx,
@@ -686,13 +723,8 @@ function runEntityFetch(
             },
           ],
           keyIndicesWithLeafErrors,
-          keys,
-          entry.valuesFromResults,
+          applied.rawToKeyIndices,
         );
-      }
-      let entities = result.data?.[entry.fieldName];
-      if (entry.valuesFromResults != null && entities != null) {
-        entities = entry.valuesFromResults(entities, keys);
       }
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];
@@ -811,7 +843,7 @@ function runBatchFetch(
     const parentKeyIndex = new Array<number>(parents.length);
     for (let i = 0; i < parents.length; i++) {
       const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
-      if (key == null) {
+      if (key == null || mergeKeyHasNullField(key)) {
         parentKeyIndex[i] = -1;
         continue;
       }
@@ -866,6 +898,9 @@ function runBatchFetch(
       }) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       const keyIndicesWithLeafErrors = new Set<number>();
+      let entities = result.data?.[fieldName];
+      const applied = applyValuesFromResultsOnce(mergeEntry!.valuesFromResults, entities, allKeys);
+      entities = applied.entities;
       if (result.errors?.length) {
         remapThinBatchErrors(
           ctx,
@@ -882,13 +917,8 @@ function runBatchFetch(
             leafKeySelection: prep.alias.leafKeySelection,
           })),
           keyIndicesWithLeafErrors,
-          allKeys,
-          mergeEntry!.valuesFromResults,
+          applied.rawToKeyIndices,
         );
-      }
-      let entities = result.data?.[fieldName];
-      if (mergeEntry!.valuesFromResults != null && entities != null) {
-        entities = mergeEntry!.valuesFromResults(entities, allKeys);
       }
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];

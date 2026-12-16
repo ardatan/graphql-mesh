@@ -230,25 +230,27 @@ export function representationKeyParts(
     let key: any;
     try {
       key = entry.key(keyedParent);
+      if (key == null) {
+        return null;
+      }
+      const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
+      const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
+      if (scalarField != null) {
+        // Plan-source / hash identity must honor cacheKeyFn when present so
+        // `{id:1}` and `{id:"1"}` do not collide. batchedKeyIdentity keeps the
+        // String(scalar) shortcut for hot-path batch dedupe only.
+        if (cacheKeyFn != null) {
+          return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
+        }
+        return { kind: 'rep', identity: String((key as Record<string, unknown>)[scalarField]) };
+      }
+      // Scope by subgraph + type + key (+ context when contextual). Keep
+      // representationIdentity inside the try so a rejecting cacheKeyFn is a
+      // reuse miss rather than aborting the destination lookup.
+      return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
     } catch {
       return null;
     }
-    if (key == null) {
-      return null;
-    }
-    const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
-    const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
-    if (scalarField != null) {
-      // Plan-source / hash identity must honor cacheKeyFn when present so
-      // `{id:1}` and `{id:"1"}` do not collide. batchedKeyIdentity keeps the
-      // String(scalar) shortcut for hot-path batch dedupe only.
-      if (cacheKeyFn != null) {
-        return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
-      }
-      return { kind: 'rep', identity: String((key as Record<string, unknown>)[scalarField]) };
-    }
-    // Scope by subgraph + type + key (+ context when contextual).
-    return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
   }
   // Classic stitching merge (`args` / selectionSet) — hash key fields from
   // selectionSet so we do not invoke user `args()` (call-count sensitive;
@@ -802,6 +804,18 @@ export function tryReuseFromPlanSources(
   // productsByUpc vs productsBySku can share a raw key value under composite
   // batched identity — decline plan-source reuse when namespaces are ambiguous.
   if (mergeHasAmbiguousEntryPoints(nodeSubschema, entityTypeName)) {
+    return false;
+  }
+  // Classic selectionSet fingerprint ignores args(). When args can distinguish
+  // parents (e.g. sku + variant), decline plan-source copy rather than calling
+  // call-count-sensitive args() for identity. Hash-path reuse still uses
+  // selectionSet fields only.
+  const classicMerge = nodeSubschema.merge?.[entityTypeName];
+  if (
+    getBatchedMergeEntry(nodeSubschema, entityTypeName) == null &&
+    classicMerge?.selectionSet != null &&
+    typeof classicMerge.args === 'function'
+  ) {
     return false;
   }
   const parentParts = representationKeyParts(parent, nodeSubschema, entityTypeName);

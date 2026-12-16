@@ -1352,26 +1352,112 @@ describe('CodeRabbit stitch regressions', () => {
     it('uses cacheKeyFn for plan-source representation identity', async () => {
       const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
       const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      // Composite selection bypasses the single-field prefilter so identity
+      // comparison reaches the cacheKeyFn branch (number vs string id).
       const subschema = {
         name: 'inventory',
         merge: {
           Product: {
-            selectionSet: '{ id }',
+            selectionSet: '{ id tenant }',
             fieldName: '_entities',
-            key: (obj: { id: string | number }) => ({ __typename: 'Product', id: obj.id }),
+            key: (obj: { id: string | number; tenant: string }) => ({
+              __typename: 'Product',
+              id: obj.id,
+              tenant: obj.tenant,
+            }),
             argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
             dataLoaderOptions: {
-              cacheKeyFn: (key: { id: string | number }) => `id:${typeof key.id}:${key.id}`,
+              cacheKeyFn: (key: { id: string | number; tenant: string }) =>
+                `id:${typeof key.id}:${key.id}:${key.tenant}`,
             },
           },
         },
       } as any;
       const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
-      const parent: { __typename: string; id: number; price?: number } = {
+      const parent: { __typename: string; id: number; tenant: string; price?: number } = {
         __typename: 'Product',
         id: 1,
+        tenant: 'eu',
       };
-      const source = { __typename: 'Product', id: '1', price: 10 };
+      const source = { __typename: 'Product', id: '1', tenant: 'eu', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('treats rejecting cacheKeyFn on a producer as a reuse miss', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id region }',
+            fieldName: '_entities',
+            key: (obj: { id: string; region?: string | null }) => ({
+              __typename: 'Product',
+              id: obj.id,
+              region: obj.region ?? null,
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+            dataLoaderOptions: {
+              cacheKeyFn: (key: { id: string; region: string | null }) => {
+                if (key.region == null) {
+                  throw new Error('incomplete cache key');
+                }
+                return `${key.id}:${key.region}`;
+              },
+            },
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: string; region: string; price?: number } = {
+        __typename: 'Product',
+        id: '1',
+        region: 'eu',
+      };
+      const incomplete = { __typename: 'Product', id: '1', region: null, price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [incomplete]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+      expect(ctx.errors).toHaveLength(0);
+    });
+
+    it('declines plan-source reuse when classic selectionSet coexists with args()', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            args: (obj: { sku: string; variant?: string }) => ({
+              sku: obj.sku,
+              variant: obj.variant,
+            }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; sku: string; variant: string; price?: number } = {
+        __typename: 'Product',
+        sku: 'S1',
+        variant: 'b',
+      };
+      const source = { __typename: 'Product', sku: 'S1', variant: 'a', price: 10 };
       const ctx = {
         errors: [],
         schema: buildSchema('type Query { ping: String }'),
