@@ -11,10 +11,12 @@ import {
   OperationTypeNode,
   parse,
 } from 'graphql';
+import { applySelection } from '@graphql-mesh/json-selection';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { Response } from '@whatwg-node/fetch';
 import {
+  bakePlainUnionEnumSelection,
   buildSelectionForType,
   headersToConnectMappings,
   resolveConnectSelectionLimit,
@@ -572,9 +574,155 @@ describe('Federation Connectors annotations', () => {
     });
     expect(selection).toMatch(/__typename:\s*\$status->match/);
     // Overlapping JSON 30: Ok remaps, Err stays Int, keyed by status.
+    // Bare `code` in a match arm is a literal; qualify as `$.code` / `$.code->match`.
     expect(selection).toMatch(
-      /code:\s*\$status->match\(\s*\[200,\s*code->match\([\s\S]*?\[@,\s*@\]\)\s*\],\s*\[500,\s*code\]/,
+      /code:\s*\$status->match\(\s*\[200,\s*\$\.code->match\([\s\S]*?\[@,\s*@\]\)\s*\],\s*\[500,\s*\$\.code\]/,
     );
+    const emptyVars = { args: {}, thisValue: {}, env: {}, context: {} };
+    expect(applySelection(selection, { code: 30 }, { vars: emptyVars, status: 200 })).toMatchObject(
+      {
+        code: '_30',
+      },
+    );
+    expect(applySelection(selection, { code: 30 }, { vars: emptyVars, status: 500 })).toMatchObject(
+      {
+        code: 30,
+      },
+    );
+    expect(applySelection(selection, { code: 31 }, { vars: emptyVars, status: 500 })).toMatchObject(
+      {
+        code: 31,
+      },
+    );
+  });
+
+  it('status unions qualify object vs scalar shared field arms (#10198)', () => {
+    const DetailOk = new GraphQLObjectType({
+      name: 'StatusDetailOk',
+      fields: { id: { type: GraphQLString } },
+    });
+    const Ok = new GraphQLObjectType({
+      name: 'StatusObjOk',
+      fields: {
+        detail: { type: DetailOk },
+      },
+    });
+    const Err = new GraphQLObjectType({
+      name: 'StatusObjErr',
+      fields: {
+        detail: { type: GraphQLString },
+      },
+    });
+    const U = new GraphQLUnionType({
+      name: 'StatusObjU',
+      types: [Ok, Err],
+      extensions: {
+        directives: {
+          statusCodeTypeName: [
+            { statusCode: 200, typeName: 'StatusObjOk' },
+            { statusCode: 500, typeName: 'StatusObjErr' },
+          ],
+        },
+      },
+    });
+    const selection = buildSelectionForType(U as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    expect(selection).toMatch(/detail:\s*\$status->match\(\s*\[200,\s*\$\.detail\s*\{/);
+    expect(selection).toMatch(/\[500,\s*\$\.detail\]/);
+    const emptyVars = { args: {}, thisValue: {}, env: {}, context: {} };
+    expect(
+      applySelection(selection, { detail: { id: 'a' } }, { vars: emptyVars, status: 200 }),
+    ).toMatchObject({ detail: { id: 'a' } });
+    expect(
+      applySelection(selection, { detail: 'boom' }, { vars: emptyVars, status: 500 }),
+    ).toMatchObject({ detail: 'boom' });
+  });
+
+  it('bakePlainUnionEnumSelection leavesOnly shrinks over-length abstract spreads (#10198)', () => {
+    const A = new GraphQLObjectType({
+      name: 'LenA',
+      fields: { a: { type: new GraphQLNonNull(GraphQLString) } },
+      extensions: { additionalProperties: false },
+    });
+    const B = new GraphQLObjectType({
+      name: 'LenB',
+      fields: { b: { type: new GraphQLNonNull(GraphQLString) } },
+      extensions: { additionalProperties: false },
+    });
+    const U = new GraphQLUnionType({ name: 'LenU', types: [A, B] });
+    const full = bakePlainUnionEnumSelection('$', U as any, resolveConnectSelectionLimit());
+    expect(full).toMatch(/\.\.\.\s*\$\(/);
+    expect(full.length).toBeGreaterThan(30);
+    const limited = bakePlainUnionEnumSelection(
+      '$',
+      U as any,
+      resolveConnectSelectionLimit({ maxLength: 30, overLimit: 'leavesOnly' }),
+    );
+    // Over-length abstract spread must not ship; leaves / `$` stay under the cap.
+    expect(limited.length).toBeLessThanOrEqual(30);
+  });
+
+  it('does not commit a partial abstract spread after the visit budget (#10198)', () => {
+    const nestFields: Record<string, { type: GraphQLObjectType | typeof GraphQLString }> = {
+      keep: { type: GraphQLString },
+    };
+    let prev: GraphQLObjectType | undefined;
+    for (let i = 0; i < 8; i++) {
+      const fields: Record<string, { type: GraphQLObjectType | typeof GraphQLString }> = {
+        leaf: { type: GraphQLString },
+      };
+      if (prev) fields.nest = { type: prev };
+      prev = new GraphQLObjectType({ name: `BudgetNest${i}`, fields });
+    }
+    nestFields.deep = { type: prev! };
+    const A = new GraphQLObjectType({
+      name: 'BudgetA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        ...nestFields,
+      },
+      extensions: { additionalProperties: false },
+    });
+    const B = new GraphQLObjectType({
+      name: 'BudgetB',
+      fields: { y: { type: new GraphQLNonNull(GraphQLString) } },
+      extensions: { additionalProperties: false },
+    });
+    const U = new GraphQLUnionType({ name: 'BudgetU', types: [A, B] });
+    const limit = resolveConnectSelectionLimit({ overLimit: 'passthrough', maxLength: 0 });
+    limit.passthroughVisitBudget = 4;
+    const baked = bakePlainUnionEnumSelection('$', U as any, limit);
+    // Exhausted budget must not leave a truncated spread; fall back to `$`.
+    expect(baked).toBe('$');
+  });
+
+  it('skips dual-key abstract spread when patternProperties keep a member open (#10198)', () => {
+    const A = new GraphQLObjectType({
+      name: 'PatternClosedA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        terms: { type: GraphQLInt },
+      },
+      extensions: { additionalProperties: false },
+    });
+    const B = new GraphQLObjectType({
+      name: 'PatternClosedB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+        terms: { type: GraphQLInt },
+      },
+      // AP:false alone is not closed when patternProperties admit sibling keys.
+      extensions: { additionalProperties: false, patternProperties: true },
+    });
+    const selection = buildSelectionForType(
+      new GraphQLUnionType({ name: 'PatternClosedU', types: [A, B] }) as any,
+      { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+    );
+    expect(selection).not.toMatch(/\.\.\.\s*\$\(/);
+    expect(selection).toMatch(/\bx\b/);
+    expect(selection).toMatch(/\by\b/);
   });
 
   it('prefers bare shared leaf over remapped enum on open flat-merge (#10198)', () => {

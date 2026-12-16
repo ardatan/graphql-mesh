@@ -1202,12 +1202,18 @@ function wrapNullableObjectBodyField(
   return `${lhs}: ${valueExpr}->map(${inner})`;
 }
 
-/** True when the JSON Schema object member forbids undeclared properties. */
+/**
+ * True when the JSON Schema object member forbids undeclared properties.
+ * `patternProperties` still admit keys outside declared `properties`, so those
+ * members are not closed for dual-key abstract spreads.
+ */
 function objectTypeForbidsAdditionalProperties(type: GraphQLObjectType): boolean {
-  return (
-    (type.extensions as { additionalProperties?: unknown } | undefined)?.additionalProperties ===
-    false
-  );
+  const ext = type.extensions as
+    { additionalProperties?: unknown; patternProperties?: unknown } | undefined;
+  if (ext?.patternProperties) {
+    return false;
+  }
+  return ext?.additionalProperties === false;
 }
 
 /** JSON path for an object field, honoring `@resolveRootField`. */
@@ -1623,7 +1629,13 @@ export function buildSelectionForType(
         depth,
       });
       if (abstractSel) {
-        if (compactSelectionLength(abstractSel) > limit.maxLength) {
+        // Partial spreads omit deep nests after the visit budget; do not commit them.
+        if (limit.visitBudgetExhausted) {
+          if (limit.overLimit === 'passthrough') {
+            warnConnectSelectionPassthrough(limit, named.name);
+            return '';
+          }
+        } else if (compactSelectionLength(abstractSel) > limit.maxLength) {
           if (limit.overLimit === 'passthrough') {
             warnConnectSelectionPassthrough(limit, named.name);
             return '';
@@ -2168,6 +2180,30 @@ function selectionFieldRhs(block: string): string {
   return block.trim();
 }
 
+/**
+ * Qualify a status-match arm so Hive reads a field / nest from the response root.
+ * Bare `code` or `detail { id }` are literals in match values; `$.code` /
+ * `$.detail { id }` project from the HTTP body.
+ */
+function qualifyStatusMatchRhs(rhs: string): string {
+  const t = rhs.trim();
+  if (!t || t.startsWith('$') || t.startsWith('@') || t.startsWith('{') || t.startsWith('(')) {
+    return t;
+  }
+  if (t.startsWith('"') || t.startsWith("'")) {
+    const end = skipQuotedSelectionString(t, 0);
+    if (end > 0) {
+      const lit = t.slice(0, end + 1);
+      const rest = t.slice(end + 1).trimStart();
+      return `$[${lit}]${rest}`;
+    }
+  }
+  if (/^[A-Za-z_]/.test(t)) {
+    return `$.${t}`;
+  }
+  return t;
+}
+
 function statusCodeMatchKey(code: string): string {
   const asNum = Number(code);
   return Number.isFinite(asNum) && String(asNum) === code ? String(asNum) : JSON.stringify(code);
@@ -2198,7 +2234,7 @@ function buildStatusAwareFieldBlock(
   for (const m of mappings) {
     const block = byTypeName.get(m.typeName);
     if (!block) continue;
-    const rhs = selectionFieldRhs(block);
+    const rhs = qualifyStatusMatchRhs(selectionFieldRhs(block));
     if (m.statusCode === 'default') {
       defaultRhs = rhs;
       continue;
@@ -2211,7 +2247,7 @@ function buildStatusAwareFieldBlock(
   if (!arms.length) {
     return blocks[0];
   }
-  const fallback = defaultRhs ?? selectionFieldRhs(blocks[0]);
+  const fallback = defaultRhs ?? qualifyStatusMatchRhs(selectionFieldRhs(blocks[0]));
   const lhs = /^[A-Za-z_][\w]*$/.test(fieldKey) ? fieldKey : JSON.stringify(fieldKey);
   return `${lhs}: $status->match(${arms.join(', ')}, [@, ${fallback}])`;
 }
@@ -2679,11 +2715,34 @@ export function bakePlainUnionEnumSelection(
     if (!abstractSel) {
       return selection;
     }
+    if (limitResolved.visitBudgetExhausted) {
+      if (limitResolved.overLimit === 'passthrough') {
+        warnConnectSelectionPassthrough(limitResolved, named.name);
+      }
+      // Partial abstract spread after the visit budget: keep `$` / caller fallback.
+      return selection;
+    }
     if (compactSelectionLength(abstractSel) > limitResolved.maxLength) {
       if (limitResolved.overLimit === 'passthrough') {
         warnConnectSelectionPassthrough(limitResolved, named.name);
         return selection;
       }
+      // `leavesOnly`: shrink to scalar/enum leaves under the cap when possible.
+      limitResolved.visitBudgetExhausted = false;
+      limitResolved.passthroughVisits = 0;
+      const leafSel = buildSelectionForType(named, {
+        limit: limitResolved,
+        expandPlainUnions: true,
+        leavesOnly: true,
+      });
+      if (
+        leafSel &&
+        !limitResolved.visitBudgetExhausted &&
+        compactSelectionLength(leafSel) <= limitResolved.maxLength
+      ) {
+        return leafSel;
+      }
+      return selection;
     }
     // Nullable JSON null wrapping (`$->match([null, null], [@, ...spread])`) is
     // rejected by Router's selection parser (nom::Eof). Leave null handling to
@@ -2795,11 +2854,23 @@ export function bakeInputBodySelection(
   if (trimmed.includes('{')) return body;
   const sub = buildInputBodySelection(inputArg.type);
   if (!sub) return body;
+  const { listDepth } = unwrapInputType(inputArg.type);
+  const objectLit = `{\n${indentNestedSelection(sub)}\n}`;
+  // Top-level array bodies must map per element; a bare object projection against
+  // the array collapses remapped lists to `{}`. Bind bare remaps via object-lit
+  // match arms (same pattern as nested list fields).
+  if (listDepth > 0) {
+    let mapped = `@->match([null, null], [@, ${objectLit}])`;
+    for (let i = 1; i < listDepth; i++) {
+      mapped = `@->map(${mapped})`;
+    }
+    return `$args.input->map(${mapped})`;
+  }
   // Bare `$args.input { … }` remaps enum/date leaves for Connect runtimes. Do not
   // wrap with `$args.input->match([null, null], [@, { … }])`: object-literal match
   // arms are not bound to the match left on every runtime, which can POST `{}`.
   // Whole-body null / omit presence for remapped input is deferred.
-  return `$args.input {\n${indentNestedSelection(sub)}\n}`;
+  return `$args.input ${objectLit}`;
 }
 
 /**

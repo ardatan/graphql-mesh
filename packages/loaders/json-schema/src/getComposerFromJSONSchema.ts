@@ -314,6 +314,25 @@ function isJsonPrimitiveSchema(schema: JSONSchemaObject): boolean {
   );
 }
 
+/**
+ * Membership extensions for Connectors closed-union emit.
+ * `patternProperties` still admit undeclared keys, so stamp them when present
+ * even alongside `additionalProperties: false`.
+ */
+function objectMembershipExtensions(subSchema: {
+  additionalProperties?: unknown;
+  patternProperties?: unknown;
+}): { additionalProperties?: false; patternProperties?: true } {
+  return {
+    ...(subSchema.additionalProperties === false ? { additionalProperties: false as const } : {}),
+    ...(subSchema.patternProperties &&
+    typeof subSchema.patternProperties === 'object' &&
+    Object.keys(subSchema.patternProperties as object).length > 0
+      ? { patternProperties: true as const }
+      : {}),
+  };
+}
+
 export function getComposerFromJSONSchema({
   subgraphName,
   schema,
@@ -1007,8 +1026,7 @@ export function getComposerFromJSONSchema({
             deprecated: subSchema.deprecated,
           };
         }
-        const closedObjectExtensions =
-          subSchema.additionalProperties === false ? { additionalProperties: false as const } : {};
+        const closedObjectExtensions = objectMembershipExtensions(subSchema);
         const config = {
           name: getValidTypeName({
             schemaComposer,
@@ -1342,9 +1360,7 @@ export function getComposerFromJSONSchema({
         (subSchemaAndTypeComposers.output as ObjectTypeComposer).setExtensions({
           // validateWithJSONSchema,
           default: subSchemaAndTypeComposers.default,
-          ...(subSchemaAndTypeComposers.additionalProperties === false
-            ? { additionalProperties: false as const }
-            : {}),
+          ...objectMembershipExtensions(subSchemaAndTypeComposers),
         });
 
         if (ableToUseGraphQLInputObjectType) {
@@ -1366,9 +1382,7 @@ export function getComposerFromJSONSchema({
           }
           (subSchemaAndTypeComposers.input as InputTypeComposer).setExtensions({
             default: subSchemaAndTypeComposers.default,
-            ...(subSchemaAndTypeComposers.additionalProperties === false
-              ? { additionalProperties: false as const }
-              : {}),
+            ...objectMembershipExtensions(subSchemaAndTypeComposers),
           });
         } else {
           subSchemaAndTypeComposers.input = schemaComposer.getAnyTC(GraphQLJSON);
@@ -1536,9 +1550,7 @@ export function getComposerFromJSONSchema({
         (outputTypeComposer as ObjectTypeComposer).setExtensions({
           // validateWithJSONSchema,
           default: subSchemaAndTypeComposers.default,
-          ...(subSchemaAndTypeComposers.additionalProperties === false
-            ? { additionalProperties: false as const }
-            : {}),
+          ...objectMembershipExtensions(subSchemaAndTypeComposers),
         });
 
         let inputTypeComposer = subSchemaAndTypeComposers.input;
@@ -1565,9 +1577,7 @@ export function getComposerFromJSONSchema({
           }
           (inputTypeComposer as InputTypeComposer).setExtensions({
             default: subSchemaAndTypeComposers.default,
-            ...(subSchemaAndTypeComposers.additionalProperties === false
-              ? { additionalProperties: false as const }
-              : {}),
+            ...objectMembershipExtensions(subSchemaAndTypeComposers),
           });
         } else {
           subSchemaAndTypeComposers.input = schemaComposer.getAnyTC(GraphQLJSON);
@@ -1778,11 +1788,14 @@ export function getComposerFromJSONSchema({
             }
             // Plain `type: object` (no allOf/anyOf) must keep closed-membership on the TC
             // so Connectors abstract oneOf emit can require `additionalProperties: false`.
-            if (subSchemaAndTypeComposers.additionalProperties === false) {
-              (output as ObjectTypeComposer).setExtensions({
-                ...((output as ObjectTypeComposer).getExtensions() || {}),
-                additionalProperties: false,
-              });
+            {
+              const membership = objectMembershipExtensions(subSchemaAndTypeComposers);
+              if (Object.keys(membership).length) {
+                (output as ObjectTypeComposer).setExtensions({
+                  ...((output as ObjectTypeComposer).getExtensions() || {}),
+                  ...membership,
+                });
+              }
             }
           }
           let input = subSchemaAndTypeComposers.input;
@@ -1798,11 +1811,14 @@ export function getComposerFromJSONSchema({
                 (input as InputTypeComposer).makeFieldNonNull(requiredFieldName);
               }
             }
-            if (subSchemaAndTypeComposers.additionalProperties === false) {
-              (input as InputTypeComposer).setExtensions({
-                ...((input as InputTypeComposer).getExtensions() || {}),
-                additionalProperties: false,
-              });
+            {
+              const membership = objectMembershipExtensions(subSchemaAndTypeComposers);
+              if (Object.keys(membership).length) {
+                (input as InputTypeComposer).setExtensions({
+                  ...((input as InputTypeComposer).getExtensions() || {}),
+                  ...membership,
+                });
+              }
             }
           }
 

@@ -2,6 +2,7 @@ import {
   buildSchema,
   GraphQLEnumType,
   GraphQLInputObjectType,
+  GraphQLList,
   GraphQLNonNull,
   GraphQLString,
   type GraphQLArgument,
@@ -176,6 +177,49 @@ describe('bakeInputBodySelection', () => {
         },
       ),
     ).toEqual({ terms: 30 });
+  });
+
+  it('maps top-level list input bodies element-wise (#10198)', () => {
+    const Terms = new GraphQLEnumType({
+      name: 'TermsListBody',
+      values: {
+        _30: { value: 30 },
+        _60: { value: 60 },
+      },
+    });
+    const inputType = new GraphQLInputObjectType({
+      name: 'ListBodyItem',
+      fields: {
+        terms: { type: Terms },
+      },
+    });
+    const args = [
+      {
+        name: 'input',
+        type: new GraphQLList(new GraphQLNonNull(inputType)),
+        description: null,
+        defaultValue: undefined,
+        deprecationReason: null,
+        extensions: {},
+        astNode: undefined,
+      },
+    ] as unknown as GraphQLArgument[];
+    const baked = bakeInputBodySelection('$args.input', args)!;
+    expect(baked).toMatch(/^\$args\.input->map\(/);
+    expect(baked).not.toMatch(/^\$args\.input\s*\{/);
+    const emptyVars = { thisValue: {}, env: {}, context: {} };
+    expect(
+      applySelection(
+        baked,
+        {},
+        {
+          vars: {
+            args: { input: [{ terms: '_30' }, { terms: '_60' }] },
+            ...emptyVars,
+          },
+        },
+      ),
+    ).toEqual([{ terms: 30 }, { terms: 60 }]);
   });
 
   it('preserves null / omits missing / remaps nested enum via generated body (#10198)', () => {
