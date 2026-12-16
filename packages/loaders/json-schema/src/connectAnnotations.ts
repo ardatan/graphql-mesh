@@ -1,4 +1,5 @@
 import {
+  getNamedType,
   isEnumType,
   isInputObjectType,
   isInterfaceType,
@@ -305,6 +306,45 @@ function unwrapInputType(inputType: GraphQLInputType): {
     t = t.ofType as GraphQLInputType;
   }
   return { named: t, isList: listDepth > 0, listDepth };
+}
+
+/** List nesting depth for an output field type (NonNull ignored). */
+function outputListDepth(type: GraphQLOutputType): number {
+  let t: GraphQLOutputType = type;
+  let depth = 0;
+  while (isNonNullType(t) || isListType(t)) {
+    if (isListType(t)) {
+      depth += 1;
+    }
+    t = t.ofType;
+  }
+  return depth;
+}
+
+/**
+ * Response field: JSON value → GraphQL enum name via `->match`.
+ * Emits one `->map` per list wrapper (mirrors body-side list depth).
+ */
+function wrapResponseFieldExprWithEnumMatch(
+  fieldExpr: string,
+  enumType: GraphQLEnumType,
+  listDepth: number,
+): string {
+  const pairs = getEnumNameToJsonRemap(enumType);
+  if (!pairs.length) {
+    return fieldExpr;
+  }
+  const arms = pairs
+    .map(([gql, json]) => `[${JSON.stringify(json)}, ${JSON.stringify(gql)}]`)
+    .join(', ');
+  if (listDepth <= 0) {
+    return `${fieldExpr}->match(${arms}, [@, @])`;
+  }
+  let inner = `@->match(${arms}, [@, @])`;
+  for (let i = 1; i < listDepth; i++) {
+    inner = `@->map(${inner})`;
+  }
+  return `${fieldExpr}->map(${inner})`;
 }
 
 /**
@@ -1144,8 +1184,22 @@ function wrapFieldSubselection(prefix: string, nested: string): string {
  * Populated arm is an object literal so Hive evaluates the nested selection
  * against the left value (not a stringified `settings { … }` path).
  */
-function wrapNullableObjectBodyField(lhs: string, valueExpr: string, nested: string): string {
-  return `${lhs}: ${valueExpr}->match([null, null], [@, {\n${indentNestedSelection(nested)}\n}])`;
+function wrapNullableObjectBodyField(
+  lhs: string,
+  valueExpr: string,
+  nested: string,
+  listDepth = 0,
+): string {
+  const objectLit = `{\n${indentNestedSelection(nested)}\n}`;
+  if (listDepth <= 0) {
+    return `${lhs}: ${valueExpr}->match([null, null], [@, ${objectLit}])`;
+  }
+  // Per-element null so `[null, {…}]` keeps nulls instead of projecting `{}`.
+  let inner = `@->match([null, null], [@, ${objectLit}])`;
+  for (let i = 1; i < listDepth; i++) {
+    inner = `@->map(${inner})`;
+  }
+  return `${lhs}: ${valueExpr}->map(${inner})`;
 }
 
 /** True when the JSON Schema object member forbids undeclared properties. */
@@ -1371,13 +1425,23 @@ export function buildPlainOneOfAbstractSelection(
   const bExclusive = Object.keys(bFields)
     .map(String)
     .filter(name => !(name in aFields));
-  // Only NonNull exclusives are sound presence discriminators. An optional
-  // exclusive (e.g. A.x?: String) is absent on valid A payloads and would
-  // incorrectly select B.
+  // Only NonNull *scalar/enum* exclusives are sound presence discriminators.
+  // An optional exclusive is absent on valid payloads and would pick the
+  // wrong member. An object-valued exclusive must not be the match left:
+  // Hive projects object-literal arms against an object left, so member
+  // fields would be read from the discriminator object instead of `$`.
   const pickRequiredExclusive = (
     exclusive: string[],
     fields: ReturnType<GraphQLObjectType['getFields']>,
-  ): string | undefined => exclusive.find(name => isNonNullType(fields[name].type));
+  ): string | undefined =>
+    exclusive.find(name => {
+      const fieldType = fields[name].type;
+      if (!isNonNullType(fieldType)) {
+        return false;
+      }
+      const named = getNamedType(fieldType);
+      return isScalarType(named) || isEnumType(named);
+    });
   const aKey = pickRequiredExclusive(aExclusive, aFields);
   const bKey = pickRequiredExclusive(bExclusive, bFields);
   // Presence alone is not exclusive when JSON Schema allows additional
@@ -1781,12 +1845,14 @@ export function buildSelectionForType(
       const pairs = getEnumNameToJsonRemap(fieldNamed);
       if (pairs.length) {
         // Keep JSON literal types (0 not "0") so `$x->match` compares correctly.
-        const arms = pairs
-          .map(([gql, json]) => `[${JSON.stringify(json)}, ${JSON.stringify(gql)}]`)
-          .join(', ');
-        // `[@, @]` passes through the left value (incl. null/missing). A bare
-        // jsonPath fallback like `[@, terms]` is parsed as the string `"terms"`.
-        lines.push(`${fieldName}: ${jsonPath}->match(${arms}, [@, @])`);
+        // List-valued enums need one `->map` per wrapper (`[30]` → `["_30"]`).
+        lines.push(
+          `${fieldName}: ${wrapResponseFieldExprWithEnumMatch(
+            jsonPath,
+            fieldNamed,
+            outputListDepth(field.type),
+          )}`,
+        );
         continue;
       }
     }
@@ -2189,7 +2255,7 @@ export function buildInputBodySelection(
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
-        lines.push(wrapNullableObjectBodyField(lhs, field.name, nested));
+        lines.push(wrapNullableObjectBodyField(lhs, field.name, nested, leafListDepth));
       } else if (enumLeaf) {
         lines.push(`${lhs}: ${enumLeaf}`);
       } else {
@@ -2197,7 +2263,7 @@ export function buildInputBodySelection(
       }
     } else if (nested) {
       hasRemap = true;
-      lines.push(wrapNullableObjectBodyField(field.name, field.name, nested));
+      lines.push(wrapNullableObjectBodyField(field.name, field.name, nested, leafListDepth));
     } else if (enumLeaf) {
       hasRemap = true;
       lines.push(`${field.name}: ${enumLeaf}`);
@@ -2331,7 +2397,7 @@ function buildRemappedInputObjectEntries(
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
-        lines.push(wrapNullableObjectBodyField(lhs, valuePath, nested));
+        lines.push(wrapNullableObjectBodyField(lhs, valuePath, nested, leafListDepth));
       } else if (enumLeaf) {
         lines.push(`${lhs}: ${enumLeaf}`);
       } else {
@@ -2339,7 +2405,7 @@ function buildRemappedInputObjectEntries(
       }
     } else if (nested) {
       hasRemap = true;
-      lines.push(wrapNullableObjectBodyField(field.name, valuePath, nested));
+      lines.push(wrapNullableObjectBodyField(field.name, valuePath, nested, leafListDepth));
     } else if (enumLeaf) {
       hasRemap = true;
       lines.push(`${field.name}: ${enumLeaf}`);

@@ -167,6 +167,13 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(applySelection(sel, {}, extras)).toStrictEqual({});
   });
 
+  it('object match arms keep $ on the enclosing root while bare fields use left', () => {
+    const sel = 'out: item->match([@, { sibling: $.sibling, id }])';
+    expect(applySelection(sel, { item: { id: 1 }, sibling: 2 }, extras)).toEqual({
+      out: { sibling: 2, id: 1 },
+    });
+  });
+
   it('match null arm does not treat string "null" as JSON null', () => {
     const sel =
       '... $(id ?? null)->match([null, { __typename: $("Error"), errorCode }], [@, { __typename: $("Customer"), id }])';

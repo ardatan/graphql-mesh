@@ -1007,6 +1007,8 @@ export function getComposerFromJSONSchema({
             deprecated: subSchema.deprecated,
           };
         }
+        const closedObjectExtensions =
+          subSchema.additionalProperties === false ? { additionalProperties: false as const } : {};
         const config = {
           name: getValidTypeName({
             schemaComposer,
@@ -1018,6 +1020,7 @@ export function getComposerFromJSONSchema({
           directives: [] as Directive[],
           extensions: {
             default: subSchema.default,
+            ...closedObjectExtensions,
           },
         };
 
@@ -1062,6 +1065,7 @@ export function getComposerFromJSONSchema({
             directives,
             extensions: {
               default: subSchema.default,
+              ...closedObjectExtensions,
             },
           }),
           output: subSchema.discriminator
@@ -1772,6 +1776,14 @@ export function getComposerFromJSONSchema({
                 (output as ObjectTypeComposer).makeFieldNonNull(requiredFieldName);
               }
             }
+            // Plain `type: object` (no allOf/anyOf) must keep closed-membership on the TC
+            // so Connectors abstract oneOf emit can require `additionalProperties: false`.
+            if (subSchemaAndTypeComposers.additionalProperties === false) {
+              (output as ObjectTypeComposer).setExtensions({
+                ...((output as ObjectTypeComposer).getExtensions() || {}),
+                additionalProperties: false,
+              });
+            }
           }
           let input = subSchemaAndTypeComposers.input;
           if (Object.keys(inputFieldMap).length === 0) {
@@ -1785,6 +1797,12 @@ export function getComposerFromJSONSchema({
               if (!isNonNullType(field.type.getType()) && !field.extensions?.nullable) {
                 (input as InputTypeComposer).makeFieldNonNull(requiredFieldName);
               }
+            }
+            if (subSchemaAndTypeComposers.additionalProperties === false) {
+              (input as InputTypeComposer).setExtensions({
+                ...((input as InputTypeComposer).getExtensions() || {}),
+                additionalProperties: false,
+              });
             }
           }
 

@@ -308,7 +308,8 @@ export function evalPath(path: string, root: any, extras: JSONSelectionExtras): 
     return cur;
   }
   const parts = path.replace(/^\$\.?/, '').split('.');
-  let cur = root;
+  // Bare relative paths in object-literal match arms use `objectLitRoot` when set.
+  let cur = extras.objectLitRoot !== undefined ? extras.objectLitRoot : root;
   for (const part of parts) {
     if (cur == null) return undefined;
     cur = cur[part];
@@ -721,11 +722,14 @@ export function evalMatchMethod(
       }
       // Object-literal arms against an object left (e.g. remapped nested input
       // `settings->match([null, null], [@, { "postal-code": postal_code }])`)
-      // must project from `left`, not the parent selection root. Scalar
-      // discriminators (abstract-type / status) keep projecting from `root`.
-      const valueRoot =
-        valueRaw.startsWith('{') && left !== null && typeof left === 'object' ? left : root;
-      fallback = parseMatchValue(valueRaw, valueRoot, extras, vars);
+      // project bare fields from `left`, while `$` / `$.…` keep the enclosing
+      // selection root (same dual-binding as `->map`). Scalar discriminators
+      // (abstract-type / status) keep projecting entirely from `root`.
+      if (valueRaw.startsWith('{') && left !== null && typeof left === 'object') {
+        fallback = parseMatchValue(valueRaw, root, { ...extras, objectLitRoot: left }, vars);
+      } else {
+        fallback = parseMatchValue(valueRaw, root, extras, vars);
+      }
       continue;
     }
     if (comma < 0) continue;
@@ -871,7 +875,12 @@ function evalSubSelection(selection: string, root: any, extras: JSONSelectionExt
       if (source == null) {
         continue;
       }
-      result[token.alias] = evalSubSelection(token.sub, source, extras);
+      // Nested braces walk the child object; drop objectLitRoot so child fields
+      // resolve against `source` (not the match-arm left).
+      result[token.alias] = evalSubSelection(token.sub, source, {
+        ...extras,
+        objectLitRoot: undefined,
+      });
     } else {
       const value = evalPath(token.source, root, extras);
       // Omit undefined leaves so merged oneOf selections do not stamp every

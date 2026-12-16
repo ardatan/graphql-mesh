@@ -576,6 +576,18 @@ describe('Execution', () => {
       },
     });
 
+    // Closed oneOf members must carry additionalProperties:false on GraphQL
+    // extensions so Connectors abstract-type emit is not skipped (#10198 CR).
+    const customerType = schema.getType('_DOLLAR_defs_Customer');
+    const errorType = schema.getType('_DOLLAR_defs_ErrorResponse');
+    expect((customerType as any)?.extensions?.additionalProperties).toBe(false);
+    expect((errorType as any)?.extensions?.additionalProperties).toBe(false);
+    const addCustomer = schema.getMutationType()?.getFields().addCustomer;
+    const connectSel = (addCustomer as any)?.extensions?.directives?.connect?.[0]?.selection as
+      string | undefined;
+    expect(connectSel).toMatch(/__typename:\s*"_DOLLAR_defs_Customer"/);
+    expect(connectSel).toMatch(/__typename:\s*"_DOLLAR_defs_ErrorResponse"/);
+
     const full = await normalizedExecutor({
       schema,
       document: parse(/* GraphQL */ `
