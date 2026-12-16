@@ -161,6 +161,7 @@ export function executeDelegatedDocument(
         variables: request.variables,
         context: ctx.contextValue,
         rootValue,
+        subgraphName: subschema.name,
       }),
     result => {
       let next = result as any;

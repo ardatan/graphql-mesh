@@ -18,10 +18,6 @@ import { planCanCrossEntityReuse } from './entityReuse.js';
 
 /** Plan qualifies for lean wire execute (structural, not a perf flag). */
 export function planEnablesLeanWire(plan: QueryPlan): boolean {
-  // A/B kill switch - same binary baseline.
-  if (process.env.MESH_EXP_LEAN_OFF === '1') {
-    return false;
-  }
   if (plan.incomplete) {
     return false;
   }

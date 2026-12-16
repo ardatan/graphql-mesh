@@ -1,4 +1,4 @@
-import { type GraphQLError, type GraphQLSchema } from 'graphql';
+import { GraphQLError, type GraphQLSchema } from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
@@ -102,7 +102,14 @@ export function executeQueryPlan(
         }) as MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>>,
       result => result,
       err => {
-        throw err;
+        // Match classic Fetch transport failure: GraphQL result, not a rejection.
+        const graphQLError =
+          err instanceof GraphQLError
+            ? err
+            : new GraphQLError(err instanceof Error ? err.message : String(err), {
+                originalError: err instanceof Error ? err : undefined,
+              });
+        return { data: null, errors: [graphQLError] };
       },
       () => {
         setBackboneStatus(contextValue, BackboneStatus.HYDRATED);

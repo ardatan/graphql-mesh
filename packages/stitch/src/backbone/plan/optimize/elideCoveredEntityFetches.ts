@@ -190,7 +190,10 @@ export function elideCoveredEntityFetches(node: PlanDraftNode, _planCtx: PlanCtx
 function elideNode(node: PlanDraftNode, producers: CoveredProducer[]): PlanDraftNode {
   if (node.kind === 'Fetch') {
     if (fetchCoveredByProducer(node, producers)) {
-      return { kind: 'Parallel', nodes: [] };
+      // Keep continuation work the covering producer does not select.
+      return node.continue
+        ? elideNode(node.continue, producers)
+        : { kind: 'Parallel', nodes: [] };
     }
     if (node.continue) {
       return { ...node, continue: elideNode(node.continue, producers) };
