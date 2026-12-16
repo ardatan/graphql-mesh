@@ -23,6 +23,13 @@ describe('json-schema Connectors enum / null (#10198)', () => {
     });
   }, 60_000);
 
+  function postBodyCount(stdout: string): number {
+    return stdout
+      .split('\n')
+      .map(l => l.trim())
+      .filter(l => l.startsWith('POST_BODY ')).length;
+  }
+
   function lastPostBody(stdout: string): unknown {
     const line = stdout
       .split('\n')
@@ -31,6 +38,19 @@ describe('json-schema Connectors enum / null (#10198)', () => {
       .at(-1);
     expect(line).toBeTruthy();
     return JSON.parse(line!.slice('POST_BODY '.length));
+  }
+
+  /** Shop logs POST_BODY before responding; wait so we never read a stale line. */
+  async function waitForPostBody(prevCount: number): Promise<unknown> {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const stdout = shop.getStd('out');
+      if (postBodyCount(stdout) > prevCount) {
+        return lastPostBody(stdout);
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error(`Timed out waiting for POST_BODY after count ${prevCount}`);
   }
 
   it('composes abstract-type oneOf selection with enum ->match (not bare $)', () => {
@@ -90,6 +110,7 @@ describe('json-schema Connectors enum / null (#10198)', () => {
         },
       });
 
+      const postsBeforeCustomer = postBodyCount(shop.getStd('out'));
       const mutation = await execute({
         query: /* GraphQL */ `
           mutation {
@@ -114,12 +135,13 @@ describe('json-schema Connectors enum / null (#10198)', () => {
           terms: '_30',
         },
       });
-      expect(lastPostBody(shop.getStd('out'))).toEqual({
+      await expect(waitForPostBody(postsBeforeCustomer)).resolves.toEqual({
         name: 'n',
         terms: 30,
         since: '2026-12-16',
       });
 
+      const postsBeforeError = postBodyCount(shop.getStd('out'));
       const errMutation = await execute({
         query: /* GraphQL */ `
           mutation {
@@ -145,7 +167,7 @@ describe('json-schema Connectors enum / null (#10198)', () => {
           errorMessage: 'rejected',
         },
       });
-      expect(lastPostBody(shop.getStd('out'))).toEqual({
+      await expect(waitForPostBody(postsBeforeError)).resolves.toEqual({
         name: 'err',
         terms: 0,
         since: '2026-01-01',

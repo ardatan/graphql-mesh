@@ -2,6 +2,7 @@ import {
   buildSchema,
   GraphQLEnumType,
   GraphQLInt,
+  GraphQLNonNull,
   GraphQLObjectType,
   GraphQLString,
   GraphQLUnionType,
@@ -387,7 +388,8 @@ describe('Federation Connectors annotations', () => {
     const Customer = new GraphQLObjectType({
       name: 'Customer',
       fields: {
-        id: { type: GraphQLString },
+        // NonNull exclusive keys are required for a sound presence discriminator.
+        id: { type: new GraphQLNonNull(GraphQLString) },
         terms: { type: Terms },
         address: { type: Address },
       },
@@ -395,8 +397,8 @@ describe('Federation Connectors annotations', () => {
     const ErrorResponse = new GraphQLObjectType({
       name: 'ErrorResponse',
       fields: {
-        errorCode: { type: GraphQLInt },
-        errorMessage: { type: GraphQLString },
+        errorCode: { type: new GraphQLNonNull(GraphQLInt) },
+        errorMessage: { type: new GraphQLNonNull(GraphQLString) },
       },
     });
     const CustomerOrError = new GraphQLUnionType({

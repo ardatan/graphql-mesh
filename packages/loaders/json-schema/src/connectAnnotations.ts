@@ -264,7 +264,7 @@ export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumT
 export function wrapBodyFieldExprWithEnumMatch(
   fieldExpr: string,
   enumType: GraphQLEnumType,
-  isList = false,
+  listDepthOrIsList: number | boolean = 0,
 ): string {
   const pairs = getEnumNameToJsonRemap(enumType);
   if (!pairs.length) {
@@ -273,25 +273,38 @@ export function wrapBodyFieldExprWithEnumMatch(
   const arms = pairs
     .map(([gql, json]) => `[${JSON.stringify(gql)}, ${JSON.stringify(json)}]`)
     .join(', ');
-  return isList
-    ? `${fieldExpr}->map(@->match(${arms}, [@, @]))`
-    : `${fieldExpr}->match(${arms}, [@, @])`;
+  const listDepth =
+    typeof listDepthOrIsList === 'boolean'
+      ? listDepthOrIsList
+        ? 1
+        : 0
+      : Math.max(0, listDepthOrIsList);
+  if (listDepth <= 0) {
+    return `${fieldExpr}->match(${arms}, [@, @])`;
+  }
+  // One `->map` per list wrapper so `[[Terms]]` stays nested after remap.
+  let inner = `@->match(${arms}, [@, @])`;
+  for (let i = 1; i < listDepth; i++) {
+    inner = `@->map(${inner})`;
+  }
+  return `${fieldExpr}->map(${inner})`;
 }
 
-/** Unwrap NonNull/List wrappers; report whether a List was present. */
+/** Unwrap NonNull/List wrappers; report list nesting depth. */
 function unwrapInputType(inputType: GraphQLInputType): {
   named: GraphQLInputType;
   isList: boolean;
+  listDepth: number;
 } {
   let t: GraphQLInputType = inputType;
-  let isList = false;
+  let listDepth = 0;
   while (isNonNullType(t) || isListType(t)) {
     if (isListType(t)) {
-      isList = true;
+      listDepth += 1;
     }
     t = t.ofType as GraphQLInputType;
   }
-  return { named: t, isList };
+  return { named: t, isList: listDepth > 0, listDepth };
 }
 
 /**
@@ -1125,6 +1138,37 @@ function wrapFieldSubselection(prefix: string, nested: string): string {
   return `${prefix} {\n${indentNestedSelection(nested)}\n}`;
 }
 
+/**
+ * Nested remapped input object that preserves explicit JSON null
+ * (`{ settings: null }` stays in the body; missing stays omitted).
+ */
+function wrapNullableObjectBodyField(lhs: string, valueExpr: string, nested: string): string {
+  return `${lhs}: ${valueExpr}->match([null, null], [@, ${valueExpr} {\n${indentNestedSelection(nested)}\n}])`;
+}
+
+/** JSON path for an object field, honoring `@resolveRootField`. */
+function connectorsPathForObjectField(objectType: GraphQLObjectType, fieldName: string): string {
+  const field = objectType.getFields()[fieldName];
+  if (!field) {
+    return fieldName;
+  }
+  const dirs = getDirectiveExtensions(field);
+  const rrf =
+    dirs?.resolveRootField?.[0]?.field ||
+    (field.extensions as any)?.directives?.resolveRootField?.[0]?.field ||
+    field.astNode?.directives
+      ?.find(d => d.name.value === 'resolveRootField')
+      ?.arguments?.find(a => a.name.value === 'field');
+  let jsonName: string | undefined;
+  if (typeof rrf === 'string') {
+    jsonName = rrf;
+  } else if (rrf && typeof rrf === 'object' && 'value' in rrf) {
+    const v = (rrf as { value?: { value?: string } | string }).value;
+    jsonName = typeof v === 'string' ? v : v?.value;
+  }
+  return jsonName && jsonName !== fieldName ? connectorsJsonKeyPath(jsonName) : fieldName;
+}
+
 /** Compact length for `maxLength` checks (newlines/indent are SDL sugar only). */
 function compactSelectionLength(selection: string): number {
   return selection.replace(/\s+/g, ' ').trim().length;
@@ -1317,13 +1361,15 @@ export function buildPlainOneOfAbstractSelection(
   const bExclusive = Object.keys(bFields)
     .map(String)
     .filter(name => !(name in aFields));
-  // Prefer a NonNull exclusive field as the presence discriminator.
-  const pickKey = (
+  // Only NonNull exclusives are sound presence discriminators. An optional
+  // exclusive (e.g. A.x?: String) is absent on valid A payloads and would
+  // incorrectly select B.
+  const pickRequiredExclusive = (
     exclusive: string[],
     fields: ReturnType<GraphQLObjectType['getFields']>,
-  ): string | undefined => exclusive.find(name => isNonNullType(fields[name].type)) || exclusive[0];
-  const aKey = pickKey(aExclusive, aFields);
-  const bKey = pickKey(bExclusive, bFields);
+  ): string | undefined => exclusive.find(name => isNonNullType(fields[name].type));
+  const aKey = pickRequiredExclusive(aExclusive, aFields);
+  const bKey = pickRequiredExclusive(bExclusive, bFields);
   if (!aKey && !bKey) {
     return '';
   }
@@ -1334,8 +1380,9 @@ export function buildPlainOneOfAbstractSelection(
     leavesOnly: options.leavesOnly,
     limit: options.limit,
     visited: options.visited,
-    // Member objects only - do not re-enter plain-union expand here.
-    expandPlainUnions: false,
+    // Nested plain unions (e.g. Customer.contact) must still expand; `visited`
+    // provides cycle protection across the member tree.
+    expandPlainUnions: true,
   };
   const aBody = selectionToObjectLitFields(buildSelectionForType(a, childOpts));
   const bBody = selectionToObjectLitFields(buildSelectionForType(b, childOpts));
@@ -1344,11 +1391,14 @@ export function buildPlainOneOfAbstractSelection(
   }
   const aLit = `{ __typename: ${JSON.stringify(a.name)}${aBody ? `, ${aBody}` : ''} }`;
   const bLit = `{ __typename: ${JSON.stringify(b.name)}${bBody ? `, ${bBody}` : ''} }`;
-  // When `aKey` is present -> A; when null/missing -> B (and vice versa if only bKey).
+  // Prefer A's required exclusive when present; else B's. JSON path honors
+  // `@resolveRootField` so remapped keys still discriminate.
   if (aKey) {
-    return `... $(${aKey} ?? null)->match(\n  [null, ${bLit}],\n  [@, ${aLit}]\n)`;
+    const aPath = connectorsPathForObjectField(a, aKey);
+    return `... $(${aPath} ?? null)->match(\n  [null, ${bLit}],\n  [@, ${aLit}]\n)`;
   }
-  return `... $(${bKey} ?? null)->match(\n  [null, ${aLit}],\n  [@, ${bLit}]\n)`;
+  const bPath = connectorsPathForObjectField(b, bKey!);
+  return `... $(${bPath} ?? null)->match(\n  [null, ${aLit}],\n  [@, ${bLit}]\n)`;
 }
 
 /**
@@ -2113,16 +2163,16 @@ export function buildInputBodySelection(
         ? rrf
         : (field.extensions as any)?.directives?.resolveRootField?.[0]?.field;
     const nested = buildInputBodySelection(field.type, depth + 1);
-    const { named: leafNamed, isList: leafIsList } = unwrapInputType(field.type);
+    const { named: leafNamed, listDepth: leafListDepth } = unwrapInputType(field.type);
     const enumLeaf =
       !nested && isEnumType(leafNamed) && getEnumNameToJsonRemap(leafNamed).length
-        ? wrapBodyFieldExprWithEnumMatch(field.name, leafNamed, leafIsList)
+        ? wrapBodyFieldExprWithEnumMatch(field.name, leafNamed, leafListDepth)
         : undefined;
     if (jsonName && jsonName !== field.name) {
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
-        lines.push(wrapFieldSubselection(`${lhs}: ${field.name}`, nested));
+        lines.push(wrapNullableObjectBodyField(lhs, field.name, nested));
       } else if (enumLeaf) {
         lines.push(`${lhs}: ${enumLeaf}`);
       } else {
@@ -2130,7 +2180,7 @@ export function buildInputBodySelection(
       }
     } else if (nested) {
       hasRemap = true;
-      lines.push(wrapFieldSubselection(field.name, nested));
+      lines.push(wrapNullableObjectBodyField(field.name, field.name, nested));
     } else if (enumLeaf) {
       hasRemap = true;
       lines.push(`${field.name}: ${enumLeaf}`);
@@ -2189,19 +2239,43 @@ export function bakePlainUnionEnumSelection(
   if (buildStatusUnionConnectExtras(named) || buildDiscriminatorTypenameSelection(named)) {
     return selection;
   }
+  const limitResolved = limit ?? resolveConnectSelectionLimit();
+  // Fresh visit budget per root field (shared limit objects must not accumulate
+  // visits across unrelated fields when members start at depth > 0).
+  limitResolved.passthroughVisits = 0;
+  limitResolved.visitBudgetExhausted = false;
+
+  const finishAbstract = (abstractSel: string): string => {
+    if (!abstractSel) {
+      return selection;
+    }
+    if (compactSelectionLength(abstractSel) > limitResolved.maxLength) {
+      if (limitResolved.overLimit === 'passthrough') {
+        warnConnectSelectionPassthrough(limitResolved, named.name);
+        return selection;
+      }
+    }
+    // Nullable JSON null wrapping (`$->match([null, null], [@, ...spread])`) is
+    // rejected by Router's selection parser (nom::Eof). Leave null handling to
+    // the gateway when the field is nullable; presence discriminators still apply
+    // for object payloads.
+    return abstractSel;
+  };
+
   // Prefer abstract-type spread; expandPlainUnions also falls back to flat merge
   // when exclusive fields are missing (Hive-only path).
   if (!typeTreeHasRemappedEnum(named)) {
-    const abstractOnly = buildPlainOneOfAbstractSelection(named, {
-      limit: limit ?? resolveConnectSelectionLimit(),
-    });
-    return abstractOnly || selection;
+    return finishAbstract(
+      buildPlainOneOfAbstractSelection(named, {
+        limit: limitResolved,
+      }),
+    );
   }
   const expanded = buildSelectionForType(named, {
-    limit: limit ?? resolveConnectSelectionLimit(),
+    limit: limitResolved,
     expandPlainUnions: true,
   });
-  return expanded || selection;
+  return finishAbstract(expanded);
 }
 
 /**
@@ -2231,16 +2305,16 @@ function buildRemappedInputObjectEntries(
         : (field.extensions as any)?.directives?.resolveRootField?.[0]?.field;
     const nested = buildInputBodySelection(field.type, depth + 1);
     const valuePath = `${inputPath}.${field.name}`;
-    const { named: leafNamed, isList: leafIsList } = unwrapInputType(field.type);
+    const { named: leafNamed, listDepth: leafListDepth } = unwrapInputType(field.type);
     const enumLeaf =
       !nested && isEnumType(leafNamed) && getEnumNameToJsonRemap(leafNamed).length
-        ? wrapBodyFieldExprWithEnumMatch(valuePath, leafNamed, leafIsList)
+        ? wrapBodyFieldExprWithEnumMatch(valuePath, leafNamed, leafListDepth)
         : undefined;
     if (jsonName && jsonName !== field.name) {
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
-        lines.push(wrapFieldSubselection(`${lhs}: ${valuePath}`, nested));
+        lines.push(wrapNullableObjectBodyField(lhs, valuePath, nested));
       } else if (enumLeaf) {
         lines.push(`${lhs}: ${enumLeaf}`);
       } else {
@@ -2248,7 +2322,7 @@ function buildRemappedInputObjectEntries(
       }
     } else if (nested) {
       hasRemap = true;
-      lines.push(wrapFieldSubselection(`${field.name}: ${valuePath}`, nested));
+      lines.push(wrapNullableObjectBodyField(field.name, valuePath, nested));
     } else if (enumLeaf) {
       hasRemap = true;
       lines.push(`${field.name}: ${enumLeaf}`);

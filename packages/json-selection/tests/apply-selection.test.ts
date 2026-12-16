@@ -153,7 +153,7 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
 
   it('enum match fallback [@, @] passes through null / omits missing left (#10198)', () => {
     const sel = 'terms: terms->match([0, "_0"], [30, "_30"], [60, "_60"], [@, @])';
-    expect(applySelection(sel, { id: 'bare' }, extras)).toEqual({});
+    expect(applySelection(sel, { id: 'bare' }, extras)).toStrictEqual({});
     expect(applySelection(sel, { terms: 30 }, extras)).toEqual({ terms: '_30' });
     expect(applySelection(sel, { terms: null }, extras)).toEqual({ terms: null });
   });
