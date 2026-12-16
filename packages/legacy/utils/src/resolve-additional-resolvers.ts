@@ -333,8 +333,9 @@ export function mapPubSubPayload(
 
 /**
  * Brand for subscribe→resolve event envelopes (primitives only).
- * Object bus payloads are yielded raw so `info.rootValue` stays the event;
- * their subscribe-time parent is remembered in {@link pubSubParentByPayload}.
+ * Object bus payloads are yielded as a per-delivery Proxy of the raw event so
+ * `info.rootValue` still exposes event fields, while each subscription keeps its
+ * own setup-parent association (shared PubSub object refs do not collide).
  * Use `Symbol.for` so CJS/ESM dual publishes share one brand.
  */
 const pubSubEventBagBrand = Symbol.for('@graphql-mesh/utils.pubsubEventBag');
@@ -346,8 +347,10 @@ export type PubSubEventBag = {
   readonly payload: unknown;
 };
 
-/** Object bus payloads → subscribe-time GraphQL parent for `$this`. */
-const pubSubParentByPayload = new WeakMap<object, unknown>();
+/** Per-delivery event views → subscribe-time GraphQL parent for `$this`. */
+const pubSubParentByDelivery = new WeakMap<object, unknown>();
+/** Identifies Proxy views created by this module (not ordinary parents). */
+const pubSubDeliveryViews = new WeakSet<object>();
 
 export function isPubSubEventBag(value: unknown): value is PubSubEventBag {
   return (
@@ -365,15 +368,26 @@ function createPubSubEventBag(parent: unknown, payload: unknown): PubSubEventBag
   };
 }
 
-/**
- * Split a `@pubsubOperation` resolve source into bus payload / GraphQL parent /
- * topic-interpolation root. Object events stay unwrapped for `info.rootValue`.
- */
-export function getPubSubResolveSource(event: unknown): {
+/** Unique per-subscription view of an object bus event (forwards to the raw payload). */
+function createPubSubDeliveryView(parent: unknown, payload: object): object {
+  const view = new Proxy(payload, {});
+  pubSubDeliveryViews.add(view);
+  pubSubParentByDelivery.set(view, parent ?? {});
+  return view;
+}
+
+export type PubSubResolveSource = {
   payload: unknown;
   thisValue: unknown;
   topicRoot: unknown;
-} {
+};
+
+/**
+ * Split a subscription-root `@pubsubOperation` resolve source into bus payload /
+ * setup parent / topic root. Ordinary nested fields must not call this — use the
+ * GraphQL parent argument as `$this` instead.
+ */
+export function getPubSubResolveSource(event: unknown): PubSubResolveSource {
   if (isPubSubEventBag(event)) {
     return {
       payload: event.payload,
@@ -381,14 +395,13 @@ export function getPubSubResolveSource(event: unknown): {
       topicRoot: event.payload,
     };
   }
-  if (event !== null && typeof event === 'object' && pubSubParentByPayload.has(event)) {
+  if (event !== null && typeof event === 'object' && pubSubDeliveryViews.has(event)) {
     return {
       payload: event,
-      thisValue: pubSubParentByPayload.get(event),
+      thisValue: pubSubParentByDelivery.get(event),
       topicRoot: event,
     };
   }
-  // Object-field `@pubsubOperation`: resolve runs without subscribe; first arg is parent.
   return {
     payload: event,
     thisValue: event ?? {},
@@ -396,11 +409,21 @@ export function getPubSubResolveSource(event: unknown): {
   };
 }
 
+export type PubSubOperationResolverOptions = PubSubOperationOptions & {
+  /**
+   * When true (Subscription-root fields), `$this` is the subscribe-time setup
+   * parent. When false (ordinary object fields), `$this` is the immediate GraphQL
+   * parent and subscribe-parent maps are ignored.
+   */
+  useSubscribeParent?: boolean;
+};
+
 export function getResolverForPubSubOperation(
-  opts: PubSubOperationOptions,
+  opts: PubSubOperationResolverOptions,
   valuesFromResults?: (result: any) => any,
 ) {
   const pubsubTopic = opts.pubsubTopic;
+  const useSubscribeParent = opts.useSubscribeParent !== false;
   // Prefer an explicit mapper; otherwise build the legacy dotted `result` path
   // so Connect / subgraph callers that only set `opts.result` still project.
   const resolveFromResults =
@@ -436,10 +459,8 @@ export function getResolverForPubSubOperation(
   }
 
   return {
-    // Remember the subscribe-time GraphQL parent for `$this`, but yield the raw
-    // bus object as the subscription execution root so child resolvers still see
-    // the event on `info.rootValue` (not an internal envelope). Primitives cannot
-    // use WeakMap, so they travel in a branded bag.
+    // Per-delivery Proxy (or branded bag for primitives) carries the setup parent
+    // for `$this` while still exposing event fields on `info.rootValue`.
     subscribe: (
       root: any,
       args: Record<string, any>,
@@ -451,14 +472,15 @@ export function getResolverForPubSubOperation(
         iterator =>
           mapAsyncIterator(iterator, (payload: unknown) => {
             if (payload !== null && typeof payload === 'object') {
-              pubSubParentByPayload.set(payload, root ?? {});
-              return payload;
+              return createPubSubDeliveryView(root, payload);
             }
             return createPubSubEventBag(root, payload);
           }),
       ),
     resolve: (event: unknown, args?: Record<string, any>, context?: unknown) => {
-      const { payload, thisValue } = getPubSubResolveSource(event);
+      const { payload, thisValue } = useSubscribeParent
+        ? getPubSubResolveSource(event)
+        : { payload: event, thisValue: event ?? {} };
       return mapPubSubPayload(payload, {
         selection: opts.selection,
         valuesFromResults: resolveFromResults,

@@ -779,7 +779,192 @@ describe('buildSubgraphSchema pubsub option', () => {
       productWithMeta: { id: '3', name: 'RootLamp', metaFromRoot: 'bus' },
     });
     expect(seenRootValues).toHaveLength(1);
-    expect(seenRootValues[0]).toEqual({ id: '3', name: 'RootLamp', source: 'bus' });
+    expect(seenRootValues[0]).toMatchObject({ id: '3', name: 'RootLamp', source: 'bus' });
+  }, 15_000);
+
+  it('keeps concurrent subscription $this parents distinct for the same event object', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(pubsubTopic: "shared_product")
+      }
+
+      type Subscription {
+        productWithTenant: ProductWithTenant!
+          @pubsubOperation(
+            pubsubTopic: "shared_product"
+            selection: "id name tenantId: $this.tenantId"
+          )
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+
+      type ProductWithTenant {
+        id: ID!
+        name: String!
+        tenantId: ID
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { id, name }) => ({ id, name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subA = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productWithTenant {
+            id
+            name
+            tenantId
+          }
+        }
+      `),
+      rootValue: { tenantId: 'tenant-A' },
+    });
+    const subB = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productWithTenant {
+            id
+            name
+            tenantId
+          }
+        }
+      `),
+      rootValue: { tenantId: 'tenant-B' },
+    });
+    const iterA = (subA as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const iterB = (subB as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextA = iterA.next();
+    const nextB = iterB.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(id: "5", name: "Shared") {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+
+    const [a, b] = await Promise.all([nextA, nextB]);
+    expect(a.value.data).toEqual({
+      productWithTenant: { id: '5', name: 'Shared', tenantId: 'tenant-A' },
+    });
+    expect(b.value.data).toEqual({
+      productWithTenant: { id: '5', name: 'Shared', tenantId: 'tenant-B' },
+    });
+  }, 15_000);
+
+  it('nested object-field $this uses the immediate event parent, not the setup root', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(pubsubTopic: "nested_this_product")
+      }
+
+      type Subscription {
+        productEvent: Product! @pubsubOperation(pubsubTopic: "nested_this_product")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+        echoId: ID @pubsubOperation(pubsubTopic: "unused_nested_topic", selection: "$this.id")
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { id, name }) => ({ id, name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productEvent {
+            id
+            name
+            echoId
+          }
+        }
+      `),
+      rootValue: { tenantId: 'setup-only' },
+    });
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(id: "11", name: "Nested") {
+            id
+            name
+          }
+        }
+      `),
+    });
+
+    const next = await nextPromise;
+    expect(next.value.errors).toBeUndefined();
+    expect(next.value.data).toEqual({
+      productEvent: { id: '11', name: 'Nested', echoId: '11' },
+    });
   }, 15_000);
 
   it('subscribe+republish topic routing uses the raw bus event, not the envelope', async () => {

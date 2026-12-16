@@ -126,11 +126,22 @@ export function pubSubSelectionExtras(
   };
 }
 
-/** Apply a pubsub JSONSelection `selection` string to a bus / field payload. */
+/**
+ * Apply a pubsub JSONSelection `selection` string to a bus / field payload.
+ * Always reads typed opts fields directly — never runs the legacy one-arg
+ * payload discriminator (extra metadata keys like `info` must not drop `env`).
+ */
 export function applyPubSubSelection(
   selection: string,
   payload: unknown,
-  opts?: PubSubSelectionOpts,
+  opts: PubSubSelectionOpts = {},
 ): unknown {
-  return applySelection(selection, payload, pubSubSelectionExtras(opts));
+  return applySelection(selection, payload, {
+    vars: {
+      args: opts.args ?? {},
+      thisValue: opts.thisValue ?? {},
+      env: opts.env ?? defaultPubSubEnv(),
+      context: opts.context,
+    },
+  });
 }

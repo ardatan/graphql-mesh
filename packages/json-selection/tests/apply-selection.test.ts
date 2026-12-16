@@ -491,4 +491,23 @@ describe('applyPubSubSelection', () => {
     expect(extras.vars?.args).toEqual({});
     expect(extras.vars?.env).not.toBe('prod');
   });
+
+  it('applyPubSubSelection keeps typed opts with extra metadata keys', () => {
+    const payload = { id: '1', name: 'Lamp' };
+    const parent = { tenantId: 'acme' };
+    const allowlist = { ONLY: 'yes' };
+    expect(
+      applyPubSubSelection(
+        'id tenant: $this.tenantId argId: $args.id',
+        payload,
+        // Extra own key must not trigger legacy payload classification.
+        {
+          thisValue: parent,
+          args: { id: '1' },
+          env: allowlist,
+          info: {},
+        } as Parameters<typeof applyPubSubSelection>[2],
+      ),
+    ).toEqual({ id: '1', tenant: 'acme', argId: '1' });
+  });
 });

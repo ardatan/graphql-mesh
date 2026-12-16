@@ -31,12 +31,13 @@ export function wirePubSubDirectives(
     // after `@link` / compose. Cheap presence check via one mapSchema pass below.
   }
 
+  const subscriptionTypeName = schema.getSubscriptionType()?.name;
   return mapSchema(schema, {
-    [MapperKind.ROOT_FIELD](fieldConfig, _fieldName, _typeName, mappedSchema) {
-      return wireFieldPubSub(fieldConfig, mappedSchema, pubsub);
+    [MapperKind.ROOT_FIELD](fieldConfig, _fieldName, typeName, mappedSchema) {
+      return wireFieldPubSub(fieldConfig, mappedSchema, pubsub, typeName === subscriptionTypeName);
     },
-    [MapperKind.OBJECT_FIELD](fieldConfig, _fieldName, _typeName, mappedSchema) {
-      return wireFieldPubSub(fieldConfig, mappedSchema, pubsub);
+    [MapperKind.OBJECT_FIELD](fieldConfig, _fieldName, typeName, mappedSchema) {
+      return wireFieldPubSub(fieldConfig, mappedSchema, pubsub, typeName === subscriptionTypeName);
     },
   });
 }
@@ -45,6 +46,8 @@ function wireFieldPubSub(
   fieldConfig: GraphQLFieldConfig<any, any>,
   schema: GraphQLSchema,
   pubsub: PubSub,
+  /** Subscription-root fields bind `$this` to the subscribe-time setup parent. */
+  useSubscribeParent: boolean,
 ): GraphQLFieldConfig<any, any> {
   const dirs = getDirectiveExtensions<{
     pubsubOperation: PubSubOperationDirectiveArgs;
@@ -52,6 +55,7 @@ function wireFieldPubSub(
   }>(fieldConfig, schema);
 
   let next = fieldConfig;
+  let operationWired = false;
 
   if (dirs.pubsubOperation?.length) {
     // Last wins when repeatable; matches fusion runtime Object.assign loop.
@@ -64,10 +68,12 @@ function wireFieldPubSub(
         result: args.result,
         selection: args.selection,
         pubsub,
+        useSubscribeParent,
       });
       subscribe = resolver.subscribe;
       resolve = resolver.resolve;
     }
+    operationWired = true;
     next = {
       ...next,
       subscribe,
@@ -78,13 +84,16 @@ function wireFieldPubSub(
   if (dirs.pubsubPublish?.length) {
     const originalResolve = next.resolve || defaultFieldResolver;
     const publishArgs = dirs.pubsubPublish;
+    // Only subscription-root fields that also `@pubsubOperation` need the
+    // subscribe-parent / delivery-view split. Ordinary nested publishers use
+    // the immediate GraphQL parent as `$this` / topic `root`.
+    const splitSubscribeSource = operationWired && useSubscribeParent;
     next = {
       ...next,
       resolve(root, args, context, info) {
-        // When this field also `@pubsubOperation`s, split bus event / setup parent
-        // for topic routing and `$this` (object events are unwrapped; primitives
-        // may still arrive in a branded bag).
-        const { topicRoot, thisValue } = getPubSubResolveSource(root);
+        const { topicRoot, thisValue } = splitSubscribeSource
+          ? getPubSubResolveSource(root)
+          : { topicRoot: root, thisValue: root };
         return handleMaybePromise(
           () => originalResolve(root, args, context, info),
           payload => {
