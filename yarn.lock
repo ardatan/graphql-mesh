@@ -6903,6 +6903,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@examples/odata-sap-s4-products@workspace:examples/odata-sap-s4-products":
+  version: 0.0.0-use.local
+  resolution: "@examples/odata-sap-s4-products@workspace:examples/odata-sap-s4-products"
+  dependencies:
+    "@graphql-hive/gateway": "npm:^3.1.0"
+    "@graphql-mesh/compose-cli": "workspace:^"
+    "@graphql-mesh/utils": "workspace:^"
+    "@omnigraph/odata": "workspace:^"
+    graphql: "npm:^17.1.0"
+  languageName: unknown
+  linkType: soft
+
 "@examples/odata-trippin@workspace:examples/odata-trippin":
   version: 0.0.0-use.local
   resolution: "@examples/odata-trippin@workspace:examples/odata-trippin"
@@ -13995,7 +14007,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@omnigraph/odata@npm:^0.6.1, @omnigraph/odata@workspace:packages/loaders/odata":
+"@omnigraph/odata@npm:^0.6.1, @omnigraph/odata@workspace:^, @omnigraph/odata@workspace:packages/loaders/odata":
   version: 0.0.0-use.local
   resolution: "@omnigraph/odata@workspace:packages/loaders/odata"
   dependencies:

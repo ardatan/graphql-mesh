@@ -12,7 +12,7 @@ SAP S/4HANA / OData V4 product-service compatibility: parentheses entity key URL
 - `@omnigraph/odata` `entityKeyFormat: 'parentheses'` emits OData protocol paths such as `/Product('{$args.Product}')` (string/Guid keys quoted; numerics unquoted). Default remains `'path'`.
 - `transport-connect` multipart `$batch` now uses CRLF MIME lines and path-relative request-targets without a leading `/` (plus `Host`), matching OData 4.0 / SAP Gateway expectations (a leading `/` is an absolute-path ref vs the host root).
 
-SAP-style `X-CSRF-Token` fetch for POST / `$batch` belongs in a Hive Gateway `onFetch` plugin (see `examples/odata-sap-s4-csrf`), not in the OData loader.
+SAP-style `X-CSRF-Token` fetch for POST / `$batch` belongs in a Hive Gateway `onFetch` plugin (see `examples/odata-sap-s4-products`), not in the OData loader.
 
 **Migration:** TripPin / MS Graph configs keep working with defaults. For SAP S/4HANA-style product services:
 

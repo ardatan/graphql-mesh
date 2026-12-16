@@ -1,0 +1,13 @@
+# Seeded mock-sap (--seed 42) product ids. Against a real S/4 system, use your own keys.
+query ProductLookups {
+  a: ProductByProduct(Product: "MZ-FG-C100") {
+    Product
+    ProductType
+    ProductGroup
+    BaseUnit
+  }
+  b: ProductByProduct(Product: "MZ-RM-S200") {
+    Product
+    ProductType
+  }
+}
