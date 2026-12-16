@@ -13,11 +13,10 @@ import {
 } from 'graphql';
 import type {
   InterfaceTypeComposer,
-  ObjectTypeComposer,
   ObjectTypeComposerFieldConfig,
   SchemaComposer,
 } from 'graphql-compose';
-import { GraphQLJSON } from 'graphql-compose';
+import { GraphQLJSON, ObjectTypeComposer } from 'graphql-compose';
 import type { IStringifyOptions } from 'qs';
 import { type Logger } from '@graphql-hive/logger';
 import { process } from '@graphql-mesh/cross-helpers';
@@ -29,7 +28,11 @@ import {
   TransportDirective,
 } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
-import { breakDirectConnectCycles } from './breakDirectConnectCycles.js';
+import {
+  breakDirectConnectCycles,
+  collectObjectTypeClosure,
+  isMeshConnectCycleWrapper,
+} from './breakDirectConnectCycles.js';
 import {
   applyStaticQueryParamArgDefaults,
   bakeEnumRootSelection,
@@ -228,8 +231,40 @@ export function addExecutionDirectivesToComposer(
   }
 
   // Before selection emit: break direct self-refs that would hit the cycle /
-  // `visited` omit limit into scalar-leaf wrapper types.
-  breakDirectConnectCycles(schemaComposer);
+  // `visited` omit limit into scalar-leaf wrapper types. Scope to types reached
+  // from automatic Connect selection expand (skip PubSub-only / explicit selection).
+  const autoConnectRoots: string[] = [];
+  for (const operationConfig of operations) {
+    if (isPubSubOperationConfig(operationConfig)) {
+      continue;
+    }
+    if (!('path' in operationConfig) || !operationConfig.path) {
+      continue;
+    }
+    if (
+      'selection' in operationConfig &&
+      typeof (operationConfig as { selection?: string }).selection === 'string' &&
+      (operationConfig as { selection?: string }).selection!.trim()
+    ) {
+      continue;
+    }
+    const { rootTypeName, fieldName } = getOperationMetadata(operationConfig);
+    const rootTypeComposer = schemaComposer[rootTypeName];
+    if (!rootTypeComposer?.hasField?.(fieldName)) {
+      continue;
+    }
+    const returnNamed = getNamedType(rootTypeComposer.getField(fieldName).type.getType());
+    if (isObjectType(returnNamed) || isInterfaceType(returnNamed)) {
+      autoConnectRoots.push(returnNamed.name);
+    } else if (isUnionType(returnNamed)) {
+      for (const member of returnNamed.getTypes()) {
+        autoConnectRoots.push(member.name);
+      }
+    }
+  }
+  breakDirectConnectCycles(schemaComposer, {
+    typeNames: collectObjectTypeClosure(schemaComposer, autoConnectRoots),
+  });
 
   const handleLinkMap = (
     linkMap: Record<string, JSONSchemaLinkConfig>,
@@ -661,6 +696,10 @@ ${operationConfig.description || ''}
   // so Hive hydrateEntityStub works inside this subgraph (no Mesh `@resolveTo`).
   for (const tc of schemaComposer.types.values()) {
     if (!('getTypeName' in tc) || typeof (tc as any).getDirectives !== 'function') {
+      continue;
+    }
+    // Cycle wrappers are embedded response shapes, not entity stub targets.
+    if (tc instanceof ObjectTypeComposer && isMeshConnectCycleWrapper(tc as ObjectTypeComposer)) {
       continue;
     }
     const typeName = (tc as ObjectTypeComposer).getTypeName();

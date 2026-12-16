@@ -15,11 +15,19 @@ import { getMeshEntityKeyFields, getMeshEntityRef, isMeshEntityType } from './en
 
 const ROOT_TYPE_NAMES = new Set(['Query', 'Mutation', 'Subscription']);
 
+export const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
+
 const WRAPPER_EXT = {
-  flag: 'meshConnectCycleWrapper',
+  flag: MESH_CONNECT_CYCLE_WRAPPER_EXT,
   of: 'meshConnectCycleOf',
   field: 'meshConnectCycleField',
 } as const;
+
+/** True when this object was emitted as a Connect cycle leaf wrapper. */
+export function isMeshConnectCycleWrapper(otc: ObjectTypeComposer): boolean {
+  const ext = (otc.getExtensions() || {}) as Record<string, unknown>;
+  return ext[WRAPPER_EXT.flag] === true;
+}
 
 /**
  * Peel Thunk / NonNull / List composers until a named TC (or raw value) remains.
@@ -211,6 +219,44 @@ function isEntityBackedSelfRef(
 }
 
 /**
+ * Object-type closure reachable from `roots` (BFS over object field targets).
+ */
+export function collectObjectTypeClosure(
+  schemaComposer: SchemaComposer,
+  roots: Iterable<string>,
+): Set<string> {
+  const out = new Set<string>();
+  const queue = [...roots];
+  while (queue.length) {
+    const name = queue.pop()!;
+    if (!name || out.has(name) || ROOT_TYPE_NAMES.has(name) || !schemaComposer.isObjectType(name)) {
+      continue;
+    }
+    out.add(name);
+    const otc = schemaComposer.getOTC(name);
+    for (const fieldName of otc.getFieldNames()) {
+      if (fieldName.startsWith('__')) continue;
+      const target = unwrapNamedObjectTC(resolveFieldType(otc.getField(fieldName)));
+      if (!target) continue;
+      const targetName = target.getTypeName();
+      if (!out.has(targetName)) {
+        queue.push(targetName);
+      }
+    }
+  }
+  return out;
+}
+
+export type BreakDirectConnectCyclesOptions = {
+  /**
+   * When set, only rewrite self-refs on these object types (e.g. types reached
+   * from automatic Connect selection expand). PubSub-only / explicit-selection
+   * graphs should omit those roots so their schema shape stays intact.
+   */
+  typeNames?: ReadonlySet<string>;
+};
+
+/**
  * Direct self-refs (`User.friends: [User]`) hit Mesh `buildSelectionForType`
  * cycle/`visited` omit — parent `@connect(selection:)` then has no nest for
  * that field.
@@ -221,12 +267,18 @@ function isEntityBackedSelfRef(
  *
  * @returns number of fields rewritten
  */
-export function breakDirectConnectCycles(schemaComposer: SchemaComposer): number {
+export function breakDirectConnectCycles(
+  schemaComposer: SchemaComposer,
+  options?: BreakDirectConnectCyclesOptions,
+): number {
   let rewritten = 0;
   // SchemaComposer.types also indexes by GraphQL type objects — only use string names.
   const objectTypeNames = [...schemaComposer.types.keys()].filter(
     (name): name is string =>
-      typeof name === 'string' && !ROOT_TYPE_NAMES.has(name) && schemaComposer.isObjectType(name),
+      typeof name === 'string' &&
+      !ROOT_TYPE_NAMES.has(name) &&
+      schemaComposer.isObjectType(name) &&
+      (options?.typeNames == null || options.typeNames.has(name)),
   );
 
   for (const typeName of objectTypeNames) {

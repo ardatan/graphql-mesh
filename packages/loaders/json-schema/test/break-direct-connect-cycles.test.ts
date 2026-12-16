@@ -84,6 +84,29 @@ describe('breakDirectConnectCycles', () => {
     expect(schema.getType('Node_next')).toBeFalsy();
   });
 
+  it('does not rewrite PubSub-only self-refs (no automatic Connect expand)', async () => {
+    const schema = await loadGraphQLSchemaFromJSONSchemas('users', {
+      endpoint: 'http://localhost:3000',
+      operations: [
+        {
+          type: OperationTypeNode.SUBSCRIPTION,
+          field: 'userUpdated',
+          pubsubTopic: 'user-updated',
+          responseSchema: userCycleSchema as any,
+        },
+      ],
+    });
+
+    const user = schema.getType('User') as any;
+    expect(
+      user
+        .getFields()
+        .friends.type.toString()
+        .replace(/[![\]]/g, ''),
+    ).toBe('User');
+    expect(schema.getType('User_friends')).toBeFalsy();
+  });
+
   it('keeps User.parent: User when parentId enables an entity stub', async () => {
     const userParentSchema = {
       $id: 'https://example.com/user-parent.json',
