@@ -191,9 +191,7 @@ function elideNode(node: PlanDraftNode, producers: CoveredProducer[]): PlanDraft
   if (node.kind === 'Fetch') {
     if (fetchCoveredByProducer(node, producers)) {
       // Keep continuation work the covering producer does not select.
-      return node.continue
-        ? elideNode(node.continue, producers)
-        : { kind: 'Parallel', nodes: [] };
+      return node.continue ? elideNode(node.continue, producers) : { kind: 'Parallel', nodes: [] };
     }
     if (node.continue) {
       return { ...node, continue: elideNode(node.continue, producers) };
