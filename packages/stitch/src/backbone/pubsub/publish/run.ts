@@ -14,10 +14,13 @@ type PendingStitchPublish = {
   requestDocument: DocumentNode;
   operationName?: string | null;
   variableValues: Record<string, unknown>;
+  rootValue?: unknown;
 };
 
 /** Publish after client projection so rejected scalars never reach the broker. */
-const pendingStitchPublishByContext = new WeakMap<object, PendingStitchPublish>();
+const pendingStitchPublishByEpoch = new WeakMap<object, PendingStitchPublish>();
+/** Context -> epoch for the execution that staged the pending publish. */
+const stitchPublishEpochByContext = new WeakMap<object, object>();
 
 function clonePlainPublishData(
   value: unknown,
@@ -153,13 +156,19 @@ export function runQueryPlanPublish(
   }
 
   if (ctx.contextValue != null && typeof ctx.contextValue === 'object') {
-    pendingStitchPublishByContext.set(ctx.contextValue as object, {
+    const contextObj = ctx.contextValue as object;
+    // Fresh epoch per staging so a later execution that reuses the same context
+    // cannot flush this record (and its rootValue) against a different result.
+    const epoch = Object.create(null) as object;
+    stitchPublishEpochByContext.set(contextObj, epoch);
+    pendingStitchPublishByEpoch.set(epoch, {
       publish,
       rawData: clonePlainPublishData(ctx.data) as Record<string, unknown>,
       schema: ctx.schema,
       requestDocument: request.document,
       operationName: request.operationName,
       variableValues: (ctx.variableValues ?? {}) as Record<string, unknown>,
+      rootValue: request.rootValue,
     });
   }
 
@@ -177,11 +186,17 @@ export function flushQueryPlanPublish(
   if (context == null || typeof context !== 'object') {
     return;
   }
-  const pending = pendingStitchPublishByContext.get(context as object);
+  const contextObj = context as object;
+  const epoch = stitchPublishEpochByContext.get(contextObj);
+  if (!epoch) {
+    return;
+  }
+  stitchPublishEpochByContext.delete(contextObj);
+  const pending = pendingStitchPublishByEpoch.get(epoch);
+  pendingStitchPublishByEpoch.delete(epoch);
   if (!pending) {
     return;
   }
-  pendingStitchPublishByContext.delete(context as object);
 
   if (result.data == null || typeof result.data !== 'object') {
     return;
@@ -203,6 +218,7 @@ export function flushQueryPlanPublish(
         operationName: pending.operationName,
         context,
         variableValues: pending.variableValues,
+        rootValue: pending.rootValue,
       }),
     () => undefined,
   );
