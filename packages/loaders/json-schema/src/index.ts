@@ -13,6 +13,7 @@ export * from './loadGraphQLSchemaFromJSONSchemas.js';
 export * from './getComposerFromJSONSchema.js';
 export * from './getDereferencedJSONSchemaFromOperations.js';
 export * from './getGraphQLSchemaFromDereferencedJSONSchema.js';
+export { breakDirectConnectCycles } from './breakDirectConnectCycles.js';
 export {
   clearMeshEntityRegistries,
   getMeshEntityKeyFields,
