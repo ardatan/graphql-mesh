@@ -189,6 +189,14 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(
       applySelection('out: missing->match([@, { label: $("fallback") }])', {}, extras),
     ).toEqual({ out: { label: 'fallback' } });
+    // Enclosing-root paths in object defaults remain when left is missing.
+    expect(
+      applySelection(
+        'out: missing->match([@, { label: $("fallback"), name: $.name }])',
+        { name: 'from-root' },
+        extras,
+      ),
+    ).toEqual({ out: { label: 'fallback', name: 'from-root' } });
     expect(applySelection('n: missing->match([@, @])', {}, extras)).toStrictEqual({});
     expect(applySelection('n: missing->match([@, { id }])', {}, extras)).toStrictEqual({});
   });

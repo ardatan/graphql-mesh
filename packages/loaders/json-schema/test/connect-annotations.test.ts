@@ -533,8 +533,9 @@ describe('Federation Connectors annotations', () => {
     expect(selection).toMatch(/\bsecond\b/);
   });
 
-  it('keeps remapped enum on shared leaf when the sibling is bare Int (#10198)', () => {
-    // Loader-style name-valued enum + `@enum` JSON value (not GraphQL value === 30).
+  it('prefers bare shared leaf over remapped enum on open flat-merge (#10198)', () => {
+    // Open members (no AP:false): flat merge cannot isolate remaps. Prefer bare
+    // so Int 30 stays 30 when a sibling enum also uses JSON value 30.
     const CodeEnum = new GraphQLEnumType({
       name: 'SharedCodeEnum',
       values: {
@@ -563,14 +564,48 @@ describe('Federation Connectors annotations', () => {
       new GraphQLUnionType({ name: 'RemapConflictBA', types: [B, A] }) as any,
       { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
     );
-    // `->match(..., [@, @])` keeps A's JSON→GQL mapping and still passes B's Int through.
     for (const selection of [ab, ba]) {
-      expect(selection).toMatch(/code:\s*code->match/);
-      expect(selection).toMatch(/\[@,\s*@\]/);
+      expect(selection).not.toMatch(/code:\s*code->match/);
+      expect(selection).toMatch(/\bcode\b/);
     }
   });
 
-  it('keeps distinct nested abstract spreads intact when open members share a field (#10198)', () => {
+  it('keeps member-specific enum remap under closed dual-key abstract spread (#10198)', () => {
+    const CodeEnum = new GraphQLEnumType({
+      name: 'ClosedCodeEnum',
+      values: {
+        _30: { extensions: { directives: { enum: [{ value: 30 }] } } },
+      },
+    });
+    const A = new GraphQLObjectType({
+      name: 'ClosedRemapA',
+      extensions: { additionalProperties: false },
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: CodeEnum },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'ClosedRemapB',
+      extensions: { additionalProperties: false },
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+        code: { type: GraphQLInt },
+      },
+    });
+    const selection = buildSelectionForType(
+      new GraphQLUnionType({ name: 'ClosedRemapU', types: [A, B] }) as any,
+      { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+    );
+    expect(selection).toMatch(/\.\.\.\s*\$\(/);
+    expect(selection).toContain('__typename: "ClosedRemapA"');
+    expect(selection).toContain('__typename: "ClosedRemapB"');
+    // A arm remaps; B arm stays bare Int.
+    expect(selection).toMatch(/code:\s*code->match/);
+    expect(selection).toMatch(/\[@,\s*@\]/);
+  });
+
+  it('flat-merges nested closed unions under an open parent (no foreign __typename) (#10198)', () => {
     const Phone = new GraphQLObjectType({
       name: 'SpreadPhone',
       extensions: { additionalProperties: false },
@@ -619,16 +654,54 @@ describe('Federation Connectors annotations', () => {
         contact: { type: ContactB },
       },
     });
+    for (const types of [
+      [A, B],
+      [B, A],
+    ]) {
+      const selection = buildSelectionForType(
+        new GraphQLUnionType({ name: `SpreadParents_${types[0].name}`, types }) as any,
+        { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
+      );
+      // Open parent flattens: nested closed unions must not stamp a foreign typename.
+      expect(selection).not.toMatch(/\.\.\.\s*\$\(/);
+      expect(selection).not.toContain('__typename');
+      expect(selection).toMatch(/contact\s*\{/);
+      expect(selection).toMatch(/\bphone\b/);
+      expect(selection).toMatch(/\bemail\b/);
+      expect(selection).toMatch(/\bfax\b/);
+      expect(selection).toMatch(/\bpager\b/);
+    }
+  });
+
+  it('rejects object-valued enum exclusives for abstract dual-key spreads (#10198)', () => {
+    const ObjEnum = new GraphQLEnumType({
+      name: 'ObjWireEnum',
+      values: {
+        KIND: { extensions: { directives: { enum: [{ value: { k: 1 } }] } } },
+      },
+    });
+    const A = new GraphQLObjectType({
+      name: 'ObjEnumA',
+      extensions: { additionalProperties: false },
+      fields: {
+        kind: { type: new GraphQLNonNull(ObjEnum) },
+        name: { type: GraphQLString },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'ObjEnumB',
+      extensions: { additionalProperties: false },
+      fields: {
+        code: { type: new GraphQLNonNull(GraphQLInt) },
+        msg: { type: GraphQLString },
+      },
+    });
     const selection = buildSelectionForType(
-      new GraphQLUnionType({ name: 'SpreadParents', types: [A, B] }) as any,
+      new GraphQLUnionType({ name: 'ObjEnumU', types: [A, B] }) as any,
       { limit: resolveConnectSelectionLimit(), expandPlainUnions: true },
     );
-    // Keep the first complete nested abstract spread; never emit a bare `...` key.
-    expect(selection).not.toMatch(/(?:^|\n)\s*\.\.\.\s*(?:\n|$)/);
-    expect(selection).toMatch(/\.\.\.\s*\$\(/);
-    // Must not concatenate a second conflicting nested spread for the same field.
-    const spreadCount = (selection.match(/\.\.\.\s*\$\(/g) || []).length;
-    expect(spreadCount).toBe(1);
+    expect(selection).not.toMatch(/\.\.\.\s*\$\(/);
+    expect(selection).not.toContain('__typename');
   });
 
   it('does not treat object braces inside match array args as field bodies (#10198)', () => {

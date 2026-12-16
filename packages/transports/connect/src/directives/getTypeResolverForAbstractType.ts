@@ -10,8 +10,19 @@ import {
 } from 'graphql';
 import { getConnectArgsFromNode } from './connect.js';
 
-/** Transport wrappers that still read `root[fieldName]` from the parent payload. */
-const PAYLOAD_READING_RESOLVER_NAMES = new Set(['xmlScalarUnwrap', 'xmlListPluralization']);
+/**
+ * Marks transport-installed resolvers that still read `root[fieldName]` so
+ * open-union required-field checks do not treat them as independent of the payload.
+ * Identity-based (not function name) so application resolvers may reuse names.
+ */
+export const MESH_PAYLOAD_READING_RESOLVER = Symbol.for(
+  '@graphql-mesh/transport-connect.payloadReadingResolver',
+);
+
+export function markPayloadReadingResolver<T extends (...args: any[]) => any>(resolve: T): T {
+  (resolve as { [MESH_PAYLOAD_READING_RESOLVER]?: true })[MESH_PAYLOAD_READING_RESOLVER] = true;
+  return resolve;
+}
 
 function fieldResolvedIndependently(field: {
   resolve?: unknown;
@@ -26,11 +37,11 @@ function fieldResolvedIndependently(field: {
     return false;
   }
   const name = (resolve as { name?: string }).name;
-  // defaultFieldResolver and XML/SOAP payload readers still require parent keys.
+  // defaultFieldResolver and marked payload readers still require parent keys.
   if (
     resolve === defaultFieldResolver ||
     name === 'defaultFieldResolver' ||
-    (name != null && PAYLOAD_READING_RESOLVER_NAMES.has(name))
+    MESH_PAYLOAD_READING_RESOLVER in (resolve as object)
   ) {
     return false;
   }

@@ -1456,7 +1456,18 @@ export function buildPlainOneOfAbstractSelection(
       if (!isScalarType(named) && !isEnumType(named)) {
         return false;
       }
-      return named.name !== 'JSON' && named.name !== 'JSONObject' && named.name !== 'Any';
+      if (named.name === 'JSON' || named.name === 'JSONObject' || named.name === 'Any') {
+        return false;
+      }
+      // GraphQL enum shape is not enough: object/array `@enum` wire values as the
+      // match left would re-root member projections the same way.
+      if (isEnumType(named)) {
+        const pairs = getEnumNameToJsonRemap(named);
+        if (pairs.some(([, json]) => json !== null && typeof json === 'object')) {
+          return false;
+        }
+      }
+      return true;
     });
   const aKey = pickRequiredExclusive(aExclusive, aFields);
   const bKey = pickRequiredExclusive(bExclusive, bFields);
@@ -1523,12 +1534,17 @@ export function buildSelectionForType(
     visited?: ReadonlySet<string>;
     /**
      * Expand plain (non-status / non-discriminator) oneOf unions by merging
-     * member field selections. Default false during compose pass 1 so
-     * `getFields()` does not finalize graphql-compose object types before
-     * pending link fields attach. Set true from {@link bakePlainUnionEnumSelection}
-     * after the schema is built, or in unit tests that use plain GraphQL types.
+     * Expand plain unions into member field selections. Default false during
+     * compose pass 1 so `getFields()` does not finalize graphql-compose object
+     * types before pending link fields attach. Set from
+     * {@link bakePlainUnionEnumSelection} after the schema is built, or in unit
+     * tests that use plain GraphQL types.
+     * `true`: try abstract spreads then flat-merge.
+     * `'flat'`: flat-merge only (no nested abstract spreads). Used when an open
+     * parent is already flattening so nested closed unions cannot stamp a
+     * foreign `__typename` onto a sibling member.
      */
-    expandPlainUnions?: boolean;
+    expandPlainUnions?: boolean | 'flat';
   } = {},
 ): string {
   const limit = options.limit ?? resolveConnectSelectionLimit();
@@ -1601,7 +1617,7 @@ export function buildSelectionForType(
     }
     // Plain oneOf (#10198 / Router): prefer Connectors v0.4 abstract-type spread
     // with literal `__typename` branches over a flat field merge.
-    if (!statusExtras && !discTypename && expandPlainUnions) {
+    if (!statusExtras && !discTypename && expandPlainUnions === true) {
       const abstractSel = buildPlainOneOfAbstractSelection(named, {
         ...nestedOpts,
         depth,
@@ -1619,18 +1635,21 @@ export function buildSelectionForType(
     }
     // Status / discriminator / abstract-fallback: merge member fields.
     // Bare `$` drops enum `->match` arms after `@enum` is stripped.
-    // Merge by top-level field block (brace-aware). Line-by-line dedupe would
-    // drop subsequent `}` closers and corrupt nested selections. Shared nests
-    // merge recursively. Prefer remapped shared leaves only on plain open
-    // unions: status/discriminator paths keep first-wins so an Int member that
-    // landed first is not rewritten when a later enum shares the field.
-    const preferRemappedSharedLeaves = !statusExtras && !discTypename;
+    // Nested closed unions under a flat-merge parent use `'flat'` so we never
+    // concatenate foreign abstract spreads that stamp the wrong `__typename`.
+    // Remapped-vs-bare shared leaves prefer bare so an Int equal to an enum key
+    // is not rewritten before resolveType chooses the member.
+    const mergeExpand: boolean | 'flat' = expandPlainUnions === false ? false : 'flat';
     const merged = new Map<string, string>();
     for (const member of members) {
-      const part = buildSelectionForType(member, { ...nestedOpts, depth: depth + 1 });
+      const part = buildSelectionForType(member, {
+        ...nestedOpts,
+        depth: depth + 1,
+        expandPlainUnions: mergeExpand,
+      });
       if (!part) continue;
       for (const [key, block] of extractTopLevelSelectionFields(part)) {
-        mergeUnionMemberFieldBlock(merged, key, block, preferRemappedSharedLeaves);
+        mergeUnionMemberFieldBlock(merged, key, block);
       }
     }
     const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
@@ -1654,10 +1673,11 @@ export function buildSelectionForType(
             ...nestedOpts,
             depth: depth + 1,
             leavesOnly: true,
+            expandPlainUnions: mergeExpand,
           });
           if (!part) continue;
           for (const [key, block] of extractTopLevelSelectionFields(part)) {
-            mergeUnionMemberFieldBlock(leafMerged, key, block, preferRemappedSharedLeaves);
+            mergeUnionMemberFieldBlock(leafMerged, key, block);
           }
         }
         const leafSelection = [
@@ -2124,17 +2144,11 @@ function selectionBlockHasValueTransform(block: string): boolean {
 
 /**
  * Merge one member field block into a shared map for plain-union flatten.
- * Compatible nested selections merge recursively. On plain open unions,
- * remapped enum leaves win over bare (`->match(..., [@, @])` still passes
- * non-matching Ints). Status/discriminator merges keep first-wins. Conflicting
- * abstract spreads keep the first complete expression (never concatenate).
+ * Compatible nested selections merge recursively. Remapped-vs-bare shared
+ * leaves prefer bare so an Int equal to an enum match key is not rewritten.
+ * Residual abstract-spread conflicts keep the first expression only.
  */
-function mergeUnionMemberFieldBlock(
-  merged: Map<string, string>,
-  key: string,
-  block: string,
-  preferRemappedSharedLeaves = true,
-): void {
+function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, block: string): void {
   const existing = merged.get(key);
   if (!existing) {
     merged.set(key, block);
@@ -2143,8 +2157,7 @@ function mergeUnionMemberFieldBlock(
   if (normalizeSelectionBlock(existing) === normalizeSelectionBlock(block)) {
     return;
   }
-  // Abstract spreads are atomic: keep the first complete expression so a later
-  // nested union cannot overwrite a valid `__typename` via concatenated spreads.
+  // Abstract spreads are atomic: keep the first complete expression only.
   if (
     key === '...' ||
     isAbstractSpreadSelectionBlock(existing) ||
@@ -2157,24 +2170,24 @@ function mergeUnionMemberFieldBlock(
   if (existingBody != null && incomingBody != null) {
     const nestedMerged = new Map<string, string>();
     for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(existingBody)) {
-      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferRemappedSharedLeaves);
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
     }
     for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(incomingBody)) {
-      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferRemappedSharedLeaves);
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
     }
     const prefixEnd = indexOfFieldSubselectionBrace(existing);
     const prefix = existing.slice(0, prefixEnd < 0 ? existing.length : prefixEnd).trimEnd();
     merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
     return;
   }
-  if (!preferRemappedSharedLeaves) {
-    // Status / discriminator: first-wins for remapped-vs-bare and other leaf conflicts.
-    return;
-  }
-  const existingRemap = selectionBlockHasValueTransform(existing);
-  const incomingRemap = selectionBlockHasValueTransform(block);
-  // Plain open unions: prefer remapped enum/`->match` with passthrough over bare.
-  if (!existingRemap && incomingRemap) {
+  // Prefer bare leaf over remapped leaf only. Nested object bodies are not
+  // "bare" Int passthrough and must not wipe a complete `->match` expression.
+  if (
+    existingBody == null &&
+    incomingBody == null &&
+    selectionBlockHasValueTransform(existing) &&
+    !selectionBlockHasValueTransform(block)
+  ) {
     merged.set(key, block);
   }
 }

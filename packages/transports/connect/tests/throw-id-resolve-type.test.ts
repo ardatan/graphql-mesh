@@ -278,6 +278,32 @@ describe('abstract resolveType __throw_* discriminators', () => {
     expect(resolveType(payload, null as any, null as any, null as any)).toBe('OpenB');
   });
 
+  it('open oneOf: application resolver named xmlScalarUnwrap is not payload-backed (#10198)', () => {
+    function xmlScalarUnwrap() {
+      return 'app';
+    }
+    const A = new GraphQLObjectType({
+      name: 'NameCollideA',
+      fields: {
+        x: { type: new GraphQLNonNull(GraphQLString) },
+        computed: {
+          type: new GraphQLNonNull(GraphQLString),
+          resolve: xmlScalarUnwrap,
+        },
+      },
+    });
+    const B = new GraphQLObjectType({
+      name: 'NameCollideB',
+      fields: {
+        y: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    // Unmarked app resolver keeps the same name but must not require payload keys.
+    const payload = { x: 'v' };
+    const ab = getTypeResolverForAbstractType({ possibleTypes: [A, B] });
+    expect(ab(payload, null as any, null as any, null as any)).toBe('NameCollideA');
+  });
+
   it('open oneOf: extra keys do not beat a valid member missing required fields (#10198)', () => {
     const A = new GraphQLObjectType({
       name: 'OpenA',

@@ -765,7 +765,10 @@ function isConstantObjectMatchDefault(valueRaw: string): boolean {
   scrubbed = scrubbed.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ');
   scrubbed = scrubbed.replace(/\b(?:true|false|null)\b/g, ' ');
   scrubbed = scrubbed.replace(/\b\d+(?:\.\d+)?\b/g, ' ');
-  // Drop `key:` labels; leftover idents are bare field refs / `$` paths.
+  // Enclosing-root paths (`$.name`) are safe when left is missing (eval vs root).
+  scrubbed = scrubbed.replace(/\$\.[A-Za-z_][\w.]*/g, ' ');
+  scrubbed = scrubbed.replace(/\$\[[^\]]+\]/g, ' ');
+  // Drop `key:` labels; leftover idents are bare field refs (operand projections).
   scrubbed = scrubbed.replace(/[A-Za-z_][\w]*\s*:/g, ' ');
   return !/[A-Za-z_$]/.test(scrubbed);
 }
