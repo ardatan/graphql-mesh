@@ -762,10 +762,16 @@ function isConstantObjectMatchDefault(valueRaw: string): boolean {
   }
   let scrubbed = valueRaw.slice(1, -1);
   scrubbed = scrubbed.replace(/\$\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\)/g, ' ');
+  // Quoted field shorthands (`"id"`) are operand projections (tokenizer reads
+  // them as field names). Mark before scrubbing string literals / keys.
+  scrubbed = scrubbed.replace(
+    /(^|[,{]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?!\s*:)/g,
+    '$1__FIELD__',
+  );
   scrubbed = scrubbed.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ');
   scrubbed = scrubbed.replace(/\b(?:true|false|null)\b/g, ' ');
   scrubbed = scrubbed.replace(/\b\d+(?:\.\d+)?\b/g, ' ');
-  // Enclosing-root paths (`$.name`) are safe when left is missing (eval vs root).
+  // Enclosing-root paths (`$.name` / `$["x"]`) are safe when left is missing.
   scrubbed = scrubbed.replace(/\$\.[A-Za-z_][\w.]*/g, ' ');
   scrubbed = scrubbed.replace(/\$\[[^\]]+\]/g, ' ');
   // Drop `key:` labels; leftover idents are bare field refs (operand projections).

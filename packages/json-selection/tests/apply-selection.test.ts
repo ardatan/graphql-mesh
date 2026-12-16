@@ -197,6 +197,24 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
         extras,
       ),
     ).toEqual({ out: { label: 'fallback', name: 'from-root' } });
+    expect(
+      applySelection('out: missing->match([@, { name: $.name }])', { name: 'from-root' }, extras),
+    ).toEqual({ out: { name: 'from-root' } });
+    expect(
+      applySelection(
+        'out: missing->match([@, { name: $["name"] }])',
+        { name: 'from-root' },
+        extras,
+      ),
+    ).toEqual({ out: { name: 'from-root' } });
+    // Quoted field shorthands are operand projections (omit when left is missing).
+    expect(
+      applySelection(
+        'out: missing->match([@, { name: $.name, "id" }])',
+        { name: 'root-name', id: 99 },
+        extras,
+      ),
+    ).toStrictEqual({});
     expect(applySelection('n: missing->match([@, @])', {}, extras)).toStrictEqual({});
     expect(applySelection('n: missing->match([@, { id }])', {}, extras)).toStrictEqual({});
   });

@@ -533,6 +533,49 @@ describe('Federation Connectors annotations', () => {
     expect(selection).toMatch(/\bsecond\b/);
   });
 
+  it('status unions keep first remapped leaf over later bare (first-wins) (#10198)', () => {
+    const CodeEnum = new GraphQLEnumType({
+      name: 'StatusSharedCode',
+      values: {
+        _30: { extensions: { directives: { enum: [{ value: 30 }] } } },
+      },
+    });
+    const Ok = new GraphQLObjectType({
+      name: 'StatusOk',
+      fields: {
+        code: { type: CodeEnum },
+        msg: { type: GraphQLString },
+      },
+    });
+    const Err = new GraphQLObjectType({
+      name: 'StatusErr',
+      fields: {
+        code: { type: GraphQLInt },
+        detail: { type: GraphQLString },
+      },
+    });
+    const U = new GraphQLUnionType({
+      name: 'StatusRemapU',
+      types: [Ok, Err],
+      extensions: {
+        directives: {
+          statusCodeTypeName: [
+            { statusCode: 200, typeName: 'StatusOk' },
+            { statusCode: 500, typeName: 'StatusErr' },
+          ],
+        },
+      },
+    });
+    const selection = buildSelectionForType(U as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    // Status path: first member's enum remap must survive a later bare Int.
+    expect(selection).toMatch(/code:\s*code->match/);
+    expect(selection).toMatch(/\[@,\s*@\]/);
+    expect(selection).toMatch(/__typename:\s*\$status->match/);
+  });
+
   it('prefers bare shared leaf over remapped enum on open flat-merge (#10198)', () => {
     // Open members (no AP:false): flat merge cannot isolate remaps. Prefer bare
     // so Int 30 stays 30 when a sibling enum also uses JSON value 30.

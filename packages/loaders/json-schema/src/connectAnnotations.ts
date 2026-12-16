@@ -1637,9 +1637,11 @@ export function buildSelectionForType(
     // Bare `$` drops enum `->match` arms after `@enum` is stripped.
     // Nested closed unions under a flat-merge parent use `'flat'` so we never
     // concatenate foreign abstract spreads that stamp the wrong `__typename`.
-    // Remapped-vs-bare shared leaves prefer bare so an Int equal to an enum key
-    // is not rewritten before resolveType chooses the member.
+    // Plain open unions prefer bare shared leaves so Int equal to an enum key
+    // is not rewritten. Status / discriminator merges keep first-wins so the
+    // first member's enum mapping is not wiped by a later bare scalar.
     const mergeExpand: boolean | 'flat' = expandPlainUnions === false ? false : 'flat';
+    const preferBareSharedLeaves = !statusExtras && !discTypename;
     const merged = new Map<string, string>();
     for (const member of members) {
       const part = buildSelectionForType(member, {
@@ -1649,7 +1651,7 @@ export function buildSelectionForType(
       });
       if (!part) continue;
       for (const [key, block] of extractTopLevelSelectionFields(part)) {
-        mergeUnionMemberFieldBlock(merged, key, block);
+        mergeUnionMemberFieldBlock(merged, key, block, preferBareSharedLeaves);
       }
     }
     const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
@@ -1677,7 +1679,7 @@ export function buildSelectionForType(
           });
           if (!part) continue;
           for (const [key, block] of extractTopLevelSelectionFields(part)) {
-            mergeUnionMemberFieldBlock(leafMerged, key, block);
+            mergeUnionMemberFieldBlock(leafMerged, key, block, preferBareSharedLeaves);
           }
         }
         const leafSelection = [
@@ -2144,11 +2146,18 @@ function selectionBlockHasValueTransform(block: string): boolean {
 
 /**
  * Merge one member field block into a shared map for plain-union flatten.
- * Compatible nested selections merge recursively. Remapped-vs-bare shared
- * leaves prefer bare so an Int equal to an enum match key is not rewritten.
- * Residual abstract-spread conflicts keep the first expression only.
+ * Compatible nested selections merge recursively. When
+ * `preferBareSharedLeaves` is true (plain open unions), remapped-vs-bare
+ * shared leaves prefer bare so an Int equal to an enum match key is not
+ * rewritten. Status / discriminator merges pass false (first-wins). Residual
+ * abstract-spread conflicts keep the first expression only.
  */
-function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, block: string): void {
+function mergeUnionMemberFieldBlock(
+  merged: Map<string, string>,
+  key: string,
+  block: string,
+  preferBareSharedLeaves = false,
+): void {
   const existing = merged.get(key);
   if (!existing) {
     merged.set(key, block);
@@ -2170,19 +2179,20 @@ function mergeUnionMemberFieldBlock(merged: Map<string, string>, key: string, bl
   if (existingBody != null && incomingBody != null) {
     const nestedMerged = new Map<string, string>();
     for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(existingBody)) {
-      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferBareSharedLeaves);
     }
     for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(incomingBody)) {
-      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock);
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferBareSharedLeaves);
     }
     const prefixEnd = indexOfFieldSubselectionBrace(existing);
     const prefix = existing.slice(0, prefixEnd < 0 ? existing.length : prefixEnd).trimEnd();
     merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
     return;
   }
-  // Prefer bare leaf over remapped leaf only. Nested object bodies are not
-  // "bare" Int passthrough and must not wipe a complete `->match` expression.
+  // Prefer bare leaf over remapped leaf only on plain open unions. Nested
+  // object bodies are not "bare" Int passthrough and must not wipe `->match`.
   if (
+    preferBareSharedLeaves &&
     existingBody == null &&
     incomingBody == null &&
     selectionBlockHasValueTransform(existing) &&
