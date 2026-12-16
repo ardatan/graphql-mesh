@@ -14,6 +14,7 @@ import {
 import { inferEntityRefFromParentFkNames } from '@graphql-mesh/fusion-composition';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
+import { MeshConnectCycleWrapperDirective } from './directives.js';
 import { getMeshEntityKeyFields, getMeshEntityRef, isMeshEntityType } from './entityRefs.js';
 
 const ROOT_TYPE_NAMES = new Set(['Query', 'Mutation', 'Subscription']);
@@ -21,12 +22,21 @@ const ROOT_TYPE_NAMES = new Set(['Query', 'Mutation', 'Subscription']);
 export const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
 /** Source object type name this wrapper was emitted for (`User` for `User_friends`). */
 export const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
+/** Printable directive name (same as MESH_CONNECT_CYCLE_WRAPPER_EXT). */
+export const MESH_CONNECT_CYCLE_WRAPPER_DIRECTIVE = MeshConnectCycleWrapperDirective.name;
 
 const WRAPPER_EXT = {
   flag: MESH_CONNECT_CYCLE_WRAPPER_EXT,
   of: MESH_CONNECT_CYCLE_OF_EXT,
   field: 'meshConnectCycleField',
 } as const;
+
+function ensureCycleWrapperDirective(schemaComposer: SchemaComposer): void {
+  if (schemaComposer.hasDirective(MESH_CONNECT_CYCLE_WRAPPER_DIRECTIVE)) {
+    return;
+  }
+  schemaComposer.addDirective(MeshConnectCycleWrapperDirective);
+}
 
 /** True when this object was emitted as a Connect cycle leaf wrapper. */
 export function isMeshConnectCycleWrapper(otc: ObjectTypeComposer): boolean {
@@ -462,15 +472,20 @@ export function breakDirectConnectCycles(
       ) {
         wrapper = schemaComposer.getOTC(wrapperName);
       } else {
+        ensureCycleWrapperDirective(schemaComposer);
         wrapper = schemaComposer.createObjectTC({
           name: wrapperName,
           description: `Connect cycle wrapper for ${typeName}.${fieldName}.`,
           fields: leafFields,
+          // graphql-compose types `directives` as AST nodes; Mesh stamps a bag for print/reload.
           extensions: {
             [WRAPPER_EXT.flag]: true,
             [WRAPPER_EXT.of]: typeName,
             [WRAPPER_EXT.field]: fieldName,
-          },
+            directives: {
+              [MESH_CONNECT_CYCLE_WRAPPER_DIRECTIVE]: [{ of: typeName, field: fieldName }],
+            },
+          } as any,
         });
       }
 

@@ -183,6 +183,26 @@ export const EnumDirective = new GraphQLDirective({
   },
 });
 
+/**
+ * Printable provenance for Connect cycle wrappers (`User_friends`). Survives
+ * `printSchemaWithDirectives` → SDL reload so Fusion filters can still mirror
+ * `@inaccessible` from the source type without in-memory extensions.
+ */
+export const MeshConnectCycleWrapperDirective = new GraphQLDirective({
+  name: 'meshConnectCycleWrapper',
+  locations: [DirectiveLocation.OBJECT],
+  args: {
+    of: {
+      type: new GraphQLNonNull(GraphQLString),
+      description: 'Source object type this wrapper was emitted for.',
+    },
+    field: {
+      type: GraphQLString,
+      description: 'Source field name that was rewritten to this wrapper.',
+    },
+  },
+});
+
 export const OneOfDirective = new GraphQLDirective({
   name: 'oneOf',
   locations: [

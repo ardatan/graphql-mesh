@@ -306,9 +306,60 @@ export function createFilterTransform({
   };
 }
 
-/** Extension keys stamped by json-schema Connect cycle wrappers. */
+/** Extension / printable directive keys stamped by json-schema Connect cycle wrappers. */
 const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
 const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
+
+/**
+ * Resolve the source object type for a Connect cycle wrapper.
+ * Prefers in-memory extensions, then the printable `@meshConnectCycleWrapper(of:)`,
+ * then (when `of` is missing/stale after a rename) the unique object owner that
+ * returns this wrapper type.
+ */
+function resolveConnectCycleWrapperSourceName(
+  schema: GraphQLSchema,
+  wrapperTypeName: string,
+  owner: GraphQLNamedType,
+): string | undefined {
+  const ext = (owner.extensions || {}) as Record<string, unknown>;
+  const fromExt = ext[MESH_CONNECT_CYCLE_OF_EXT];
+  if (typeof fromExt === 'string' && schema.getType(fromExt)) {
+    return fromExt;
+  }
+  const dirs = getDirectiveExtensions(owner as any);
+  const fromDir = dirs?.meshConnectCycleWrapper?.[0]?.of;
+  if (typeof fromDir === 'string' && schema.getType(fromDir)) {
+    return fromDir;
+  }
+  // Stale/missing `of` after type rename: recover from the field that returns us.
+  const owners: string[] = [];
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (!('getFields' in type) || type.name.startsWith('__')) continue;
+    const fields = (type as { getFields(): Record<string, { type: unknown }> }).getFields();
+    for (const field of Object.values(fields)) {
+      let named: any = field.type;
+      while (named && typeof named.ofType !== 'undefined') {
+        named = named.ofType;
+      }
+      if (named?.name === wrapperTypeName) {
+        owners.push(type.name);
+        break;
+      }
+    }
+  }
+  if (owners.length === 1) {
+    return owners[0];
+  }
+  return typeof fromExt === 'string' ? fromExt : typeof fromDir === 'string' ? fromDir : undefined;
+}
+
+function isConnectCycleWrapperType(type: GraphQLNamedType): boolean {
+  const ext = (type.extensions || {}) as Record<string, unknown>;
+  if (ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] === true) {
+    return true;
+  }
+  return !!getDirectiveExtensions(type as any)?.meshConnectCycleWrapper?.length;
+}
 
 /**
  * Copy `@inaccessible` from a cycle-wrapper's source object fields onto the
@@ -323,11 +374,10 @@ function propagateInaccessibleToConnectCycleWrappers(schema: GraphQLSchema): Gra
       if (!owner || !('getFields' in owner)) {
         return fieldConfig;
       }
-      const ext = (owner.extensions || {}) as Record<string, unknown>;
-      if (ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] !== true) {
+      if (!isConnectCycleWrapperType(owner)) {
         return fieldConfig;
       }
-      const sourceName = ext[MESH_CONNECT_CYCLE_OF_EXT];
+      const sourceName = resolveConnectCycleWrapperSourceName(schema, typeName, owner);
       if (typeof sourceName !== 'string') {
         return fieldConfig;
       }

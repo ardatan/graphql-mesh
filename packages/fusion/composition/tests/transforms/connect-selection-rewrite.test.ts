@@ -2,6 +2,7 @@ import { buildSchema } from 'graphql';
 import { getDirectiveExtensions, printSchemaWithDirectives } from '@graphql-tools/utils';
 import { createFilterTransform } from '../../src/transforms/filter-schema.js';
 import { createHoistFieldTransform } from '../../src/transforms/hoist-field.js';
+import { createRenameTransform } from '../../src/transforms/rename.js';
 import {
   applyHoistAliasToConnectSelection,
   stripFieldsFromConnectSelection,
@@ -280,6 +281,91 @@ describe('filter + hoist Connectors selection integration', () => {
     const printed = printSchemaWithDirectives(next);
     expect(printed).toMatch(/selection:\s*"name"/);
     expect(printed).not.toMatch(/selection:\s*"[^"]*\bsecret\b/);
+  });
+
+  it('mirrors inaccessible onto wrappers after SDL print/reload (printable provenance)', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      directive @meshConnectCycleWrapper(of: String!, field: String) on OBJECT
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(
+            source: "rest"
+            http: { GET: "/user" }
+            selection: "id secret friends { id secret }"
+          )
+      }
+      type User {
+        id: ID!
+        secret: String
+        friends: [User_friends]
+      }
+      type User_friends @meshConnectCycleWrapper(of: "User", field: "friends") {
+        id: ID!
+        secret: String
+      }
+    `);
+    // Drop in-memory extensions so only the printable directive remains (SDL path).
+    const printed = printSchemaWithDirectives(schema);
+    const reloaded = buildSchema(printed);
+    const next = createFilterTransform({ filters: ['User.!secret'] })(reloaded, {
+      name: 'rest',
+      schema: reloaded,
+    } as any);
+    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
+    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
+    expect(printSchemaWithDirectives(next)).not.toMatch(/@connect\([^)]*selection:[^)]*\bsecret\b/);
+  });
+
+  it('mirrors inaccessible onto wrappers after source type rename', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      ${directives}
+      directive @meshConnectCycleWrapper(of: String!, field: String) on OBJECT
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "rest", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+      type Query {
+        user: User
+          @connect(
+            source: "rest"
+            http: { GET: "/user" }
+            selection: "id secret friends { id secret }"
+          )
+      }
+      type User {
+        id: ID!
+        secret: String
+        friends: [User_friends]
+      }
+      type User_friends @meshConnectCycleWrapper(of: "User", field: "friends") {
+        id: ID!
+        secret: String
+      }
+    `);
+    (schema.getType('User_friends') as any).extensions = {
+      ...(schema.getType('User_friends') as any).extensions,
+      meshConnectCycleWrapper: true,
+      meshConnectCycleOf: 'User',
+    };
+    const renamed = createRenameTransform({
+      renames: [{ from: { type: 'User' }, to: { type: 'Person' } }],
+    })(schema, { name: 'rest', schema } as any);
+    expect(renamed.getType('Person')).toBeTruthy();
+    const wrapperDirs = getDirectiveExtensions(renamed.getType('User_friends') as any);
+    expect(wrapperDirs?.meshConnectCycleWrapper?.[0]?.of).toBe('Person');
+    const next = createFilterTransform({ filters: ['Person.!secret'] })(renamed, {
+      name: 'rest',
+      schema: renamed,
+    } as any);
+    const wrapperSecret = (next.getType('User_friends') as any).getFields().secret;
+    expect(getDirectiveExtensions(wrapperSecret)?.inaccessible?.length).toBeGreaterThan(0);
   });
 
   it('nested strip keeps same-named fields on deeper unfiltered types', () => {

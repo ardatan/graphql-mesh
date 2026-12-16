@@ -388,6 +388,11 @@ export function createRenameTransform(opts: RenameTransformConfig) {
       return [newFieldName, withOriginalKeyFallback(field, fieldName, newFieldName)];
     };
     let nextSchema = mapSchema(schema, schemaMapper);
+    // Keep `@meshConnectCycleWrapper(of:)` (and in-memory of) aligned after type renames
+    // so Fusion filters can still mirror `@inaccessible` onto wrapper copies.
+    if (typeRenameMap.size) {
+      nextSchema = rewriteMeshConnectCycleWrapperSources(nextSchema, typeRenameMap);
+    }
     // Object/input field renames: rewrite `@protobuf__rpc` args/selection path segments
     // across the subgraph (Connect-like; no Mesh `@source` fallback).
     // Keep renames type-scoped so `Review.year→publicationYear` does not rewrite `Movie.year`.
@@ -747,8 +752,66 @@ export function createRenameTypeTransform(
         });
       },
     });
-    return renamedFieldAndTypes;
+    if (!renamedTypeMap.size) {
+      return renamedFieldAndTypes;
+    }
+    return rewriteMeshConnectCycleWrapperSources(renamedFieldAndTypes, renamedTypeMap);
   };
+}
+
+/**
+ * Remap `@meshConnectCycleWrapper(of:)` / `meshConnectCycleOf` when the source
+ * object type was renamed so filter visibility mirroring stays valid.
+ */
+function rewriteMeshConnectCycleWrapperSources(
+  schema: GraphQLSchema,
+  typeRenameMap: Map<string, string>,
+): GraphQLSchema {
+  return mapSchema(schema, {
+    [MapperKind.OBJECT_TYPE]: type => {
+      const ext = (type.extensions || {}) as Record<string, any>;
+      const dirs = getDirectiveExtensions(type, schema);
+      const ofExt = ext.meshConnectCycleOf;
+      const wrapperApps = dirs?.meshConnectCycleWrapper;
+      let nextOf: string | undefined;
+      if (typeof ofExt === 'string' && typeRenameMap.has(ofExt)) {
+        nextOf = typeRenameMap.get(ofExt);
+      }
+      let nextDirs = dirs;
+      if (Array.isArray(wrapperApps) && wrapperApps.length) {
+        let changed = false;
+        const mapped = wrapperApps.map((app: any) => {
+          const of = app?.of;
+          if (typeof of === 'string' && typeRenameMap.has(of)) {
+            changed = true;
+            return { ...app, of: typeRenameMap.get(of) };
+          }
+          return app;
+        });
+        if (changed) {
+          nextDirs = { ...dirs, meshConnectCycleWrapper: mapped };
+          if (!nextOf) {
+            nextOf = mapped[0]?.of;
+          }
+        }
+      }
+      if (!nextOf && nextDirs === dirs) {
+        return type;
+      }
+      const nextExt = { ...ext };
+      if (nextOf) {
+        nextExt.meshConnectCycleOf = nextOf;
+      }
+      if (nextDirs !== dirs && nextDirs) {
+        nextExt.directives = nextDirs;
+      }
+      return new GraphQLObjectType({
+        ...type.toConfig(),
+        extensions: nextExt,
+        astNode: undefined,
+      });
+    },
+  });
 }
 
 export type MapperFieldKind =
