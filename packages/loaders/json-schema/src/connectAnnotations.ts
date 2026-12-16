@@ -1351,7 +1351,7 @@ export function buildSelectionForType(
       .filter(Boolean)
       .join('\n');
     if (!mergedSelection) {
-      // No expandable member fields (and no typename bake): Hive `$` passthrough.
+      // No expandable member fields (and no typename bake): empty selection becomes `$` at attach.
       return '';
     }
     if (compactSelectionLength(mergedSelection) > limit.maxLength) {
