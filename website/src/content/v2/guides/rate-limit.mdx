@@ -47,14 +47,25 @@ directive @rateLimit(
   max: Int
   window: String
   message: String
-  identityArgs: [String]
+  identifier: String
   arrayLengthField: String
 ) on FIELD_DEFINITION
 
 type Query {
   searchProducts(query: String!): [Product!]!
-    @rateLimit(window: "1m", max: 30, message: "Too many searches")
-  getProduct(id: ID!): Product @rateLimit(window: "1m", max: 10, identityArgs: ["id"])
+    @rateLimit(
+      window: "1m"
+      max: 30
+      identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.query}"
+      message: "Too many searches for {$args.query}"
+    )
+  getProduct(id: ID!): Product
+    @rateLimit(
+      window: "1m"
+      max: 10
+      identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.id}"
+      message: "Too many lookups for {$args.id}"
+    )
 }
 
 type Mutation {
@@ -63,18 +74,25 @@ type Mutation {
 }
 ```
 
-`@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
-(`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`. Older Hive / Mesh v1
-snippets may still show `https://the-guild.dev/graphql/mesh/spec/v1.0`; that catch-all is not for
-new subgraphs.
+Set `identifier` as the full bucket key, including viewer identity and any field arguments.
+`identifier` and `message` use the shared Mesh string interpolator (`{$request.headers...}`,
+`{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`). Spec:
+[`@rateLimit.identifier`](https://specs.graphql-mesh.dev/rate-limit/v0.1#@rateLimit.identifier).
+Shared syntax: [Variables and methods](/v2/guides/interpolation). When `identifier` is omitted, Mesh
+buckets by the default viewer identity (authorization header, then client IP, forwarded-for, or
+host). Select explicit safe fields in `message`. Do not copy secret headers or the resolved bucket
+key into client-facing text.
 
-| Arg                | Role                                           |
-| ------------------ | ---------------------------------------------- |
-| `window`           | Human duration (`"1s"`, `"1m"`, `"1h"`, ...)   |
-| `max`              | Max calls in that window                       |
-| `identityArgs`     | Bucket by argument values (e.g. per `id`)      |
-| `message`          | Error message when exceeded                    |
-| `arrayLengthField` | Count array length as N calls (bulk mutations) |
+`@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
+(`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`.
+
+| Arg                | Role                                                                  |
+| ------------------ | --------------------------------------------------------------------- |
+| `window`           | Human duration (`"1s"`, `"1m"`, `"1h"`, ...)                          |
+| `max`              | Max calls in that window                                              |
+| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`) |
+| `message`          | Error message when exceeded. Same interpolator as `identifier`        |
+| `arrayLengthField` | Count array length as N calls (bulk mutations)                        |
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
 (or edit after generate).
