@@ -141,6 +141,24 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(applySelection('$($args.user) { id }', {}, userExtras)).toEqual({ id: 1 });
   });
 
+  it('missing nested object stays null (not an object of null leaves) (#10198)', () => {
+    expect(applySelection('id\naddress { city }', { id: 'bare' }, extras)).toEqual({
+      id: 'bare',
+      address: null,
+    });
+    expect(applySelection('$.address { city }', { id: 'bare' }, extras)).toBeNull();
+    expect(
+      applySelection('address { city }', { id: 'x', address: { city: 'Haifa' } }, extras),
+    ).toEqual({ address: { city: 'Haifa' } });
+  });
+
+  it('enum match fallback [@, @] passes through null / missing left (#10198)', () => {
+    const sel = 'terms: terms->match([0, "_0"], [30, "_30"], [60, "_60"], [@, @])';
+    expect(applySelection(sel, { id: 'bare' }, extras)).toEqual({ terms: undefined });
+    expect(applySelection(sel, { terms: 30 }, extras)).toEqual({ terms: '_30' });
+    expect(applySelection(sel, { terms: null }, extras)).toEqual({ terms: null });
+  });
+
   it('preserves match @ wildcard inside map element rewrite', () => {
     const items = [{ code: 2 }];
     expect(

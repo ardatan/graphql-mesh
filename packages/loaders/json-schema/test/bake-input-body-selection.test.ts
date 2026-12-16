@@ -1,4 +1,11 @@
-import { buildSchema, GraphQLInputObjectType, GraphQLNonNull, type GraphQLArgument } from 'graphql';
+import {
+  buildSchema,
+  GraphQLEnumType,
+  GraphQLInputObjectType,
+  GraphQLNonNull,
+  GraphQLString,
+  type GraphQLArgument,
+} from 'graphql';
 import { bakeInputBodySelection } from '../src/connectAnnotations.js';
 
 describe('bakeInputBodySelection', () => {
@@ -93,6 +100,41 @@ describe('bakeInputBodySelection', () => {
     ] as unknown as GraphQLArgument[];
     expect(bakeInputBodySelection('$args.input', args)).toBe(
       '$args.input { "product-name": product_name }',
+    );
+  });
+
+  it('bakes GraphQL→JSON enum ->match into $args.input body (#10198)', () => {
+    // Remap via enum `.value` (JSON int), not `@enum(value:)` — same as loader bake path.
+    const Terms = new GraphQLEnumType({
+      name: 'Terms',
+      values: {
+        _0: { value: 0 },
+        _30: { value: 30 },
+        _60: { value: 60 },
+      },
+    });
+    const inputType = new GraphQLInputObjectType({
+      name: 'CustomerInput',
+      fields: {
+        name: { type: GraphQLString },
+        terms: { type: Terms },
+      },
+    });
+    const args = [
+      {
+        name: 'input',
+        type: inputType,
+        description: null,
+        defaultValue: undefined,
+        deprecationReason: null,
+        extensions: {},
+        astNode: undefined,
+      },
+    ] as unknown as GraphQLArgument[];
+    const baked = bakeInputBodySelection('$args.input', args);
+    expect(baked).toContain('name');
+    expect(baked).toMatch(
+      /terms:\s*terms->match\(\["_0",\s*0\],\s*\["_30",\s*30\],\s*\["_60",\s*60\],\s*\[@,\s*@\]\)/,
     );
   });
 });

@@ -541,6 +541,114 @@ describe('Execution', () => {
     });
   });
 
+  it('maps remapped enums in bodies and unions; null parent and missing enum stay null (#10198)', async () => {
+    const sent: string[] = [];
+    const responses: Record<string, unknown> = {
+      'GET /customers/full': { id: 'full', terms: 30, address: { city: 'Haifa' } },
+      'GET /customers/bare': { id: 'bare' },
+      'POST /customers': { id: 'new', terms: 30 },
+    };
+    const schema = await loadGraphQLSchemaFromJSONSchemas('Shop', {
+      cwd: __dirname,
+      endpoint: 'https://shop.example',
+      operations: [
+        {
+          type: OperationTypeNode.QUERY,
+          field: 'customer',
+          path: '/customers/{args.id}',
+          method: 'GET',
+          argTypeMap: { id: { type: 'string' } },
+          responseSchema: './fixtures/10198-shop.schema.json#/$defs/Customer',
+        },
+        {
+          type: OperationTypeNode.MUTATION,
+          field: 'addCustomer',
+          path: '/customers',
+          method: 'POST',
+          requestSchema: './fixtures/10198-shop.schema.json#/$defs/CustomerInput',
+          responseSchema: './fixtures/10198-shop.schema.json#/$defs/CustomerOrError',
+        },
+      ],
+      fetch: async (url, init) => {
+        const key = `${init?.method ?? 'GET'} ${new URL(String(url)).pathname}`;
+        sent.push(init?.body ? `${key} ${init.body}` : key);
+        return Response.json(responses[key]);
+      },
+    });
+
+    const full = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          full: customer(id: "full") {
+            id
+            terms
+            address {
+              city
+            }
+          }
+        }
+      `),
+    });
+    expect(full).toEqual({
+      data: {
+        full: { id: 'full', terms: '_30', address: { city: 'Haifa' } },
+      },
+    });
+
+    const bare = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          bare: customer(id: "bare") {
+            id
+            terms
+            address {
+              city
+            }
+          }
+        }
+      `),
+    });
+    expect(bare).toEqual({
+      data: {
+        bare: { id: 'bare', terms: null, address: null },
+      },
+    });
+
+    const mutation = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          addCustomer(input: { name: "n", terms: _30, since: "2026-12-16" }) {
+            __typename
+            ... on _DOLLAR_defs_Customer {
+              id
+              terms
+            }
+            ... on _DOLLAR_defs_ErrorResponse {
+              errorCode
+            }
+          }
+        }
+      `),
+    });
+    expect(mutation).toEqual({
+      data: {
+        addCustomer: {
+          __typename: '_DOLLAR_defs_Customer',
+          id: 'new',
+          terms: '_30',
+        },
+      },
+    });
+    expect(sent).toEqual([
+      'GET /customers/full',
+      'GET /customers/bare',
+      'POST /customers {"name":"n","terms":30,"since":"2026-12-16"}',
+    ]);
+  });
+
   it('supports {$args.*} in operation path and {$env.*} in operationHeaders and schemaHeaders', async () => {
     const prevToken = process.env.MESH_TEST_JSONSCHEMA_TOKEN;
     process.env.MESH_TEST_JSONSCHEMA_TOKEN = 'tok-123';

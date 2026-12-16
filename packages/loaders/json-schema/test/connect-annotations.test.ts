@@ -1,4 +1,13 @@
-import { buildSchema, OperationTypeNode, parse } from 'graphql';
+import {
+  buildSchema,
+  GraphQLEnumType,
+  GraphQLInt,
+  GraphQLObjectType,
+  GraphQLString,
+  GraphQLUnionType,
+  OperationTypeNode,
+  parse,
+} from 'graphql';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { Response } from '@whatwg-node/fetch';
@@ -359,6 +368,52 @@ describe('Federation Connectors annotations', () => {
     expect(selection).toMatch(/\bid\b/);
     expect(selection).toMatch(/\bname\b/);
     clearMeshEntityRegistries();
+  });
+
+  it('merges plain oneOf union members with enum ->match (not bare $) (#10198)', () => {
+    // Remap via enum `.value` (JSON int), not `@enum(value:)`.
+    const Terms = new GraphQLEnumType({
+      name: 'Terms',
+      values: {
+        _0: { value: 0 },
+        _30: { value: 30 },
+        _60: { value: 60 },
+      },
+    });
+    const Address = new GraphQLObjectType({
+      name: 'Address',
+      fields: { city: { type: GraphQLString } },
+    });
+    const Customer = new GraphQLObjectType({
+      name: 'Customer',
+      fields: {
+        id: { type: GraphQLString },
+        terms: { type: Terms },
+        address: { type: Address },
+      },
+    });
+    const ErrorResponse = new GraphQLObjectType({
+      name: 'ErrorResponse',
+      fields: {
+        errorCode: { type: GraphQLInt },
+        errorMessage: { type: GraphQLString },
+      },
+    });
+    const CustomerOrError = new GraphQLUnionType({
+      name: 'CustomerOrError',
+      types: [Customer, ErrorResponse],
+    });
+    const selection = buildSelectionForType(CustomerOrError as any, {
+      limit: resolveConnectSelectionLimit(),
+    });
+    expect(selection).toBeTruthy();
+    expect(selection).not.toBe('');
+    expect(selection).toMatch(
+      /terms:\s*terms->match\(\[0,\s*"_0"\],\s*\[30,\s*"_30"\],\s*\[60,\s*"_60"\],\s*\[@,\s*@\]\)/,
+    );
+    expect(selection).toMatch(/\bid\b/);
+    expect(selection).toMatch(/\berrorCode\b/);
+    expect(selection).toContain('address {');
   });
 
   it('bakes exposeResponseMetadata into @connect selection (no @responseMetadata)', async () => {

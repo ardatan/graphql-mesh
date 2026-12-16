@@ -820,7 +820,7 @@ function evalSubSelection(selection: string, root: any, extras: JSONSelectionExt
         ? root
         : evalPath(tokens[0].source, root, extras);
     if (tokens[0].sub) {
-      return evalSubSelection(tokens[0].sub, source, extras);
+      return source == null ? null : evalSubSelection(tokens[0].sub, source, extras);
     }
     return source;
   }
@@ -835,7 +835,8 @@ function evalSubSelection(selection: string, root: any, extras: JSONSelectionExt
     }
     if (token.sub) {
       const source = token.source === '$' ? root : evalPath(token.source, root, extras);
-      result[token.alias] = evalSubSelection(token.sub, source, extras);
+      // Missing / null parent must stay null (not `{ leaf: null }` from recursing).
+      result[token.alias] = source == null ? null : evalSubSelection(token.sub, source, extras);
     } else {
       result[token.alias] = evalPath(token.source, root, extras);
     }

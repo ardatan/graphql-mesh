@@ -240,7 +240,8 @@ export function getEnumNameToJsonRemap(enumType: GraphQLEnumType): Array<[string
 }
 
 /**
- * `$args.foo` → `$args.foo->match(["GQL", $("json")], …, [@, $args.foo])` when remapped.
+ * `$args.foo` → `$args.foo->match(["GQL", json], …, [@, $args.foo])` when remapped.
+ * Path/header templates keep `[@, $args.foo]` so a missing arg still re-reads the path.
  */
 export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumType): string {
   const pairs = getEnumNameToJsonRemap(enumType);
@@ -253,6 +254,43 @@ export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumT
     .map(([gql, json]) => `[${JSON.stringify(gql)}, ${JSON.stringify(json)}]`)
     .join(', ');
   return `${argExpr}->match(${arms}, [@, ${argExpr}])`;
+}
+
+/**
+ * Body / relative field expr: GraphQL enum name → JSON value via `->match`.
+ * Fallback is `[@, @]` (passthrough). A bare field name fallback is a string literal.
+ */
+export function wrapBodyFieldExprWithEnumMatch(
+  fieldExpr: string,
+  enumType: GraphQLEnumType,
+  isList = false,
+): string {
+  const pairs = getEnumNameToJsonRemap(enumType);
+  if (!pairs.length) {
+    return fieldExpr;
+  }
+  const arms = pairs
+    .map(([gql, json]) => `[${JSON.stringify(gql)}, ${JSON.stringify(json)}]`)
+    .join(', ');
+  return isList
+    ? `${fieldExpr}->map(@->match(${arms}, [@, @]))`
+    : `${fieldExpr}->match(${arms}, [@, @])`;
+}
+
+/** Unwrap NonNull/List wrappers; report whether a List was present. */
+function unwrapInputType(inputType: GraphQLInputType): {
+  named: GraphQLInputType;
+  isList: boolean;
+} {
+  let t: GraphQLInputType = inputType;
+  let isList = false;
+  while (isNonNullType(t) || isListType(t)) {
+    if (isListType(t)) {
+      isList = true;
+    }
+    t = t.ofType as GraphQLInputType;
+  }
+  return { named: t, isList };
 }
 
 /**
@@ -1295,10 +1333,8 @@ export function buildSelectionForType(
     // finalize graphql-compose object types before pending link fields are attached.
     const statusExtras = buildStatusUnionConnectExtras(named);
     const discTypename = buildDiscriminatorTypenameSelection(named);
-    if (!statusExtras && !discTypename) {
-      // Non-status / non-discriminator unions: pass through (`$`) for Hive resolveType.
-      return '';
-    }
+    // Merge member fields for all multi-member unions (status, discriminator, and
+    // plain oneOf). Bare `$` drops enum `->match` arms after `@enum` is stripped.
     // Merge by top-level field block (brace-aware). Line-by-line dedupe would
     // drop subsequent `}` closers and corrupt nested selections.
     const merged = new Map<string, string>();
@@ -1314,6 +1350,10 @@ export function buildSelectionForType(
     const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
       .filter(Boolean)
       .join('\n');
+    if (!mergedSelection) {
+      // No expandable member fields (and no typename bake): Hive `$` passthrough.
+      return '';
+    }
     if (compactSelectionLength(mergedSelection) > limit.maxLength) {
       // Prefer `__typename` bake alone over `$` so status unions stay Connectors-native
       // after `@statusCodeTypeName` is stripped (no Mesh runtime fallback).
@@ -1540,7 +1580,9 @@ export function buildSelectionForType(
         const arms = pairs
           .map(([gql, json]) => `[${JSON.stringify(json)}, ${JSON.stringify(gql)}]`)
           .join(', ');
-        lines.push(`${fieldName}: ${jsonPath}->match(${arms}, [@, ${jsonPath}])`);
+        // `[@, @]` passes through the left value (incl. null/missing). A bare
+        // jsonPath fallback like `[@, terms]` is parsed as the string `"terms"`.
+        lines.push(`${fieldName}: ${jsonPath}->match(${arms}, [@, @])`);
         continue;
       }
     }
@@ -1909,8 +1951,9 @@ export function inferBodySelection(operationConfig: JSONSchemaOperationConfig): 
 }
 
 /**
- * Walk an input type for `@resolveRootField` remaps and build an explicit Connectors
- * body subselection: `$args.input { "product-name": product_name plainField }`.
+ * Walk an input type for `@resolveRootField` and enum remaps and build an explicit
+ * Connectors body subselection:
+ * `$args.input { "product-name": product_name terms: terms->match(...) }`.
  * Returns undefined when no remaps exist (bare `$args.input` is enough).
  */
 export function buildInputBodySelection(
@@ -1933,17 +1976,27 @@ export function buildInputBodySelection(
         ? rrf
         : (field.extensions as any)?.directives?.resolveRootField?.[0]?.field;
     const nested = buildInputBodySelection(field.type, depth + 1);
+    const { named: leafNamed, isList: leafIsList } = unwrapInputType(field.type);
+    const enumLeaf =
+      !nested && isEnumType(leafNamed) && getEnumNameToJsonRemap(leafNamed).length
+        ? wrapBodyFieldExprWithEnumMatch(field.name, leafNamed, leafIsList)
+        : undefined;
     if (jsonName && jsonName !== field.name) {
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
         lines.push(wrapFieldSubselection(`${lhs}: ${field.name}`, nested));
+      } else if (enumLeaf) {
+        lines.push(`${lhs}: ${enumLeaf}`);
       } else {
         lines.push(`${lhs}: ${field.name}`);
       }
     } else if (nested) {
       hasRemap = true;
       lines.push(wrapFieldSubselection(field.name, nested));
+    } else if (enumLeaf) {
+      hasRemap = true;
+      lines.push(`${field.name}: ${enumLeaf}`);
     } else {
       lines.push(field.name);
     }
@@ -2007,17 +2060,27 @@ function buildRemappedInputObjectEntries(
         : (field.extensions as any)?.directives?.resolveRootField?.[0]?.field;
     const nested = buildInputBodySelection(field.type, depth + 1);
     const valuePath = `${inputPath}.${field.name}`;
+    const { named: leafNamed, isList: leafIsList } = unwrapInputType(field.type);
+    const enumLeaf =
+      !nested && isEnumType(leafNamed) && getEnumNameToJsonRemap(leafNamed).length
+        ? wrapBodyFieldExprWithEnumMatch(valuePath, leafNamed, leafIsList)
+        : undefined;
     if (jsonName && jsonName !== field.name) {
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
         lines.push(wrapFieldSubselection(`${lhs}: ${valuePath}`, nested));
+      } else if (enumLeaf) {
+        lines.push(`${lhs}: ${enumLeaf}`);
       } else {
         lines.push(`${lhs}: ${valuePath}`);
       }
     } else if (nested) {
       hasRemap = true;
       lines.push(wrapFieldSubselection(`${field.name}: ${valuePath}`, nested));
+    } else if (enumLeaf) {
+      hasRemap = true;
+      lines.push(`${field.name}: ${enumLeaf}`);
     } else {
       lines.push(`${field.name}: ${valuePath}`);
     }
