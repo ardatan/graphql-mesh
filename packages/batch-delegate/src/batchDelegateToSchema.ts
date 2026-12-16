@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { pathToArray, relocatedError } from '@graphql-tools/utils';
-import { getLoader, trackNoFilesForLoad } from './getLoader.js';
+import { getLoader, recordNoFilesForLoad } from './getLoader.js';
 import { type BatchDelegateOptions } from './types.js';
 
 export function batchDelegateToSchema<TContext = any, K = any, V = any, C = K>(
@@ -14,11 +14,13 @@ export function batchDelegateToSchema<TContext = any, K = any, V = any, C = K>(
   }
   const loader = getLoader(options);
   const optedIn = options.noFiles === true;
-  const clearNoFiles = Array.isArray(key)
-    ? trackNoFilesForLoad(loader, key, optedIn, 'loadMany')
-    : trackNoFilesForLoad(loader, key, optedIn, 'load');
+  if (Array.isArray(key)) {
+    recordNoFilesForLoad(loader, key, optedIn, 'loadMany');
+  } else {
+    recordNoFilesForLoad(loader, key, optedIn, 'load');
+  }
   const res = Array.isArray(key) ? loader.loadMany(key) : loader.load(key);
-  return res.finally(clearNoFiles).catch(error => {
+  return res.catch(error => {
     if (options.info?.path && error instanceof GraphQLError) {
       return relocatedError(error, pathToArray(options.info.path));
     }
