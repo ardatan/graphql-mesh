@@ -332,48 +332,66 @@ export function mapPubSubPayload(
 }
 
 /**
- * Brand for subscribe→resolve event envelopes (primitives only).
- * Object bus payloads are yielded as a per-delivery Proxy of the raw event so
- * `info.rootValue` still exposes event fields, while each subscription keeps its
- * own setup-parent association (shared PubSub object refs do not collide).
- * Use `Symbol.for` so CJS/ESM dual publishes share one brand.
+ * Primitive bus payloads travel in a privately provenance-tracked bag (WeakSet of
+ * objects this module created — never classify by a spoofable property/symbol on
+ * an incoming event). Object bus payloads are yielded raw so class instances and
+ * `info.rootValue` keep the real event; setup parent is remembered per subscription
+ * context (or a FIFO delivery queue when context is missing).
  */
-const pubSubEventBagBrand = Symbol.for('@graphql-mesh/utils.pubsubEventBag');
-
-/** Carries subscribe-time GraphQL parent alongside a primitive bus payload. */
 export type PubSubEventBag = {
-  readonly [pubSubEventBagBrand]: true;
   readonly parent: unknown;
   readonly payload: unknown;
 };
 
-/** Per-delivery event views → subscribe-time GraphQL parent for `$this`. */
-const pubSubParentByDelivery = new WeakMap<object, unknown>();
-/** Identifies Proxy views created by this module (not ordinary parents). */
-const pubSubDeliveryViews = new WeakSet<object>();
+/** Only bags created by {@link createPubSubEventBag}. */
+const pubSubCreatedBags = new WeakSet<object>();
+/** Prefer: one setup parent per GraphQL subscription `context` object. */
+const pubSubSetupParentByContext = new WeakMap<object, unknown>();
+/**
+ * Fallback when `context` is missing: FIFO parents per shared event object so
+ * concurrent subscribers still get their own setup parent in notify order.
+ */
+const pubSubSetupParentQueues = new WeakMap<object, unknown[]>();
 
 export function isPubSubEventBag(value: unknown): value is PubSubEventBag {
-  return (
-    value != null &&
-    typeof value === 'object' &&
-    (value as PubSubEventBag)[pubSubEventBagBrand] === true
-  );
+  return value != null && typeof value === 'object' && pubSubCreatedBags.has(value);
 }
 
 function createPubSubEventBag(parent: unknown, payload: unknown): PubSubEventBag {
-  return {
-    [pubSubEventBagBrand]: true,
+  const bag: PubSubEventBag = {
     parent: parent ?? {},
     payload,
   };
+  pubSubCreatedBags.add(bag);
+  return bag;
 }
 
-/** Unique per-subscription view of an object bus event (forwards to the raw payload). */
-function createPubSubDeliveryView(parent: unknown, payload: object): object {
-  const view = new Proxy(payload, {});
-  pubSubDeliveryViews.add(view);
-  pubSubParentByDelivery.set(view, parent ?? {});
-  return view;
+function rememberSetupParent(context: unknown, setupParent: unknown, payload: unknown) {
+  if (context !== null && typeof context === 'object') {
+    pubSubSetupParentByContext.set(context, setupParent);
+    return;
+  }
+  if (payload !== null && typeof payload === 'object') {
+    let queue = pubSubSetupParentQueues.get(payload);
+    if (!queue) {
+      queue = [];
+      pubSubSetupParentQueues.set(payload, queue);
+    }
+    queue.push(setupParent);
+  }
+}
+
+function takeSetupParent(context: unknown, event: unknown): unknown {
+  if (context !== null && typeof context === 'object' && pubSubSetupParentByContext.has(context)) {
+    return pubSubSetupParentByContext.get(context);
+  }
+  if (event !== null && typeof event === 'object') {
+    const queue = pubSubSetupParentQueues.get(event);
+    if (queue?.length) {
+      return queue.shift();
+    }
+  }
+  return {};
 }
 
 export type PubSubResolveSource = {
@@ -387,7 +405,7 @@ export type PubSubResolveSource = {
  * setup parent / topic root. Ordinary nested fields must not call this — use the
  * GraphQL parent argument as `$this` instead.
  */
-export function getPubSubResolveSource(event: unknown): PubSubResolveSource {
+export function getPubSubResolveSource(event: unknown, context?: unknown): PubSubResolveSource {
   if (isPubSubEventBag(event)) {
     return {
       payload: event.payload,
@@ -395,16 +413,9 @@ export function getPubSubResolveSource(event: unknown): PubSubResolveSource {
       topicRoot: event.payload,
     };
   }
-  if (event !== null && typeof event === 'object' && pubSubDeliveryViews.has(event)) {
-    return {
-      payload: event,
-      thisValue: pubSubParentByDelivery.get(event),
-      topicRoot: event,
-    };
-  }
   return {
     payload: event,
-    thisValue: event ?? {},
+    thisValue: takeSetupParent(context, event),
     topicRoot: event,
   };
 }
@@ -459,27 +470,30 @@ export function getResolverForPubSubOperation(
   }
 
   return {
-    // Per-delivery Proxy (or branded bag for primitives) carries the setup parent
-    // for `$this` while still exposing event fields on `info.rootValue`.
+    // Object events stay raw (class instances / info.rootValue). Setup parent is
+    // bound via context or a FIFO queue. Primitives use a privately tracked bag.
     subscribe: (
       root: any,
       args: Record<string, any>,
       context: MeshContext,
       info: GraphQLResolveInfo,
-    ) =>
-      handleMaybePromise(
+    ) => {
+      const setupParent = root ?? {};
+      return handleMaybePromise(
         () => subscribeFn(root, args, context, info),
         iterator =>
           mapAsyncIterator(iterator, (payload: unknown) => {
             if (payload !== null && typeof payload === 'object') {
-              return createPubSubDeliveryView(root, payload);
+              rememberSetupParent(context, setupParent, payload);
+              return payload;
             }
-            return createPubSubEventBag(root, payload);
+            return createPubSubEventBag(setupParent, payload);
           }),
-      ),
+      );
+    },
     resolve: (event: unknown, args?: Record<string, any>, context?: unknown) => {
       const { payload, thisValue } = useSubscribeParent
-        ? getPubSubResolveSource(event)
+        ? getPubSubResolveSource(event, context)
         : { payload: event, thisValue: event ?? {} };
       return mapPubSubPayload(payload, {
         selection: opts.selection,

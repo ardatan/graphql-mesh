@@ -92,7 +92,7 @@ function wireFieldPubSub(
       ...next,
       resolve(root, args, context, info) {
         const { topicRoot, thisValue } = splitSubscribeSource
-          ? getPubSubResolveSource(root)
+          ? getPubSubResolveSource(root, context)
           : { topicRoot: root, thisValue: root };
         return handleMaybePromise(
           () => originalResolve(root, args, context, info),

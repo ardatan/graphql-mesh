@@ -779,7 +779,74 @@ describe('buildSubgraphSchema pubsub option', () => {
       productWithMeta: { id: '3', name: 'RootLamp', metaFromRoot: 'bus' },
     });
     expect(seenRootValues).toHaveLength(1);
-    expect(seenRootValues[0]).toMatchObject({ id: '3', name: 'RootLamp', source: 'bus' });
+    expect(seenRootValues[0]).toEqual({ id: '3', name: 'RootLamp', source: 'bus' });
+  }, 15_000);
+
+  it('preserves class-instance events so private-field getters keep working', async () => {
+    await using pubsub = new MemPubSub();
+    class ProductEvent {
+      #id: string;
+      #name: string;
+      constructor(id: string, name: string) {
+        this.#id = id;
+        this.#name = name;
+      }
+      get id() {
+        return this.#id;
+      }
+      get name() {
+        return this.#name;
+      }
+    }
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+
+      type Query {
+        hello: String!
+      }
+
+      type Subscription {
+        productEvent: Product! @pubsubOperation(pubsubTopic: "class_product")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const subResult = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          productEvent {
+            id
+            name
+          }
+        }
+      `),
+    });
+    const iter = (subResult as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const nextPromise = iter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await pubsub.publish('class_product', new ProductEvent('8', 'PrivateLamp'));
+    const next = await nextPromise;
+    expect(next.value.errors).toBeUndefined();
+    expect(next.value.data).toEqual({
+      productEvent: { id: '8', name: 'PrivateLamp' },
+    });
   }, 15_000);
 
   it('keeps concurrent subscription $this parents distinct for the same event object', async () => {
