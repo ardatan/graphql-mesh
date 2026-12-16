@@ -397,18 +397,19 @@ describe('merge failures', () => {
       }
     `);
 
-    const productsExecutor: Executor = async () => ({
-      data: {
-        products: [
-          {
-            __typename: 'Product',
-            upc: '6',
-            name: 'Glove',
-            manufacturer: { __typename: 'Manufacturer', id: '99' },
-          },
-        ],
-      },
-    });
+    const productsExecutor: Executor = async () =>
+      ({
+        data: {
+          products: [
+            {
+              __typename: 'Product',
+              upc: '6',
+              name: 'Glove',
+              manufacturer: { __typename: 'Manufacturer', id: '99' },
+            },
+          ],
+        },
+      }) as ExecutionResult;
     const manufacturersExecutor: Executor = async () =>
       ({
         data: { _entities: [null] },
