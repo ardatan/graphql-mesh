@@ -170,6 +170,9 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
+      // Skip the HTTP upload scan only when the operation declares no variables.
+      // Client Upload vars (and other args) can remain on the finalized request.
+      const noFiles = !info.operation.variableDefinitions?.length;
       return batchDelegateToSchema({
         schema: subschema,
         operation: getMergeOperation(info, subschema, fieldName),
@@ -182,7 +185,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         context,
         info,
         skipTypeMerging,
-        noFiles: true,
+        ...(noFiles ? { noFiles: true } : {}),
         dataLoaderOptions: mergedTypeResolverOptions.dataLoaderOptions,
       });
     };
@@ -199,6 +202,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
+      const noFiles = !info.operation.variableDefinitions?.length;
       return delegateToSchema({
         schema: subschema,
         operation: getMergeOperation(info, subschema, fieldName),
@@ -209,7 +213,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         context,
         info,
         skipTypeMerging,
-        noFiles: true,
+        ...(noFiles ? { noFiles: true } : {}),
       });
     };
   }

@@ -21,7 +21,10 @@ import type {
   StitchContextArgument,
   StitchLeafKeyNode,
 } from '../types.js';
-import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
+import {
+  matchEntityParent as matchEntityParentImport,
+  noFilesWhenNoClientVars,
+} from './batchFetchNode.js';
 import { fillContextAliasedDocument } from './contextAlias.js';
 import {
   collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
@@ -531,7 +534,7 @@ export function tryExecuteEntitiesBatchWithContext(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: nodeSubschema.name,
-            noFiles: true,
+            ...noFilesWhenNoClientVars(node.variableNames),
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           const counts = prepared.map(p => p.keys.length);
@@ -611,7 +614,7 @@ export function tryExecuteEntitiesBatchWithContext(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: nodeSubschema.name,
-            noFiles: true,
+            ...noFilesWhenNoClientVars(node.variableNames),
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {

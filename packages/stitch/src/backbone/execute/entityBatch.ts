@@ -12,7 +12,10 @@ import {
 } from '../mergeEntry.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
-import { bindMergeNodeVariables as bindMergeNodeVariablesImport } from './batchFetchNode.js';
+import {
+  bindMergeNodeVariables as bindMergeNodeVariablesImport,
+  noFilesWhenNoClientVars as noFilesWhenNoClientVarsImport,
+} from './batchFetchNode.js';
 import type { ParentWithGatewayPath } from './entitiesAtPath.js';
 import {
   batchedKeyIdentity as batchedKeyIdentityImport,
@@ -33,6 +36,7 @@ const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const mergeArgsFromKeys = mergeArgsFromKeysImport;
 const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
 const bindMergeNodeVariables = bindMergeNodeVariablesImport;
+const noFilesWhenNoClientVars = noFilesWhenNoClientVarsImport;
 const batchedKeyIdentity = batchedKeyIdentityImport;
 const rememberEntityForReuse = rememberEntityForReuseImport;
 const emitSatisfiabilityIfUnresolvable = emitSatisfiabilityIfUnresolvableImport;
@@ -266,7 +270,7 @@ export function tryExecuteEntitiesBatch(
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-        noFiles: true,
+        ...noFilesWhenNoClientVars(node.variableNames),
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {

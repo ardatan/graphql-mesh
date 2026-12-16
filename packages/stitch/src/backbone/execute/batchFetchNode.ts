@@ -248,6 +248,17 @@ export function projectRepresentations(
 }
 
 /**
+ * Opt into skipping the HTTP upload scan only when this hop binds no client
+ * variables. Gateway-built merge keys (e.g. `_entities` representations) are
+ * JSON; client variables and custom `argsFromKeys` uploads may not be.
+ */
+export function noFilesWhenNoClientVars(
+  variableNames: readonly string[] | undefined,
+): { noFiles: true } | Record<string, never> {
+  return variableNames?.length ? {} : { noFiles: true };
+}
+
+/**
  * Bind client vars from ctx onto merge-arg variables from argsFromKeys.
  * When the document uses a collision-free `mergeVariableName`, remap the
  * single argsFromKeys key onto that name before binding client variables so a
@@ -500,7 +511,7 @@ export function executeBatchFetchNode(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: node.subschema.name,
-            noFiles: true,
+            ...noFilesWhenNoClientVars(node.variableNames),
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {

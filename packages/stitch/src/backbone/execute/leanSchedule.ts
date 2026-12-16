@@ -47,6 +47,7 @@ import {
   bindMergeNodeVariables as bindMergeNodeVariablesImport,
   executeBatchFetchNode as executeBatchFetchNodeImport,
   matchEntityParent as matchEntityParentImport,
+  noFilesWhenNoClientVars as noFilesWhenNoClientVarsImport,
 } from './batchFetchNode.js';
 import { runOneNode as runOneNodeImport } from './dataflow.js';
 import {
@@ -73,6 +74,7 @@ const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const mergeArgsFromKeys = mergeArgsFromKeysImport;
 const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
 const bindMergeNodeVariables = bindMergeNodeVariablesImport;
+const noFilesWhenNoClientVars = noFilesWhenNoClientVarsImport;
 const executeBatchFetchNode = executeBatchFetchNodeImport;
 const matchEntityParent = matchEntityParentImport;
 const runOneNode = runOneNodeImport;
@@ -442,7 +444,7 @@ function runEntityFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-        noFiles: true,
+        ...noFilesWhenNoClientVars(node.variableNames),
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
@@ -559,7 +561,7 @@ function runBatchFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-        noFiles: true,
+        ...noFilesWhenNoClientVars(node.variableNames),
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {

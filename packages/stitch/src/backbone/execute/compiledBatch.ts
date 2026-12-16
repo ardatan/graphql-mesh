@@ -11,6 +11,7 @@ import {
   bindMergeNodeVariables,
   collectAliasParents,
   executeBatchFetchNode,
+  noFilesWhenNoClientVars,
   projectRepresentations,
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
@@ -206,7 +207,7 @@ export function executeCompiledBatchFetch(
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-        noFiles: true,
+        ...noFilesWhenNoClientVars(node.variableNames),
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
