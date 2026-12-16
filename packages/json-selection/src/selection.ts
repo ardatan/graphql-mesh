@@ -731,11 +731,26 @@ export function evalMatchMethod(
     if (comma < 0) continue;
     const key = parseMatchValue(keyRaw, root, extras, vars);
     const value = parseMatchValue(inner.slice(comma + 1).trim(), root, extras, vars);
-    if (Object.is(key, left) || key === left || String(key) === String(left)) {
+    if (matchArmKeyEquals(key, left)) {
       return value;
     }
   }
   return fallback;
+}
+
+/**
+ * Match-arm key equality. Do **not** use `String(null) === "null"`: a present
+ * discriminator whose value is the string `"null"` must not hit the JSON-null arm
+ * (Architecture Finding on abstract oneOf spreads).
+ */
+function matchArmKeyEquals(key: unknown, left: unknown): boolean {
+  if (Object.is(key, left) || key === left) {
+    return true;
+  }
+  if (key == null || left == null) {
+    return false;
+  }
+  return String(key) === String(left);
 }
 
 function findTopLevelComma(inner: string): number {

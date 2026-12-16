@@ -167,6 +167,19 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(applySelection(sel, {}, extras)).toStrictEqual({});
   });
 
+  it('match null arm does not treat string "null" as JSON null', () => {
+    const sel =
+      '... $(id ?? null)->match([null, { __typename: $("Error"), errorCode }], [@, { __typename: $("Customer"), id }])';
+    expect(applySelection(sel, { id: 'null' }, extras)).toEqual({
+      __typename: 'Customer',
+      id: 'null',
+    });
+    expect(applySelection(sel, { errorCode: 400 }, extras)).toEqual({
+      __typename: 'Error',
+      errorCode: 400,
+    });
+  });
+
   it('preserves match @ wildcard inside map element rewrite', () => {
     const items = [{ code: 2 }];
     expect(
