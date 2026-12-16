@@ -631,6 +631,155 @@ describe('buildSubgraphSchema pubsub option', () => {
     });
   }, 15_000);
 
+  it('binds $this on object-field @pubsubOperation resolve to the GraphQL parent', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(url: "https://specs.graphql-mesh.dev/pubsub/v0.1", import: ["@pubsubOperation"])
+
+      type Query {
+        wrap: Wrapper!
+      }
+
+      type Wrapper {
+        key: String!
+        echo: EchoPayload!
+          @pubsubOperation(
+            pubsubTopic: "unused_object_field_topic"
+            selection: "parentKey: $this.key"
+          )
+      }
+
+      type EchoPayload {
+        parentKey: String
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: {
+            // Marker property names must not be mistaken for a subscribe envelope.
+            wrap: () => ({
+              key: 'outer',
+              __meshPubSubParent: {},
+              __meshPubSubPayload: { key: 'inner' },
+            }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const result = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        query {
+          wrap {
+            key
+            echo {
+              parentKey
+            }
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      wrap: { key: 'outer', echo: { parentKey: 'outer' } },
+    });
+  }, 15_000);
+
+  it('subscribe+republish topic routing uses the raw bus event, not the envelope', async () => {
+    await using pubsub = new MemPubSub();
+    const typeDefs = /* GraphQL */ `
+      ${PUBSUB_DIRECTIVES}
+      extend schema
+        @link(
+          url: "https://specs.graphql-mesh.dev/pubsub/v0.1"
+          import: ["@pubsubOperation", "@pubsubPublish"]
+        )
+
+      type Query {
+        hello: String!
+      }
+
+      type Mutation {
+        createProduct(id: ID!, name: String!): Product!
+          @pubsubPublish(pubsubTopic: "source_product")
+      }
+
+      type Subscription {
+        relayProduct: Product!
+          @pubsubOperation(pubsubTopic: "source_product")
+          @pubsubPublish(pubsubTopic: "relayed.{root.id}")
+      }
+
+      type Product {
+        id: ID!
+        name: String!
+      }
+    `;
+
+    const schema = await buildSubgraphSchema(
+      {
+        typeDefs,
+        resolvers: {
+          Query: { hello: () => 'world' },
+          Mutation: {
+            createProduct: (_r, { id, name }) => ({ id, name }),
+          },
+        },
+      },
+      { skipTransports: true, pubsub },
+    );
+
+    const downstream = await subscribe({
+      schema,
+      document: parse(/* GraphQL */ `
+        subscription {
+          relayProduct {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(Symbol.asyncIterator in Object(downstream)).toBe(true);
+    // Listen on the interpolated republish topic before triggering the source event.
+    const relayedIter = pubsub.subscribe('relayed.9')[Symbol.asyncIterator]();
+    const relayedNext = relayedIter.next();
+
+    const subIter = (downstream as AsyncIterableIterator<any>)[Symbol.asyncIterator]();
+    const subNext = subIter.next();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const mutation = await execute({
+      schema,
+      document: parse(/* GraphQL */ `
+        mutation {
+          createProduct(id: "9", name: "RelayLamp") {
+            id
+            name
+          }
+        }
+      `),
+    });
+    expect(mutation.errors).toBeUndefined();
+
+    const subResult = await subNext;
+    expect(subResult.done).toBe(false);
+    expect(subResult.value.data).toEqual({
+      relayProduct: { id: '9', name: 'RelayLamp' },
+    });
+
+    const relayed = await relayedNext;
+    expect(relayed.done).toBe(false);
+    expect(relayed.value).toEqual({ id: '9', name: 'RelayLamp' });
+  }, 15_000);
+
   it('binds $this on subscribe selection to the operation rootValue, not the bus payload', async () => {
     await using pubsub = new MemPubSub();
     const typeDefs = /* GraphQL */ `

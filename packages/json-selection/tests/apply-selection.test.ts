@@ -474,4 +474,13 @@ describe('applyPubSubSelection', () => {
       { id: '1', missing: undefined },
     );
   });
+
+  it('preserves legacy pubSubSelectionExtras(payload, opts) env override', () => {
+    const payload = { id: '1' };
+    const allowlist = { ONLY: 'yes' };
+    const extras = pubSubSelectionExtras(payload, { env: allowlist, args: { id: '1' } });
+    expect(extras.vars?.thisValue).toEqual(payload);
+    expect(extras.vars?.env).toEqual(allowlist);
+    expect(extras.vars?.env).not.toBe(process.env);
+  });
 });

@@ -66,8 +66,32 @@ export type PubSubSelectionOpts = {
  * JSONSelection extras for pubsub `selection` (publish payload or subscribe
  * resolve). Selection root (`$` / bare paths) is the bus payload / field result.
  * `$this` is the GraphQL parent, matching `@connect` (not the payload).
+ *
+ * New form: `pubSubSelectionExtras({ thisValue, args, context, env })`.
+ * Legacy form still accepted: `pubSubSelectionExtras(payload, { args, context, env })`
+ * where `$this` was the payload and `env` came from the second argument — so an
+ * explicit empty/allowlisted `env` is not silently replaced by `process.env`.
  */
-export function pubSubSelectionExtras(opts: PubSubSelectionOpts = {}): JSONSelectionExtras {
+export function pubSubSelectionExtras(
+  optsOrPayload: PubSubSelectionOpts | unknown = {},
+  legacyOpts?: {
+    args?: Record<string, any> | null;
+    context?: unknown;
+    env?: Record<string, string | undefined>;
+  },
+): JSONSelectionExtras {
+  if (arguments.length >= 2) {
+    const opts = legacyOpts ?? {};
+    return {
+      vars: {
+        args: opts.args ?? {},
+        thisValue: optsOrPayload,
+        env: opts.env ?? defaultPubSubEnv(),
+        context: opts.context,
+      },
+    };
+  }
+  const opts = (optsOrPayload ?? {}) as PubSubSelectionOpts;
   return {
     vars: {
       args: opts.args ?? {},

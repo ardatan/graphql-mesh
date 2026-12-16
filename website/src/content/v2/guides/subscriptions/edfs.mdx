@@ -238,6 +238,11 @@ If an older schema used `$this.foo` to mean a key on the bus payload or field re
 with `$.foo` (or `$.data.product` for a nested path). Bare `foo` keeps the Connect object-map form.
 Keep `$this` paths only for GraphQL parent fields.
 
+On the Mesh gateway, nested `@pubsubPublish` binds `$this` to the client-projected enclosing object
+until schema-keyed parent reconstruction lands. Select parent fields by their schema names without
+aliases (for example `key`, not `aliasKey: key`), or `$this.key` is undefined. Standalone
+`buildSubgraphSchema` passes the original resolver parent and does not have this restriction.
+
 ## @pubsubOperation
 
 `@pubsubOperation` goes on a field of the `Subscription` root type. Each time an event arrives on

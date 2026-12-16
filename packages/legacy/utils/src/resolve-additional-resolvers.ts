@@ -331,19 +331,34 @@ export function mapPubSubPayload(
   return payload;
 }
 
+/**
+ * Brand for subscribe→resolve event envelopes.
+ * Use `Symbol.for` so CJS/ESM dual publishes of this package share one brand.
+ * Still not an enumerable string key — ordinary GraphQL parents are unaffected.
+ */
+const pubSubEventBagBrand = Symbol.for('@graphql-mesh/utils.pubsubEventBag');
+
 /** Carries subscribe-time GraphQL parent alongside each bus payload for `$this`. */
-type PubSubEventBag = {
-  __meshPubSubParent: unknown;
-  __meshPubSubPayload: unknown;
+export type PubSubEventBag = {
+  readonly [pubSubEventBagBrand]: true;
+  readonly parent: unknown;
+  readonly payload: unknown;
 };
 
-function isPubSubEventBag(value: unknown): value is PubSubEventBag {
+export function isPubSubEventBag(value: unknown): value is PubSubEventBag {
   return (
     value != null &&
     typeof value === 'object' &&
-    '__meshPubSubPayload' in value &&
-    '__meshPubSubParent' in value
+    (value as PubSubEventBag)[pubSubEventBagBrand] === true
   );
+}
+
+function createPubSubEventBag(parent: unknown, payload: unknown): PubSubEventBag {
+  return {
+    [pubSubEventBagBrand]: true,
+    parent: parent ?? {},
+    payload,
+  };
 }
 
 export function getResolverForPubSubOperation(
@@ -388,8 +403,8 @@ export function getResolverForPubSubOperation(
   return {
     // Attach the subscribe-time GraphQL parent to each event so resolve can bind
     // `$this` without treating the bus payload as parent (GraphQL rebinds resolve's
-    // first argument to the event). Subscription-root parents are usually {};
-    // object-field `@pubsubOperation` gets the real parent from subscribe.
+    // first argument to the event). Brand the envelope with a private symbol so
+    // ordinary parents that happen to contain similar keys are not unwrapped.
     subscribe: (
       root: any,
       args: Record<string, any>,
@@ -399,18 +414,27 @@ export function getResolverForPubSubOperation(
       handleMaybePromise(
         () => subscribeFn(root, args, context, info),
         iterator =>
-          mapAsyncIterator(iterator, (payload: unknown): PubSubEventBag => ({
-            __meshPubSubParent: root ?? {},
-            __meshPubSubPayload: payload,
-          })),
+          mapAsyncIterator(iterator, (payload: unknown): PubSubEventBag =>
+            createPubSubEventBag(root, payload),
+          ),
       ),
     resolve: (event: unknown, args?: Record<string, any>, context?: unknown) => {
-      const payload = isPubSubEventBag(event) ? event.__meshPubSubPayload : event;
-      const thisValue = isPubSubEventBag(event) ? event.__meshPubSubParent : {};
-      return mapPubSubPayload(payload, {
+      if (isPubSubEventBag(event)) {
+        return mapPubSubPayload(event.payload, {
+          selection: opts.selection,
+          valuesFromResults: resolveFromResults,
+          thisValue: event.parent,
+          args,
+          context,
+          env: process.env,
+        });
+      }
+      // Object-field `@pubsubOperation`: GraphQL calls resolve without subscribe,
+      // so the first argument is the GraphQL parent (not a bus event envelope).
+      return mapPubSubPayload(event, {
         selection: opts.selection,
         valuesFromResults: resolveFromResults,
-        thisValue,
+        thisValue: event ?? {},
         args,
         context,
         env: process.env,

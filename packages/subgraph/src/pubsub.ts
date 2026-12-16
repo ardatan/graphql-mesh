@@ -7,7 +7,7 @@ import {
   type PubSubOperationDirectiveArgs,
 } from '@graphql-mesh/json-selection';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import { getResolverForPubSubOperation } from '@graphql-mesh/utils';
+import { getResolverForPubSubOperation, isPubSubEventBag } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 
@@ -81,12 +81,17 @@ function wireFieldPubSub(
     next = {
       ...next,
       resolve(root, args, context, info) {
+        // When this field also `@pubsubOperation`s, resolve's first argument is the
+        // branded subscribe envelope. Topic routing and `$this` must use the raw
+        // bus event / setup parent — not the envelope object itself.
+        const topicRoot = isPubSubEventBag(root) ? root.payload : root;
+        const thisValue = isPubSubEventBag(root) ? root.parent : root;
         return handleMaybePromise(
           () => originalResolve(root, args, context, info),
           payload => {
             const jobs: Promise<void>[] = [];
             const resolverData = {
-              root,
+              root: topicRoot,
               args,
               context,
               info,
@@ -101,7 +106,7 @@ function wireFieldPubSub(
               }
               const published = pub.selection
                 ? applyPubSubSelection(pub.selection, payload, {
-                    thisValue: root,
+                    thisValue,
                     args,
                     context,
                     env: resolverData.env,

@@ -271,7 +271,9 @@ type Subscription {
 That publish `selection` reads the mutation result the same way `@connect` maps an HTTP body.
 `$.data.product` is the same nested-path spelling Connect uses (for example
 `$.Envelope.Body.FindPersonResponse`). `$args.id` is the field argument (also valid in `pubsubTopic`
-as `{$args.id}`). Use `$this` paths only for the GraphQL parent. Full EDFS walkthrough:
+as `{$args.id}`). Use `$this` paths only for the GraphQL parent. On the Mesh gateway, nested publish
+`$this` is the client-projected parent until schema-keyed reconstruction: select parent fields
+without aliases. Subgraph wrappers pass the resolver parent directly. Full EDFS walkthrough:
 [Event-Driven Federated Subscriptions](/v2/guides/subscriptions/edfs#jsonselection-selection-same-language-as-connect).
 
 ## Conventions that help
