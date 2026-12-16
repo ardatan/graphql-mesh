@@ -1,12 +1,18 @@
 /* eslint-disable no-new */
 import Redis from 'ioredis';
+import { DisposableSymbols } from '@whatwg-node/disposablestack';
 import { dummyLogger as log } from '../../../testing/dummyLogger';
 import { buildIamRedisOptions, generateIamToken, setupIamAuthForCluster } from '../src/iam.js';
 import RedisCache from '../src/index.js';
 
 jest.mock('ioredis', () => {
   const actual = jest.requireActual<Redis>('ioredis');
-  const mockInstance = () => ({ disconnect: jest.fn(), on: jest.fn(), once: jest.fn() });
+  const mockInstance = () => ({
+    connect: jest.fn(),
+    disconnect: jest.fn(),
+    on: jest.fn(),
+    once: jest.fn(),
+  });
   const MockRedis = jest.fn().mockImplementation(mockInstance);
   (MockRedis as any).Cluster = jest.fn().mockImplementation(mockInstance);
   return {
@@ -283,6 +289,22 @@ describe('redis', () => {
       expect(typeof descriptor?.set).toBe('function');
 
       clearInterval(timer);
+    });
+
+    it('does not connect the cluster when disposed before the iam token is ready', async () => {
+      const cache = new RedisCache({
+        startupNodes: [{ host: '127.0.0.1', port: '6379' }],
+        username: 'iam-user-01',
+        log,
+        iamAuth: { region: 'us-east-1', clusterName: 'my-cluster', userId: 'iam-user-01' },
+      });
+      const initPromise = cache['iamInitPromise'];
+      cache[DisposableSymbols.dispose]();
+      await initPromise;
+
+      const cluster = (Redis.Cluster as unknown as jest.Mock).mock.results[0].value;
+      expect(cluster.connect).not.toHaveBeenCalled();
+      expect(cache['iamRefreshTimer']).toBeUndefined();
     });
 
     it('new node connections of a real cluster get the iam token', async () => {

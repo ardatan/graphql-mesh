@@ -30,6 +30,7 @@ export default class RedisCache<V = string>
   private iamRefreshTimer?: ReturnType<typeof setInterval>;
   // resolves once the initial IAM token is ready and cluster.connect() has been called
   private iamInitPromise?: Promise<void>;
+  private disposed = false;
 
   constructor(
     options: YamlConfig.Cache['redis'] & {
@@ -81,6 +82,11 @@ export default class RedisCache<V = string>
               options.log,
             )
               .then(timer => {
+                // disposed while the initial token was being generated, dont connect
+                if (this.disposed) {
+                  clearInterval(timer);
+                  return;
+                }
                 this.iamRefreshTimer = timer;
                 // connect only after the token is populated so slot discovery authenticates correctly
                 return clusterRef.connect();
@@ -201,6 +207,7 @@ export default class RedisCache<V = string>
   }
 
   [DisposableSymbols.dispose](): void {
+    this.disposed = true;
     if (this.iamRefreshTimer != null) {
       clearInterval(this.iamRefreshTimer);
     }
