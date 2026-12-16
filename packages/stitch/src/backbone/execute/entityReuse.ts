@@ -239,6 +239,12 @@ export function representationKeyParts(
     const cacheKeyFn = entry.dataLoaderOptions?.cacheKeyFn;
     const scalarField = singleScalarKeyField(entry, key, cacheKeyFn);
     if (scalarField != null) {
+      // Plan-source / hash identity must honor cacheKeyFn when present so
+      // `{id:1}` and `{id:"1"}` do not collide. batchedKeyIdentity keeps the
+      // String(scalar) shortcut for hot-path batch dedupe only.
+      if (cacheKeyFn != null) {
+        return { kind: 'rep', identity: representationIdentity(key, cacheKeyFn) };
+      }
       return { kind: 'rep', identity: String((key as Record<string, unknown>)[scalarField]) };
     }
     // Scope by subgraph + type + key (+ context when contextual).
@@ -255,6 +261,11 @@ export function representationKeyParts(
     const keyFields: Record<string, any> = {};
     const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
     if (typeof ss === 'string') {
+      // Aliased selections (`{ alias: sku }`) cannot be tokenized safely as
+      // property names — decline identity rather than collapsing all parents.
+      if (ss.includes(':')) {
+        return null;
+      }
       // Split on whitespace and commas so `{ id,region }` and `{ id region }`
       // both yield distinct key fields (not a single `id,region` property).
       for (const part of ss.replace(/[{}]/g, ' ').split(/[\s,]+/)) {

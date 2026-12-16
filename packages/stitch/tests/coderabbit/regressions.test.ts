@@ -1292,6 +1292,97 @@ describe('CodeRabbit stitch regressions', () => {
       expect(parent.price).toBeUndefined();
     });
 
+    it('treats rejecting incomplete key callbacks as a reuse miss', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id region }',
+            fieldName: '_entities',
+            key: (obj: { id?: string; region?: string }) => {
+              if (obj.region == null) {
+                throw new Error('incomplete key');
+              }
+              return { __typename: 'Product', id: obj.id, region: obj.region };
+            },
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: string; region: string; price?: number } = {
+        __typename: 'Product',
+        id: '1',
+        region: 'eu',
+      };
+      const incomplete = { __typename: 'Product', id: '1', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [incomplete]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+      expect(ctx.errors).toHaveLength(0);
+    });
+
+    it('declines classic string selectionSet identity when aliases are present', async () => {
+      const { representationKeyParts } = await import('../../src/backbone/execute/entityReuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ alias: sku }',
+          },
+        },
+      } as any;
+      expect(
+        representationKeyParts(
+          { __typename: 'Product', alias: 'A', sku: 'S1' },
+          subschema,
+          'Product',
+        ),
+      ).toBeNull();
+    });
+
+    it('uses cacheKeyFn for plan-source representation identity', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id }',
+            fieldName: '_entities',
+            key: (obj: { id: string | number }) => ({ __typename: 'Product', id: obj.id }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+            dataLoaderOptions: {
+              cacheKeyFn: (key: { id: string | number }) => `id:${typeof key.id}:${key.id}`,
+            },
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: number; price?: number } = {
+        __typename: 'Product',
+        id: 1,
+      };
+      const source = { __typename: 'Product', id: '1', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
     it('compares stamped merge keys, not aliased display values, on the prefilter', async () => {
       const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
       const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');

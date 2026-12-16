@@ -471,21 +471,72 @@ function ensurePrepPathMap(ctx: BackboneExecutionContext, prep: ThinBatchPrep): 
   prep.pathMap = gatewayPathByParent(ctx.data, prep.flattenPaths, prep.entityTypeName, ctx);
 }
 
+/**
+ * Map subgraph result indices (error.path[1] / raw list slots) onto the key
+ * index used by parentKeyIndex after optional `valuesFromResults` reordering.
+ * Returns null when the callback cannot be probed — callers then skip
+ * key-index remapping rather than attributing errors to the wrong parent.
+ */
+function rawIndexToKeyIndexFn(
+  valuesFromResults: ((results: any, keys?: ReadonlyArray<any>) => any) | undefined,
+  keys: readonly any[],
+): ((rawIdx: number) => number) | null {
+  if (valuesFromResults == null || keys.length === 0) {
+    return (rawIdx: number) => rawIdx;
+  }
+  const probes = keys.map((_, i) => ({ __mesh_raw_idx: i }));
+  let out: any;
+  try {
+    out = valuesFromResults(probes, keys);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(out) || out.length !== keys.length) {
+    return null;
+  }
+  const rawToKey = new Array<number>(keys.length).fill(-1);
+  for (let keyIdx = 0; keyIdx < out.length; keyIdx++) {
+    const item = out[keyIdx];
+    if (item == null || typeof item !== 'object' || typeof item.__mesh_raw_idx !== 'number') {
+      return null;
+    }
+    const rawIdx = item.__mesh_raw_idx as number;
+    if (rawIdx < 0 || rawIdx >= keys.length) {
+      return null;
+    }
+    rawToKey[rawIdx] = keyIdx;
+  }
+  return (rawIdx: number) => (rawIdx >= 0 && rawIdx < rawToKey.length ? rawToKey[rawIdx]! : -1);
+}
+
 function remapThinBatchErrors(
   ctx: BackboneExecutionContext,
   errors: readonly GraphQLError[],
   mergeField: string,
   preps: readonly ThinBatchPrep[],
   keyIndicesWithLeafErrors: Set<number>,
+  keys: readonly any[],
+  valuesFromResults: ((results: any, keys?: ReadonlyArray<any>) => any) | undefined,
 ): void {
+  const toKeyIndex = rawIndexToKeyIndexFn(valuesFromResults, keys);
   for (const error of errors) {
     const path = error.path;
     if (path?.length && path[0] === mergeField && typeof path[1] === 'number') {
-      const absIdx = path[1] as number;
+      const rawIdx = path[1] as number;
+      // When valuesFromResults reorders, refuse wrong-parent attribution.
+      if (toKeyIndex == null) {
+        ctx.errors.push(error);
+        continue;
+      }
+      const absKeyIdx = toKeyIndex(rawIdx);
+      if (absKeyIdx < 0) {
+        ctx.errors.push(error);
+        continue;
+      }
       let remapped = false;
       for (const prep of preps) {
         if (!prep.parents.length) continue;
-        const localKi = absIdx - prep.keyOffset;
+        const localKi = absKeyIdx - prep.keyOffset;
         if (localKi < 0) continue;
         for (let i = 0; i < prep.parents.length; i++) {
           if (prep.parentKeyIndex[i] !== localKi) {
@@ -504,7 +555,7 @@ function remapThinBatchErrors(
               typeof parentTypeName === 'string' ? parentTypeName : undefined,
               prep.leafKeySelection,
             );
-            keyIndicesWithLeafErrors.add(absIdx);
+            keyIndicesWithLeafErrors.add(absKeyIdx);
           } else {
             ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
           }
@@ -635,6 +686,8 @@ function runEntityFetch(
             },
           ],
           keyIndicesWithLeafErrors,
+          keys,
+          entry.valuesFromResults,
         );
       }
       let entities = result.data?.[entry.fieldName];
@@ -688,7 +741,13 @@ function runEntityFetch(
     },
     err => {
       const paths = ensurePaths();
-      for (const parent of parents) {
+      for (let i = 0; i < parents.length; i++) {
+        // Parents with no projected key were never submitted — do not invent
+        // per-entity transport errors for them.
+        if (parentKeyIndex[i]! < 0) {
+          continue;
+        }
+        const parent = parents[i]!;
         const parentTypeName = parent.__typename;
         pushMergeFailureErrors(
           ctx,
@@ -823,6 +882,8 @@ function runBatchFetch(
             leafKeySelection: prep.alias.leafKeySelection,
           })),
           keyIndicesWithLeafErrors,
+          allKeys,
+          mergeEntry!.valuesFromResults,
         );
       }
       let entities = result.data?.[fieldName];
@@ -897,7 +958,11 @@ function runBatchFetch(
             ctx,
           );
         }
-        for (const parent of prep.parents) {
+        for (let i = 0; i < prep.parents.length; i++) {
+          if (prep.parentKeyIndex[i]! < 0) {
+            continue;
+          }
+          const parent = prep.parents[i]!;
           const parentTypeName = parent.__typename;
           pushMergeFailureErrors(
             ctx,
