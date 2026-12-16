@@ -599,7 +599,12 @@ describe('Federation Connectors annotations', () => {
   it('status unions qualify object vs scalar shared field arms (#10198)', () => {
     const DetailOk = new GraphQLObjectType({
       name: 'StatusDetailOk',
-      fields: { id: { type: GraphQLString } },
+      fields: {
+        id: {
+          type: GraphQLString,
+          extensions: { directives: { resolveRootField: [{ field: 'raw' }] } },
+        },
+      },
     });
     const Ok = new GraphQLObjectType({
       name: 'StatusObjOk',
@@ -630,14 +635,70 @@ describe('Federation Connectors annotations', () => {
       expandPlainUnions: true,
     });
     expect(selection).toMatch(/detail:\s*\$status->match\(\s*\[200,\s*\$\.detail\s*\{/);
+    expect(selection).toMatch(/id:\s*raw|id:\s*\$\.?raw|"?id"?:\s*raw/);
     expect(selection).toMatch(/\[500,\s*\$\.detail\]/);
     const emptyVars = { args: {}, thisValue: {}, env: {}, context: {} };
     expect(
-      applySelection(selection, { detail: { id: 'a' } }, { vars: emptyVars, status: 200 }),
+      applySelection(selection, { detail: { raw: 'a' } }, { vars: emptyVars, status: 200 }),
     ).toMatchObject({ detail: { id: 'a' } });
     expect(
       applySelection(selection, { detail: 'boom' }, { vars: emptyVars, status: 500 }),
     ).toMatchObject({ detail: 'boom' });
+  });
+
+  it('discriminator unions bind remapped vs bare shared leaves per disc value (#10198)', () => {
+    const CodeEnum = new GraphQLEnumType({
+      name: 'DiscSharedCode',
+      values: {
+        _30: { extensions: { directives: { enum: [{ value: 30 }] } } },
+      },
+    });
+    const Cat = new GraphQLObjectType({
+      name: 'DiscCat',
+      fields: {
+        code: { type: CodeEnum },
+        meow: { type: GraphQLString },
+      },
+    });
+    const Dog = new GraphQLObjectType({
+      name: 'DiscDog',
+      fields: {
+        code: { type: GraphQLInt },
+        bark: { type: GraphQLString },
+      },
+    });
+    const U = new GraphQLUnionType({
+      name: 'DiscRemapU',
+      types: [Cat, Dog],
+      extensions: {
+        directives: {
+          discriminator: [
+            {
+              field: 'petType',
+              mapping: [
+                ['cat', 'DiscCat'],
+                ['dog', 'DiscDog'],
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const selection = buildSelectionForType(U as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    expect(selection).toMatch(/\$\.petType->match/);
+    expect(selection).toMatch(
+      /code:\s*\$\.petType->match\(\s*\["cat",\s*\$\.code->match\([\s\S]*?\[@,\s*@\]\)\s*\],\s*\["dog",\s*\$\.code\]/,
+    );
+    const emptyVars = { args: {}, thisValue: {}, env: {}, context: {} };
+    expect(
+      applySelection(selection, { petType: 'cat', code: 30 }, { vars: emptyVars }),
+    ).toMatchObject({ code: '_30' });
+    expect(
+      applySelection(selection, { petType: 'dog', code: 30 }, { vars: emptyVars }),
+    ).toMatchObject({ code: 30 });
   });
 
   it('bakePlainUnionEnumSelection leavesOnly shrinks over-length abstract spreads (#10198)', () => {

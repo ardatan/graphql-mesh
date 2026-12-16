@@ -818,6 +818,59 @@ function findTopLevelComma(inner: string): number {
   return -1;
 }
 
+/**
+ * Split `$.detail { id: raw }` / `$args.input { terms: … }` into path + object
+ * subselection. Returns null when there is no trailing `{…}` on a path.
+ */
+function splitPathAndObjectSubselection(raw: string): { path: string; sub: string } | null {
+  let depth = 0;
+  let braceAt = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < raw.length) {
+        if (raw[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (raw[i] === quote) break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '(' || ch === '[') {
+      depth++;
+      continue;
+    }
+    if (ch === ')' || ch === ']') {
+      depth--;
+      continue;
+    }
+    if (ch === '{' && depth === 0) {
+      braceAt = i;
+      break;
+    }
+  }
+  if (braceAt <= 0) return null;
+  const path = raw.slice(0, braceAt).trim();
+  const rest = raw.slice(braceAt).trim();
+  if (!path || !rest.startsWith('{') || !rest.endsWith('}')) return null;
+  if (!/^[@$A-Za-z_]/.test(path)) return null;
+  // Method chains keep trailing `{…}` out of NamedSelection (lists use
+  // `->map(@->{…})`). Only plain paths like `$.detail { id: raw }` apply.
+  if (path.includes('->')) return null;
+  return { path, sub: rest.slice(1, -1).trim() };
+}
+
+function rewriteObjectLitStringDefaults(inner: string): string {
+  return inner.replace(
+    /:(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g,
+    (_m, sp: string, lit: string) => `:${sp}$(${lit})`,
+  );
+}
+
 function parseMatchValue(
   raw: string,
   root: any = {},
@@ -829,11 +882,29 @@ function parseMatchValue(
   // Rewrite string literals to `$("…")` so selection eval can resolve them.
   if (raw.startsWith('{') && raw.endsWith('}')) {
     const inner = raw.slice(1, -1).trim();
-    const rewritten = inner.replace(
-      /:(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g,
-      (_m, sp: string, lit: string) => `:${sp}$(${lit})`,
-    );
-    return evalSubSelection(rewritten, root, extras);
+    return evalSubSelection(rewriteObjectLitStringDefaults(inner), root, extras);
+  }
+  // Path with trailing NamedSelection (`$.detail { id: raw }`, `$args.input { … }`).
+  // Must run before bare `$args` / `evalPath`, which would drop the subselection.
+  const pathSub = splitPathAndObjectSubselection(raw);
+  if (pathSub) {
+    let value: any;
+    if (
+      vars &&
+      /^\$args\b|^\$this\b|^\$env\b|^\$context\b|^\$batch\b|^\$config\b/.test(pathSub.path)
+    ) {
+      value = evalConnectorsVarExpr(pathSub.path, vars);
+    } else {
+      value = evalPath(pathSub.path, root, extras);
+    }
+    if (value == null) {
+      return value;
+    }
+    return evalSubSelection(rewriteObjectLitStringDefaults(pathSub.sub), value, {
+      ...extras,
+      objectLitRoot: undefined,
+      at: undefined,
+    });
   }
   // Path/arg templates: `$args.x` / `$this.y` need the Connectors var map, not the
   // selection root (which is often `{}` for request-path matches).

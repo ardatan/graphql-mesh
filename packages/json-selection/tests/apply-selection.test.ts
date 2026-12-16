@@ -550,3 +550,25 @@ describe('applyPubSubSelection', () => {
     ).toEqual({ id: '1', title: 'Lamp' });
   });
 });
+
+describe('match-arm path + object subselection', () => {
+  it('applies renamed nests on $.path { alias: raw } match arms', () => {
+    const sel =
+      'detail: $status->match([200, $.detail { id: raw }], [500, $.detail], [@, $.detail])';
+    expect(applySelection(sel, { detail: { raw: 'a' } }, { ...extras, status: 200 })).toEqual({
+      detail: { id: 'a' },
+    });
+    expect(applySelection(sel, { detail: 'boom' }, { ...extras, status: 500 })).toEqual({
+      detail: 'boom',
+    });
+  });
+
+  it('applies $args.input { remap } inside match present arms', () => {
+    const sel =
+      'body: $args.input->match([null, null], [@, $args.input { terms: terms->match(["_30", 30], [@, @]) }])';
+    expect(applySelection(sel, {}, extrasWithArgs({ input: { terms: '_30' } }))).toEqual({
+      body: { terms: 30 },
+    });
+    expect(applySelection(sel, {}, extrasWithArgs({ input: null }))).toEqual({ body: null });
+  });
+});

@@ -1650,10 +1650,24 @@ export function buildSelectionForType(
     // Nested closed unions under a flat-merge parent use `'flat'` so we never
     // concatenate foreign abstract spreads that stamp the wrong `__typename`.
     // Plain open unions prefer bare shared leaves so Int equal to an enum key
-    // is not rewritten. Status unions bind conflicting remaps per status code.
+    // is not rewritten. Status / property-discriminator unions bind conflicting
+    // remaps per keyed value (`$status` or `$.discField`).
     const mergeExpand: boolean | 'flat' = expandPlainUnions === false ? false : 'flat';
     const preferBareSharedLeaves = !statusExtras && !discTypename;
-    const statusMappings = statusExtras ? getStatusCodeTypeNameMappings(named) : [];
+    const discInfo = !statusExtras ? getDiscriminatorInfo(named) : null;
+    const keyedMappings = statusExtras
+      ? getStatusCodeTypeNameMappings(named)
+      : discInfo
+        ? discInfo.mapping.map(([json, typeName]) => ({
+            statusCode: String(json),
+            typeName,
+          }))
+        : [];
+    const keyedMatchLeft = statusExtras
+      ? '$status'
+      : discInfo
+        ? connectorsJsonKeyPath(discInfo.field, { rootDollar: true })
+        : '';
     const buildMemberFieldMaps = (leafOnly: boolean) => {
       const byMember: Array<{ typeName: string; fields: Map<string, string> }> = [];
       for (const member of members) {
@@ -1674,8 +1688,8 @@ export function buildSelectionForType(
     const mergeMemberMaps = (
       byMember: Array<{ typeName: string; fields: Map<string, string> }>,
     ): Map<string, string> => {
-      if (statusMappings.length) {
-        return mergeStatusUnionMemberFields(byMember, statusMappings);
+      if (keyedMappings.length && keyedMatchLeft) {
+        return mergeStatusUnionMemberFields(byMember, keyedMappings, keyedMatchLeft);
       }
       const merged = new Map<string, string>();
       for (const m of byMember) {
@@ -2218,6 +2232,7 @@ function buildStatusAwareFieldBlock(
   fieldKey: string,
   byTypeName: Map<string, string>,
   mappings: Array<{ statusCode: string; typeName: string }>,
+  matchLeft = '$status',
 ): string {
   const blocks = [...byTypeName.values()];
   if (blocks.length === 0) {
@@ -2249,16 +2264,18 @@ function buildStatusAwareFieldBlock(
   }
   const fallback = defaultRhs ?? qualifyStatusMatchRhs(selectionFieldRhs(blocks[0]));
   const lhs = /^[A-Za-z_][\w]*$/.test(fieldKey) ? fieldKey : JSON.stringify(fieldKey);
-  return `${lhs}: $status->match(${arms.join(', ')}, [@, ${fallback}])`;
+  return `${lhs}: ${matchLeft}->match(${arms.join(', ')}, [@, ${fallback}])`;
 }
 
 /**
- * Merge per-member field maps for a status-code union. Compatible nests merge
- * recursively; conflicting leaf remaps become `$status->match` arms.
+ * Merge per-member field maps for a status-code or property-discriminator union.
+ * Compatible nests merge recursively; conflicting leaf remaps become
+ * `$status->match` / `$.disc->match` arms.
  */
 function mergeStatusUnionMemberFields(
   byMember: Array<{ typeName: string; fields: Map<string, string> }>,
   mappings: Array<{ statusCode: string; typeName: string }>,
+  matchLeft = '$status',
 ): Map<string, string> {
   const keys = new Set<string>();
   for (const m of byMember) {
@@ -2298,13 +2315,13 @@ function mergeStatusUnionMemberFields(
           };
         })
         .filter((m): m is { typeName: string; fields: Map<string, string> } => m != null);
-      const nestedMerged = mergeStatusUnionMemberFields(nestedByMember, mappings);
+      const nestedMerged = mergeStatusUnionMemberFields(nestedByMember, mappings, matchLeft);
       const prefixEnd = indexOfFieldSubselectionBrace(blocks[0]);
       const prefix = blocks[0].slice(0, prefixEnd < 0 ? blocks[0].length : prefixEnd).trimEnd();
       merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
       continue;
     }
-    merged.set(key, buildStatusAwareFieldBlock(key, byTypeName, mappings));
+    merged.set(key, buildStatusAwareFieldBlock(key, byTypeName, mappings, matchLeft));
   }
   return merged;
 }
