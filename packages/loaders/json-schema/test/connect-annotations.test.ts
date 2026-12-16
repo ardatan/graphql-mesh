@@ -387,6 +387,7 @@ describe('Federation Connectors annotations', () => {
     });
     const Customer = new GraphQLObjectType({
       name: 'Customer',
+      extensions: { additionalProperties: false },
       fields: {
         // NonNull exclusive keys are required for a sound presence discriminator.
         id: { type: new GraphQLNonNull(GraphQLString) },
@@ -396,6 +397,7 @@ describe('Federation Connectors annotations', () => {
     });
     const ErrorResponse = new GraphQLObjectType({
       name: 'ErrorResponse',
+      extensions: { additionalProperties: false },
       fields: {
         errorCode: { type: new GraphQLNonNull(GraphQLInt) },
         errorMessage: { type: new GraphQLNonNull(GraphQLString) },
@@ -427,6 +429,38 @@ describe('Federation Connectors annotations', () => {
     );
     expect(selection).toMatch(/\berrorCode\b/);
     expect(selection).toContain('address {');
+  });
+
+  it('does not emit abstract spreads when oneOf members allow additional properties (#10198)', () => {
+    const Customer = new GraphQLObjectType({
+      name: 'CustomerOpen',
+      fields: {
+        id: { type: new GraphQLNonNull(GraphQLString) },
+        name: { type: GraphQLString },
+      },
+    });
+    const ErrorResponse = new GraphQLObjectType({
+      name: 'ErrorOpen',
+      fields: {
+        errorCode: { type: new GraphQLNonNull(GraphQLInt) },
+        errorMessage: { type: new GraphQLNonNull(GraphQLString) },
+      },
+    });
+    const CustomerOrError = new GraphQLUnionType({
+      name: 'CustomerOrErrorOpen',
+      types: [Customer, ErrorResponse],
+    });
+    const selection = buildSelectionForType(CustomerOrError as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    // Without closed membership, dual-key both→null would drop a valid B that
+    // also carries A's key; fall back to a flat merge (Mesh resolveType).
+    expect(selection).not.toMatch(/\.\.\.\s*\$\(/);
+    expect(selection).not.toContain('__typename: "CustomerOpen"');
+    expect(selection).not.toContain('__typename: "ErrorOpen"');
+    expect(selection).toMatch(/\bid\b/);
+    expect(selection).toMatch(/\berrorCode\b/);
   });
 
   it('bakes exposeResponseMetadata into @connect selection (no @responseMetadata)', async () => {

@@ -8,6 +8,7 @@
     "Customer": {
       "title": "Customer",
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "id": { "type": "string" },
         "terms": { "$ref": "#/$defs/Terms" },
@@ -22,6 +23,7 @@
     "ErrorResponse": {
       "title": "ErrorResponse",
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "errorCode": { "type": "integer" },
         "errorMessage": { "type": "string" }

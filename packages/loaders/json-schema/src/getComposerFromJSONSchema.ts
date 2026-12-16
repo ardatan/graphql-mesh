@@ -1070,12 +1070,16 @@ export function getComposerFromJSONSchema({
           ...subSchema,
           ...(subSchema.properties ? { properties: { ...subSchema.properties } } : {}),
           ...(subSchema.allOf ? { allOf: [...subSchema.allOf] } : {}),
-          ...(subSchema.additionalProperties
+          // Keep `additionalProperties: false` (falsy) so closed oneOf members
+          // can be detected later for Connectors abstract-type emit.
+          ...('additionalProperties' in subSchema
             ? {
                 additionalProperties:
                   subSchema.additionalProperties === true
                     ? true
-                    : { ...subSchema.additionalProperties },
+                    : subSchema.additionalProperties === false
+                      ? false
+                      : { ...(subSchema.additionalProperties as object) },
               }
             : {}),
           ...(subSchema.discriminatorMapping
@@ -1334,6 +1338,9 @@ export function getComposerFromJSONSchema({
         (subSchemaAndTypeComposers.output as ObjectTypeComposer).setExtensions({
           // validateWithJSONSchema,
           default: subSchemaAndTypeComposers.default,
+          ...(subSchemaAndTypeComposers.additionalProperties === false
+            ? { additionalProperties: false as const }
+            : {}),
         });
 
         if (ableToUseGraphQLInputObjectType) {
@@ -1355,6 +1362,9 @@ export function getComposerFromJSONSchema({
           }
           (subSchemaAndTypeComposers.input as InputTypeComposer).setExtensions({
             default: subSchemaAndTypeComposers.default,
+            ...(subSchemaAndTypeComposers.additionalProperties === false
+              ? { additionalProperties: false as const }
+              : {}),
           });
         } else {
           subSchemaAndTypeComposers.input = schemaComposer.getAnyTC(GraphQLJSON);
@@ -1522,6 +1532,9 @@ export function getComposerFromJSONSchema({
         (outputTypeComposer as ObjectTypeComposer).setExtensions({
           // validateWithJSONSchema,
           default: subSchemaAndTypeComposers.default,
+          ...(subSchemaAndTypeComposers.additionalProperties === false
+            ? { additionalProperties: false as const }
+            : {}),
         });
 
         let inputTypeComposer = subSchemaAndTypeComposers.input;
@@ -1548,6 +1561,9 @@ export function getComposerFromJSONSchema({
           }
           (inputTypeComposer as InputTypeComposer).setExtensions({
             default: subSchemaAndTypeComposers.default,
+            ...(subSchemaAndTypeComposers.additionalProperties === false
+              ? { additionalProperties: false as const }
+              : {}),
           });
         } else {
           subSchemaAndTypeComposers.input = schemaComposer.getAnyTC(GraphQLJSON);

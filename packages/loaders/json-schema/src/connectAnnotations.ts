@@ -1148,6 +1148,14 @@ function wrapNullableObjectBodyField(lhs: string, valueExpr: string, nested: str
   return `${lhs}: ${valueExpr}->match([null, null], [@, {\n${indentNestedSelection(nested)}\n}])`;
 }
 
+/** True when the JSON Schema object member forbids undeclared properties. */
+function objectTypeForbidsAdditionalProperties(type: GraphQLObjectType): boolean {
+  return (
+    (type.extensions as { additionalProperties?: unknown } | undefined)?.additionalProperties ===
+    false
+  );
+}
+
 /** JSON path for an object field, honoring `@resolveRootField`. */
 function connectorsPathForObjectField(objectType: GraphQLObjectType, fieldName: string): string {
   const field = objectType.getFields()[fieldName];
@@ -1372,10 +1380,18 @@ export function buildPlainOneOfAbstractSelection(
   ): string | undefined => exclusive.find(name => isNonNullType(fields[name].type));
   const aKey = pickRequiredExclusive(aExclusive, aFields);
   const bKey = pickRequiredExclusive(bExclusive, bFields);
-  // A single exclusive key is not sound: JSON Schema allows additional
-  // properties by default, so the other member's payload may also carry that
-  // key. Require NonNull exclusives on *both* members and check both sides.
-  if (!aKey || !bKey) {
+  // Presence alone is not exclusive when JSON Schema allows additional
+  // properties: a valid B payload may still carry A's key. Emit literal
+  // `__typename` spreads only when both members are closed
+  // (`additionalProperties: false`); otherwise return '' so callers keep `$`
+  // (bake) or fall back to a flat merge (expandPlainUnions) and Mesh
+  // shape-based resolveType can preserve valid responses with extra keys.
+  if (
+    !aKey ||
+    !bKey ||
+    !objectTypeForbidsAdditionalProperties(a) ||
+    !objectTypeForbidsAdditionalProperties(b)
+  ) {
     return '';
   }
   const childOpts = {
