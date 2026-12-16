@@ -1,5 +1,5 @@
 import type DataLoader from 'dataloader';
-import { getLoader } from './getLoader.js';
+import { getLoader, trackNoFilesForLoad } from './getLoader.js';
 import {
   type BatchDelegateFn,
   type BatchDelegateOptionsFn,
@@ -31,6 +31,13 @@ function createBatchDelegateFnImpl<K = any>(
       ...options,
       ...batchDelegateOptions,
     });
-    return loader.load(batchDelegateOptions.key);
+    // Always `load` the key as submitted (an array is one tuple key, not loadMany).
+    const clearNoFiles = trackNoFilesForLoad(
+      loader,
+      batchDelegateOptions.key,
+      batchDelegateOptions.noFiles === true,
+      'load',
+    );
+    return loader.load(batchDelegateOptions.key).finally(clearNoFiles);
   };
 }

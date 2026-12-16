@@ -170,9 +170,9 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
-      // Classic type-merge hop: skip the upload scan only when the operation
-      // declares no variables (finalization can retain client Upload args).
-      const noFiles = !info.operation.variableDefinitions?.length;
+      // Classic merge keeps the upload scan: args / argsFromKeys / transforms
+      // can still introduce uploads. Opt in via batchDelegateToSchema({ noFiles })
+      // when the integration can vouch for the finalized request.
       return batchDelegateToSchema({
         schema: subschema,
         operation: getMergeOperation(info, subschema, fieldName),
@@ -185,7 +185,6 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         context,
         info,
         skipTypeMerging,
-        ...(noFiles ? { noFiles: true } : {}),
         dataLoaderOptions: mergedTypeResolverOptions.dataLoaderOptions,
       });
     };
@@ -202,7 +201,6 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
-      const noFiles = !info.operation.variableDefinitions?.length;
       return delegateToSchema({
         schema: subschema,
         operation: getMergeOperation(info, subschema, fieldName),
@@ -213,7 +211,6 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         context,
         info,
         skipTypeMerging,
-        ...(noFiles ? { noFiles: true } : {}),
       });
     };
   }

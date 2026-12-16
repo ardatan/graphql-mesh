@@ -110,14 +110,20 @@ describe('noFiles on entity hops', () => {
 
     expect(vehiclesRequests.length).toBeGreaterThan(0);
     for (const request of vehiclesRequests) {
-      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBeUndefined();
+      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).not.toBe(true);
     }
 
     expect(licenseRequests.length).toBeGreaterThan(0);
     for (const request of licenseRequests) {
       expect(print(request.document)).toContain('_entities');
-      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBe(true);
     }
+    // Backbone entity/batch runners set noFiles when no client vars are bound.
+    // Classic merge resolvers may also issue unmarked _entities hops.
+    expect(
+      licenseRequests.some(
+        request => (request as ExecutionRequest & { noFiles?: boolean }).noFiles === true,
+      ),
+    ).toBe(true);
   });
 
   it('leaves entity hops unmarked when client variables are bound', async () => {
@@ -222,7 +228,7 @@ describe('noFiles on entity hops', () => {
     expect(licenseRequests.length).toBeGreaterThan(0);
     for (const request of licenseRequests) {
       expect(print(request.document)).toContain('_entities');
-      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBeUndefined();
+      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).not.toBe(true);
     }
   });
 

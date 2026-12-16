@@ -10,7 +10,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { ExecutionRequest } from '@graphql-tools/utils';
-import { batchDelegateToSchema } from '../src/index.js';
+import { batchDelegateToSchema, createBatchDelegateFn } from '../src/index.js';
 
 const UserType = new GraphQLObjectType({
   name: 'User',
@@ -63,28 +63,40 @@ function fakeInfo(): GraphQLResolveInfo {
   } as unknown as GraphQLResolveInfo;
 }
 
+function baseOptions(context: Record<string, any>, info: GraphQLResolveInfo) {
+  return {
+    schema: {
+      schema,
+      executor: (request: ExecutionRequest) => {
+        const ids = (request as any).args?.ids ?? (request.variables as any)?.ids ?? [];
+        return { data: { usersByIds: ids.map((id: string) => ({ id })) } };
+      },
+    } as any,
+    context,
+    info,
+    fieldName: 'usersByIds',
+    returnType: QueryType.getFields().usersByIds.type,
+    selectionSet: userSelectionSet,
+    argsFromKeys: (ids: ReadonlyArray<string>) => ({ ids }),
+    valuesFromResults: (results: any) => results,
+    dataLoaderOptions: { cache: false },
+  };
+}
+
 describe('batchDelegateToSchema noFiles', () => {
   it('ANDs noFiles across keys that share a loader batch', async () => {
     const seen: Array<ExecutionRequest & { noFiles?: boolean }> = [];
     const context = {};
     const info = fakeInfo();
-    const executor = (request: ExecutionRequest) => {
-      seen.push(request as ExecutionRequest & { noFiles?: boolean });
-      const ids = (request as any).args?.ids ?? (request.variables as any)?.ids ?? [];
-      return { data: { usersByIds: ids.map((id: string) => ({ id })) } };
-    };
-    const subschema = { schema, executor };
-    const base = {
-      schema: subschema as any,
-      context,
-      info,
-      fieldName: 'usersByIds',
-      returnType: QueryType.getFields().usersByIds.type,
-      selectionSet: userSelectionSet,
-      argsFromKeys: (ids: ReadonlyArray<string>) => ({ ids }),
-      valuesFromResults: (results: any) => results,
-      dataLoaderOptions: { cache: false },
-    };
+    const base = baseOptions(context, info);
+    base.schema = {
+      schema,
+      executor: (request: ExecutionRequest) => {
+        seen.push(request as ExecutionRequest & { noFiles?: boolean });
+        const ids = (request as any).args?.ids ?? (request.variables as any)?.ids ?? [];
+        return { data: { usersByIds: ids.map((id: string) => ({ id })) } };
+      },
+    } as any;
 
     const results = await Promise.all([
       batchDelegateToSchema({ ...base, key: '1', noFiles: true }),
@@ -100,23 +112,15 @@ describe('batchDelegateToSchema noFiles', () => {
     const seen: Array<ExecutionRequest & { noFiles?: boolean }> = [];
     const context = {};
     const info = fakeInfo();
-    const executor = (request: ExecutionRequest) => {
-      seen.push(request as ExecutionRequest & { noFiles?: boolean });
-      const ids = (request as any).args?.ids ?? (request.variables as any)?.ids ?? [];
-      return { data: { usersByIds: ids.map((id: string) => ({ id })) } };
-    };
-    const subschema = { schema, executor };
-    const base = {
-      schema: subschema as any,
-      context,
-      info,
-      fieldName: 'usersByIds',
-      returnType: QueryType.getFields().usersByIds.type,
-      selectionSet: userSelectionSet,
-      argsFromKeys: (ids: ReadonlyArray<string>) => ({ ids }),
-      valuesFromResults: (results: any) => results,
-      dataLoaderOptions: { cache: false },
-    };
+    const base = baseOptions(context, info);
+    base.schema = {
+      schema,
+      executor: (request: ExecutionRequest) => {
+        seen.push(request as ExecutionRequest & { noFiles?: boolean });
+        const ids = (request as any).args?.ids ?? (request.variables as any)?.ids ?? [];
+        return { data: { usersByIds: ids.map((id: string) => ({ id })) } };
+      },
+    } as any;
 
     const results = await Promise.all([
       batchDelegateToSchema({ ...base, key: '1', noFiles: true }),
@@ -124,6 +128,100 @@ describe('batchDelegateToSchema noFiles', () => {
     ]);
 
     expect(results).toEqual([{ id: '1' }, { id: '2' }]);
+    expect(seen.length).toBe(1);
+    expect(seen[0]!.noFiles).toBe(true);
+  });
+
+  it('lets lazyOptionsFn override argsFromKeys', async () => {
+    const seen: any[] = [];
+    const context = {};
+    const info = fakeInfo();
+    const base = baseOptions(context, info);
+    base.schema = {
+      schema,
+      executor: (request: ExecutionRequest) => {
+        seen.push(request.variables);
+        return { data: { usersByIds: [{ id: 'lazy' }] } };
+      },
+    } as any;
+
+    await batchDelegateToSchema({
+      ...base,
+      key: '1',
+      lazyOptionsFn: () =>
+        ({
+          schema: base.schema,
+          info: base.info,
+          context: base.context,
+          fieldName: base.fieldName,
+          returnType: base.returnType,
+          selectionSet: base.selectionSet,
+          // Overrides argsFromKeys({ ids: ['1'] }).
+          args: { ids: ['lazy'] },
+        }) as any,
+    });
+
+    expect(seen).toEqual([{ ids: ['lazy'] }]);
+  });
+
+  it('records noFiles for createBatchDelegateFn array keys as one load identity', async () => {
+    const seen: Array<ExecutionRequest & { noFiles?: boolean }> = [];
+    const context = {};
+    const info = fakeInfo();
+    const delegate = createBatchDelegateFn({
+      schema: {
+        schema,
+        executor: (request: ExecutionRequest) => {
+          seen.push(request as ExecutionRequest & { noFiles?: boolean });
+          return { data: { usersByIds: [{ id: '1' }, { id: '2' }] } };
+        },
+      } as any,
+      context,
+      fieldName: 'usersByIds',
+      returnType: QueryType.getFields().usersByIds.type,
+      selectionSet: userSelectionSet,
+      // Receive the tuple key as a single load entry (not loadMany elements).
+      argsFromKeys: (keys: ReadonlyArray<any>) => ({ ids: keys[0] }),
+      valuesFromResults: (results: any) => results,
+      dataLoaderOptions: { cache: false },
+    });
+
+    await Promise.all([
+      delegate({ info, key: ['1', '2'], noFiles: true } as any),
+      delegate({ info, key: ['3', '4'] } as any),
+    ]);
+
+    expect(seen.length).toBe(1);
+    // Mixed opt-in across two tuple loads must drop noFiles.
+    expect(seen[0]!.noFiles).toBeUndefined();
+  });
+
+  it('does not require JSON-serializable keys when a custom cacheKeyFn is set', async () => {
+    const seen: Array<ExecutionRequest & { noFiles?: boolean }> = [];
+    const context = {};
+    const info = fakeInfo();
+    const key = { id: '1', n: 1n };
+
+    await batchDelegateToSchema({
+      ...baseOptions(context, info),
+      schema: {
+        schema,
+        executor: (request: ExecutionRequest) => {
+          seen.push(request as ExecutionRequest & { noFiles?: boolean });
+          return { data: { usersByIds: [{ id: '1' }] } };
+        },
+      } as any,
+      key,
+      argsFromKeys: (keys: ReadonlyArray<{ id: string }>) => ({
+        ids: keys.map(k => k.id),
+      }),
+      dataLoaderOptions: {
+        cache: false,
+        cacheKeyFn: (k: { id: string }) => k.id,
+      },
+      noFiles: true,
+    });
+
     expect(seen.length).toBe(1);
     expect(seen[0]!.noFiles).toBe(true);
   });

@@ -248,19 +248,6 @@ export function projectRepresentations(
 }
 
 /**
- * Opt into skipping the HTTP upload scan on entity/batch merge hops when this
- * hop binds no client variables. Call sites are already entity-merge runners
- * (`entityBatch`, BatchFetch, lean entity/batch, context batch); gateway-built
- * merge keys are JSON. Client variables can carry uploads, so those hops stay
- * unmarked.
- */
-export function noFilesWhenNoClientVars(
-  variableNames: readonly string[] | undefined,
-): { noFiles: true } | Record<string, never> {
-  return variableNames?.length ? {} : { noFiles: true };
-}
-
-/**
  * Bind client vars from ctx onto merge-arg variables from argsFromKeys.
  * When the document uses a collision-free `mergeVariableName`, remap the
  * single argsFromKeys key onto that name before binding client variables so a
@@ -513,7 +500,8 @@ export function executeBatchFetchNode(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: node.subschema.name,
-            ...noFilesWhenNoClientVars(node.variableNames),
+            // Entity-merge hop: skip upload scan when no client vars are bound.
+            noFiles: !node.variableNames?.length,
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
