@@ -18,7 +18,10 @@ import {
   ODATA_QUERY_OPTIONS_QUERY_PARAMS,
   SourceDirective,
 } from './odataConnectors.js';
+import { odataEntityKeyHttpPath, type ODataEntityKeyFormat } from './odataEntityKeyPath.js';
 import type { ODataFieldEmit } from './types.js';
+
+export type { ODataEntityKeyFormat } from './odataEntityKeyPath.js';
 
 function headersToConnectMappings(
   headers?: Record<string, string> | [string, string][],
@@ -605,6 +608,11 @@ export function emitODataConnectors(
     name: string;
     endpoint: string;
     operationHeaders?: Record<string, string>;
+    /**
+     * Entity key URL shape for `@connect` paths.
+     * @default 'path'
+     */
+    entityKeyFormat?: ODataEntityKeyFormat;
   },
 ): ODataConnectSchemaMeta {
   // Full `@connect` / `@source` defs for GraphQL.js-valid printed subgraph SDL.
@@ -615,6 +623,7 @@ export function emitODataConnectors(
   // Do not register a local `@key` / `@inaccessible` directive def - federation `@link` owns them.
 
   const sourceName = opts.name;
+  const entityKeyFormat: ODataEntityKeyFormat = opts.entityKeyFormat ?? 'path';
 
   // Ensure every keyed entity exposes `_odataId` before root/entity selections are built.
   for (const tc of schemaComposer.types.values()) {
@@ -713,15 +722,24 @@ export function emitODataConnectors(
       }
 
       if (dirs.entitySetByIdentifier) {
-        const { entitySetName, identifierFieldName } = dirs.entitySetByIdentifier;
+        const { entitySetName, identifierFieldName, identifierFieldTypeRef } =
+          dirs.entitySetByIdentifier;
         setConnect(
           root,
           fieldName,
           connectArgs({
             source: sourceName,
             http: {
-              // Trailing slash matches historical Mesh OData URL shape / TripPin mocks.
-              GET: `/${entitySetName}/{$args.${identifierFieldName}}/`,
+              // `path`: trailing slash matches historical Mesh / TripPin mocks.
+              // `parentheses`: OData protocol / SAP S/4 `EntitySet('key')`.
+              GET: odataEntityKeyHttpPath({
+                entitySetName,
+                keyField: identifierFieldName,
+                keyRoot: 'args',
+                identifierFieldTypeRef,
+                format: entityKeyFormat,
+                trailingSlash: true,
+              }),
             },
             selection: entityTC ? entitySelection(schemaComposer, entityTC) || '$' : '$',
             // Apollo Router rejects `entity: true` on Mutation (`ENTITY_NOT_ON_ROOT_QUERY`).
@@ -771,14 +789,21 @@ export function emitODataConnectors(
       }
 
       if (dirs.deleteEntitySet) {
-        const { entitySetName, identifierFieldName } = dirs.deleteEntitySet;
+        const { entitySetName, identifierFieldName, identifierFieldTypeRef } = dirs.deleteEntitySet;
         setConnect(
           root,
           fieldName,
           connectArgs({
             source: sourceName,
             http: {
-              DELETE: `/${entitySetName}/{$args.${identifierFieldName}}/`,
+              DELETE: odataEntityKeyHttpPath({
+                entitySetName,
+                keyField: identifierFieldName,
+                keyRoot: 'args',
+                identifierFieldTypeRef,
+                format: entityKeyFormat,
+                trailingSlash: true,
+              }),
             },
             // DELETE has an empty/non-JSON body - literal root is intentional.
             selection: '$',
@@ -788,14 +813,21 @@ export function emitODataConnectors(
       }
 
       if (dirs.updateEntitySet) {
-        const { entitySetName, identifierFieldName } = dirs.updateEntitySet;
+        const { entitySetName, identifierFieldName, identifierFieldTypeRef } = dirs.updateEntitySet;
         setConnect(
           root,
           fieldName,
           connectArgs({
             source: sourceName,
             http: {
-              PATCH: `/${entitySetName}/{$args.${identifierFieldName}}/`,
+              PATCH: odataEntityKeyHttpPath({
+                entitySetName,
+                keyField: identifierFieldName,
+                keyRoot: 'args',
+                identifierFieldTypeRef,
+                format: entityKeyFormat,
+                trailingSlash: true,
+              }),
               body: '$args.input',
             },
             selection: entityTC ? entitySelection(schemaComposer, entityTC) || '$' : '$',
@@ -971,6 +1003,7 @@ export function emitODataConnectors(
     if (!identifierFieldName) {
       continue;
     }
+    const identifierFieldTypeRef = entityInfo.identifierFieldTypeRef as string | undefined;
     const isIface = schemaComposer.isInterfaceType(typeName);
     const isObject = schemaComposer.isObjectType(typeName);
     if (!isIface && !isObject) {
@@ -985,7 +1018,14 @@ export function emitODataConnectors(
     // is omitted; Apollo falls back to the parent request URI for `_odataId`).
     if (isObject) {
       const basePath = entitySetName
-        ? `/${entitySetName}/{$this.${identifierFieldName}}`
+        ? odataEntityKeyHttpPath({
+            entitySetName,
+            keyField: identifierFieldName,
+            keyRoot: 'this',
+            identifierFieldTypeRef,
+            format: entityKeyFormat,
+            trailingSlash: false,
+          })
         : `{$this.${ODATA_ID_FIELD}}`;
       for (const fieldName of otc.getFieldNames()) {
         const field = otc.getField(fieldName);
@@ -1028,12 +1068,16 @@ export function emitODataConnectors(
         }
         if (dirs.singularNav) {
           const navName = dirs.singularNav.navigationPropertyName as string;
+          const singularKeyPath =
+            entityKeyFormat === 'parentheses'
+              ? `${basePath}/${navName}('{$args.id}')`
+              : `${basePath}/${navName}/{$args.id}/`;
           setConnect(
             otc,
             fieldName,
             connectArgs({
               source: sourceName,
-              http: { GET: `${basePath}/${navName}/{$args.id}/` },
+              http: { GET: singularKeyPath },
               selection: selectionForFieldReturnType(schemaComposer, field),
             }),
           );
@@ -1131,7 +1175,14 @@ export function emitODataConnectors(
         args: connectArgs({
           source: sourceName,
           http: {
-            GET: `/${entitySetName}/{$this.${identifierFieldName}}/`,
+            GET: odataEntityKeyHttpPath({
+              entitySetName,
+              keyField: identifierFieldName,
+              keyRoot: 'this',
+              identifierFieldTypeRef,
+              format: entityKeyFormat,
+              trailingSlash: true,
+            }),
           },
           selection: entitySelection(schemaComposer, otc as any) || '$',
           entity: true,
@@ -1466,6 +1517,7 @@ export function applyODataConnectSchemaExtensions(
   odataOpts?: {
     batch?: 'none' | 'json' | 'multipart';
     expandNavProps?: boolean;
+    securityHeaderNames?: string[];
   },
 ) {
   const schemaExtensions: any = (schema.extensions ||= {});
