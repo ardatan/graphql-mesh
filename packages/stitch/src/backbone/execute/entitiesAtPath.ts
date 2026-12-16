@@ -3,6 +3,7 @@ import {
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
+import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
 import { copyPlanResolvedFields as copyPlanResolvedFieldsImport } from '../planResolvedFields.js';
 import { STITCH_KEY_VALUES as STITCH_KEY_VALUES_IMPORT } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment } from '../types.js';
@@ -11,6 +12,7 @@ const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 const STITCH_KEY_VALUES = STITCH_KEY_VALUES_IMPORT;
+const isDangerousObjectKey = isDangerousObjectKeyImport;
 const copyPlanResolvedFields = copyPlanResolvedFieldsImport;
 
 function copyStitchKeyValues(from: object, to: object): void {
@@ -43,14 +45,19 @@ export function collectEntitiesAtPath(data: any, path: PathSegment[]): Array<Rec
 /**
  * Like {@link collectEntitiesAtPath} but retains each entity's concrete gateway
  * path (with list indices) for error remapping on batched merges.
+ *
+ * Pass `promoteScalars: false` for read-only walks (lean error-path maps) so a
+ * non-null scalar sibling is not replaced with `{}`. Parent hydration for
+ * Fetch still uses the default promote path (scalar id stubs become objects).
  */
 export function collectEntitiesAtPathWithPaths(
   data: any,
   path: PathSegment[],
   out: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> = [],
+  promoteScalars = true,
 ): Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> {
   const gatewayPath: PathSegment[] = [];
-  collectWithMutablePath(data, path, 0, gatewayPath, out);
+  collectWithMutablePath(data, path, 0, gatewayPath, out, promoteScalars);
   return out;
 }
 
@@ -103,9 +110,16 @@ function collectEntityOnly(
     pushListEntities(next, path, depth + 1, out);
   } else if (next != null && typeof next === 'object') {
     collectEntityOnly(next, path, depth + 1, out);
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
+    const promoted: Record<string, any> = {};
+    value[segment] = promoted;
+    collectEntityOnly(promoted, path, depth + 1, out);
   }
-  // Do not promote non-null scalars into `{}` — that mutates successful sibling
-  // values during entity walks / error-path collection.
 }
 
 function pushListEntities(
@@ -134,6 +148,7 @@ function collectWithMutablePath(
   depth: number,
   gatewayPath: PathSegment[],
   out: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }>,
+  promoteScalars: boolean,
 ): void {
   if (value == null) {
     return;
@@ -153,7 +168,7 @@ function collectWithMutablePath(
       const el = value[segment];
       if (el != null) {
         gatewayPath.push(segment);
-        collectWithMutablePath(el, path, depth + 1, gatewayPath, out);
+        collectWithMutablePath(el, path, depth + 1, gatewayPath, out, promoteScalars);
         gatewayPath.pop();
       }
     }
@@ -162,14 +177,25 @@ function collectWithMutablePath(
   const next = value[segment];
   if (Array.isArray(next)) {
     gatewayPath.push(segment);
-    pushListWithMutablePath(next, path, depth + 1, gatewayPath, out);
+    pushListWithMutablePath(next, path, depth + 1, gatewayPath, out, promoteScalars);
     gatewayPath.pop();
   } else if (next != null && typeof next === 'object') {
     gatewayPath.push(segment);
-    collectWithMutablePath(next, path, depth + 1, gatewayPath, out);
+    collectWithMutablePath(next, path, depth + 1, gatewayPath, out, promoteScalars);
+    gatewayPath.pop();
+  } else if (
+    promoteScalars &&
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
+    const promoted: Record<string, any> = {};
+    value[segment] = promoted;
+    gatewayPath.push(segment);
+    collectWithMutablePath(promoted, path, depth + 1, gatewayPath, out, promoteScalars);
     gatewayPath.pop();
   }
-  // Do not overwrite non-null scalars with placeholder objects.
 }
 
 function pushListWithMutablePath(
@@ -178,14 +204,15 @@ function pushListWithMutablePath(
   depth: number,
   gatewayPath: PathSegment[],
   out: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }>,
+  promoteScalars: boolean,
 ): void {
   for (let index = 0; index < arr.length; index++) {
     const el = arr[index];
     gatewayPath.push(index);
     if (Array.isArray(el)) {
-      pushListWithMutablePath(el, path, depth, gatewayPath, out);
+      pushListWithMutablePath(el, path, depth, gatewayPath, out, promoteScalars);
     } else if (el != null && typeof el === 'object') {
-      collectWithMutablePath(el, path, depth, gatewayPath, out);
+      collectWithMutablePath(el, path, depth, gatewayPath, out, promoteScalars);
     }
     gatewayPath.pop();
   }
@@ -258,8 +285,28 @@ function collectWithAncestors(
     if (pushedAncestor) {
       ancestors.pop();
     }
+  } else if (
+    next != null &&
+    typeof value === 'object' &&
+    typeof segment === 'string' &&
+    !isDangerousObjectKey(segment)
+  ) {
+    // Promote a primitive leaf to an empty object so deeper path segments can
+    // attach. Preserve `needAncestors` — do not force ancestor collection.
+    const promoted: Record<string, any> = {};
+    value[segment] = promoted;
+    let pushedAncestor = false;
+    if (needAncestors) {
+      ancestors.push(value);
+      pushedAncestor = true;
+    }
+    gatewayPath.push(segment);
+    collectWithAncestors(promoted, path, depth + 1, gatewayPath, ancestors, needAncestors, out);
+    gatewayPath.pop();
+    if (pushedAncestor) {
+      ancestors.pop();
+    }
   }
-  // Do not overwrite non-null scalars with placeholder objects.
 }
 
 function pushListWithAncestors(

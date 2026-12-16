@@ -234,7 +234,9 @@ function collectAtPathsWithGateway(
   const chunk: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> = [];
   for (const path of paths) {
     chunk.length = 0;
-    collectEntitiesAtPathWithPaths(data, path, chunk);
+    // Read-only: do not promote non-null scalars into `{}` while mapping
+    // gateway paths for errors (mixed-type list siblings must stay intact).
+    collectEntitiesAtPathWithPaths(data, path, chunk, false);
     for (const { entity: p, gatewayPath } of chunk) {
       if (matchEntityParent(p, typeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
