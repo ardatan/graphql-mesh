@@ -328,16 +328,11 @@ export function nodeUsesThinRunner(node: QueryPlanNode, ctx: BackboneExecutionCo
     if (node.contextArguments != null) return false;
     if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
     if (!node.aliases.length) return false;
-    // Classic raw-batch guards: leaf-only aliases, or mixed entity types, and
-    // identical valuesFromResults across aliases. Same-type nested multi-alias
-    // docs mis-merge when the thin path always sends the combined document.
-    const allLeafOnly = node.aliases.every(a => a.leafOnly === true);
-    const mixedEntityTypes = node.aliases.some(
-      a => a.entityTypeName !== node.aliases[0]!.entityTypeName,
-    );
-    if (!(allLeafOnly || mixedEntityTypes)) {
-      return false;
-    }
+    // Keep thin for same-type nested multi-alias (federation sticky Hz). Classic
+    // raw-batch in batchFetchNode still refuses those shapes; lean combined docs
+    // match the prebuilt BatchFetch document the planner already attached.
+    // Reject only when aliases disagree on valuesFromResults (one unwrap for the
+    // combined payload).
     let sharedValuesFromResults: ((results: any, keys?: ReadonlyArray<any>) => any) | undefined;
     let haveShared = false;
     for (const a of node.aliases) {

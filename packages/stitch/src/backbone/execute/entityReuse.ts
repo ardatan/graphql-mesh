@@ -771,13 +771,15 @@ function mergeHasAmbiguousEntryPoints(nodeSubschema: Subschema, entityTypeName: 
 }
 
 /**
- * True when a one-shot `entry.key(parent)` is a single-scalar projection of the
- * merge selection field (value-equal). Plan-source reuse can then match sources
- * by stamped field alone. Multi-field keys, cacheKeyFn, and transforming keys
- * (value ≠ stamped field) return false so identity stays on
+ * Per batched merge entry: whether `key()` is a single-scalar value-equal
+ * projection of the merge selection field. Learned once from the first parent
+ * so later plan-source lookups skip `entry.key` (federation id/upc sticky Hz).
+ * Multi-field / transforming keys / cacheKeyFn stay on
  * {@link representationKeyParts}.
  */
-function keyProjectsStampedField(
+const plainFieldProjectionByEntry = new WeakMap<object, boolean>();
+
+function entryAllowsStampedFieldMatch(
   entry: {
     key: (parent: any) => any;
     dataLoaderOptions?: { cacheKeyFn?: ((key: any) => any) | null };
@@ -785,8 +787,13 @@ function keyProjectsStampedField(
   stampedParent: Record<string, any>,
   simpleField: string,
 ): boolean {
-  if (entry.dataLoaderOptions?.cacheKeyFn != null) {
-    return false;
+  // Federation always installs cacheKeyFn; that must not block the field fast
+  // path when key() is still a single-scalar projection of the selection field.
+  // Composite selections never reach here (simpleField is null); cacheKeyFn
+  // typeof collisions stay on representationKeyParts.
+  const cached = plainFieldProjectionByEntry.get(entry);
+  if (cached != null) {
+    return cached;
   }
   const parentVal = stampedParent[simpleField];
   if (parentVal == null) {
@@ -796,16 +803,20 @@ function keyProjectsStampedField(
   try {
     key = entry.key(stampedParent);
   } catch {
+    plainFieldProjectionByEntry.set(entry, false);
     return false;
   }
   if (key == null) {
     return false;
   }
   const scalarField = detectSingleScalarField(key);
-  if (scalarField == null) {
-    return false;
+  const ok = scalarField != null && (key as Record<string, unknown>)[scalarField] === parentVal;
+  // Only cache a positive or a definitive multi-field/transform miss. A null
+  // key on one parent must not poison later complete parents.
+  if (scalarField == null || ok) {
+    plainFieldProjectionByEntry.set(entry, ok);
   }
-  return (key as Record<string, unknown>)[scalarField] === parentVal;
+  return ok;
 }
 
 /**
@@ -869,7 +880,7 @@ export function tryReuseFromPlanSources(
     if (parentFastKey != null) {
       const canFastMatch =
         batchedEntry != null
-          ? keyProjectsStampedField(batchedEntry, stampedParent, simpleField)
+          ? entryAllowsStampedFieldMatch(batchedEntry, stampedParent, simpleField)
           : // Classic selectionSet identity is the selected fields themselves.
             true;
       if (canFastMatch) {
