@@ -444,7 +444,7 @@ function runEntityFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-        ...noFilesWhenNoClientVars(node.variableNames),
+        ...noFilesWhenNoClientVars(node.variableNames, entry.fieldName),
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
@@ -561,7 +561,7 @@ function runBatchFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-        ...noFilesWhenNoClientVars(node.variableNames),
+        ...noFilesWhenNoClientVars(node.variableNames, fieldName),
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {

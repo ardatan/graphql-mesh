@@ -534,7 +534,7 @@ export function tryExecuteEntitiesBatchWithContext(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: nodeSubschema.name,
-            ...noFilesWhenNoClientVars(node.variableNames),
+            ...noFilesWhenNoClientVars(node.variableNames, mergeFieldName),
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           const counts = prepared.map(p => p.keys.length);
@@ -614,7 +614,7 @@ export function tryExecuteEntitiesBatchWithContext(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: nodeSubschema.name,
-            ...noFilesWhenNoClientVars(node.variableNames),
+            ...noFilesWhenNoClientVars(node.variableNames, mergeFieldName),
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {

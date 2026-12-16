@@ -170,9 +170,10 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
-      // Skip the HTTP upload scan only when the operation declares no variables.
-      // Client Upload vars (and other args) can remain on the finalized request.
-      const noFiles = !info.operation.variableDefinitions?.length;
+      // Skip the HTTP upload scan only for `_entities` when the operation
+      // declares no variables. Other merge fields / custom argsFromKeys can
+      // carry uploads; client Upload vars can remain on the finalized request.
+      const noFiles = fieldName === '_entities' && !info.operation.variableDefinitions?.length;
       return batchDelegateToSchema({
         schema: subschema,
         operation: getMergeOperation(info, subschema, fieldName),
@@ -202,7 +203,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
-      const noFiles = !info.operation.variableDefinitions?.length;
+      const noFiles = fieldName === '_entities' && !info.operation.variableDefinitions?.length;
       return delegateToSchema({
         schema: subschema,
         operation: getMergeOperation(info, subschema, fieldName),

@@ -248,14 +248,19 @@ export function projectRepresentations(
 }
 
 /**
- * Opt into skipping the HTTP upload scan only when this hop binds no client
- * variables. Gateway-built merge keys (e.g. `_entities` representations) are
- * JSON; client variables and custom `argsFromKeys` uploads may not be.
+ * Opt into skipping the HTTP upload scan only for federation `_entities` hops
+ * that bind no client variables. Representations are gateway-built JSON; other
+ * merge fields (and custom `argsFromKeys`) can carry uploads independently of
+ * client `variableNames`.
  */
 export function noFilesWhenNoClientVars(
   variableNames: readonly string[] | undefined,
+  mergeFieldName: string | undefined,
 ): { noFiles: true } | Record<string, never> {
-  return variableNames?.length ? {} : { noFiles: true };
+  if (mergeFieldName !== '_entities' || variableNames?.length) {
+    return {};
+  }
+  return { noFiles: true };
 }
 
 /**
@@ -511,7 +516,7 @@ export function executeBatchFetchNode(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: node.subschema.name,
-            ...noFilesWhenNoClientVars(node.variableNames),
+            ...noFilesWhenNoClientVars(node.variableNames, fieldName),
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {

@@ -225,4 +225,96 @@ describe('noFiles on entity hops', () => {
       expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBeUndefined();
     }
   });
+
+  it('does not mark non-_entities merge hops even without client variables', async () => {
+    const authorsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          book: Book
+        }
+        type Book {
+          id: ID!
+          title: String!
+        }
+      `,
+      resolvers: {
+        Query: {
+          book: () => ({ id: '1', title: 'Dune' }),
+        },
+      },
+    });
+    const reviewsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          booksByIds(ids: [ID!]!): [Book]!
+        }
+        type Book {
+          id: ID!
+          rating: Int!
+        }
+      `,
+      resolvers: {
+        Query: {
+          booksByIds: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => ({ id, rating: 5 })),
+        },
+      },
+    });
+
+    const reviewRequests: ExecutionRequest[] = [];
+    const authorsExecutor = createDefaultExecutor(authorsSchema);
+    const reviewsExecutor = createDefaultExecutor(reviewsSchema);
+
+    const stitchedSchema = stitchSchemas({
+      subschemas: [
+        {
+          schema: authorsSchema,
+          executor: (request: ExecutionRequest) => authorsExecutor(request),
+        },
+        {
+          schema: reviewsSchema,
+          executor: (request: ExecutionRequest) => {
+            reviewRequests.push(request);
+            return reviewsExecutor(request);
+          },
+          merge: {
+            Book: {
+              fieldName: 'booksByIds',
+              selectionSet: '{ id }',
+              key: (book: { id: string }) => book.id,
+              argsFromKeys: (ids: ReadonlyArray<string>) => ({ ids }),
+            },
+          },
+        },
+      ],
+    });
+
+    const result = await getBackboneExecutorBySchema(stitchedSchema)({
+      document: parse(/* GraphQL */ `
+        {
+          book {
+            id
+            title
+            rating
+          }
+        }
+      `),
+    });
+
+    expect(result).toEqual({
+      data: {
+        book: {
+          id: '1',
+          title: 'Dune',
+          rating: 5,
+        },
+      },
+    });
+
+    expect(reviewRequests.length).toBeGreaterThan(0);
+    for (const request of reviewRequests) {
+      expect(print(request.document)).toContain('booksByIds');
+      expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).toBeUndefined();
+    }
+  });
 });
