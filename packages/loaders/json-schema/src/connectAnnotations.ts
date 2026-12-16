@@ -1321,8 +1321,7 @@ export function buildPlainOneOfAbstractSelection(
   const pickKey = (
     exclusive: string[],
     fields: ReturnType<GraphQLObjectType['getFields']>,
-  ): string | undefined =>
-    exclusive.find(name => isNonNullType(fields[name].type)) || exclusive[0];
+  ): string | undefined => exclusive.find(name => isNonNullType(fields[name].type)) || exclusive[0];
   const aKey = pickKey(aExclusive, aFields);
   const bKey = pickKey(bExclusive, bFields);
   if (!aKey && !bKey) {
