@@ -363,7 +363,6 @@ describe('response-cache Schema Coordinates', () => {
     });
     expect(res.status).toBe(200);
     const json = await res.json();
-    console.log(JSON.stringify(json, null, 2));
     expect(json).toMatchObject({
       data: { greeting: 'hello' },
       extensions: {

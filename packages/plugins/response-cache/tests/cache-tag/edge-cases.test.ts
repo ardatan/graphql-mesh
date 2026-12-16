@@ -446,18 +446,26 @@ describe('Federation @cacheTag edge cases', () => {
       return { status: res.status, body: (await res.json()) as ExecutionResult };
     };
 
-    const first = await exec();
-    expect(
-      first.status === 500 ||
-        first.body.errors?.some(e => String(e.message).includes('sync payload write failure')),
-    ).toBe(true);
+    // Expected sync throw is asserted below; mute host console noise in CI.
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const first = await exec();
+      expect(
+        first.status === 500 ||
+          first.body.errors?.some(e => String(e.message).includes('sync payload write failure')),
+      ).toBe(true);
 
-    const second = await exec();
-    expect(second.status).toBe(200);
-    expect(second.body.errors).toBeUndefined();
-    expect(second.body.extensions?.responseCache).toMatchObject({ hit: false, didCache: true });
-    const tagKeys = await flakyCache.getKeysByPrefix('response-cache:fwd:$tag.hello:');
-    expect(tagKeys.length).toBeGreaterThan(0);
+      const second = await exec();
+      expect(second.status).toBe(200);
+      expect(second.body.errors).toBeUndefined();
+      expect(second.body.extensions?.responseCache).toMatchObject({ hit: false, didCache: true });
+      const tagKeys = await flakyCache.getKeysByPrefix('response-cache:fwd:$tag.hello:');
+      expect(tagKeys.length).toBeGreaterThan(0);
+    } finally {
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 
   it('invalidates custom response IDs that contain :: and keeps delimiter-free IDs working', async () => {

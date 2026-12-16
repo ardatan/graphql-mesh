@@ -152,15 +152,16 @@ describe('self-hosted Hive external composition e2e', () => {
 
   beforeAll(async () => {
     // Build the standalone bundle and Docker image for @graphql-mesh/hive-external-composition.
+    // Keep stdio piped so CI logs stay quiet; execFileSync still surfaces output on failure.
     execFileSync('yarn', ['workspace', '@graphql-mesh/hive-external-composition', 'bundle'], {
       cwd: repoRoot,
-      stdio: 'inherit',
+      stdio: 'pipe',
       timeout: BUNDLE_TIMEOUT_MS,
     });
     execFileSync(
       'docker',
       ['build', '-t', MESH_EXT_COMP_IMAGE, join(repoRoot, 'packages/hive-external-composition')],
-      { cwd: repoRoot, stdio: 'inherit', timeout: DOCKER_BUILD_TIMEOUT_MS },
+      { cwd: repoRoot, stdio: 'pipe', timeout: DOCKER_BUILD_TIMEOUT_MS },
     );
 
     // Start mock REST (Connectors `users`) and Federation GraphQL (`reviews`) upstreams.
