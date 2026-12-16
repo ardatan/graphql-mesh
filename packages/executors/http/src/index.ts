@@ -721,6 +721,7 @@ export function buildHTTPExecutor(
                 createFormDataFromVariables(body, {
                   File: options?.File,
                   FormData: options?.FormData,
+                  noFiles: (request as ExecutionRequest & { noFiles?: boolean }).noFiles === true,
                 }),
               body => {
                 if (typeof body === 'string' && !headers['content-type']) {

@@ -26,7 +26,12 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
-import { getDefinedRootType, relocatedError, type ExecutionResult } from '@graphql-tools/utils';
+import {
+  getDefinedRootType,
+  relocatedError,
+  type ExecutionRequest,
+  type ExecutionResult,
+} from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
 import {
@@ -719,7 +724,8 @@ function runEntityFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-      }) as MaybePromise<ExecutionResult>,
+        noFiles: !node.variableNames?.length,
+      } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       const keyIndicesWithLeafErrors = new Set<number>();
       let entities = result.data?.[entry.fieldName];
@@ -916,7 +922,8 @@ function runBatchFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-      }) as MaybePromise<ExecutionResult>,
+        noFiles: !node.variableNames?.length,
+      } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       const keyIndicesWithLeafErrors = new Set<number>();
       let entities = result.data?.[fieldName];

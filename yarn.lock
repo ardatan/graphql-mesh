@@ -5242,6 +5242,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@e2e/openapi-connect-cycles@workspace:e2e/openapi-connect-cycles":
+  version: 0.0.0-use.local
+  resolution: "@e2e/openapi-connect-cycles@workspace:e2e/openapi-connect-cycles"
+  dependencies:
+    "@graphql-hive/gateway": "npm:^3.1.0"
+    "@graphql-mesh/compose-cli": "workspace:*"
+    "@omnigraph/openapi": "workspace:*"
+    fets: "npm:^0.8.14"
+    graphql: "npm:17.1.0"
+  languageName: unknown
+  linkType: soft
+
 "@e2e/openapi-entity-stubs@workspace:e2e/openapi-entity-stubs":
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-entity-stubs@workspace:e2e/openapi-entity-stubs"
@@ -10817,6 +10829,7 @@ __metadata:
     "@graphql-tools/batch-execute": "workspace:*"
     "@graphql-tools/delegate": "workspace:*"
     "@graphql-tools/executor": "npm:^4.1.10"
+    "@graphql-tools/executor-http": "workspace:*"
     "@graphql-tools/merge": "npm:^10.0.10"
     "@graphql-tools/mock": "npm:^10.1.5"
     "@graphql-tools/schema": "npm:^11.0.10"

@@ -18,7 +18,6 @@ import {
   type SchemaMapper,
 } from '@graphql-tools/utils';
 import type { SubgraphTransform } from '../compose.js';
-import { stripFieldsFromConnectSelection } from './utils.js';
 
 export interface FilterTransformConfig {}
 
@@ -298,9 +297,153 @@ export function createFilterTransform({
       filteredSchema,
       typesMadeUnreachable,
     );
+    // Connect cycle wrappers copy scalar leaves onto a new type name; mirror
+    // `@inaccessible` from the source type so filters on `User.secret` also hide
+    // `User_friends.secret` without operators tracking generated names.
+    const withWrapperVisibility = propagateInaccessibleToConnectCycleWrappers(withInaccessible);
     // Strip inaccessible fields from `@connect(selection:)` so Connectors don't over-fetch.
-    return stripInaccessibleFromConnectSelections(withInaccessible);
+    return stripInaccessibleFromConnectSelections(withWrapperVisibility);
   };
+}
+
+/** In-memory extension keys stamped by json-schema Connect cycle wrappers (not SDL). */
+const MESH_CONNECT_CYCLE_WRAPPER_EXT = 'meshConnectCycleWrapper';
+const MESH_CONNECT_CYCLE_OF_EXT = 'meshConnectCycleOf';
+
+/**
+ * Resolve the source object type for a Connect cycle wrapper.
+ * Prefers in-memory `meshConnectCycleOf`, then (when `of` is missing/stale after a
+ * rename) the unique object owner that returns this wrapper type.
+ */
+function resolveConnectCycleWrapperSourceName(
+  schema: GraphQLSchema,
+  wrapperTypeName: string,
+  owner: GraphQLNamedType,
+): string | undefined {
+  const ext = (owner.extensions || {}) as Record<string, unknown>;
+  const fromExt = ext[MESH_CONNECT_CYCLE_OF_EXT];
+  if (typeof fromExt === 'string' && schema.getType(fromExt)) {
+    return fromExt;
+  }
+  // Stale/missing `of` after type rename: recover from the field that returns us.
+  const owners: string[] = [];
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (!('getFields' in type) || type.name.startsWith('__')) continue;
+    const fields = (type as { getFields(): Record<string, { type: unknown }> }).getFields();
+    for (const field of Object.values(fields)) {
+      let named: any = field.type;
+      while (named && typeof named.ofType !== 'undefined') {
+        named = named.ofType;
+      }
+      if (named?.name === wrapperTypeName) {
+        owners.push(type.name);
+        break;
+      }
+    }
+  }
+  if (owners.length === 1) {
+    return owners[0];
+  }
+  return typeof fromExt === 'string' ? fromExt : undefined;
+}
+
+function isConnectCycleWrapperType(type: GraphQLNamedType): boolean {
+  const ext = (type.extensions || {}) as Record<string, unknown>;
+  return ext[MESH_CONNECT_CYCLE_WRAPPER_EXT] === true;
+}
+
+/**
+ * Copy `@inaccessible` from a cycle-wrapper's source object fields onto the
+ * matching wrapper fields (same GraphQL names). If every wrapper field becomes
+ * inaccessible, hide the wrapper type and any fields that return it (avoids
+ * ONLY_INACCESSIBLE_CHILDREN / REFERENCED_INACCESSIBLE compose failures).
+ */
+function propagateInaccessibleToConnectCycleWrappers(schema: GraphQLSchema): GraphQLSchema {
+  const withMirrored = mapSchema(schema, {
+    [MapperKind.OBJECT_FIELD]: (fieldConfig, fieldName, typeName) => {
+      const owner = schema.getType(typeName);
+      if (!owner || !('getFields' in owner)) {
+        return fieldConfig;
+      }
+      if (!isConnectCycleWrapperType(owner)) {
+        return fieldConfig;
+      }
+      const sourceName = resolveConnectCycleWrapperSourceName(schema, typeName, owner);
+      if (typeof sourceName !== 'string') {
+        return fieldConfig;
+      }
+      const sourceType = schema.getType(sourceName);
+      if (!sourceType || !('getFields' in sourceType)) {
+        return fieldConfig;
+      }
+      const sourceField = sourceType.getFields()[fieldName];
+      if (!sourceField) {
+        return fieldConfig;
+      }
+      const sourceDirs = getDirectiveExtensions(sourceField as any);
+      if (!sourceDirs?.inaccessible?.length) {
+        return fieldConfig;
+      }
+      const dirs = getDirectiveExtensions(fieldConfig);
+      if (dirs?.inaccessible?.length) {
+        return fieldConfig;
+      }
+      addInaccessibleDirective(fieldConfig);
+      return fieldConfig;
+    },
+  });
+
+  // Hide wrappers (and any later types) that only have inaccessible fields, then
+  // hide fields that return those types. Repeat until stable. Never mark root types
+  // `@inaccessible` (Federation rejects that).
+  return hideTypesWithOnlyInaccessibleFields(withMirrored);
+}
+
+/**
+ * Iteratively mark non-root object types `@inaccessible` when every field is
+ * already inaccessible, and mark fields that return those types inaccessible.
+ */
+function hideTypesWithOnlyInaccessibleFields(schema: GraphQLSchema): GraphQLSchema {
+  const rootNames = getRootTypeNames(schema);
+  let current = schema;
+  // Bound by type-map size: each pass hides at least one type, so stability is
+  // reached in at most |types| iterations (no fixed 64-step ceiling).
+  const maxPasses = Math.max(1, Object.keys(schema.getTypeMap()).length + 1);
+  for (let guard = 0; guard < maxPasses; guard++) {
+    const toHide = new Set<string>();
+    for (const type of Object.values(current.getTypeMap())) {
+      if (!('getFields' in type)) continue;
+      if (rootNames.has(type.name)) continue;
+      if (getDirectiveExtensions(type as any)?.inaccessible?.length) continue;
+      const fields = Object.values(type.getFields());
+      if (!fields.length) continue;
+      if (fields.every(f => getDirectiveExtensions(f as any)?.inaccessible?.length)) {
+        toHide.add(type.name);
+      }
+    }
+    if (!toHide.size) {
+      return current;
+    }
+    current = mapSchema(current, {
+      [MapperKind.OBJECT_TYPE]: type => {
+        if (toHide.has(type.name)) {
+          addInaccessibleDirective(type);
+        }
+        return type;
+      },
+      [MapperKind.OBJECT_FIELD]: fieldConfig => {
+        const named = getNamedType(fieldConfig.type).name;
+        if (toHide.has(named)) {
+          const dirs = getDirectiveExtensions(fieldConfig);
+          if (!dirs?.inaccessible?.length) {
+            addInaccessibleDirective(fieldConfig);
+          }
+        }
+        return fieldConfig;
+      },
+    });
+  }
+  return current;
 }
 
 function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLSchema {
@@ -329,19 +472,27 @@ function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLS
         return fieldConfig;
       }
       const returnTypeName = getNamedType(fieldConfig.type).name;
-      const removed = inaccessibleByType.get(returnTypeName);
-      if (!removed?.size) {
-        return fieldConfig;
-      }
       const nextConnect = connectList.map((connectArgs: any) => {
         if (typeof connectArgs?.selection !== 'string') {
           return connectArgs;
         }
+        const selection = stripInaccessibleSelectionForType(
+          connectArgs.selection,
+          returnTypeName,
+          schema,
+          inaccessibleByType,
+        );
+        if (selection === connectArgs.selection) {
+          return connectArgs;
+        }
         return {
           ...connectArgs,
-          selection: stripFieldsFromConnectSelection(connectArgs.selection, removed),
+          selection,
         };
       });
+      if (nextConnect.every((c: any, i: number) => c === connectList[i])) {
+        return fieldConfig;
+      }
       return {
         ...fieldConfig,
         extensions: {
@@ -355,4 +506,275 @@ function stripInaccessibleFromConnectSelections(schema: GraphQLSchema): GraphQLS
       };
     },
   });
+}
+
+/**
+ * Strip inaccessible Connectors picks for `typeName` at this brace depth only,
+ * then recurse into nested blocks with each nest field's return type. Quote-aware
+ * so enum remaps like `["{", "OPEN"]` are left alone.
+ */
+function stripInaccessibleSelectionForType(
+  selection: string,
+  typeName: string,
+  schema: GraphQLSchema,
+  inaccessibleByType: Map<string, Set<string>>,
+): string {
+  if (!selectionNeedsInaccessibleStrip(selection, typeName, schema, inaccessibleByType)) {
+    return selection;
+  }
+  const removed = inaccessibleByType.get(typeName) || new Set<string>();
+  const type = schema.getType(typeName);
+  const fields = type && 'getFields' in type ? type.getFields() : undefined;
+  const kept: string[] = [];
+  for (const block of splitTopLevelConnectSelectionBlocks(selection)) {
+    const fieldName = connectSelectionBlockFieldName(block);
+    if (fieldName && removed.has(fieldName)) {
+      continue;
+    }
+    const open = indexOfUnquoted(block, '{');
+    if (open < 0 || !fieldName || !fields?.[fieldName]) {
+      kept.push(block);
+      continue;
+    }
+    const close = findMatchingBrace(block, open);
+    if (close < 0) {
+      kept.push(block);
+      continue;
+    }
+    const nestedTypeName = getNamedType(fields[fieldName].type).name;
+    const nestedBody = block.slice(open + 1, close);
+    const nextNested = stripInaccessibleSelectionForType(
+      nestedBody,
+      nestedTypeName,
+      schema,
+      inaccessibleByType,
+    );
+    if (!nextNested.trim()) {
+      continue;
+    }
+    kept.push(block.slice(0, open + 1) + nextNested + block.slice(close));
+  }
+  return kept
+    .join('\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function selectionNeedsInaccessibleStrip(
+  selection: string,
+  typeName: string,
+  schema: GraphQLSchema,
+  inaccessibleByType: Map<string, Set<string>>,
+  /**
+   * Finite selection occurrences already inspected on this path, keyed by
+   * `typeName\\0selection`. Sibling or nested occurrences with a different body
+   * must still be inspected even when the return type repeats.
+   */
+  seenOccurrences: Set<string> = new Set(),
+): boolean {
+  if (inaccessibleByType.get(typeName)?.size) {
+    return true;
+  }
+  const occurrenceKey = `${typeName}\0${selection}`;
+  if (seenOccurrences.has(occurrenceKey)) {
+    return false;
+  }
+  const type = schema.getType(typeName);
+  if (!type || !('getFields' in type)) {
+    return false;
+  }
+  const nextSeen = new Set(seenOccurrences);
+  nextSeen.add(occurrenceKey);
+  const fields = type.getFields();
+  for (const block of splitTopLevelConnectSelectionBlocks(selection)) {
+    const fieldName = connectSelectionBlockFieldName(block);
+    const open = indexOfUnquoted(block, '{');
+    if (!fieldName || open < 0 || !fields[fieldName]) continue;
+    const close = findMatchingBrace(block, open);
+    if (close < 0) continue;
+    if (
+      selectionNeedsInaccessibleStrip(
+        block.slice(open + 1, close),
+        getNamedType(fields[fieldName].type).name,
+        schema,
+        inaccessibleByType,
+        nextSeen,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Top-level selection blocks (space- or newline-separated), brace/quote aware. */
+function splitTopLevelConnectSelectionBlocks(selection: string): string[] {
+  const blocks: string[] = [];
+  let i = 0;
+  const n = selection.length;
+  while (i < n) {
+    while (i < n && /\s/.test(selection[i])) i++;
+    if (i >= n) break;
+    const start = i;
+    let braceDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let inQuote: '"' | "'" | null = null;
+    let escape = false;
+    while (i < n) {
+      const ch = selection[i];
+      if (inQuote) {
+        if (escape) {
+          escape = false;
+        } else if (ch === '\\') {
+          escape = true;
+        } else if (ch === inQuote) {
+          inQuote = null;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        i++;
+        continue;
+      }
+      if (ch === '{') {
+        braceDepth++;
+        i++;
+        continue;
+      }
+      if (ch === '}') {
+        braceDepth = Math.max(0, braceDepth - 1);
+        i++;
+        continue;
+      }
+      if (ch === '(') {
+        parenDepth++;
+        i++;
+        continue;
+      }
+      if (ch === ')') {
+        parenDepth = Math.max(0, parenDepth - 1);
+        i++;
+        continue;
+      }
+      if (ch === '[') {
+        bracketDepth++;
+        i++;
+        continue;
+      }
+      if (ch === ']') {
+        bracketDepth = Math.max(0, bracketDepth - 1);
+        i++;
+        continue;
+      }
+      if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && /\s/.test(ch)) {
+        // Bare pick: whitespace ends the block.
+        // Alias/expression (`name: …`): keep the first value token with the alias
+        // (`name: secret`), then split when a later token starts another named
+        // selection (`secret: secret name` / `secret: rawSecret name`).
+        const soFar = selection.slice(start, i);
+        if (soFar.includes(':')) {
+          if (ch === '\n') {
+            break;
+          }
+          let j = i;
+          while (j < n && /\s/.test(selection[j])) j++;
+          const rest = selection.slice(j);
+          if (
+            /^(?:\?\?|\?!|->|\.|\[|\(|"|'|`|\$|@|\d)/.test(rest) ||
+            (rest.startsWith(',') && parenDepth + bracketDepth > 0)
+          ) {
+            i++;
+            continue;
+          }
+          // After `alias:`, the first identifier is the value, not a new pick.
+          const afterColon = soFar.slice(soFar.indexOf(':') + 1).trim();
+          if (!afterColon && /^[A-Za-z_][A-Za-z0-9_]*/.test(rest)) {
+            i++;
+            continue;
+          }
+          // After `??` / `?!`, the next literal/ident is still part of the value
+          // (`secret: secret ?? null name` must keep `null` with the alias).
+          if (
+            /(?:\?\?|\?!)$/.test(afterColon) &&
+            /^(?:null|true|false|[A-Za-z_][A-Za-z0-9_]*|\d)/.test(rest)
+          ) {
+            i++;
+            continue;
+          }
+          if (/^[A-Za-z_][A-Za-z0-9_]*(?:\s*[:{]|\s|$)/.test(rest)) {
+            break;
+          }
+          i++;
+          continue;
+        }
+        break;
+      }
+      i++;
+    }
+    // Consume a following `{ … }` nest that belongs to this field name.
+    while (i < n && /\s/.test(selection[i]) && selection[i] !== '\n') i++;
+    if (i < n && selection[i] === '{') {
+      const close = findMatchingBrace(selection, i);
+      i = close < 0 ? n : close + 1;
+    }
+    const block = selection.slice(start, i).trim();
+    if (block) blocks.push(block);
+  }
+  return blocks;
+}
+
+function connectSelectionBlockFieldName(block: string): string | undefined {
+  const trimmed = block.trim();
+  if (!trimmed) return undefined;
+  const m = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
+  return m?.[1];
+}
+
+function indexOfUnquoted(source: string, needle: string): number {
+  let inQuote: '"' | "'" | null = null;
+  let escape = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (inQuote) {
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === needle) return i;
+  }
+  return -1;
+}
+
+function findMatchingBrace(source: string, openIndex: number): number {
+  let depth = 0;
+  let inQuote: '"' | "'" | null = null;
+  let escape = false;
+  for (let i = openIndex; i < source.length; i++) {
+    const ch = source[i];
+    if (inQuote) {
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
 }

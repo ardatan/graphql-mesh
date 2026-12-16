@@ -266,7 +266,8 @@ export function tryExecuteEntitiesBatch(
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-      } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+        noFiles: !node.variableNames?.length,
+      } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         // Remap batch merge-field paths (`_entities.1.title`) onto every parent
