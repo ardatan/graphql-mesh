@@ -201,5 +201,27 @@ describe('bakeInputBodySelection', () => {
     expect(bakedBase).toContain('api_key: $("secret")');
     expect(bakedBase).toMatch(/settings:\s*\$args\.input\.settings->match\(\[null,\s*null\]/);
     expect(bakedBase).not.toContain('...$args.input');
+
+    // Evaluate the generated requestBaseBody selection (not only its text).
+    expect(
+      applySelection(bakedBase, {}, {
+        vars: { args: { input: { settings: null } }, thisValue: {}, env: {}, context: {} },
+      }),
+    ).toEqual({ api_key: 'secret', settings: null });
+    expect(
+      applySelection(bakedBase, {}, {
+        vars: { args: { input: {} }, thisValue: {}, env: {}, context: {} },
+      }),
+    ).toEqual({ api_key: 'secret' });
+    expect(
+      applySelection(bakedBase, {}, {
+        vars: {
+          args: { input: { settings: { terms: '_30' } } },
+          thisValue: {},
+          env: {},
+          context: {},
+        },
+      }),
+    ).toEqual({ api_key: 'secret', settings: { terms: 30 } });
   });
 });

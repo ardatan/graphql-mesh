@@ -9,13 +9,19 @@ import {
 } from 'graphql';
 import { getConnectArgsFromNode } from './connect.js';
 
-/** True when every NonNull GraphQL field is present on the payload (key exists). */
+/**
+ * True when every NonNull GraphQL field has a non-null value on the payload.
+ * Key presence alone is not enough: `{ name: null }` must not satisfy `name: String!`.
+ */
 function payloadHasRequiredFields(
   possibleType: GraphQLObjectType,
   data: Record<string, unknown>,
 ): boolean {
   for (const [fieldName, field] of Object.entries(possibleType.getFields())) {
-    if (isNonNullType(field.type) && !(fieldName in data)) {
+    if (!isNonNullType(field.type)) {
+      continue;
+    }
+    if (!(fieldName in data) || data[fieldName] == null) {
       return false;
     }
   }

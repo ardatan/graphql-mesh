@@ -1451,7 +1451,12 @@ export function buildPlainOneOfAbstractSelection(
         return false;
       }
       const named = getNamedType(inner);
-      return isScalarType(named) || isEnumType(named);
+      // JSON / JSONObject / Any can hold objects/arrays at runtime; using them as
+      // match left re-roots member projection (same bug as object exclusives).
+      if (!isScalarType(named) && !isEnumType(named)) {
+        return false;
+      }
+      return named.name !== 'JSON' && named.name !== 'JSONObject' && named.name !== 'Any';
     });
   const aKey = pickRequiredExclusive(aExclusive, aFields);
   const bKey = pickRequiredExclusive(bExclusive, bFields);

@@ -232,8 +232,13 @@ describe('abstract resolveType __throw_* discriminators', () => {
     const ba = getTypeResolverForAbstractType({ possibleTypes: [B, A] });
     expect(ba(payload, null as any, null as any, null as any)).toBe('OpenB');
 
-    // Extra keys in the other direction: valid only for A.
-    const aOnly = { x: 'ok', name: 'n', y: 'extra' };
+    // Null-valued required field on A still invalidates A (key present is not enough).
+    const nullName = { x: 'extra', name: null, aux: 'extra', y: 'B' };
+    expect(ab(nullName, null as any, null as any, null as any)).toBe('OpenB');
+    expect(ba(nullName, null as any, null as any, null as any)).toBe('OpenB');
+
+    // Reverse direction: valid only for A (no B-required `y`).
+    const aOnly = { x: 'ok', name: 'n', aux: 'extra' };
     expect(ab(aOnly, null as any, null as any, null as any)).toBe('OpenA');
     expect(ba(aOnly, null as any, null as any, null as any)).toBe('OpenA');
   });

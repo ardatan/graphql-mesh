@@ -5,6 +5,7 @@ import {
   GraphQLList,
   GraphQLNonNull,
   GraphQLObjectType,
+  GraphQLScalarType,
   GraphQLString,
   GraphQLUnionType,
   OperationTypeNode,
@@ -464,6 +465,38 @@ describe('Federation Connectors annotations', () => {
     expect(selection).not.toContain('__typename: "Coded"');
     expect(selection).toMatch(/\btags\b/);
     expect(selection).toMatch(/\bcodes\b/);
+  });
+
+  it('does not emit abstract spreads when the only exclusives are JSON scalars (#10198)', () => {
+    const JSONScalar = new GraphQLScalarType({ name: 'JSON' });
+    const WithDetail = new GraphQLObjectType({
+      name: 'WithDetail',
+      extensions: { additionalProperties: false },
+      fields: {
+        detail: { type: new GraphQLNonNull(JSONScalar) },
+        title: { type: GraphQLString },
+      },
+    });
+    const WithCode = new GraphQLObjectType({
+      name: 'WithCode',
+      extensions: { additionalProperties: false },
+      fields: {
+        code: { type: new GraphQLNonNull(GraphQLString) },
+        title: { type: GraphQLString },
+      },
+    });
+    const DetailOrCode = new GraphQLUnionType({
+      name: 'DetailOrCode',
+      types: [WithDetail, WithCode],
+    });
+    // Even though WithCode has a primitive exclusive, both sides need one;
+    // JSON-only exclusives on WithDetail block abstract emit.
+    const selection = buildSelectionForType(DetailOrCode as any, {
+      limit: resolveConnectSelectionLimit(),
+      expandPlainUnions: true,
+    });
+    expect(selection).not.toMatch(/\.\.\.\s*\$\(/);
+    expect(selection).not.toContain('__typename: "WithDetail"');
   });
 
   it('does not emit abstract spreads when oneOf members allow additional properties (#10198)', () => {
