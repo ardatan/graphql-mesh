@@ -1,10 +1,10 @@
-import type { GraphQLError, GraphQLSchema } from 'graphql';
+import type { FieldNode, GraphQLError, GraphQLSchema } from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
-import { errorFromFetchThrow } from './execute/errors.js';
+import { errorFromFetchThrow, isGraphQLErrorLike } from './execute/errors.js';
 import { getSubschemaExecutor } from './execute/executors.js';
 import { planEnablesLeanWire } from './execute/leanWire.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
@@ -15,7 +15,7 @@ import { lazyVariableErrors } from './lazyVariables.js';
 import { pickUsedRequestVariables, usedVariableNamesForDocument } from './plan/passthrough.js';
 import { completedDataForQueryPlanPublish } from './projectResult.js';
 import { flushQueryPlanPublish, runQueryPlanPublish } from './pubsub/publish/run.js';
-import { ensureVariableValue } from './runIf.js';
+import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type { BackboneExecutionContext, QueryPlan, QueryPlanNodes } from './types.js';
 
 function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
@@ -68,6 +68,8 @@ export function executeQueryPlan(
     // Same lifecycle as the normal path so Island wrappers see HYDRATED after.
     setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
     const used = usedVariableNamesForDocument(request.document, plan.operation);
+    // Coerced bag for throw-path runIf (@skip/@include). Hop still gets wire.
+    let coercedVariableValues: Record<string, any> | undefined;
     // Request-error parity: coerce used vars with stitch messages / HTTP 400.
     // Unused invalid keys stay omitted (lazy product). On success, hop still
     // gets the original wire values, not the coerced bag.
@@ -85,6 +87,7 @@ export function executeQueryPlan(
         setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
         return failed;
       }
+      coercedVariableValues = bags.coerced;
     }
     const variables = pickUsedRequestVariables(request.variables, used);
     const executor = getSubschemaExecutor(subschema, contextValue);
@@ -104,23 +107,42 @@ export function executeQueryPlan(
       result => result,
       err => {
         // Match classic root Fetch `writeRootThrowFailure`: locate at each
-        // root response key (lean remapping never runs on passthrough).
+        // active root response key (lean remapping never runs on passthrough).
         // Passthrough eligibility already excludes non-null roots, so field
         // nulls are safe without gateway null bubbling.
-        const errors: GraphQLError[] = [];
-        const data: Record<string, null> = Object.create(null);
+        const gateVars = coercedVariableValues ?? Object.create(null);
+        const active: { responseKey: string; rootField: FieldNode }[] = [];
         for (const node of plan.plan.nodes) {
           if (node.kind !== 'Fetch' || node.rootField == null) {
             continue;
           }
-          const responseKey = node.rootField.alias?.value ?? node.rootField.name.value;
-          errors.push(errorFromFetchThrow(err, subschema, responseKey, node.rootField));
+          if (!evaluateRunIf(node.runIf, gateVars, plan.variableCoercers)) {
+            continue;
+          }
+          active.push({
+            responseKey: node.rootField.alias?.value ?? node.rootField.name.value,
+            rootField: node.rootField,
+          });
+        }
+        const data: Record<string, null> = Object.create(null);
+        for (const { responseKey } of active) {
           data[responseKey] = null;
         }
-        if (errors.length === 0) {
-          // No stamped root fields (should not happen on eligible plans).
+        const alreadyLocated =
+          isGraphQLErrorLike(err) && Array.isArray(err.path) && err.path.length > 0;
+        const errors: GraphQLError[] = [];
+        if (active.length === 0) {
           errors.push(errorFromFetchThrow(err, subschema, 'unknown'));
           return { data: null, errors };
+        }
+        if (alreadyLocated) {
+          // Keep a pre-pathed throw once; still null every active root.
+          const first = active[0]!;
+          errors.push(errorFromFetchThrow(err, subschema, first.responseKey, first.rootField));
+        } else {
+          for (const { responseKey, rootField } of active) {
+            errors.push(errorFromFetchThrow(err, subschema, responseKey, rootField));
+          }
         }
         return { data, errors };
       },

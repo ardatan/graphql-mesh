@@ -9676,5 +9676,65 @@ describe('backbone plan quality', () => {
         ]),
       );
     });
+
+    it('skips inactive @skip roots and keeps a pre-pathed throw once', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+            ping: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+            ping: () => 'pong',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async () => {
+              throw new GraphQLError('failed', { path: ['hello'] });
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query ($s: Boolean!) {
+          hello
+          alias: ping @skip(if: $s)
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const skipped = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { s: true },
+        context: {},
+      });
+      expect(skipped.data).toEqual({ hello: null });
+      expect(skipped.data).not.toHaveProperty('alias');
+      expect(skipped.errors).toHaveLength(1);
+      expect(skipped.errors?.[0]).toMatchObject({
+        message: 'failed',
+        path: ['hello'],
+      });
+
+      const both = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { s: false },
+        context: {},
+      });
+      // Pre-pathed throw is kept once; both active roots are still nulled.
+      expect(both.data).toEqual({ hello: null, alias: null });
+      expect(both.errors).toHaveLength(1);
+      expect(both.errors?.[0]).toMatchObject({
+        message: 'failed',
+        path: ['hello'],
+      });
+    });
   });
 });
