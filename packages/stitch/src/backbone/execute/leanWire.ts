@@ -66,25 +66,30 @@ export function leanMergeEntityIntoParent(
       continue;
     }
     // Shareable lists: keep parent list when lengths match and only typenames
-    // differ (classic mergeEntityValuesInPlace policy) - assign otherwise.
+    // differ (classic mergeShareableArrays / mergeEntityValuesInPlace) - assign
+    // otherwise. Exclusive union members (different __typename) keep the
+    // first-writer item; do not deep-merge OnlyA with OnlyB.
     if (Array.isArray(prior) && Array.isArray(next) && prior.length === next.length) {
-      let onlyTypenameConflict = true;
+      let onlyObjectSlots = true;
       for (let i = 0; i < prior.length; i++) {
         const a = prior[i];
         const b = next[i];
         if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') {
-          onlyTypenameConflict = false;
+          onlyObjectSlots = false;
           break;
         }
       }
-      if (onlyTypenameConflict) {
+      if (onlyObjectSlots) {
         for (let i = 0; i < prior.length; i++) {
-          leanMergeEntityIntoParent(
-            prior[i] as Record<string, any>,
-            next[i] as Record<string, any>,
-            subschema,
-            resolveTypename,
-          );
+          const left = prior[i] as Record<string, any>;
+          const right = next[i] as Record<string, any>;
+          const lt = left.__typename;
+          const rt = right.__typename;
+          if (lt != null && rt != null && lt !== rt) {
+            // First-writer wins (matches mergeShareableArrays).
+            continue;
+          }
+          leanMergeEntityIntoParent(left, right, subschema, resolveTypename);
         }
         continue;
       }

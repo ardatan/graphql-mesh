@@ -208,9 +208,14 @@ export function encodeEntityReuseHash(
   );
 }
 
-type RepresentationKeyParts = { kind: string; identity: string };
+export type RepresentationKeyParts = { kind: string; identity: string };
 
-function representationKeyParts(
+/**
+ * Merge-key identity parts for an entity parent on a node subschema.
+ * Prefer this over reading `id`/`upc` alone: key callbacks may rename fields
+ * (`sku` → `{id}`), and composite keys need the full representation.
+ */
+export function representationKeyParts(
   parent: Record<string, any>,
   nodeSubschema: Subschema,
   entityTypeName: string,
@@ -662,25 +667,19 @@ export function registerReuseProducer(
   }
 }
 
-function entityKeyForReuse(obj: Record<string, any>): string | number | undefined {
-  if (obj.id != null) {
-    return obj.id;
-  }
-  if (obj.upc != null) {
-    return obj.upc;
-  }
-  return undefined;
-}
-
 /**
  * Plan-stamped sources/copy: copy from objects registered under `reuseFrom`
- * node ids when type + key match and the reuse selection is satisfied.
+ * node ids when type + merge-key identity match and the reuse selection is
+ * satisfied. Identity comes from {@link representationKeyParts} (not `id`/`upc`
+ * alone) so composite keys and key-callback renames stay correct.
  */
 export function tryReuseFromPlanSources(
   ctx: BackboneExecutionContext,
   parent: Record<string, any>,
   reuseFrom: readonly string[] | undefined,
   reuseSelection: StitchReuseSelection | undefined,
+  nodeSubschema: Subschema,
+  entityTypeName: string,
 ): boolean {
   if (process.env.MESH_EXP_REUSEFROM_OFF === '1') {
     return false;
@@ -698,11 +697,11 @@ export function tryReuseFromPlanSources(
   if (producers == null || producers.size === 0) {
     return false;
   }
-  const parentType = parent.__typename;
-  const parentKey = entityKeyForReuse(parent);
-  if (parentKey == null) {
+  const parentParts = representationKeyParts(parent, nodeSubschema, entityTypeName);
+  if (parentParts == null) {
     return false;
   }
+  const parentType = parent.__typename;
   for (const id of reuseFrom) {
     const sources = producers.get(id);
     if (!sources?.length) {
@@ -712,7 +711,12 @@ export function tryReuseFromPlanSources(
       if (parentType != null && source.__typename != null && source.__typename !== parentType) {
         continue;
       }
-      if (entityKeyForReuse(source) !== parentKey) {
+      const sourceParts = representationKeyParts(source, nodeSubschema, entityTypeName);
+      if (
+        sourceParts == null ||
+        sourceParts.kind !== parentParts.kind ||
+        sourceParts.identity !== parentParts.identity
+      ) {
         continue;
       }
       if (!reuseSelectionSatisfiedBy(source, reuseSelection, ctx.schema)) {
@@ -747,7 +751,10 @@ export function tryReuseEntityIntoParent(
   }
   const hasContextIdentity = contextIdentity != null && contextIdentity !== '';
   // Plan-stamped copy is not safe across context groups.
-  if (!hasContextIdentity && tryReuseFromPlanSources(ctx, parent, reuseFrom, reuseSelection)) {
+  if (
+    !hasContextIdentity &&
+    tryReuseFromPlanSources(ctx, parent, reuseFrom, reuseSelection, nodeSubschema, entityTypeName)
+  ) {
     return true;
   }
   if (!entityReuseAllowed(ctx) || !ctx.entityByRepHash?.size) {

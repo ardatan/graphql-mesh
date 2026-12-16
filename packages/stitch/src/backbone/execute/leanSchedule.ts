@@ -26,8 +26,9 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
-import { getDefinedRootType, type ExecutionResult } from '@graphql-tools/utils';
+import { getDefinedRootType, relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
 import {
   getBatchedMergeEntry as getBatchedMergeEntryImport,
   mergeArgsFromKeys as mergeArgsFromKeysImport,
@@ -46,11 +47,20 @@ import {
 } from './batchFetchNode.js';
 import { runOneNode as runOneNodeImport } from './dataflow.js';
 import {
+  collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
+  type ParentWithGatewayPath,
+} from './entitiesAtPath.js';
+import { markNullEntityKeys as markNullEntityKeysImport } from './entityBatch.js';
+import {
   batchedKeyIdentity as batchedKeyIdentityImport,
   registerReuseProducer as registerReuseProducerImport,
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
 } from './entityReuse.js';
-import { locateRootFieldErrors as locateRootFieldErrorsImport } from './errors.js';
+import {
+  errorFromFetchThrow as errorFromFetchThrowImport,
+  locateRootFieldErrors as locateRootFieldErrorsImport,
+  pushMergeFailureErrors as pushMergeFailureErrorsImport,
+} from './errors.js';
 import { getSubschemaExecutor as getSubschemaExecutorImport } from './executors.js';
 import {
   executeFetchNode as executeFetchNodeImport,
@@ -65,6 +75,7 @@ import {
 } from './variables.js';
 
 // Capture live ESM bindings once (vitest export-getter tax on sticky hot path).
+const getStitchingInfo = getStitchingInfoImport;
 const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const mergeArgsFromKeys = mergeArgsFromKeysImport;
 const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
@@ -72,10 +83,14 @@ const bindMergeNodeVariables = bindMergeNodeVariablesImport;
 const executeBatchFetchNode = executeBatchFetchNodeImport;
 const matchEntityParent = matchEntityParentImport;
 const runOneNode = runOneNodeImport;
+const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
+const markNullEntityKeys = markNullEntityKeysImport;
 const batchedKeyIdentity = batchedKeyIdentityImport;
 const registerReuseProducer = registerReuseProducerImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const errorFromFetchThrow = errorFromFetchThrowImport;
 const locateRootFieldErrors = locateRootFieldErrorsImport;
+const pushMergeFailureErrors = pushMergeFailureErrorsImport;
 const getSubschemaExecutor = getSubschemaExecutorImport;
 const executeFetchNode = executeFetchNodeImport;
 const prefetchEntityFetch = prefetchEntityFetchImport;
@@ -185,21 +200,22 @@ export function traverseFlattenPath(
   }
 }
 
-function collectAtPaths(
+function collectAtPathsWithGateway(
   data: Record<string, any>,
   paths: PathSegment[][],
   typeName: string,
   ctx: BackboneExecutionContext,
-): Array<Record<string, any>> {
-  const located: Array<Record<string, any>> = [];
+): ParentWithGatewayPath[] {
+  const located: ParentWithGatewayPath[] = [];
   const seen = new Set<Record<string, any>>();
+  const chunk: Array<{ entity: Record<string, any>; gatewayPath: Array<string | number> }> = [];
   for (const path of paths) {
-    const chunk: Array<Record<string, any>> = [];
-    traverseFlattenPath(data, path, 0, chunk);
-    for (const p of chunk) {
+    chunk.length = 0;
+    collectEntitiesAtPathWithPaths(data, path, chunk);
+    for (const { entity: p, gatewayPath } of chunk) {
       if (matchEntityParent(p, typeName, ctx.schema) && !seen.has(p)) {
         seen.add(p);
-        located.push(p);
+        located.push({ parent: p, gatewayPath });
       }
     }
   }
@@ -272,13 +288,32 @@ export function nodeUsesThinRunner(node: QueryPlanNode, ctx: BackboneExecutionCo
     if (node.contextArguments != null) return false;
     if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
     if (!node.aliases.length) return false;
+    // Classic raw-batch guards: leaf-only aliases, or mixed entity types, and
+    // identical valuesFromResults across aliases. Same-type nested multi-alias
+    // docs mis-merge when the thin path always sends the combined document.
+    const allLeafOnly = node.aliases.every(a => a.leafOnly === true);
+    const mixedEntityTypes = node.aliases.some(
+      a => a.entityTypeName !== node.aliases[0]!.entityTypeName,
+    );
+    if (!(allLeafOnly || mixedEntityTypes)) {
+      return false;
+    }
+    let sharedValuesFromResults: ((results: any, keys?: ReadonlyArray<any>) => any) | undefined;
+    let haveShared = false;
     for (const a of node.aliases) {
       if (a.runIf != null) return false;
       if (a.contextArguments != null) return false;
       if (!entityTypeIsConcreteObject(ctx, a.entityTypeName)) {
         return false;
       }
-      if (getBatchedMergeEntry(node.subschema, a.entityTypeName) == null) {
+      const entry = getBatchedMergeEntry(node.subschema, a.entityTypeName);
+      if (entry == null) {
+        return false;
+      }
+      if (!haveShared) {
+        sharedValuesFromResults = entry.valuesFromResults;
+        haveShared = true;
+      } else if (entry.valuesFromResults !== sharedValuesFromResults) {
         return false;
       }
     }
@@ -329,8 +364,15 @@ function runRootFetch(
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
 ): MaybePromise<void> {
   if (!node.document || !node.rootField) return;
+  const responseKey = node.rootField.alias?.value ?? node.rootField.name.value;
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   const variables = hopVariables(ctx, node.variableNames);
+  const writeRootThrowFailure = (err: unknown) => {
+    ctx.errors.push(errorFromFetchThrow(err, node.subschema, responseKey, node.rootField!));
+    if (!(responseKey in ctx.data)) {
+      ctx.data[responseKey] = null;
+    }
+  };
   return handleMaybePromise(
     () =>
       executor({
@@ -366,9 +408,84 @@ function runRootFetch(
           }
           registerReuseProducer(ctx, node.id, roots);
         }
+      } else if (result.errors?.length && !(responseKey in ctx.data)) {
+        ctx.data[responseKey] = null;
       }
     },
+    writeRootThrowFailure,
   );
+}
+
+type ThinBatchPrep = {
+  parents: ParentWithGatewayPath[];
+  parentKeyIndex: number[];
+  keyOffset: number;
+  selectionSet: SelectionSetNode;
+  leafKeySelection: Extract<QueryPlanNode, { kind: 'Fetch' }>['leafKeySelection'];
+};
+
+function remapThinBatchErrors(
+  ctx: BackboneExecutionContext,
+  errors: readonly GraphQLError[],
+  mergeField: string,
+  preps: readonly ThinBatchPrep[],
+  keyIndicesWithLeafErrors: Set<number>,
+): void {
+  for (const error of errors) {
+    const path = error.path;
+    if (path?.length && path[0] === mergeField && typeof path[1] === 'number') {
+      const absIdx = path[1] as number;
+      let remapped = false;
+      for (const prep of preps) {
+        if (!prep.parents.length) continue;
+        const localKi = absIdx - prep.keyOffset;
+        if (localKi < 0) continue;
+        for (let i = 0; i < prep.parents.length; i++) {
+          if (prep.parentKeyIndex[i] !== localKi) {
+            continue;
+          }
+          const gatewayPrefix = prep.parents[i]!.gatewayPath;
+          if (path.length === 2) {
+            const parentTypeName = prep.parents[i]!.parent.__typename;
+            pushMergeFailureErrors(
+              ctx,
+              error,
+              gatewayPrefix,
+              prep.selectionSet,
+              typeof parentTypeName === 'string' ? parentTypeName : undefined,
+              prep.leafKeySelection,
+            );
+            keyIndicesWithLeafErrors.add(absIdx);
+          } else {
+            ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+          }
+          remapped = true;
+        }
+      }
+      if (!remapped) {
+        ctx.errors.push(error);
+      }
+    } else if (path?.length === 1 && path[0] === mergeField) {
+      for (const prep of preps) {
+        for (let i = 0; i < prep.parents.length; i++) {
+          if (prep.parentKeyIndex[i]! < 0) {
+            continue;
+          }
+          const parentTypeName = prep.parents[i]!.parent.__typename;
+          pushMergeFailureErrors(
+            ctx,
+            error,
+            prep.parents[i]!.gatewayPath,
+            prep.selectionSet,
+            typeof parentTypeName === 'string' ? parentTypeName : undefined,
+            prep.leafKeySelection,
+          );
+        }
+      }
+    } else {
+      ctx.errors.push(error);
+    }
+  }
 }
 
 function runEntityFetch(
@@ -376,10 +493,15 @@ function runEntityFetch(
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
 ): MaybePromise<void> {
   if (!node.entityTypeName || !node.flattenPaths?.length) return;
-  let parents = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
+  let parentsWithPaths = collectAtPathsWithGateway(
+    ctx.data,
+    node.flattenPaths,
+    node.entityTypeName,
+    ctx,
+  );
   const emptySelection = node.selectionSet as SelectionSetNode;
-  parents = parents.filter(
-    p =>
+  parentsWithPaths = parentsWithPaths.filter(
+    ({ parent: p }) =>
       !tryReuseEntityIntoParent(
         ctx,
         node.subschema,
@@ -391,7 +513,7 @@ function runEntityFetch(
         node.reuseFrom,
       ),
   );
-  if (!parents.length) return;
+  if (!parentsWithPaths.length) return;
 
   const entry = getBatchedMergeEntry(node.subschema, node.entityTypeName);
   // Controlled fallback: non-batched merge stays on classic Fetch.
@@ -401,9 +523,9 @@ function runEntityFetch(
 
   const keys: any[] = [];
   const identityToIndex = new Map<string, number>();
-  const parentKeyIndex = new Array<number>(parents.length);
-  for (let i = 0; i < parents.length; i++) {
-    const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
+  const parentKeyIndex = new Array<number>(parentsWithPaths.length);
+  for (let i = 0; i < parentsWithPaths.length; i++) {
+    const key = entry.key(parentWithStitchKeysAsFields(parentsWithPaths[i]!.parent));
     if (key == null) {
       parentKeyIndex[i] = -1;
       continue;
@@ -427,6 +549,7 @@ function runEntityFetch(
     node.mergeVariableName,
   );
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   return handleMaybePromise(
     () =>
       executor({
@@ -440,8 +563,23 @@ function runEntityFetch(
         subgraphName: node.subschema.name,
       }) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
+      const keyIndicesWithLeafErrors = new Set<number>();
       if (result.errors?.length) {
-        pushResultErrors(ctx, result.errors as GraphQLError[]);
+        remapThinBatchErrors(
+          ctx,
+          result.errors as GraphQLError[],
+          entry.fieldName,
+          [
+            {
+              parents: parentsWithPaths,
+              parentKeyIndex,
+              keyOffset: 0,
+              selectionSet: node.selectionSet,
+              leafKeySelection: node.leafKeySelection,
+            },
+          ],
+          keyIndicesWithLeafErrors,
+        );
       }
       let entities = result.data?.[entry.fieldName];
       if (entry.valuesFromResults != null && entities != null) {
@@ -449,18 +587,58 @@ function runEntityFetch(
       }
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];
-      for (let i = 0; i < parents.length; i++) {
+      for (let i = 0; i < parentsWithPaths.length; i++) {
         const ki = parentKeyIndex[i]!;
         if (ki < 0) continue;
         const entity = entities[ki];
-        if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
-        routerDeepMerge(parents[i], entity);
-        if (ctx.leanWire !== true) {
-          stampEntity(parents[i]!, node.subschema);
+        const parent = parentsWithPaths[i]!.parent;
+        if (entity instanceof Error) {
+          const parentTypeName = parent.__typename;
+          pushMergeFailureErrors(
+            ctx,
+            entity,
+            parentsWithPaths[i]!.gatewayPath,
+            node.selectionSet,
+            typeof parentTypeName === 'string' ? parentTypeName : undefined,
+            node.leafKeySelection,
+          );
+          continue;
         }
-        produced.push(parents[i]!);
+        if (entity == null || typeof entity !== 'object') {
+          if (keyIndicesWithLeafErrors.has(ki)) {
+            continue;
+          }
+          markNullEntityKeys(
+            parent,
+            node.subschema,
+            node.entityTypeName!,
+            stitchingInfo,
+            node.selectionSet,
+            node.nullEntityLeafNames,
+            node.allMergeKeyNames,
+          );
+          continue;
+        }
+        routerDeepMerge(parent, entity);
+        if (ctx.leanWire !== true) {
+          stampEntity(parent, node.subschema);
+        }
+        produced.push(parent);
       }
       registerReuseProducer(ctx, node.id, produced);
+    },
+    err => {
+      for (const { parent, gatewayPath } of parentsWithPaths) {
+        const parentTypeName = parent.__typename;
+        pushMergeFailureErrors(
+          ctx,
+          err,
+          gatewayPath,
+          node.selectionSet,
+          typeof parentTypeName === 'string' ? parentTypeName : undefined,
+          node.leafKeySelection,
+        );
+      }
     },
   );
 }
@@ -472,17 +650,23 @@ function runBatchFetch(
   if (!node.document || !node.aliases.length) return;
   const allKeys: any[] = [];
   const prepared: Array<{
-    parents: Array<Record<string, any>>;
+    parents: ParentWithGatewayPath[];
     parentKeyIndex: number[];
     keyOffset: number;
     entry: NonNullable<ReturnType<typeof getBatchedMergeEntry>>;
+    alias: (typeof node.aliases)[number];
   }> = [];
   let mergeEntry: ReturnType<typeof getBatchedMergeEntry> = null;
 
   for (const a of node.aliases) {
-    let parents = collectAtPaths(ctx.data, a.flattenPaths, a.entityTypeName, ctx);
-    parents = parents.filter(
-      p =>
+    let parentsWithPaths = collectAtPathsWithGateway(
+      ctx.data,
+      a.flattenPaths,
+      a.entityTypeName,
+      ctx,
+    );
+    parentsWithPaths = parentsWithPaths.filter(
+      ({ parent: p }) =>
         !tryReuseEntityIntoParent(
           ctx,
           node.subschema,
@@ -495,21 +679,22 @@ function runBatchFetch(
         ),
     );
     const entry = getBatchedMergeEntry(node.subschema, a.entityTypeName);
-    if (!entry || !parents.length) {
+    if (!entry || !parentsWithPaths.length) {
       prepared.push({
         parents: [],
         parentKeyIndex: [],
         keyOffset: allKeys.length,
         entry: entry as any,
+        alias: a,
       });
       continue;
     }
     if (mergeEntry == null) mergeEntry = entry;
     const keys: any[] = [];
     const identityToIndex = new Map<string, number>();
-    const parentKeyIndex = new Array<number>(parents.length);
-    for (let i = 0; i < parents.length; i++) {
-      const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
+    const parentKeyIndex = new Array<number>(parentsWithPaths.length);
+    for (let i = 0; i < parentsWithPaths.length; i++) {
+      const key = entry.key(parentWithStitchKeysAsFields(parentsWithPaths[i]!.parent));
       if (key == null) {
         parentKeyIndex[i] = -1;
         continue;
@@ -525,7 +710,7 @@ function runBatchFetch(
     }
     const keyOffset = allKeys.length;
     for (const k of keys) allKeys.push(k);
-    prepared.push({ parents, parentKeyIndex, keyOffset, entry });
+    prepared.push({ parents: parentsWithPaths, parentKeyIndex, keyOffset, entry, alias: a });
   }
 
   if (!mergeEntry || !allKeys.length) {
@@ -543,6 +728,7 @@ function runBatchFetch(
   );
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   const fieldName = mergeEntry.fieldName;
+  const stitchingInfo = getStitchingInfo(ctx.schema);
   return handleMaybePromise(
     () =>
       executor({
@@ -556,8 +742,21 @@ function runBatchFetch(
         subgraphName: node.subschema.name,
       }) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
+      const keyIndicesWithLeafErrors = new Set<number>();
       if (result.errors?.length) {
-        pushResultErrors(ctx, result.errors as GraphQLError[]);
+        remapThinBatchErrors(
+          ctx,
+          result.errors as GraphQLError[],
+          fieldName,
+          prepared.map(prep => ({
+            parents: prep.parents,
+            parentKeyIndex: prep.parentKeyIndex,
+            keyOffset: prep.keyOffset,
+            selectionSet: prep.alias.selectionSet,
+            leafKeySelection: prep.alias.leafKeySelection,
+          })),
+          keyIndicesWithLeafErrors,
+        );
       }
       let entities = result.data?.[fieldName];
       if (mergeEntry!.valuesFromResults != null && entities != null) {
@@ -570,16 +769,59 @@ function runBatchFetch(
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) continue;
-          const entity = entities[prep.keyOffset + ki];
-          if (entity == null || typeof entity !== 'object' || entity instanceof Error) continue;
-          routerDeepMerge(prep.parents[i], entity);
-          if (ctx.leanWire !== true) {
-            stampEntity(prep.parents[i]!, node.subschema);
+          const absIdx = prep.keyOffset + ki;
+          const entity = entities[absIdx];
+          const parent = prep.parents[i]!.parent;
+          if (entity instanceof Error) {
+            const parentTypeName = parent.__typename;
+            pushMergeFailureErrors(
+              ctx,
+              entity,
+              prep.parents[i]!.gatewayPath,
+              prep.alias.selectionSet,
+              typeof parentTypeName === 'string' ? parentTypeName : undefined,
+              prep.alias.leafKeySelection,
+            );
+            continue;
           }
-          produced.push(prep.parents[i]!);
+          if (entity == null || typeof entity !== 'object') {
+            if (keyIndicesWithLeafErrors.has(absIdx)) {
+              continue;
+            }
+            markNullEntityKeys(
+              parent,
+              node.subschema,
+              prep.alias.entityTypeName,
+              stitchingInfo,
+              undefined,
+              prep.alias.nullEntityLeafNames,
+              prep.alias.allMergeKeyNames,
+            );
+            continue;
+          }
+          routerDeepMerge(parent, entity);
+          if (ctx.leanWire !== true) {
+            stampEntity(parent, node.subschema);
+          }
+          produced.push(parent);
         }
       }
       registerReuseProducer(ctx, node.id, produced);
+    },
+    err => {
+      for (const prep of prepared) {
+        for (const { parent, gatewayPath } of prep.parents) {
+          const parentTypeName = parent.__typename;
+          pushMergeFailureErrors(
+            ctx,
+            err,
+            gatewayPath,
+            prep.alias.selectionSet,
+            typeof parentTypeName === 'string' ? parentTypeName : undefined,
+            prep.alias.leafKeySelection,
+          );
+        }
+      }
     },
   );
 }
@@ -653,8 +895,19 @@ export function executeLeanScheduleSelection(
   let deferred: { resolve: () => void; reject: (e: unknown) => void } | undefined;
   let syncError: unknown;
 
+  const fail = (e: unknown) => {
+    if (syncError === undefined) syncError = e;
+    deferred?.reject(e);
+  };
+
   const settleIfIdle = () => {
-    if (!running) deferred?.resolve();
+    if (!running) {
+      if (syncError !== undefined) {
+        deferred?.reject(syncError);
+      } else {
+        deferred?.resolve();
+      }
+    }
   };
 
   const startPrefetch = (index: number) => {
@@ -671,7 +924,7 @@ export function executeLeanScheduleSelection(
     try {
       result = prefetchEntityFetch(node, ctx);
     } catch (e) {
-      syncError = e;
+      fail(e);
       return;
     }
     if (!isPromise(result)) {
@@ -688,8 +941,7 @@ export function executeLeanScheduleSelection(
         settleIfIdle();
       },
       e => {
-        syncError = e;
-        deferred?.reject(e);
+        fail(e);
       },
     );
   };
@@ -730,7 +982,7 @@ export function executeLeanScheduleSelection(
           ? executeFetchNode(node, ctx)
           : runNode(ctx, node, thin[index]!);
     } catch (e) {
-      syncError = e;
+      fail(e);
       return;
     }
     if (!isPromise(result)) {
@@ -745,8 +997,7 @@ export function executeLeanScheduleSelection(
         settleIfIdle();
       },
       e => {
-        syncError = e;
-        deferred?.reject(e);
+        fail(e);
       },
     );
   };

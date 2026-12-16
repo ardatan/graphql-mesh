@@ -1170,4 +1170,264 @@ describe('CodeRabbit stitch regressions', () => {
       expect(nodeWireValue(ctx, 'constructor')).toBeNull();
     });
   });
+
+  describe('post-10171 sticky deferred follow-ups', () => {
+    it('matches plan-stamped reuse sources by merge-key identity, not id alone', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id tenant }',
+            fieldName: '_entities',
+            key: (obj: { id: string; tenant: string }) => ({
+              __typename: 'Product',
+              id: obj.id,
+              tenant: obj.tenant,
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: {
+        __typename: string;
+        id: string;
+        tenant: string;
+        price?: number;
+      } = { __typename: 'Product', id: '1', tenant: 'b' };
+      const sourceA = { __typename: 'Product', id: '1', tenant: 'a', price: 10 };
+      const sourceB = { __typename: 'Product', id: '1', tenant: 'b', price: 20 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [sourceA, sourceB]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(true);
+      expect(parent.price).toBe(20);
+    });
+
+    it('keeps independently gated same-key fields when flattening selections', async () => {
+      const { flattenSameTypeSelections } =
+        await import('../../src/backbone/plan/selection/setBasics.js');
+      const sel = parseSelectionSet(/* GraphQL */ `
+        {
+          name @include(if: $a)
+          ... {
+            name @include(if: $b)
+          }
+        }
+      `);
+      const flat = flattenSameTypeSelections(sel);
+      const names = flat.selections.filter(
+        (s): s is FieldNode => s.kind === Kind.FIELD && s.name.value === 'name',
+      );
+      expect(names.length).toBe(2);
+      const gates = names.map(n => n.directives?.map(d => print(d)).join(' ') ?? '');
+      expect(gates.some(g => g.includes('$a'))).toBe(true);
+      expect(gates.some(g => g.includes('$b'))).toBe(true);
+    });
+
+    it('does not elide a Fetch covered only by a gated producer field', async () => {
+      const { elideCoveredEntityFetches } =
+        await import('../../src/backbone/plan/optimize/elideCoveredEntityFetches.js');
+      const subschema = { name: 'S' } as any;
+      const draft = {
+        kind: 'Parallel' as const,
+        nodes: [
+          {
+            kind: 'Fetch' as const,
+            id: 'P',
+            subschema,
+            entityTypeName: 'Product',
+            flattenPaths: [['items']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'related' },
+                  selectionSet: {
+                    kind: Kind.SELECTION_SET,
+                    selections: [
+                      {
+                        kind: Kind.FIELD,
+                        name: { kind: Kind.NAME, value: 'score' },
+                        directives: [
+                          {
+                            kind: Kind.DIRECTIVE,
+                            name: { kind: Kind.NAME, value: 'include' },
+                            arguments: [
+                              {
+                                kind: Kind.ARGUMENT,
+                                name: { kind: Kind.NAME, value: 'if' },
+                                value: {
+                                  kind: Kind.VARIABLE,
+                                  name: { kind: Kind.NAME, value: 'show' },
+                                },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Fetch' as const,
+            id: 'F',
+            subschema,
+            entityTypeName: 'Product',
+            dependsOn: ['P'],
+            flattenPaths: [['items', 'related']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'score' },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      const out = elideCoveredEntityFetches(draft as any, {} as any);
+      const walk = (n: any, acc: any[] = []): any[] => {
+        if (n.kind === 'Fetch' && n.id === 'F') acc.push(n);
+        if (n.nodes) for (const c of n.nodes) walk(c, acc);
+        if (n.continue) walk(n.continue, acc);
+        return acc;
+      };
+      expect(walk(out).length).toBe(1);
+    });
+
+    it('rewrites dependents onto covering producers when eliding a Fetch', async () => {
+      const { elideCoveredEntityFetches } =
+        await import('../../src/backbone/plan/optimize/elideCoveredEntityFetches.js');
+      const subschema = { name: 'S' } as any;
+      const draft = {
+        kind: 'Parallel' as const,
+        nodes: [
+          {
+            kind: 'Fetch' as const,
+            id: 'P',
+            subschema,
+            entityTypeName: 'Product',
+            flattenPaths: [['items']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'related' },
+                  selectionSet: {
+                    kind: Kind.SELECTION_SET,
+                    selections: [
+                      {
+                        kind: Kind.FIELD,
+                        name: { kind: Kind.NAME, value: 'score' },
+                      },
+                      {
+                        kind: Kind.FIELD,
+                        name: { kind: Kind.NAME, value: 'detail' },
+                        selectionSet: {
+                          kind: Kind.SELECTION_SET,
+                          selections: [
+                            {
+                              kind: Kind.FIELD,
+                              name: { kind: Kind.NAME, value: 'id' },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Fetch' as const,
+            id: 'F',
+            subschema,
+            entityTypeName: 'Product',
+            dependsOn: ['P'],
+            flattenPaths: [['items', 'related']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'score' },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Fetch' as const,
+            id: 'G',
+            subschema,
+            entityTypeName: 'Product',
+            dependsOn: ['F'],
+            flattenPaths: [['items', 'related', 'detail']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'title' },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      const out = elideCoveredEntityFetches(draft as any, {} as any);
+      const find = (n: any, id: string): any => {
+        if (n.id === id) return n;
+        if (n.nodes) {
+          for (const c of n.nodes) {
+            const hit = find(c, id);
+            if (hit) return hit;
+          }
+        }
+        return null;
+      };
+      expect(find(out, 'F')).toBeNull();
+      const g = find(out, 'G');
+      expect(g).toBeTruthy();
+      expect(g.dependsOn).toContain('P');
+      expect(g.dependsOn).not.toContain('F');
+    });
+
+    it('lean wire keeps first-writer on conflicting shareable-list typenames', async () => {
+      const { leanMergeEntityIntoParent } = await import('../../src/backbone/execute/leanWire.js');
+      const parent = {
+        items: [
+          { __typename: 'OnlyA', a: 1 },
+          { __typename: 'Common', c: 1 },
+        ],
+      };
+      leanMergeEntityIntoParent(
+        parent,
+        {
+          items: [
+            { __typename: 'OnlyB', b: 2 },
+            { __typename: 'Common', c: 2 },
+          ],
+        },
+        { name: 'S' } as any,
+      );
+      expect(parent.items[0]).toMatchObject({ __typename: 'OnlyA', a: 1 });
+      expect(parent.items[1]).toMatchObject({ __typename: 'Common', c: 2 });
+    });
+  });
 });

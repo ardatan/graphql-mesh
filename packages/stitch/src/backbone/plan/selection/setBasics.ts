@@ -1,4 +1,4 @@
-import { Kind, type FieldNode, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { Kind, print, type FieldNode, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { fieldToSelectionNestingSkipInclude } from './runIfGates.js';
 
 export const TYPENAME_FIELD = Object.freeze<FieldNode>({
@@ -27,8 +27,20 @@ export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode
   return selectionSetOf([TYPENAME_FIELD, ...selectionSet.selections]);
 }
 
+/** Stable gate fingerprint so differently gated same-key fields stay distinct. */
+export function fieldGateKey(field: FieldNode): string {
+  const dirs = field.directives;
+  if (dirs == null || dirs.length === 0) {
+    return '';
+  }
+  return dirs.map(d => print(d)).join(' ');
+}
+
 function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel: FieldNode): void {
-  const key = sel.alias?.value ?? sel.name.value;
+  const responseKey = sel.alias?.value ?? sel.name.value;
+  // Merge only when response key AND @include/@skip gates match. Otherwise a
+  // later `name @include(if:$b)` would be dropped after `name @include(if:$a)`.
+  const key = `${responseKey}\0${fieldGateKey(sel)}`;
   const idx = seen.get(key);
   if (idx != null) {
     const prev = next[idx];
