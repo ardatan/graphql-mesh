@@ -21,7 +21,7 @@
     "graphql": "17.1.0",
     "graphql-yoga": "^6.1.1",
     "tslib": "2.9.1",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@graphql-codegen/cli": "8.0.0",
