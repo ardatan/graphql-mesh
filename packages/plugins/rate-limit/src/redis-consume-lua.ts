@@ -7,8 +7,12 @@
  * post-write PEXPIRE fails, DEL the key; if DEL is denied, ZREM only the members
  * just added so a failed expiry cannot leave an unbounded charged bucket.
  *
+ * Idempotent on EVAL reconnect replay: members already in the zset are excluded
+ * from the foreign card so a lost-reply resend does not re-add cost to the
+ * admit decision (ioredis may resend the same ARGV members).
+ *
  * Redis ACL should allow: EVAL (or +@scripting), plus ZCOUNT, ZREMRANGEBYSCORE,
- * ZCARD, ZADD, ZREM, PEXPIRE, DEL.
+ * ZCARD, ZADD, ZREM, PEXPIRE, DEL, ZSCORE.
  *
  * Returns 1 if admitted, 0 if limited.
  */
@@ -30,8 +34,26 @@ if readOnly then
 end
 
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', minScore)
+
+-- Exclude ARGV members already present (EVAL reconnect replay with same args).
+local already = 0
+for i = 1, callCount do
+  local member = ARGV[6 + i]
+  if redis.call('ZSCORE', KEYS[1], member) ~= false then
+    already = already + 1
+  end
+end
 local card = redis.call('ZCARD', KEYS[1])
-local limitReached = (card + callCount) > maxCalls
+local foreignCard = card - already
+local limitReached = (foreignCard + callCount) > maxCalls
+
+if already == callCount and callCount > 0 then
+  -- Full replay of a prior write: same admit decision, no duplicate charge math.
+  if limitReached then
+    return 0
+  end
+  return 1
+end
 
 if (not limitReached) or (not uncountRejected) then
   local probeOk, probeErr = pcall(redis.call, 'PEXPIRE', KEYS[1], windowMs)
@@ -42,8 +64,10 @@ if (not limitReached) or (not uncountRejected) then
   local added = {}
   for i = 1, callCount do
     local member = ARGV[6 + i]
-    redis.call('ZADD', KEYS[1], now, member)
-    added[i] = member
+    if redis.call('ZSCORE', KEYS[1], member) == false then
+      redis.call('ZADD', KEYS[1], now, member)
+      added[#added + 1] = member
+    end
   end
   local ok, err = pcall(redis.call, 'PEXPIRE', KEYS[1], windowMs)
   if not ok then

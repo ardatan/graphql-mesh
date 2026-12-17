@@ -99,6 +99,39 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     expect(leftover == null || leftover === false).toBe(true);
   });
 
+  it('keeps the same admit decision when EVAL is replayed with the same members', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:eval-replay-test';
+    const now = Date.now();
+    // Fill to max-1, then admit one at the boundary; replay must still admit.
+    for (let i = 0; i < 4; i++) {
+      const fill = `${now}:fill:${i}`;
+      const admitted = await evalOnRedisCache(
+        cache,
+        RATE_LIMIT_CONSUME_LUA,
+        [key],
+        [now, 60_000, 5, 1, 0, 0, fill],
+      );
+      expect(admitted === 1 || admitted === '1').toBe(true);
+    }
+    const member = `${now}:0:replay-member`;
+    const args = [now, 60_000, 5, 1, 0, 0, member];
+    const first = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], args);
+    const replay = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], args);
+    expect(first === 1 || first === '1').toBe(true);
+    expect(replay === 1 || replay === '1').toBe(true);
+
+    // Rejected-and-counted replay must stay rejected (uncountRejected=0).
+    const rejectMember = `${now}:0:reject-replay`;
+    const rejectArgs = [now, 60_000, 5, 1, 0, 0, rejectMember];
+    const rejected = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], rejectArgs);
+    const rejectedReplay = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], rejectArgs);
+    expect(rejected === 0 || rejected === '0').toBe(true);
+    expect(rejectedReplay === 0 || rejectedReplay === '0').toBe(true);
+  });
+
   it('deletes the key when post-write PEXPIRE fails and DEL works', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
