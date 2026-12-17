@@ -6,6 +6,7 @@ import { marked } from 'marked';
 import { changelogBody } from '../../../../scripts/collect-changelogs.mjs';
 import { breadcrumbLd, JsonLd, techArticleLd } from '../../../components/json-ld';
 import manifest from '../../../generated/changelogs-manifest.json';
+import { sanitizeChangelogHtml } from '../sanitize-changelog-html.mjs';
 import './changelog.css';
 
 type ChangelogRow = (typeof manifest.entries)[number];
@@ -47,7 +48,7 @@ export default async function ChangelogPage({ params }: { params: Promise<{ slug
 
   const raw = readFileSync(join(process.cwd(), entry.changelogPath), 'utf8');
   const body = changelogBody(raw) || 'No published releases yet.';
-  const html = await marked.parse(body, { gfm: true, breaks: false });
+  const html = sanitizeChangelogHtml(await marked.parse(body, { gfm: true, breaks: false }));
   const path = `/changelogs/${entry.slug}`;
   const description = `Changelog for ${entry.name}: every release with its changes and the pull requests behind them.`;
   const githubUrl = `https://github.com/ardatan/graphql-mesh/blob/master/packages/${entry.slug}/CHANGELOG.md`;
