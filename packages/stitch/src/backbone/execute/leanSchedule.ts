@@ -419,19 +419,21 @@ function pushResultErrors(
   }
 }
 
-/** Shared empty hop vars - avoid per-root `Object.create(null)` alloc. */
-const EMPTY_HOP_VARIABLES: Record<string, any> = Object.create(null);
-
+/**
+ * Bind client variables for a root Fetch hop.
+ * Omit `variables` when none are used — empty `{}` is noise for explain
+ * plugins / onSubgraphExecute observers (HTTP serialize already drops it).
+ */
 function hopVariables(
   ctx: BackboneExecutionContext,
   variableNames: readonly string[] | undefined,
-): Record<string, any> {
+): Record<string, any> | undefined {
   const names = variableNames ?? [];
   if (!names.length) {
-    return EMPTY_HOP_VARIABLES;
+    return undefined;
   }
   ensureUsedVariableValues(names, ctx.variableValues, ctx.variableCoercers);
-  return pickClientVariables(names, ctx) ?? EMPTY_HOP_VARIABLES;
+  return pickClientVariables(names, ctx);
 }
 
 /** True when some later node lists `id` in reuseFrom (skip unused producer lists). */

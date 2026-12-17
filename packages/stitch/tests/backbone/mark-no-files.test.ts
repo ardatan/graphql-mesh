@@ -111,6 +111,8 @@ describe('noFiles on entity hops', () => {
     expect(vehiclesRequests.length).toBeGreaterThan(0);
     for (const request of vehiclesRequests) {
       expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).not.toBe(true);
+      // Root hops with no client variables omit `variables` (no empty `{}`).
+      expect(request.variables).toBeUndefined();
     }
 
     expect(licenseRequests.length).toBeGreaterThan(0);

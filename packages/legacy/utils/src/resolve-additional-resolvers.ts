@@ -347,17 +347,20 @@ export function mapPubSubPayload(
       env: opts.env ?? process.env,
     });
   }
-  if (opts.valuesFromResults) {
-    return opts.valuesFromResults(payload);
-  }
-  if (
+  // Flatten delivery views before mappers and bare returns. `createObjectDelivery`
+  // uses `Object.create(event)` so keys live on the prototype; callers that wrap
+  // then `JSON.stringify` (Gateway Router Runtime `_entities` representations)
+  // would otherwise drop inherited key fields.
+  const data =
     payload !== null &&
     typeof payload === 'object' &&
     getPubSubDeliveryRegistry().objectParent.has(payload)
-  ) {
-    return snapshotDeliveryData(payload);
+      ? snapshotDeliveryData(payload)
+      : payload;
+  if (opts.valuesFromResults) {
+    return opts.valuesFromResults(data);
   }
-  return payload;
+  return data;
 }
 
 /**
