@@ -10,8 +10,8 @@ The plugin no longer depends on `@envelop/rate-limiter`. Shared Redis rate limit
 
 **Migration / rollout:**
 
-- Unexpired legacy JSON buckets under `rate-limit:sha256:…` still **count against** `max` on the Redis path (so an exhausted legacy quota is not double-admitted after upgrade). New charges are written only to `rate-limit:zset:…`.
-- **Mixed-version rollout:** old processes still write only JSON keys; new processes write zset keys while subtracting active legacy counts. Prefer a short dual-running window, or cut over together. Optional hard reset: delete `rate-limit:*` before cutover.
-- **Rollback:** old processes read legacy JSON keys again; zset keys expire on their own.
+- Upgrade starts a **fresh** Redis window: new code only reads/writes `rate-limit:zset:…`. Pre-upgrade JSON buckets under `rate-limit:sha256:…` are ignored and expire on their own (no cutover accounting).
+- Optional hard reset: delete `rate-limit:*` before cutover.
+- **Rollback:** old processes read JSON keys again; zset keys expire on their own.
 - Redis ACL must allow: `ZADD`, `ZREM`, `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, `DEL`.
 - Window compounds / ISO forms work on Mesh plugin; Hive Gateway's built-in `rateLimiting` still uses a narrower parser until it switches to this plugin.

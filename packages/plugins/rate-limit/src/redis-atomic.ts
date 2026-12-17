@@ -16,6 +16,7 @@ type RedisCacheInternals = {
   iamInitPromise?: Promise<void>;
 };
 
+/** True when `cache` is a RedisCache with `client.eval` (Lua path). */
 export function isRedisCacheBackend(cache: KeyValueCache): boolean {
   const internals = cache as RedisCacheInternals;
   return typeof internals.client?.eval === 'function';
@@ -48,17 +49,11 @@ export type AtomicConsumeOptions = {
   timestamp?: number;
 };
 
-/**
- * Atomic sliding-window admit when `cache` is RedisCache.
- * Returns `undefined` when the cache is not Redis (caller uses get/set).
- */
-export function tryAtomicConsume(
+/** Atomic sliding-window admit. Caller must pass a RedisCache. */
+export function atomicConsume(
   cache: KeyValueCache,
   options: AtomicConsumeOptions,
-): Promise<boolean> | undefined {
-  if (!isRedisCacheBackend(cache)) {
-    return undefined;
-  }
+): Promise<boolean> {
   const timestamp = options.timestamp ?? Date.now();
   const cost = options.cost ?? 1;
   const members = Array.from({ length: cost }, (_, i) => `${timestamp}:${i}:${Math.random()}`);

@@ -2,7 +2,7 @@ import parseDuration from 'parse-duration';
 import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { isRedisCacheBackend, tryAtomicConsume } from './redis-atomic.js';
+import { atomicConsume, isRedisCacheBackend } from './redis-atomic.js';
 
 export type RateLimitCheckOptions = {
   message?: string;
@@ -57,21 +57,18 @@ async function identityHash(contextIdentity: string, fieldIdentity: string): Pro
   return hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
 }
 
-/** Legacy JSON timestamp-array keys (get/set path and cutover reads). */
-async function getLegacyCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
+/** Timestamp-array keys for the portable get/set path. */
+async function getJsonBucketKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
   return `rate-limit:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
 }
 
-/** Sorted-set keys for atomic Redis consume (plugin Redis adapter only). */
-async function getAtomicCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
+/**
+ * Sorted-set keys for Redis Lua admit.
+ * Separate from JSON keys so leftover pre-upgrade strings never WRONGTYPE ZADD;
+ * those old keys are ignored and expire on their own.
+ */
+async function getZsetBucketKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
   return `rate-limit:zset:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
-}
-
-function countUnexpiredTimestamps(timestamps: number[] | undefined, windowMs: number, now: number) {
-  if (!timestamps?.length) {
-    return 0;
-  }
-  return timestamps.filter(t => t + windowMs > now).length;
 }
 
 /** Portable admit via KeyValueCache get/set timestamp arrays. */
@@ -115,7 +112,8 @@ function consumeViaGetSet(
  */
 export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
-  const useRedisAtomic = isRedisCacheBackend(cache);
+  // One duck-type: Redis needs Lua for cross-instance atomicity; get/set over-admits there.
+  const useRedis = isRedisCacheBackend(cache);
 
   const runCheck: RateLimitCheckFn = (fieldName, params, options) => {
     const windowMs = parseWindowMs(options.window);
@@ -132,41 +130,23 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
     const limitedMessage = options.message || `You are trying to access '${fieldName}' too often`;
 
     const admit = (): MaybePromise<boolean> => {
-      if (useRedisAtomic) {
+      if (useRedis) {
         return handleMaybePromise(
-          () => getLegacyCacheKey(contextIdentity, fieldIdentity),
-          legacyKey =>
-            handleMaybePromise(
-              () => cache.get(legacyKey) as MaybePromise<number[] | undefined>,
-              legacyTimestamps => {
-                // Honor unexpired legacy JSON quota so cutover does not double-admit.
-                const legacyCount = countUnexpiredTimestamps(legacyTimestamps, windowMs, timestamp);
-                const remaining = maxCalls - legacyCount;
-                if (remaining <= 0) {
-                  return false;
-                }
-                return handleMaybePromise(
-                  () => getAtomicCacheKey(contextIdentity, fieldIdentity),
-                  key => {
-                    const atomic = tryAtomicConsume(cache, {
-                      key,
-                      windowMs,
-                      max: remaining,
-                      cost: callCount,
-                      uncountRejected: options.uncountRejected,
-                      readOnly: options.readOnly,
-                      timestamp,
-                    });
-                    // useRedisAtomic implies tryAtomicConsume returns a Promise.
-                    return atomic as Promise<boolean>;
-                  },
-                );
-              },
-            ),
+          () => getZsetBucketKey(contextIdentity, fieldIdentity),
+          key =>
+            atomicConsume(cache, {
+              key,
+              windowMs,
+              max: maxCalls,
+              cost: callCount,
+              uncountRejected: options.uncountRejected,
+              readOnly: options.readOnly,
+              timestamp,
+            }),
         );
       }
       return handleMaybePromise(
-        () => getLegacyCacheKey(contextIdentity, fieldIdentity),
+        () => getJsonBucketKey(contextIdentity, fieldIdentity),
         key =>
           consumeViaGetSet(cache, key, {
             windowMs,

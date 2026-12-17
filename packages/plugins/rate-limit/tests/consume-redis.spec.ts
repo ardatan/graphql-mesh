@@ -73,28 +73,6 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     expect(limited).toBe(10);
   });
 
-  it('honors unexpired legacy JSON quota when using the zset path', async () => {
-    using cache = new RedisCache<number[]>({
-      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
-    });
-    const { createRateLimiter } = await import('../src/bucket.js');
-    const { hashSHA256 } = await import('@graphql-mesh/hash-sha256');
-    const check = createRateLimiter(cache);
-    const fieldIdentity = 'Query.foo';
-    const contextIdentity = 'legacy-client';
-    const hash = await hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
-    const legacyKey = `rate-limit:sha256:${hash}`;
-    const now = Date.now();
-    await cache.set(legacyKey, [now], { ttl: 60 });
-
-    const limited = await check(
-      'Query.foo',
-      { args: {}, context: contextIdentity },
-      { max: 1, window: '1m' },
-    );
-    expect(limited).toMatch(/too often/i);
-  });
-
   it('removes charged members when PEXPIRE fails and DEL is denied', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
