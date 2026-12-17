@@ -267,6 +267,26 @@ export default class RedisCache<V = string>
     });
   }
 
+  /**
+   * Run a Lua script atomically on Redis (ioredis `EVAL`).
+   * Used by rate-limit `Store.consume` for shared-cache sliding windows.
+   */
+  evaluate(script: string, keys: string[], args: Array<string | number> = []): Promise<unknown> {
+    return this.tracer.startActiveSpan('hive.cache.eval', async span => {
+      try {
+        if (this.iamInitPromise) await this.iamInitPromise;
+        return await this.client.eval(
+          script,
+          keys.length,
+          ...keys,
+          ...args.map(arg => String(arg)),
+        );
+      } finally {
+        span.end();
+      }
+    });
+  }
+
   addSetMembers(
     key: string,
     members: Iterable<string>,
