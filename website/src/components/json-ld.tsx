@@ -7,10 +7,7 @@ type JsonLdProps = {
 };
 
 export const JsonLd: FC<JsonLdProps> = ({ data }) => (
-  <script
-    type="application/ld+json"
-    dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }}
-  />
+  <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }} />
 );
 
 export function softwareApplicationLd() {
@@ -49,11 +46,7 @@ export function breadcrumbLd(items: { name: string; path: string }[]) {
   };
 }
 
-export function techArticleLd(opts: {
-  title: string;
-  description?: string;
-  path: string;
-}) {
+export function techArticleLd(opts: { title: string; description?: string; path: string }) {
   return {
     '@context': 'https://schema.org',
     '@type': 'TechArticle',

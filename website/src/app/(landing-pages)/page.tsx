@@ -1,6 +1,6 @@
 import { FrequentlyAskedQuestions } from '@theguild/components';
-import { breadcrumbLd, JsonLd } from '../../components/json-ld';
 import { IndexPage } from '../../components/index-page';
+import { breadcrumbLd, JsonLd } from '../../components/json-ld';
 import { rootMetadata } from '../metadata';
 import MeshFAQ from './faq.mdx';
 

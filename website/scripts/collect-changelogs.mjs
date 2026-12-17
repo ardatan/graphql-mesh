@@ -2,13 +2,7 @@
  * Package CHANGELOG.md helpers for /changelogs/* pages.
  * Slug scheme matches the old Guild Mesh site: packages/plugins/jwt → /changelogs/plugins/jwt.
  */
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -102,8 +96,7 @@ function main() {
   console.log(`Wrote ${count} changelog entries to src/generated/changelogs-manifest.json`);
 }
 
-const isDirectRun =
-  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 
 if (isDirectRun) {
   main();

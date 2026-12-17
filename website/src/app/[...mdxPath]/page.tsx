@@ -1,10 +1,6 @@
 import { Anchor, Callout, type NextPageProps } from '@theguild/components';
 import { generateStaticParamsFor, importPage } from '@theguild/components/pages';
-import {
-  JsonLd,
-  breadcrumbLd,
-  techArticleLd,
-} from '../../components/json-ld';
+import { breadcrumbLd, JsonLd, techArticleLd } from '../../components/json-ld';
 import { useMDXComponents } from '../../mdx-components';
 import { Giscus } from '../giscus';
 import { websiteName } from '../metadata';
@@ -118,8 +114,7 @@ export default async function Page(props: NextPageProps<'...mdxPath'>) {
   const legacyVersion = legacyDocsVersion(params.mdxPath);
   const path = pagePath(params.mdxPath);
   const title = pageTitleText(metadata?.title) || websiteName;
-  const description =
-    typeof metadata?.description === 'string' ? metadata.description : undefined;
+  const description = typeof metadata?.description === 'string' ? metadata.description : undefined;
   const crumbs = [{ name: 'GraphQL Mesh', path: '/' }];
   if (params.mdxPath?.[0] === 'docs') {
     crumbs.push({ name: 'v0 docs', path: '/docs' });

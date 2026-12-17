@@ -373,9 +373,7 @@ function main() {
   }
 
   const skills = copySkills();
-  const v2Pages = (byTree.get('v2') || [])
-    .map(e => written.get(e.route))
-    .filter(Boolean);
+  const v2Pages = (byTree.get('v2') || []).map(e => written.get(e.route)).filter(Boolean);
 
   const lines = [
     '# GraphQL Mesh',
