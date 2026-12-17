@@ -1,5 +1,15 @@
 # @graphql-tools/stitch
 
+## 12.0.13
+
+### Patch Changes
+
+- [#10231](https://github.com/ardatan/graphql-mesh/pull/10231)
+  [`546909f`](https://github.com/ardatan/graphql-mesh/commit/546909f9d2ab0ab63c7c90ddf29e6d68c4bd959f)
+  Thanks [@ardatan](https://github.com/ardatan)! - Omit empty `variables` on lean root Fetch hops
+  (no client vars / unused names). Explain plugins and `onSubgraphExecute` observers no longer see
+  extraneous `variables: {}`; HTTP serialize already dropped empty maps on the wire.
+
 ## 12.0.12
 
 ### Patch Changes
