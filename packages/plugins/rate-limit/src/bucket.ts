@@ -1,4 +1,4 @@
-import ms from 'ms';
+import parseDuration from 'parse-duration';
 import { Store, type Identity } from '@envelop/rate-limiter';
 import {
   getFieldIdentity,
@@ -108,12 +108,13 @@ export function createRateLimiter(cache: KeyValueCache) {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
 
   const runCheck: typeof rateLimiterFn = (fieldName, params, options) => {
-    // Prefer atomic Redis consume when the cache exposes evaluate().
+    // Mesh owns window parsing (parse-duration). Redis uses the ms value directly;
+    // the non-Redis envelop path re-parses `window`, so pass a normalized `${ms}ms`.
+    const windowMs = parseWindowMs(options.window);
     if (store.hasAtomicConsume() && typeof store.consume === 'function') {
       const identityArgs = options.identityArgs ?? [];
       const fieldIdentity = getFieldIdentity(fieldName, identityArgs, params.args);
       const contextIdentity = String(params.context);
-      const windowMs = parseWindowMs(options.window);
       const maxCalls = Number(options.max) || 5;
       const callCount =
         (options.arrayLengthField &&
@@ -138,7 +139,10 @@ export function createRateLimiter(cache: KeyValueCache) {
             : options.message || `You are trying to access '${fieldName}' too often`,
         );
     }
-    return rateLimiterFn(fieldName, params, options);
+    return rateLimiterFn(fieldName, params, {
+      ...options,
+      window: `${windowMs}ms`,
+    });
   };
 
   const checkRateLimit: typeof rateLimiterFn = (fieldName, params, options) => {
@@ -157,16 +161,23 @@ export function createRateLimiter(cache: KeyValueCache) {
   return checkRateLimit;
 }
 
-/** Same duration language as `@envelop/rate-limiter` (`ms`). */
+/**
+ * Mesh `@rateLimit(window:)` grammar (parse-duration): single units, compounds,
+ * clock, and ISO-8601 periods. Rejects non-positive / unparseable input.
+ */
 function parseWindowMs(window: string | undefined): number {
   if (!window) {
     return 60_000;
   }
   const trimmed = window.trim();
-  const parsed = ms(trimmed as ms.StringValue);
-  if (typeof parsed === 'number' && Number.isFinite(parsed)) {
+  // parse-duration recommends keeping sensitive inputs short.
+  if (!trimmed || trimmed.length > 100) {
+    return 60_000;
+  }
+  const parsed = parseDuration(trimmed);
+  if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) {
     return parsed;
   }
   const asNumber = Number(trimmed);
-  return Number.isFinite(asNumber) ? asNumber : 60_000;
+  return Number.isFinite(asNumber) && asNumber > 0 ? asNumber : 60_000;
 }

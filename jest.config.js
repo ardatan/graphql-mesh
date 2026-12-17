@@ -149,6 +149,8 @@ const ESM_PACKAGES = [
   'yargs-parser',
   // @apollo/server@6 is ESM-only (no CJS dual build)
   '@apollo/server',
+  // rate-limit window parser (ESM-only from v2)
+  'parse-duration',
 ];
 
 const sharedProjectConfig = {
