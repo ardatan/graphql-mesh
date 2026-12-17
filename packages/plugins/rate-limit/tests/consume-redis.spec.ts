@@ -4,8 +4,20 @@ import { envelop, useSchema } from '@envelop/core';
 import RedisCache from '@graphql-mesh/cache-redis';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
-import { evalOnRedisCache, RATE_LIMIT_CONSUME_LUA } from '../src/redis-atomic.js';
+import {
+  evalOnRedisCache,
+  idempotencyKeyFor,
+  RATE_LIMIT_CONSUME_LUA,
+} from '../src/redis-atomic.js';
 import { graphQLEnginePlugin } from './helpers.js';
+
+function consumeArgs(now: number, max: number, member: string, uncountRejected = 0) {
+  return [now, 60_000, max, 1, uncountRejected, 0, member];
+}
+
+function consumeKeys(bucket: string, requestId: string) {
+  return [bucket, idempotencyKeyFor(bucket, requestId)];
+}
 
 describe('Rate Limit Plugin (atomic Redis consume)', () => {
   const envBackup = {
@@ -73,13 +85,42 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     expect(limited).toBe(10);
   });
 
+  it('preserves the original admit decision when EVAL is replayed after another charge', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{eval-replay-test}';
+    const now = Date.now();
+    const requestA = `${now}:a`;
+    const memberA = `${requestA}:0`;
+    const keysA = consumeKeys(key, requestA);
+    const argsA = consumeArgs(now, 1, memberA);
+
+    const firstA = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keysA, argsA);
+    expect(firstA === 1 || firstA === '1').toBe(true);
+
+    // Intervening reject-and-count (uncountRejected=0) before A's lost-reply resend.
+    const requestB = `${now}:b`;
+    const rejectedB = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, requestB),
+      consumeArgs(now, 1, `${requestB}:0`, 0),
+    );
+    expect(rejectedB === 0 || rejectedB === '0').toBe(true);
+
+    const replayA = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keysA, argsA);
+    expect(replayA === 1 || replayA === '1').toBe(true);
+  });
+
   it('removes charged members when PEXPIRE fails and DEL is denied', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
     });
-    const key = 'rate-limit:sha256:pexpire-fail-test';
+    const key = 'rate-limit:sha256:{pexpire-fail-test}';
     const now = Date.now();
-    const member = `${now}:0:member`;
+    const requestId = `${now}:pexpire-fail`;
+    const member = `${requestId}:0`;
 
     const patched = RATE_LIMIT_CONSUME_LUA.replace(
       /local ok, err = pcall\(redis\.call, 'PEXPIRE', KEYS\[1\], windowMs\)/,
@@ -87,7 +128,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     ).replace(/local delOk = pcall\(redis\.call, 'DEL', KEYS\[1\]\)/, 'local delOk = false');
 
     await expect(
-      evalOnRedisCache(cache, patched, [key], [now, 60_000, 5, 1, 0, 0, member]),
+      evalOnRedisCache(cache, patched, consumeKeys(key, requestId), consumeArgs(now, 5, member)),
     ).rejects.toThrow(/pexpire denied/i);
 
     const leftover = await evalOnRedisCache(
@@ -97,48 +138,24 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       [member],
     );
     expect(leftover == null || leftover === false).toBe(true);
-  });
 
-  it('keeps the same admit decision when EVAL is replayed with the same members', async () => {
-    using cache = new RedisCache({
-      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
-    });
-    const key = 'rate-limit:sha256:eval-replay-test';
-    const now = Date.now();
-    // Fill to max-1, then admit one at the boundary; replay must still admit.
-    for (let i = 0; i < 4; i++) {
-      const fill = `${now}:fill:${i}`;
-      const admitted = await evalOnRedisCache(
-        cache,
-        RATE_LIMIT_CONSUME_LUA,
-        [key],
-        [now, 60_000, 5, 1, 0, 0, fill],
-      );
-      expect(admitted === 1 || admitted === '1').toBe(true);
-    }
-    const member = `${now}:0:replay-member`;
-    const args = [now, 60_000, 5, 1, 0, 0, member];
-    const first = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], args);
-    const replay = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], args);
-    expect(first === 1 || first === '1').toBe(true);
-    expect(replay === 1 || replay === '1').toBe(true);
-
-    // Rejected-and-counted replay must stay rejected (uncountRejected=0).
-    const rejectMember = `${now}:0:reject-replay`;
-    const rejectArgs = [now, 60_000, 5, 1, 0, 0, rejectMember];
-    const rejected = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], rejectArgs);
-    const rejectedReplay = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, [key], rejectArgs);
-    expect(rejected === 0 || rejected === '0').toBe(true);
-    expect(rejectedReplay === 0 || rejectedReplay === '0').toBe(true);
+    const idemp = await evalOnRedisCache(
+      cache,
+      `return redis.call('GET', KEYS[1])`,
+      [idempotencyKeyFor(key, requestId)],
+      [],
+    );
+    expect(idemp == null || idemp === false).toBe(true);
   });
 
   it('deletes the key when post-write PEXPIRE fails and DEL works', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
     });
-    const key = 'rate-limit:sha256:pexpire-del-test';
+    const key = 'rate-limit:sha256:{pexpire-del-test}';
     const now = Date.now();
-    const member = `${now}:0:member`;
+    const requestId = `${now}:pexpire-del`;
+    const member = `${requestId}:0`;
 
     const patched = RATE_LIMIT_CONSUME_LUA.replace(
       /local ok, err = pcall\(redis\.call, 'PEXPIRE', KEYS\[1\], windowMs\)/,
@@ -146,7 +163,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     );
 
     await expect(
-      evalOnRedisCache(cache, patched, [key], [now, 60_000, 5, 1, 0, 0, member]),
+      evalOnRedisCache(cache, patched, consumeKeys(key, requestId), consumeArgs(now, 5, member)),
     ).rejects.toThrow(/pexpire denied/i);
 
     const exists = await evalOnRedisCache(cache, `return redis.call('EXISTS', KEYS[1])`, [key], []);

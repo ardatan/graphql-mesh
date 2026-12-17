@@ -49,6 +49,11 @@ export type AtomicConsumeOptions = {
   timestamp?: number;
 };
 
+/** Idempotency key sharing the bucket's `{hash}` tag (Redis Cluster). */
+export function idempotencyKeyFor(bucketKey: string, requestId: string): string {
+  return `${bucketKey}:idemp:${requestId}`;
+}
+
 /** Atomic sliding-window admit. Caller must pass a RedisCache. */
 export function atomicConsume(
   cache: KeyValueCache,
@@ -56,11 +61,12 @@ export function atomicConsume(
 ): Promise<boolean> {
   const timestamp = options.timestamp ?? Date.now();
   const cost = options.cost ?? 1;
-  const members = Array.from({ length: cost }, (_, i) => `${timestamp}:${i}:${Math.random()}`);
+  const requestId = `${timestamp}:${Math.random()}`;
+  const members = Array.from({ length: cost }, (_, i) => `${requestId}:${i}`);
   return evalOnRedisCache(
     cache,
     RATE_LIMIT_CONSUME_LUA,
-    [options.key],
+    [options.key, idempotencyKeyFor(options.key, requestId)],
     [
       timestamp,
       options.windowMs,

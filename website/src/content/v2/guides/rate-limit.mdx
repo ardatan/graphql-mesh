@@ -44,8 +44,8 @@ rate-limit buckets as sorted sets, stop all old writers, delete physical `rate-l
 (include any Redis/`ioredis` `keyPrefix`, e.g. `tenant:rate-limit:*` when `?keyPrefix=tenant:`),
 then start only the target version. A Redis restart alone does not clear keys when RDB/AOF
 persistence is enabled. Mixed old/new writers under the same key names fail (WRONGTYPE) or reset
-quotas. Redis ACL needs `EVAL` (or `+@scripting`) plus the sorted-set commands listed in the plugin
-changeset.
+quotas. Redis ACL needs `EVAL` (or `+@scripting`) plus `GET`/`SET` and the sorted-set commands
+listed in the plugin changeset (hash-tagged `rate-limit:sha256:{…}` buckets and `:idemp:` keys).
 
 ## Annotate subgraph SDL
 

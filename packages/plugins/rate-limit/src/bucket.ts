@@ -111,9 +111,13 @@ async function identityHash(contextIdentity: string, fieldIdentity: string): Pro
   return hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
 }
 
-/** Cache key for both Redis Lua (sorted set) and get/set (JSON timestamps). */
+/**
+ * Cache key for Redis Lua (sorted set) and get/set (JSON timestamps).
+ * `{hash}` keeps the zset and `:idemp:` keys on one Redis Cluster slot.
+ */
 async function getBucketCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
-  return `rate-limit:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
+  const hash = await identityHash(contextIdentity, fieldIdentity);
+  return `rate-limit:sha256:{${hash}}`;
 }
 
 /** Portable admit via KeyValueCache get/set timestamp arrays. */

@@ -2,17 +2,17 @@
  * Sliding-window rate-limit admit (one sorted-set key; cluster-safe).
  * Owned by the rate-limit plugin Redis adapter — not part of the Mesh Cache API.
  *
+ * KEYS[1] = charge zset, KEYS[2] = idempotency string (same `{hash}` tag).
+ * A lost-reply ioredis EVAL resend GETs KEYS[2] and returns the stored 0/1 so an
+ * intervening charge cannot flip the original admit/deny decision.
+ *
  * readOnly uses ZCOUNT with an exclusive lower bound (matches prune semantics).
  * Mutating path probes PEXPIRE before charging, then ZADDs and PEXPIREs. If the
  * post-write PEXPIRE fails, DEL the key; if DEL is denied, ZREM only the members
  * just added so a failed expiry cannot leave an unbounded charged bucket.
  *
- * Idempotent on EVAL reconnect replay: members already in the zset are excluded
- * from the foreign card so a lost-reply resend does not re-add cost to the
- * admit decision (ioredis may resend the same ARGV members).
- *
- * Redis ACL should allow: EVAL (or +@scripting), plus ZCOUNT, ZREMRANGEBYSCORE,
- * ZCARD, ZADD, ZREM, PEXPIRE, DEL, ZSCORE.
+ * Redis ACL should allow: EVAL (or +@scripting), plus GET, SET, ZCOUNT,
+ * ZREMRANGEBYSCORE, ZCARD, ZADD, ZREM, PEXPIRE, DEL.
  *
  * Returns 1 if admitted, 0 if limited.
  */
@@ -33,27 +33,15 @@ if readOnly then
   return 1
 end
 
+local prev = redis.call('GET', KEYS[2])
+if prev ~= false then
+  return tonumber(prev)
+end
+
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', minScore)
-
--- Exclude ARGV members already present (EVAL reconnect replay with same args).
-local already = 0
-for i = 1, callCount do
-  local member = ARGV[6 + i]
-  if redis.call('ZSCORE', KEYS[1], member) ~= false then
-    already = already + 1
-  end
-end
 local card = redis.call('ZCARD', KEYS[1])
-local foreignCard = card - already
-local limitReached = (foreignCard + callCount) > maxCalls
-
-if already == callCount and callCount > 0 then
-  -- Full replay of a prior write: same admit decision, no duplicate charge math.
-  if limitReached then
-    return 0
-  end
-  return 1
-end
+local limitReached = (card + callCount) > maxCalls
+local admit = limitReached and 0 or 1
 
 if (not limitReached) or (not uncountRejected) then
   local probeOk, probeErr = pcall(redis.call, 'PEXPIRE', KEYS[1], windowMs)
@@ -64,10 +52,8 @@ if (not limitReached) or (not uncountRejected) then
   local added = {}
   for i = 1, callCount do
     local member = ARGV[6 + i]
-    if redis.call('ZSCORE', KEYS[1], member) == false then
-      redis.call('ZADD', KEYS[1], now, member)
-      added[#added + 1] = member
-    end
+    redis.call('ZADD', KEYS[1], now, member)
+    added[i] = member
   end
   local ok, err = pcall(redis.call, 'PEXPIRE', KEYS[1], windowMs)
   if not ok then
@@ -81,8 +67,6 @@ if (not limitReached) or (not uncountRejected) then
   end
 end
 
-if limitReached then
-  return 0
-end
-return 1
+redis.call('SET', KEYS[2], admit, 'PX', windowMs)
+return admit
 `.trim();
