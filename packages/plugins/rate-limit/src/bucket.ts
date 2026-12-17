@@ -1,30 +1,101 @@
-import { Store, type Identity } from '@envelop/rate-limiter';
-import {
-  getFieldIdentity,
-  getGraphQLRateLimiter,
-} from '@envelop/rate-limiter/get-graphql-rate-limiter';
+import parseDuration from 'parse-duration';
 import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import type { KeyValueCache } from '@graphql-mesh/types';
+import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { atomicConsume, isRedisCacheBackend } from './redis-atomic.js';
 
-class RateLimitMeshStore extends Store {
-  constructor(private cache: KeyValueCache) {
-    super();
-  }
+export type RateLimitCheckOptions = {
+  message?: string;
+  window?: string;
+  max?: number;
+  identityArgs?: readonly string[];
+  arrayLengthField?: string;
+  readOnly?: boolean;
+  uncountRejected?: boolean;
+};
 
-  private async getCacheKey(identity: Identity): Promise<string> {
-    const hash = await hashSHA256(
-      JSON.stringify([identity.contextIdentity, identity.fieldIdentity]),
-    );
-    return `rate-limit:sha256:${hash}`;
-  }
+export type RateLimitCheckFn = (
+  fieldName: string,
+  params: { args: Record<string, unknown>; context: string },
+  options: RateLimitCheckOptions,
+) => MaybePromise<string | undefined>;
 
-  async getForIdentity(identity: Identity): Promise<number[]> {
-    return (await this.cache.get(await this.getCacheKey(identity))) || [];
+/**
+ * Resolve lodash-style paths for identityArgs: `a.b`, `items[0].id`, `input["id"]`.
+ * Matches former `@envelop/rate-limiter` lookup.
+ */
+function tokenizePath(path: string): string[] {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < path.length) {
+    if (path[i] === '.') {
+      i += 1;
+      continue;
+    }
+    if (path[i] === '[') {
+      i += 1;
+      if (path[i] === '"' || path[i] === "'") {
+        const quote = path[i];
+        i += 1;
+        let key = '';
+        while (i < path.length && path[i] !== quote) {
+          if (path[i] === '\\' && i + 1 < path.length) {
+            i += 1;
+          }
+          key += path[i];
+          i += 1;
+        }
+        if (path[i] === quote) {
+          i += 1;
+        }
+        if (path[i] === ']') {
+          i += 1;
+        }
+        parts.push(key);
+        continue;
+      }
+      let index = '';
+      while (i < path.length && path[i] !== ']') {
+        index += path[i];
+        i += 1;
+      }
+      if (path[i] === ']') {
+        i += 1;
+      }
+      parts.push(index);
+      continue;
+    }
+    let segment = '';
+    while (i < path.length && path[i] !== '.' && path[i] !== '[') {
+      segment += path[i];
+      i += 1;
+    }
+    if (segment) {
+      parts.push(segment);
+    }
   }
+  return parts;
+}
 
-  async setForIdentity(identity: Identity, timestamps: number[], windowMs: number) {
-    await this.cache.set(await this.getCacheKey(identity), timestamps, { ttl: windowMs / 1000 });
+function getPath(obj: Record<string, unknown>, path: string): unknown {
+  let cur: unknown = obj;
+  for (const part of tokenizePath(path)) {
+    if (cur == null || typeof cur !== 'object') {
+      return undefined;
+    }
+    cur = (cur as Record<string, unknown>)[part];
   }
+  return cur;
+}
+
+/** Field identity segment (argument values when `identityArgs` is set). */
+export function getFieldIdentity(
+  fieldName: string,
+  identityArgs: readonly string[],
+  resolveArgs: Record<string, unknown>,
+): string {
+  const argsKey = identityArgs.map(arg => getPath(resolveArgs, arg));
+  return [fieldName, ...argsKey].join(':');
 }
 
 export function getBucketKey(
@@ -36,18 +107,113 @@ export function getBucketKey(
   return JSON.stringify([identifier, getFieldIdentity(fieldName, identityArgs ?? [], args)]);
 }
 
-export function createRateLimiter(cache: KeyValueCache) {
-  const rateLimiterFn = getGraphQLRateLimiter({
-    identifyContext: identity => identity,
-    store: new RateLimitMeshStore(cache),
-  });
+async function identityHash(contextIdentity: string, fieldIdentity: string): Promise<string> {
+  return hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
+}
+
+/**
+ * Cache key for Redis Lua (sorted set) and get/set (JSON timestamps).
+ * `{hash}` keeps the zset and `:idemp:` keys on one Redis Cluster slot.
+ */
+async function getBucketCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
+  const hash = await identityHash(contextIdentity, fieldIdentity);
+  return `rate-limit:sha256:{${hash}}`;
+}
+
+/** Portable admit via KeyValueCache get/set timestamp arrays. */
+function consumeViaGetSet(
+  cache: KeyValueCache,
+  key: string,
+  options: {
+    windowMs: number;
+    max: number;
+    cost: number;
+    readOnly?: boolean;
+    uncountRejected?: boolean;
+    timestamp: number;
+  },
+): MaybePromise<boolean> {
+  return handleMaybePromise(
+    () => cache.get(key) as MaybePromise<number[] | undefined>,
+    accessTimestamps => {
+      const filtered = (accessTimestamps ?? []).filter(
+        t => t + options.windowMs > options.timestamp,
+      );
+      const limitReached = filtered.length + options.cost > options.max;
+      const toStore = [
+        ...filtered,
+        ...(!options.uncountRejected || !limitReached
+          ? Array.from({ length: options.cost }, () => options.timestamp)
+          : []),
+      ];
+      return handleMaybePromise(
+        () =>
+          options.readOnly ? undefined : cache.set(key, toStore, { ttl: options.windowMs / 1000 }),
+        () => !limitReached,
+      );
+    },
+  );
+}
+
+/**
+ * Mesh-owned limiter: RedisCache gets atomic Lua via the plugin adapter;
+ * every other KeyValueCache uses get/set (+ pendingBuckets serialization).
+ */
+export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
-  const checkRateLimit: typeof rateLimiterFn = (fieldName, params, options) => {
+  // One duck-type: Redis needs Lua for cross-instance atomicity; get/set over-admits there.
+  const useRedis = isRedisCacheBackend(cache);
+
+  const runCheck: RateLimitCheckFn = (fieldName, params, options) => {
+    const windowMs = parseWindowMs(options.window);
+    const identityArgs = options.identityArgs ?? [];
+    const fieldIdentity = getFieldIdentity(fieldName, identityArgs, params.args);
+    const contextIdentity = String(params.context);
+    const maxCalls = Number(options.max) || 5;
+    const callCount =
+      (options.arrayLengthField &&
+        (getPath(params.args, options.arrayLengthField) as { length?: number } | undefined)
+          ?.length) ||
+      1;
+    const timestamp = Date.now();
+    const limitedMessage = options.message || `You are trying to access '${fieldName}' too often`;
+
+    const admit = (): MaybePromise<boolean> => {
+      return handleMaybePromise(
+        () => getBucketCacheKey(contextIdentity, fieldIdentity),
+        key => {
+          if (useRedis) {
+            return atomicConsume(cache, {
+              key,
+              windowMs,
+              max: maxCalls,
+              cost: callCount,
+              uncountRejected: options.uncountRejected,
+              readOnly: options.readOnly,
+              timestamp,
+            });
+          }
+          return consumeViaGetSet(cache, key, {
+            windowMs,
+            max: maxCalls,
+            cost: callCount,
+            readOnly: options.readOnly,
+            uncountRejected: options.uncountRejected,
+            timestamp,
+          });
+        },
+      );
+    };
+
+    return handleMaybePromise(admit, admitted => (admitted ? undefined : limitedMessage));
+  };
+
+  const checkRateLimit: RateLimitCheckFn = (fieldName, params, options) => {
     const bucket = getBucketKey(fieldName, params.context, params.args, options.identityArgs);
     const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
     const current = previous
       .catch(() => undefined)
-      .then(() => rateLimiterFn(fieldName, params, options));
+      .then(() => runCheck(fieldName, params, options));
     pendingBuckets.set(bucket, current);
     return current.finally(() => {
       if (pendingBuckets.get(bucket) === current) {
@@ -56,4 +222,73 @@ export function createRateLimiter(cache: KeyValueCache) {
     });
   };
   return checkRateLimit;
+}
+
+/**
+ * ISO-8601 duration (`P…` / `P…T…`). Months ≈ 30d, years ≈ 365d.
+ * Fractional components allowed (`P0.5M`). Never fall through to `parse-duration`
+ * for `P…` strings — that library reads `M` as minutes (`P0.5M` → 30s).
+ */
+/** Max window ms Redis `PEXPIRE` / JS safe integers can represent. */
+const MAX_WINDOW_MS = Number.MAX_SAFE_INTEGER;
+
+function parseIso8601PeriodMs(input: string): number | undefined {
+  if (!/^P/i.test(input)) {
+    return undefined;
+  }
+  // When `T` is present, require at least one time component (`P1DT` is invalid).
+  const match = input.match(
+    /^P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?=\d)(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i,
+  );
+  if (!match) {
+    return undefined;
+  }
+  const [, years, months, weeks, days, hours, minutes, seconds] = match;
+  if (![years, months, weeks, days, hours, minutes, seconds].some(Boolean)) {
+    return undefined;
+  }
+  const ms =
+    (Number(years) || 0) * 365 * 86_400_000 +
+    (Number(months) || 0) * 30 * 86_400_000 +
+    (Number(weeks) || 0) * 7 * 86_400_000 +
+    (Number(days) || 0) * 86_400_000 +
+    (Number(hours) || 0) * 3_600_000 +
+    (Number(minutes) || 0) * 60_000 +
+    (Number(seconds) || 0) * 1_000;
+  return Number.isFinite(ms) && ms > 0 && ms <= MAX_WINDOW_MS ? ms : undefined;
+}
+
+/**
+ * Mesh `@rateLimit(window:)` grammar: parse-duration (units, compounds, clock)
+ * plus ISO-8601 periods. Whole positive milliseconds only.
+ */
+export function parseWindowMs(window: string | undefined): number {
+  if (!window) {
+    return 60_000;
+  }
+  const trimmed = window.trim();
+  if (!trimmed || trimmed.length > 100) {
+    return 60_000;
+  }
+  // `P…` is ISO-only: never hand off to parse-duration (wrong unit for M/D).
+  if (/^P/i.test(trimmed)) {
+    const isoMs = parseIso8601PeriodMs(trimmed);
+    if (isoMs != null) {
+      return Math.max(1, Math.round(isoMs));
+    }
+    return 60_000;
+  }
+  // Legacy Envelop/`ms` alias: parse-duration knows `ms` but not `msec`.
+  const forParse = trimmed.replace(/msec\b/gi, 'ms');
+  const parsed = parseDuration(forParse);
+  if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) {
+    const rounded = Math.max(1, Math.round(parsed));
+    return rounded <= MAX_WINDOW_MS ? rounded : 60_000;
+  }
+  const asNumber = Number(trimmed);
+  if (Number.isFinite(asNumber) && asNumber > 0) {
+    const rounded = Math.max(1, Math.round(asNumber));
+    return rounded <= MAX_WINDOW_MS ? rounded : 60_000;
+  }
+  return 60_000;
 }

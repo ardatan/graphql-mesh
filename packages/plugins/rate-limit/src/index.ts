@@ -19,18 +19,19 @@ import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
 import { createRateLimiter, getBucketKey } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
+import { resolveBucketIdentity } from './identity.js';
 import { buildInterpolatorData, defaultIdentify, templateUsesParent } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
 
-export type { RateLimitConfig, RateLimitPluginOptions } from './options.js';
+export type { IdentifyFn, RateLimitConfig, RateLimitPluginOptions } from './options.js';
 
 export default function useMeshRateLimit({
   config = [],
   cache,
 }: RateLimitPluginOptions): MeshPlugin<any> {
-  // Keep the shared limiter's window, cost and store behavior, but adapt Mesh
-  // templates here so its synthetic identifier argument never reaches messages.
+  // Mesh-owned limiter (Redis atomic adapter or get/set). Adapt Mesh templates
+  // here so a synthetic identifier argument never reaches messages.
   const checkRateLimit = createRateLimiter(cache);
   const getRateLimitConfig = createRateLimitConfigGetter(config);
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
@@ -143,12 +144,8 @@ export default function useMeshRateLimit({
       type: info.parentType,
       field: resolved.field,
     });
-    const identifier =
-      options.identifier != null
-        ? String(stringInterpolator.parse(options.identifier, data) ?? '')
-        : String(defaultIdentify(context));
+    const { identifier, identityArgs } = resolveBucketIdentity(options, context, fieldArgs, data);
     const fieldName = `${info.parentType.name}.${info.fieldName}`;
-    const identityArgs = options.identifier != null ? [] : options.identityArgs;
     const responsePath = responsePathFromInfo(info.path);
     const message = String(
       stringInterpolator.parse(options.message ?? `Rate limit of "${fieldName}" exceeded`, data),
@@ -254,12 +251,13 @@ export default function useMeshRateLimit({
               type,
               field,
             });
-            const identifier =
-              options.identifier != null
-                ? String(stringInterpolator.parse(options.identifier, data) ?? '')
-                : String(defaultIdentify(context));
+            const { identifier, identityArgs } = resolveBucketIdentity(
+              options,
+              context,
+              fieldArgs,
+              data,
+            );
             const fieldName = `${type.name}.${field.name}`;
-            const identityArgs = options.identifier != null ? [] : options.identityArgs;
             // Capture argument effects without requiring JSON serializable scalar values.
             const cost =
               (options.arrayLengthField &&
@@ -288,8 +286,8 @@ export default function useMeshRateLimit({
                 {
                   ...options,
                   max: Number(options.max),
-                  // An explicit identifier is the complete key. Only the legacy
-                  // path appends identityArgs to the default viewer identity.
+                  // An explicit identifier or identifyFn is the complete key. Only the
+                  // default-viewer path appends identityArgs.
                   identityArgs,
                   message,
                 },

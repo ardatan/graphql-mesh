@@ -6,14 +6,22 @@ import { Callout, Cards } from '@theguild/components'
 
 # Rate limiting
 
-Rate limits protect Hive Gateway (and upstreams) at the **field** level -- GraphQL clients pick
-fields, so HTTP-only throttles are not enough. Two complementary approaches on Hive Gateway:
+Rate limits protect Hive Gateway (and upstreams) at the **field** level. GraphQL clients pick
+fields, so HTTP-only throttles are not enough. Two complementary approaches:
 
-1. Programmatic rules in `gateway.config.ts`
+1. Programmatic rules in `gateway.config.ts` (`rateLimiting.config`)
 2. `@rateLimit` annotations on subgraph SDL (survives Mesh Compose via `@composeDirective`)
 
 Full gateway reference:
 [Hive Gateway rate limiting](https://the-guild.dev/graphql/hive/docs/gateway/other-features/security/rate-limiting).
+
+<Callout type="info">
+  Hive Gateway will switch its built-in field limiter to `@graphql-mesh/plugin-rate-limit` so
+  Gateway and Mesh share one admit path (identify API, Mesh window grammar, Redis Lua sliding
+  window). Until that cutover, programmatic `rateLimiting` and the current Gateway directive path
+  still use the Gateway built-in. Prefer the Mesh `@rateLimit` / interpolator examples below for new
+  subgraph SDL; they match the Mesh plugin and the post-cutover Gateway path.
+</Callout>
 
 ## Enable on Hive Gateway
 
@@ -31,10 +39,23 @@ export const gatewayConfig = defineGatewayConfig({
 Multi-instance deployments share a Redis (or other) cache so counters are not per-process (see the
 Hive Gateway rate limiting page).
 
+When upgrading or rolling back to a Mesh (or post-cutover Gateway) build that stores Redis
+rate-limit buckets as sorted sets, stop all old writers, delete physical `rate-limit:*` keys
+(include any Redis/`ioredis` `keyPrefix`, e.g. `tenant:rate-limit:*` when `?keyPrefix=tenant:`),
+then start only the target version. A Redis restart alone does not clear keys when RDB/AOF
+persistence is enabled. Mixed old/new writers under the same key names fail (WRONGTYPE) or reset
+quotas. Redis ACL needs `EVAL` (or `+@scripting`) plus `GET`, `SET`, `TIME`, `ZADD`, `ZREM`,
+`ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, and `DEL` (hash-tagged `rate-limit:sha256:{…}`
+buckets and `:idemp:` keys). Keep Mesh clocks within ~10s of Redis `TIME` (idempotency floor +
+slack): a lagging client clock can deny a fresh request before it charges. Bound request **rate**
+and bulk **array size** at ingress — each mutating attempt (including denies) retains an idempotency
+key for at least the quota window.
+
 ## Annotate subgraph SDL
 
 `@rateLimit` is defined on the subgraph, imported with `@link`, and registered with
-`@composeDirective` so composition keeps it:
+`@composeDirective` so composition keeps it. The directive comes from the Mesh
+[rate-limit specification](https://specs.graphql-mesh.dev/rate-limit/v0.1):
 
 ```graphql
 extend schema
@@ -86,20 +107,22 @@ key into client-facing text.
 `@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
 (`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`.
 
-| Arg                | Role                                                                  |
-| ------------------ | --------------------------------------------------------------------- |
-| `window`           | Human duration (`"1s"`, `"1m"`, `"1h"`, ...)                          |
-| `max`              | Max calls in that window                                              |
-| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`) |
-| `message`          | Error message when exceeded. Same interpolator as `identifier`        |
-| `arrayLengthField` | Count array length as N calls (bulk mutations)                        |
+| Arg                | Role                                                                                                                                                                                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `window`           | Human duration. Mesh plugin (and post-cutover Gateway): simple units, compounds, clock, ISO periods (`"1m"`, `"1h 30m"`, `"P1D"`). Current Gateway built-in programmatic/`ms` path is narrower until cutover. Prefer simple units unless a compound window is intentional. |
+| `max`              | Max calls in that window                                                                                                                                                                                                                                                   |
+| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                                                                      |
+| `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                                                                             |
+| `arrayLengthField` | Count array length as N calls (bulk mutations). Bound request rate and array size at ingress; Redis Lua expands one member per item and keeps an idempotency key per attempt.                                                                                              |
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
 (or edit after generate).
 
 <Callout type="info">
   Programmatic `rateLimiting.config` fits when limits are ops-owned and should not live in subgraph
-  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field.
+  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field. Programmatic
+  rules today use Gateway built-in identity (`identifier` / `identifyFn` / `identityArgs`); after
+  cutover they share the Mesh plugin admit path.
 </Callout>
 
 ## Related

@@ -9511,7 +9511,6 @@ __metadata:
   resolution: "@graphql-mesh/plugin-rate-limit@workspace:packages/plugins/rate-limit"
   dependencies:
     "@envelop/core": "npm:^6.0.1"
-    "@envelop/rate-limiter": "npm:^11.0.2"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/hash-sha256": "npm:^0.0.1"
     "@graphql-mesh/string-interpolation": "npm:^0.6.4"
@@ -9521,6 +9520,7 @@ __metadata:
     "@types/picomatch": "npm:^4.0.3"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
+    parse-duration: "npm:^2.1.11"
     picomatch: "npm:^4.0.7"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -36508,6 +36508,13 @@ __metadata:
   version: 0.1.0
   resolution: "parse-duration-ms@npm:0.1.0"
   checksum: 10c0/c36cf2d0bdb475cddf5bc2f2b74d4f4bca8496eea45683a7419e202ffb914aee431f6c1718243c36e7a17483726379a3060c64add5e3cc45c823cad13866ca83
+  languageName: node
+  linkType: hard
+
+"parse-duration@npm:^2.1.11":
+  version: 2.1.11
+  resolution: "parse-duration@npm:2.1.11"
+  checksum: 10c0/a326da4846d3f717caad5d7754ad843a7d41cf56967b71c868c07a145d542c810ed3d4b48021f80ecd297f04095a5f4f0fd9310b86c4fe7e78b9f90a25081810
   languageName: node
   linkType: hard
 
