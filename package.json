@@ -255,6 +255,17 @@
     "xml2js": "^0.6.0",
     "zod": "^4.6.6"
   },
+  "dependenciesMeta": {
+    "cpu-features": {
+      "built": false
+    },
+    "ssh2": {
+      "built": false
+    },
+    "unix-dgram": {
+      "built": false
+    }
+  },
   "lint-staged": {
     "packages/**/src/**/*.{ts,tsx}": [
       "eslint --fix"

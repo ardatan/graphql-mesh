@@ -28920,6 +28920,13 @@ __metadata:
     vite: "npm:8.4.2"
     vitest: "npm:5.1.2"
     wrangler: "npm:4.158.0"
+  dependenciesMeta:
+    cpu-features:
+      built: false
+    ssh2:
+      built: false
+    unix-dgram:
+      built: false
   languageName: unknown
   linkType: soft
 
