@@ -1,266 +1,128 @@
 /**
- * Package CHANGELOG.md helpers for /changelogs/* pages.
- * Slug scheme matches the old Guild Mesh site: packages/plugins/jwt → /changelogs/plugins/jwt.
+ * Build /changelogs/* from GitHub Releases (not local CHANGELOG.md).
  *
- * Source of truth is each package's CHANGELOG.md — already written by
- * `@changesets/changelog-github` (same dialect as GitHub Release package
- * sections). We do not fetch GitHub Releases (multi-package blobs, network at
- * build, incomplete history). Instead we normalize that markdown so Marked
- * can render nested headings, fences, and lists outside awkward list items.
+ * Release tooling (changesets + createGithubReleases: true) publishes one
+ * Release per package version with clean markdown from
+ * scripts/changelog-github-mesh.mjs. Historical aggregate `release-*` bodies
+ * are split on `## name@version`. Old per-package `@name@version` Releases
+ * are included as-is.
+ *
+ * Requires network. Set GITHUB_TOKEN (or GH_TOKEN) for rate limits — website
+ * CI exports GITHUB_TOKEN. Tests may set MESH_CHANGELOG_RELEASES_FIXTURE to a
+ * JSON file of { tag_name, body, published_at, html_url }[].
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = join(__dirname, '..');
 const packagesDir = join(websiteRoot, '..', 'packages');
+const generatedDir = join(websiteRoot, 'src/generated/changelogs');
 const manifestPath = join(websiteRoot, 'src/generated/changelogs-manifest.json');
-
-const THANKS_LINE = /^(\s*)Thanks (\[@[^\]]+\]\([^)]+\))! - (.*)$/;
-const TOP_BULLET = /^- /;
-const CHANGE_HEADING = /^### (Major|Minor|Patch) Changes\s*$/;
-const SECTION_HEADING = /^#{1,3} /;
+const REPO = process.env.MESH_CHANGELOG_GITHUB_REPO || 'ardatan/graphql-mesh';
+const API = `https://api.github.com/repos/${REPO}/releases`;
 
 /**
- * Strip package H1 and demote release H1s (outside fences).
+ * Light cleanup of historical Release bodies (escaped brackets from older
+ * aggregate generators). New Releases from changelog-github-mesh need none.
  * @param {string} markdown
  */
-function stripPackageTitle(markdown) {
-  const lines = markdown.trim().split('\n');
-  if (/^ {0,3}# /.test(lines[0] ?? '') && !/\d+\.\d+/.test(lines[0])) lines.shift();
-  let fence = null;
-  return lines
-    .map(line => {
-      const opening = line.match(/^\s*(`{3,}|~{3,})/);
-      if (opening) {
-        if (fence === null) fence = opening[1];
-        else if (line.trim().startsWith(fence)) fence = null;
-        return line;
-      }
-      return fence === null ? line.replace(/^( {0,3})# /, '$1## ') : line;
-    })
-    .join('\n')
+export function normalizeReleaseMarkdown(markdown) {
+  return String(markdown)
+    .replace(/\\+([\[\]])/g, '$1')
+    .replace(/^- {2,}/gm, '- ')
     .trim();
 }
 
-/** GitHub Release bodies sometimes escape brackets as `\[`. */
-function unescapeReleaseMarkdown(markdown) {
-  return markdown.replace(/\\+([\[\]])/g, '$1');
-}
-
-/** Remove a fixed leading indent from continuation lines. */
-function dedentLines(lines, spaces = 2) {
-  const prefix = ' '.repeat(spaces);
-  return lines.map(l => (l.startsWith(prefix) ? l.slice(spaces) : l));
+/**
+ * @param {string} tag
+ * @returns {{ name: string, version: string } | null}
+ */
+export function parsePackageTag(tag) {
+  const at = tag.lastIndexOf('@');
+  if (at <= 0) return null;
+  const name = tag.slice(0, at);
+  const version = tag.slice(at + 1);
+  if (!name || !version || version.includes('/')) return null;
+  if (name.startsWith('@') && !name.includes('/')) return null;
+  return { name, version };
 }
 
 /**
- * Headings inside a changeset bullet must not compete with version / change-type
- * headings once the entry is lifted out of the list.
- * @param {string[]} lines
+ * Split an aggregate Release body into package version sections.
+ * @param {string} body
+ * @returns {{ name: string, version: string, content: string }[]}
  */
-function demoteEntryHeadings(lines) {
-  let fence = null;
-  return lines.map(line => {
-    const opening = line.match(/^\s*(`{3,}|~{3,})/);
-    if (opening) {
-      if (fence === null) fence = opening[1];
-      else if (line.trim().startsWith(fence)) fence = null;
-      return line;
-    }
-    if (fence !== null) return line;
-    return line.replace(/^( {0,3})(#{1,4}) /, (_, sp, hashes) => `${sp}${hashes}## `);
+export function splitAggregateReleaseBody(body) {
+  const text = normalizeReleaseMarkdown(body);
+  const heading = /^## (.+)@([^@\s]+)\s*$/gm;
+  /** @type {{ name: string, version: string, start: number, headingEnd: number }[]} */
+  const hits = [];
+  let m;
+  while ((m = heading.exec(text))) {
+    hits.push({
+      name: m[1],
+      version: m[2],
+      start: m.index,
+      headingEnd: m.index + m[0].length,
+    });
+  }
+  return hits.map((hit, i) => {
+    const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
+    return {
+      name: hit.name,
+      version: hit.version,
+      content: text.slice(hit.headingEnd, end).trim(),
+    };
   });
 }
 
 /**
- * Expand one `@changesets/changelog-github` bullet into a page-friendly block.
- * @param {string[]} entryLines raw lines including the leading `- …`
+ * @param {string} a
+ * @param {string} b
  */
-function expandChangesetEntry(entryLines) {
-  if (entryLines.length === 0) return '';
-
-  // Dependency-only bumps: keep compact, just tidy whitespace / escapes.
-  if (/^- +\s*Updated dependencies\b/.test(entryLines[0])) {
-    return dedentLines(
-      entryLines.map(l => l.replace(/^- {2,}/, '- ').replace(/^ {4}- {2,}/, '  - ')),
-      2,
-    )
-      .join('\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-  }
-
-  const links = [];
-  let thanksUser = '';
-  let title = '';
-  let bodyStart = 0;
-
-  for (let i = 0; i < entryLines.length; i++) {
-    const line = entryLines[i];
-    const thanks = line.match(THANKS_LINE);
-    if (thanks) {
-      thanksUser = thanks[2];
-      title = thanks[3].trim();
-      bodyStart = i + 1;
-      for (let j = 0; j < i; j++) {
-        const chunk = entryLines[j].replace(/^- /, '').trim();
-        for (const m of chunk.matchAll(/\[[^\]]+\]\([^)]+\)/g)) links.push(m[0]);
-      }
-      break;
+function compareVersionsDesc(a, b) {
+  const pa = a.split(/[.-]/).map(x => (/^\d+$/.test(x) ? Number(x) : x));
+  const pb = b.split(/[.-]/).map(x => (/^\d+$/.test(x) ? Number(x) : x));
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const x = pa[i];
+    const y = pb[i];
+    if (x === undefined) return 1;
+    if (y === undefined) return -1;
+    if (typeof x === 'number' && typeof y === 'number') {
+      if (x !== y) return y - x;
+      continue;
     }
+    const sx = String(x);
+    const sy = String(y);
+    if (sx !== sy) return sx < sy ? 1 : -1;
   }
-
-  // No Thanks line — leave as a normal list item.
-  if (!thanksUser) {
-    return entryLines.join('\n');
-  }
-
-  let contentLines = entryLines.slice(bodyStart);
-  // Soft-wrapped summary after `! -` becomes one heading (first sentence) + optional lead.
-  let heading = title.replace(/^#+\s*/, '').trim();
-  /** @type {string[]} */
-  let lead = [];
-  if (!title.startsWith('#') && heading) {
-    const summaryParts = [heading];
-    let idx = 0;
-    for (; idx < contentLines.length; idx++) {
-      const l = contentLines[idx];
-      if (l.trim() === '') {
-        idx++;
-        break;
-      }
-      if (/^\s{0,3}(#{1,6}\s|```|~~~)/.test(l)) break;
-      if (/^\s{2}- |\s{2}\* |\s{2}\d+\. /.test(l)) break;
-      if (/^\s{2}\S/.test(l)) {
-        summaryParts.push(l.trim());
-        continue;
-      }
-      break;
-    }
-    const fullSummary = summaryParts.join(' ').replace(/\s+/g, ' ').trim();
-    const sentence = fullSummary.match(/^(.+?[.!?])(?:\s+|$)([\s\S]*)/);
-    if (sentence) {
-      heading = sentence[1].trim();
-      const rest = sentence[2].trim();
-      lead = rest ? [rest] : [];
-    } else {
-      heading = fullSummary;
-    }
-    contentLines = contentLines.slice(idx);
-  }
-
-  const dedented = demoteEntryHeadings(dedentLines(contentLines, 2));
-  while (dedented[0]?.trim() === '') dedented.shift();
-
-  const meta = [...links, `Thanks ${thanksUser}`].join(' · ');
-  const parts = [];
-  if (heading) parts.push(`#### ${heading}`, '');
-  if (meta) parts.push(meta, '');
-  if (lead.length) parts.push(lead.join('\n'), '');
-  if (dedented.length) parts.push(dedented.join('\n').trimEnd());
-  return parts.join('\n').trim();
+  return 0;
 }
 
 /**
- * Walk markdown and expand top-level changelog-github bullets under change headings.
- * @param {string} markdown
- */
-function expandChangesetEntries(markdown) {
-  const lines = markdown.split('\n');
-  /** @type {string[]} */
-  const out = [];
-  let i = 0;
-  let inChangeSection = false;
-
-  const flushEntry = (/** @type {string[]} */ entry) => {
-    if (!entry.length) return;
-    const block = expandChangesetEntry(entry);
-    if (block) {
-      if (out.length && out[out.length - 1] !== '') out.push('');
-      out.push(block);
-      out.push('');
-    }
-  };
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    if (CHANGE_HEADING.test(line)) {
-      inChangeSection = true;
-      out.push(line);
-      i++;
-      continue;
-    }
-
-    if (SECTION_HEADING.test(line) && !CHANGE_HEADING.test(line)) {
-      inChangeSection = /^## /.test(line) ? false : inChangeSection;
-      // ### something else ends the change bullet region
-      if (/^### /.test(line)) inChangeSection = false;
-      out.push(line);
-      i++;
-      continue;
-    }
-
-    if (inChangeSection && TOP_BULLET.test(line)) {
-      /** @type {string[]} */
-      const entry = [line];
-      i++;
-      while (i < lines.length) {
-        const next = lines[i];
-        if (TOP_BULLET.test(next)) break;
-        if (SECTION_HEADING.test(next)) break;
-        // Blank line: keep inside entry (changelog-github separates paragraphs with blanks).
-        entry.push(next);
-        i++;
-      }
-      // Trim trailing blanks from entry so section spacing stays clean.
-      while (entry.length > 1 && entry[entry.length - 1].trim() === '') entry.pop();
-      flushEntry(entry);
-      continue;
-    }
-
-    out.push(line);
-    i++;
-  }
-
-  return out
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/**
- * Normalize `@changesets/changelog-github` / GitHub Release markdown for the site.
- * @param {string} markdown
- */
-export function changelogBody(markdown) {
-  return expandChangesetEntries(unescapeReleaseMarkdown(stripPackageTitle(markdown)));
-}
-
-/**
- * @typedef {{ slug: string, name: string, packageDir: string, changelogPath: string }} ChangelogEntry
+ * @typedef {{ slug: string, name: string, packageDir: string }} PackageRow
  */
 
 /**
  * @param {string} packagesRoot
- * @returns {ChangelogEntry[]}
+ * @returns {PackageRow[]}
  */
 export function listChangelogPackages(packagesRoot) {
-  /** @type {ChangelogEntry[]} */
+  /** @type {PackageRow[]} */
   const entries = [];
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name === 'dist') continue;
       const packageDir = join(dir, entry.name);
-      const changelogPath = join(packageDir, 'CHANGELOG.md');
       const manifest = join(packageDir, 'package.json');
-      if (existsSync(changelogPath) && existsSync(manifest)) {
+      if (existsSync(manifest)) {
         const { name, private: isPrivate } = JSON.parse(readFileSync(manifest, 'utf8'));
         if (name && !isPrivate) {
           const slug = relative(packagesRoot, packageDir).replace(/\\/g, '/');
-          entries.push({ slug, name, packageDir, changelogPath });
+          entries.push({ slug, name, packageDir });
         }
       }
       walk(packageDir);
@@ -271,42 +133,189 @@ export function listChangelogPackages(packagesRoot) {
 }
 
 /**
- * @param {string} packagesRoot
- * @returns {{ count: number, slugs: string[], entries: ChangelogEntry[] }}
+ * @returns {Promise<{ tag_name: string, body: string | null, published_at: string, html_url: string }[]>}
  */
-export function collectChangelogs(packagesRoot = packagesDir) {
-  const entries = listChangelogPackages(packagesRoot);
-  return { count: entries.length, slugs: entries.map(e => e.slug), entries };
+export async function fetchGithubReleases() {
+  const fixture = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
+  if (fixture) {
+    return JSON.parse(readFileSync(fixture, 'utf8'));
+  }
+
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
+  /** @type {{ tag_name: string, body: string | null, published_at: string, html_url: string }[]} */
+  const all = [];
+  let page = 1;
+  const perPage = 100;
+
+  for (;;) {
+    const url = `${API}?per_page=${perPage}&page=${page}`;
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'graphql-mesh-website-changelogs',
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`GitHub Releases ${res.status} for ${url}: ${text.slice(0, 200)}`);
+    }
+    const batch = await res.json();
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    for (const r of batch) {
+      all.push({
+        tag_name: r.tag_name,
+        body: r.body,
+        published_at: r.published_at,
+        html_url: r.html_url,
+      });
+    }
+    if (batch.length < perPage) break;
+    page += 1;
+    if (page > 500) throw new Error('GitHub Releases pagination exceeded 500 pages');
+  }
+  return all;
 }
 
-/** Write a small manifest the App Router page imports at build time. */
-function main() {
+/**
+ * @param {{ tag_name: string, body: string | null, published_at: string, html_url: string }[]} releases
+ * @returns {Map<string, { version: string, content: string, publishedAt: string, htmlUrl: string }[]>}
+ */
+export function releasesByPackageName(releases) {
+  /** @type {Map<string, { version: string, content: string, publishedAt: string, htmlUrl: string }[]>} */
+  const map = new Map();
+  const push = (name, version, content, publishedAt, htmlUrl) => {
+    if (!name || !version || !content.trim()) return;
+    const list = map.get(name) ?? [];
+    list.push({
+      version,
+      content: normalizeReleaseMarkdown(content),
+      publishedAt,
+      htmlUrl,
+    });
+    map.set(name, list);
+  };
+
+  for (const release of releases) {
+    const body = release.body || '';
+    const tag = release.tag_name;
+    if (tag.startsWith('release-')) {
+      for (const section of splitAggregateReleaseBody(body)) {
+        push(
+          section.name,
+          section.version,
+          section.content,
+          release.published_at,
+          release.html_url,
+        );
+      }
+      continue;
+    }
+    const parsed = parsePackageTag(tag);
+    if (parsed) {
+      push(parsed.name, parsed.version, body, release.published_at, release.html_url);
+    }
+  }
+
+  for (const [name, list] of map) {
+    list.sort((a, b) => {
+      const t = Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+      if (t !== 0) return t;
+      return compareVersionsDesc(a.version, b.version);
+    });
+    const seen = new Set();
+    const deduped = [];
+    for (const row of list) {
+      if (seen.has(row.version)) continue;
+      seen.add(row.version);
+      deduped.push(row);
+    }
+    deduped.sort((a, b) => compareVersionsDesc(a.version, b.version));
+    map.set(name, deduped);
+  }
+  return map;
+}
+
+/**
+ * @param {{ version: string, content: string, htmlUrl: string }[]} versions
+ */
+export function assemblePackageChangelog(versions) {
+  if (!versions.length) return '';
+  return versions
+    .map(v => {
+      const content = v.content.replace(/^\s*## .+\n+/, '').trim();
+      return [`## ${v.version}`, '', content].join('\n');
+    })
+    .join('\n\n')
+    .trim();
+}
+
+/**
+ * @param {string} packagesRoot
+ */
+export async function collectChangelogs(packagesRoot = packagesDir) {
+  const packages = listChangelogPackages(packagesRoot);
+  const releases = await fetchGithubReleases();
+  const byName = releasesByPackageName(releases);
+
+  /** @type {{ slug: string, name: string, bodyPath: string, releaseCount: number }[]} */
+  const entries = [];
+
+  if (existsSync(generatedDir)) rmSync(generatedDir, { recursive: true, force: true });
+  mkdirSync(generatedDir, { recursive: true });
+
+  for (const pkg of packages) {
+    const versions = byName.get(pkg.name) ?? [];
+    const body =
+      assemblePackageChangelog(versions) || 'No GitHub Releases found for this package yet.';
+    const bodyPath = join(generatedDir, `${pkg.slug}.md`);
+    mkdirSync(dirname(bodyPath), { recursive: true });
+    writeFileSync(bodyPath, `${body}\n`);
+    entries.push({
+      slug: pkg.slug,
+      name: pkg.name,
+      bodyPath: relative(websiteRoot, bodyPath).replace(/\\/g, '/'),
+      releaseCount: versions.length,
+    });
+  }
+
+  return { count: entries.length, entries, releaseCount: releases.length };
+}
+
+async function main() {
   if (!existsSync(packagesDir)) {
     throw new Error(`packages/ not found next to website/ (expected ${packagesDir})`);
   }
-  const { count, entries } = collectChangelogs(packagesDir);
+  const { count, entries, releaseCount } = await collectChangelogs(packagesDir);
   mkdirSync(dirname(manifestPath), { recursive: true });
   writeFileSync(
     manifestPath,
     `${JSON.stringify(
       {
-        packagesDir: relative(websiteRoot, packagesDir).replace(/\\/g, '/'),
-        entries: entries.map(({ slug, name, changelogPath }) => ({
+        source: 'github-releases',
+        repo: REPO,
+        releaseCount,
+        entries: entries.map(({ slug, name, bodyPath, releaseCount: n }) => ({
           slug,
           name,
-          // Path relative to website/ so the page can resolve it at build time.
-          changelogPath: relative(websiteRoot, changelogPath).replace(/\\/g, '/'),
+          bodyPath,
+          releaseCount: n,
         })),
       },
       null,
       2,
     )}\n`,
   );
-  console.log(`Wrote ${count} changelog entries to src/generated/changelogs-manifest.json`);
+  console.log(
+    `Wrote ${count} changelog pages from ${releaseCount} GitHub Releases → src/generated/changelogs/`,
+  );
 }
 
 const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
-
 if (isDirectRun) {
-  main();
+  main().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+  });
 }

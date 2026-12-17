@@ -1,6 +1,6 @@
 /**
  * Parser-backed allowlist after Marked, before dangerouslySetInnerHTML.
- * CHANGELOG.md is repo-reviewed; this still enforces an inert HTML subset.
+ * Release note markdown is repo-reviewed; this still enforces an inert HTML subset.
  */
 import sanitizeHtml from 'sanitize-html';
 

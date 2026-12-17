@@ -13,7 +13,7 @@
     "example-*"
   ],
   "changelog": [
-    "@changesets/changelog-github",
+    "./scripts/changelog-github-mesh.mjs",
     {
       "repo": "ardatan/graphql-mesh"
     }

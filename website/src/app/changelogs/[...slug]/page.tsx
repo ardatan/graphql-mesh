@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { marked } from 'marked';
-import { changelogBody } from '../../../../scripts/collect-changelogs.mjs';
 import { breadcrumbLd, JsonLd, techArticleLd } from '../../../components/json-ld';
 import manifest from '../../../generated/changelogs-manifest.json';
 import { sanitizeChangelogHtml } from '../sanitize-changelog-html.mjs';
@@ -46,12 +45,12 @@ export default async function ChangelogPage({ params }: { params: Promise<{ slug
   const entry = entryForSlug(slug);
   if (!entry) notFound();
 
-  const raw = readFileSync(join(process.cwd(), entry.changelogPath), 'utf8');
-  const body = changelogBody(raw) || 'No published releases yet.';
+  const raw = readFileSync(join(process.cwd(), entry.bodyPath), 'utf8');
+  const body = raw.trim() || 'No GitHub Releases found for this package yet.';
   const html = sanitizeChangelogHtml(await marked.parse(body, { gfm: true, breaks: false }));
   const path = `/changelogs/${entry.slug}`;
   const description = `Changelog for ${entry.name}: every release with its changes and the pull requests behind them.`;
-  const githubUrl = `https://github.com/ardatan/graphql-mesh/blob/master/packages/${entry.slug}/CHANGELOG.md`;
+  const releasesUrl = `https://github.com/ardatan/graphql-mesh/releases?q=${encodeURIComponent(entry.name)}`;
 
   return (
     <>
@@ -71,18 +70,17 @@ export default async function ChangelogPage({ params }: { params: Promise<{ slug
       >
         <p className="mb-3 text-sm text-neutral-500 dark:text-neutral-400">
           <a
-            href={githubUrl}
+            href={releasesUrl}
             className="font-medium text-blue-700 underline underline-offset-2 hover:no-underline dark:text-blue-300"
           >
-            Source CHANGELOG.md on GitHub
+            GitHub Releases for {entry.name}
           </a>
         </p>
         <h1 className="mb-2 text-3xl font-semibold tracking-tight text-green-1000 dark:text-white md:text-4xl">
           {entry.name}
         </h1>
         <p className="mb-10 text-base text-neutral-600 dark:text-neutral-400">
-          Release notes from changesets (same GitHub Release markdown), normalized for reading on
-          this site.
+          Release notes from GitHub Releases (changesets), assembled for this package.
         </p>
         <div className="changelog-body" dangerouslySetInnerHTML={{ __html: html }} />
       </article>
