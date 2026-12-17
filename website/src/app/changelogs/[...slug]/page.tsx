@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { marked } from 'marked';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { breadcrumbLd, JsonLd, techArticleLd } from '../../../components/json-ld';
+import { marked } from 'marked';
 import { changelogBody } from '../../../../scripts/collect-changelogs.mjs';
+import { breadcrumbLd, JsonLd, techArticleLd } from '../../../components/json-ld';
 import manifest from '../../../generated/changelogs-manifest.json';
+import './changelog.css';
 
 type ChangelogRow = (typeof manifest.entries)[number];
 
@@ -39,11 +40,7 @@ export async function generateMetadata({
   };
 }
 
-export default async function ChangelogPage({
-  params,
-}: {
-  params: Promise<{ slug: string[] }>;
-}) {
+export default async function ChangelogPage({ params }: { params: Promise<{ slug: string[] }> }) {
   const { slug } = await params;
   const entry = entryForSlug(slug);
   if (!entry) notFound();
@@ -69,18 +66,23 @@ export default async function ChangelogPage({
       />
       <article
         data-pagefind-ignore="all"
-        className="mx-auto w-full max-w-3xl px-4 py-10 md:px-6"
+        className="changelog-page mx-auto w-full max-w-3xl px-4 py-10 md:px-8"
       >
-        <p className="mb-4 text-sm text-neutral-500 dark:text-neutral-400">
-          <a href={githubUrl} className="underline hover:no-underline">
+        <p className="mb-3 text-sm text-neutral-500 dark:text-neutral-400">
+          <a
+            href={githubUrl}
+            className="font-medium text-blue-700 underline underline-offset-2 hover:no-underline dark:text-blue-300"
+          >
             View CHANGELOG.md on GitHub
           </a>
         </p>
-        <h1 className="mb-8 text-3xl font-medium text-green-1000 dark:text-white">{entry.name}</h1>
-        <div
-          className="prose dark:prose-invert max-w-none"
-          dangerouslySetInnerHTML={{ __html: html }}
-        />
+        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-green-1000 dark:text-white md:text-4xl">
+          {entry.name}
+        </h1>
+        <p className="mb-10 text-base text-neutral-600 dark:text-neutral-400">
+          Release history for this package.
+        </p>
+        <div className="changelog-body" dangerouslySetInnerHTML={{ __html: html }} />
       </article>
     </>
   );
