@@ -17,7 +17,10 @@ env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  # Push and release-refresh share one production group so an earlier push
+  # cannot upload an older changelog snapshot after the refresh deploys.
+  # PR previews stay isolated by ref.
+  group: ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || format('{0}-production', github.workflow) }}
   cancel-in-progress: true
 
 permissions: write-all
@@ -74,6 +77,8 @@ jobs:
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           projectName: graphql-mesh
+          # Detached SHA checkout reports HEAD; pin CF Pages production branch.
+          mainBranch: master
           prId: ${{ github.event.pull_request.number }}
           websiteDirectory: ./
           buildScript: yarn build:website
