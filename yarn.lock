@@ -9511,7 +9511,6 @@ __metadata:
   resolution: "@graphql-mesh/plugin-rate-limit@workspace:packages/plugins/rate-limit"
   dependencies:
     "@envelop/core": "npm:^6.0.1"
-    "@envelop/rate-limiter": "npm:^11.0.2"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/hash-sha256": "npm:^0.0.1"
     "@graphql-mesh/string-interpolation": "npm:^0.6.4"

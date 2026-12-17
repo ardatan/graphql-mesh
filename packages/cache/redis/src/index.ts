@@ -8,6 +8,8 @@ import {
   type KeyValueCache,
   type KeyValueCacheSetOptions,
   type KeyValueCacheSets,
+  type KeyValueCacheSlidingWindow,
+  type KeyValueCacheSlidingWindowConsumeOptions,
   type YamlConfig,
 } from '@graphql-mesh/types';
 import { trace, type Tracer } from '@opentelemetry/api';
@@ -17,13 +19,16 @@ import {
   setupIamAuthForCluster,
   setupIamAuthRefreshForStandalone,
 } from './iam.js';
+import { SLIDING_WINDOW_CONSUME_LUA } from './sliding-window-lua.js';
+
+export { SLIDING_WINDOW_CONSUME_LUA } from './sliding-window-lua.js';
 
 function interpolateStrWithEnv(str: string): string {
   return stringInterpolator.parse(str, { env: process.env });
 }
 
 export default class RedisCache<V = string>
-  implements KeyValueCache<V>, KeyValueCacheSets, Disposable
+  implements KeyValueCache<V>, KeyValueCacheSets, KeyValueCacheSlidingWindow, Disposable
 {
   private client: Redis | Cluster;
   private tracer: Tracer;
@@ -269,7 +274,6 @@ export default class RedisCache<V = string>
 
   /**
    * Run a Lua script atomically on Redis (ioredis `EVAL`).
-   * Used by rate-limit `Store.consume` for shared-cache sliding windows.
    */
   evaluate(script: string, keys: string[], args: Array<string | number> = []): Promise<unknown> {
     return this.tracer.startActiveSpan('hive.cache.eval', async span => {
@@ -285,6 +289,29 @@ export default class RedisCache<V = string>
         span.end();
       }
     });
+  }
+
+  /**
+   * Atomic sliding-window admit for rate-limit (sorted-set key + Lua).
+   * Returns true when the call is admitted.
+   */
+  consumeSlidingWindow(options: KeyValueCacheSlidingWindowConsumeOptions): Promise<boolean> {
+    const timestamp = options.timestamp ?? Date.now();
+    const cost = options.cost ?? 1;
+    const members = Array.from({ length: cost }, (_, i) => `${timestamp}:${i}:${Math.random()}`);
+    return this.evaluate(
+      SLIDING_WINDOW_CONSUME_LUA,
+      [options.key],
+      [
+        timestamp,
+        options.windowMs,
+        options.max,
+        cost,
+        options.uncountRejected ? 1 : 0,
+        options.readOnly ? 1 : 0,
+        ...members,
+      ],
+    ).then(admitted => admitted === 1 || admitted === '1');
   }
 
   addSetMembers(

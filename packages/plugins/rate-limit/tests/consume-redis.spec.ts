@@ -1,7 +1,7 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { parse } from 'graphql';
 import { envelop, useSchema } from '@envelop/core';
-import RedisCache from '@graphql-mesh/cache-redis';
+import RedisCache, { SLIDING_WINDOW_CONSUME_LUA } from '@graphql-mesh/cache-redis';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
 import { graphQLEnginePlugin } from './helpers.js';
@@ -13,8 +13,6 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
   };
 
   beforeEach(() => {
-    // Unit CI sets REDIS_HOST=localhost without a Redis service on unit/leak jobs.
-    // Clearing these forces the in-process ioredis-mock path.
     delete process.env.REDIS_HOST;
     delete process.env.REDIS_PORT;
   });
@@ -49,8 +47,6 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
         identifier: 'shared-client',
       },
     ];
-    // Separate plugin instances each own a pendingBuckets queue; sharing one cache
-    // lets their Redis evaluate calls overlap (single-instance queue would hide races).
     const getEnvelopedA = envelop({
       plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config })],
     });
@@ -74,5 +70,73 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     const limited = results.filter(r => r.errors?.length).length;
     expect(admitted).toBe(50);
     expect(limited).toBe(10);
+  });
+
+  it('honors unexpired legacy JSON quota when using the zset path', async () => {
+    using cache = new RedisCache<number[]>({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const { createRateLimiter } = await import('../src/bucket.js');
+    const { hashSHA256 } = await import('@graphql-mesh/hash-sha256');
+    const check = createRateLimiter(cache);
+    const fieldIdentity = 'Query.foo';
+    const contextIdentity = 'legacy-client';
+    const hash = await hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
+    const legacyKey = `rate-limit:sha256:${hash}`;
+    const now = Date.now();
+    await cache.set(legacyKey, [now], { ttl: 60 });
+
+    const limited = await check(
+      'Query.foo',
+      { args: {}, context: contextIdentity },
+      { max: 1, window: '1m' },
+    );
+    expect(limited).toMatch(/too often/i);
+  });
+
+  it('removes charged members when PEXPIRE fails and DEL is denied', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:zset:sha256:pexpire-fail-test';
+    const now = Date.now();
+    const member = `${now}:0:member`;
+
+    const patched = SLIDING_WINDOW_CONSUME_LUA.replace(
+      /local ok, err = pcall\(redis\.call, 'PEXPIRE', KEYS\[1\], windowMs\)/,
+      "local ok, err = false, 'ERR pexpire denied'",
+    ).replace(/local delOk = pcall\(redis\.call, 'DEL', KEYS\[1\]\)/, 'local delOk = false');
+
+    await expect(cache.evaluate(patched, [key], [now, 60_000, 5, 1, 0, 0, member])).rejects.toThrow(
+      /pexpire denied/i,
+    );
+
+    const leftover = await cache.evaluate(
+      `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
+      [key],
+      [member],
+    );
+    expect(leftover == null || leftover === false).toBe(true);
+  });
+
+  it('deletes the key when post-write PEXPIRE fails and DEL works', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:zset:sha256:pexpire-del-test';
+    const now = Date.now();
+    const member = `${now}:0:member`;
+
+    const patched = SLIDING_WINDOW_CONSUME_LUA.replace(
+      /local ok, err = pcall\(redis\.call, 'PEXPIRE', KEYS\[1\], windowMs\)/,
+      "local ok, err = false, 'ERR pexpire denied'",
+    );
+
+    await expect(cache.evaluate(patched, [key], [now, 60_000, 5, 1, 0, 0, member])).rejects.toThrow(
+      /pexpire denied/i,
+    );
+
+    const exists = await cache.evaluate(`return redis.call('EXISTS', KEYS[1])`, [key], []);
+    expect(exists === 0 || exists === '0').toBe(true);
   });
 });

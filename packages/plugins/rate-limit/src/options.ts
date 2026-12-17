@@ -1,7 +1,10 @@
-import type { GraphQLRateLimitDirectiveArgs, IdentifyFn } from '@envelop/rate-limiter';
 import type { KeyValueCache } from '@graphql-mesh/types';
 
-export type { IdentifyFn };
+/** Per-field or plugin-level identity function (Hive Gateway `identifyFn` parity). */
+export type IdentifyFn<ContextType = unknown> = (
+  context: ContextType,
+  args: Record<string, unknown>,
+) => string;
 
 type RateLimitConfigBase = {
   type: string;
@@ -55,7 +58,15 @@ export interface RateLimitPluginOptions {
   cache: KeyValueCache;
 }
 
-export type RateLimitDirectiveArgs = GraphQLRateLimitDirectiveArgs & {
+/** Args accepted from `@rateLimit` / programmatic field config after Mesh adaptation. */
+export type RateLimitDirectiveArgs = {
+  message?: string;
+  window?: string;
+  max?: number;
+  identityArgs?: readonly string[];
+  arrayLengthField?: string;
+  readOnly?: boolean;
+  uncountRejected?: boolean;
   identifier?: string;
   identifyFn?: IdentifyFn;
 };

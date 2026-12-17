@@ -1,8 +1,5 @@
 import { createRateLimiter } from '../src/bucket.js';
 
-// parseWindowMs is module-private; exercise it through the Redis consume path by
-// stubbing evaluate and reading the windowMs argument.
-
 describe('Mesh window parsing (parse-duration)', () => {
   it.each([
     ['1d', 86_400_000],
@@ -15,6 +12,7 @@ describe('Mesh window parsing (parse-duration)', () => {
     ['1h20m', 4_800_000],
     ['1:30:00', 5_400_000],
     ['P1D', 86_400_000],
+    ['1s 0.5ms', 1001],
   ])('parses %j as %d ms', async (window, expectedMs) => {
     const windows: number[] = [];
     const cache = {
@@ -28,9 +26,9 @@ describe('Mesh window parsing (parse-duration)', () => {
       async getKeysByPrefix() {
         return [];
       },
-      async evaluate(_script: string, _keys: string[], args: Array<string | number> = []) {
-        windows.push(Number(args[1]));
-        return 1;
+      async consumeSlidingWindow(options: { windowMs: number }) {
+        windows.push(options.windowMs);
+        return true;
       },
     };
     const check = createRateLimiter(cache);
@@ -51,9 +49,9 @@ describe('Mesh window parsing (parse-duration)', () => {
       async getKeysByPrefix() {
         return [];
       },
-      async evaluate(_script: string, _keys: string[], args: Array<string | number> = []) {
-        windows.push(Number(args[1]));
-        return 1;
+      async consumeSlidingWindow(options: { windowMs: number }) {
+        windows.push(options.windowMs);
+        return true;
       },
     };
     const check = createRateLimiter(cache);

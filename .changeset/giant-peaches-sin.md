@@ -1,12 +1,19 @@
 ---
 '@graphql-mesh/plugin-rate-limit': minor
-'@graphql-mesh/cache-redis': patch
+'@graphql-mesh/cache-redis': minor
+'@graphql-mesh/types': minor
 ---
 
 Rate-limit config accepts Hive Gateway-style `identifyFn` and a mutually exclusive union of `identifier` | `identifyFn` | `identityArgs` (omit all three for the default viewer identity).
 
-Shared Redis rate limits use an atomic Lua `consume` via `cache-redis` `evaluate()`, so concurrent requests on a shared cache are not over-admitted. Atomic buckets use a distinct `rate-limit:zset:…` key namespace (legacy JSON `rate-limit:sha256:…` keys are left untouched). Same-process bucket serialization remains as a fallback for non-Redis caches.
+`@graphql-mesh/cache-redis` exposes `consumeSlidingWindow` (and types `KeyValueCacheSlidingWindow`) so Mesh rate-limit admits through the cache API instead of an envelop `Store`. The plugin no longer depends on `@envelop/rate-limiter`. Non-Redis caches keep a get/set timestamp-array fallback inside the plugin. Atomic Redis buckets use `rate-limit:zset:…` keys.
 
-`@rateLimit(window:)` (and the Redis / non-Redis Mesh paths) parse durations with `parse-duration`: single units (`1s`, `1m`, `1d`, `2 days`), compounds (`1h 30m`, `1d 2h`), clock (`1:30:00`), and ISO-8601 periods (`P1D`). The rate-limit family spec documents that grammar.
+`@rateLimit(window:)` parses durations with `parse-duration` (single units, compounds, clock, ISO periods; whole milliseconds). The rate-limit family spec documents that grammar.
 
-**Migration:** after upgrade, in-flight legacy Redis JSON buckets keep working until they expire; new admissions write sorted-set keys under `rate-limit:zset:…`. Rolling back reads the legacy JSON keys again. No manual Redis flush is required for a clean cutover. Window strings that only the broader grammar accepts (for example `1d 2h`) now work on Mesh; keep using simple units if you need the same meaning on runtimes that still parse with a narrower library.
+**Migration / rollout:**
+
+- New Mesh versions call `consumeSlidingWindow` on Redis. Unexpired legacy JSON buckets under `rate-limit:sha256:…` still **count against** `max` on the new path (so an exhausted legacy quota is not double-admitted after upgrade). New charges are written only to `rate-limit:zset:…`.
+- **Mixed-version rollout:** old processes still write only JSON keys; new processes write zset keys while subtracting active legacy counts. Prefer a short dual-running window, or cut over together. Optional hard reset: delete `rate-limit:*` before cutover.
+- **Rollback:** old processes read legacy JSON keys again; zset keys expire on their own.
+- Redis ACL must allow: `ZADD`, `ZREM`, `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, `DEL`.
+- Window compounds / ISO forms work on Mesh plugin; Hive Gateway's built-in `rateLimiting` still uses a narrower parser until it switches to this plugin.

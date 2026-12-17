@@ -30,8 +30,8 @@ export default function useMeshRateLimit({
   config = [],
   cache,
 }: RateLimitPluginOptions): MeshPlugin<any> {
-  // Keep the shared limiter's window, cost and store behavior, but adapt Mesh
-  // templates here so its synthetic identifier argument never reaches messages.
+  // Mesh-owned limiter (cache sliding-window or get/set). Adapt Mesh templates
+  // here so a synthetic identifier argument never reaches messages.
   const checkRateLimit = createRateLimiter(cache);
   const getRateLimitConfig = createRateLimitConfigGetter(config);
   const wrappedSchemas = new WeakSet<GraphQLSchema>();

@@ -69,6 +69,41 @@ export function isKeyValueCacheSets(
   );
 }
 
+/**
+ * Options for {@link KeyValueCacheSlidingWindow.consumeSlidingWindow}.
+ * `windowMs` must be a positive integer (whole milliseconds).
+ */
+export interface KeyValueCacheSlidingWindowConsumeOptions {
+  key: string;
+  windowMs: number;
+  max: number;
+  /** How many hits this call costs (default 1). */
+  cost?: number;
+  /** When true, do not record this call (inspection only). */
+  readOnly?: boolean;
+  /** When true, rejected calls are not recorded. */
+  uncountRejected?: boolean;
+  /** Defaults to `Date.now()`. */
+  timestamp?: number;
+}
+
+/**
+ * Optional atomic sliding-window admit (Redis Lua). Caches without this method
+ * keep using get/set timestamp arrays in the rate-limit plugin.
+ */
+export interface KeyValueCacheSlidingWindow {
+  consumeSlidingWindow(options: KeyValueCacheSlidingWindowConsumeOptions): MaybePromise<boolean>;
+}
+
+export function isKeyValueCacheSlidingWindow(
+  cache: KeyValueCache,
+): cache is KeyValueCache & KeyValueCacheSlidingWindow {
+  return (
+    typeof (cache as KeyValueCache & Partial<KeyValueCacheSlidingWindow>).consumeSlidingWindow ===
+    'function'
+  );
+}
+
 export type MeshHandlerOptions<THandlerConfig> = {
   name: string;
   config: THandlerConfig;

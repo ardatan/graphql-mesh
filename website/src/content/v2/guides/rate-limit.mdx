@@ -86,13 +86,13 @@ key into client-facing text.
 `@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
 (`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`.
 
-| Arg                | Role                                                                  |
-| ------------------ | --------------------------------------------------------------------- |
-| `window`           | Human duration (`"1m"`, `"1h 30m"`, `"1d 2h"`, `"P1D"`, ...)          |
-| `max`              | Max calls in that window                                              |
-| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`) |
-| `message`          | Error message when exceeded. Same interpolator as `identifier`        |
-| `arrayLengthField` | Count array length as N calls (bulk mutations)                        |
+| Arg                | Role                                                                                                                                                                                                                        |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `window`           | Human duration. Hive Gateway's built-in `rateLimiting` accepts simple `ms`-style units (`"1s"`, `"1m"`, `"1h"`). `@graphql-mesh/plugin-rate-limit` also accepts compounds and ISO periods (`"1h 30m"`, `"1d 2h"`, `"P1D"`). |
+| `max`              | Max calls in that window                                                                                                                                                                                                    |
+| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                       |
+| `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                              |
+| `arrayLengthField` | Count array length as N calls (bulk mutations)                                                                                                                                                                              |
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
 (or edit after generate).

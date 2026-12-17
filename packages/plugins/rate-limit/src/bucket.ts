@@ -1,93 +1,46 @@
 import parseDuration from 'parse-duration';
-import { Store, type Identity } from '@envelop/rate-limiter';
-import {
-  getFieldIdentity,
-  getGraphQLRateLimiter,
-} from '@envelop/rate-limiter/get-graphql-rate-limiter';
 import { hashSHA256 } from '@graphql-mesh/hash-sha256';
-import type { KeyValueCache } from '@graphql-mesh/types';
-import { RATE_LIMIT_CONSUME_LUA } from './consume-lua.js';
+import { isKeyValueCacheSlidingWindow, type KeyValueCache } from '@graphql-mesh/types';
+import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 
-type CacheWithEvaluate = KeyValueCache & {
-  evaluate?: (script: string, keys: string[], args?: Array<string | number>) => Promise<unknown>;
+export type RateLimitCheckOptions = {
+  message?: string;
+  window?: string;
+  max?: number;
+  identityArgs?: readonly string[];
+  arrayLengthField?: string;
+  readOnly?: boolean;
+  uncountRejected?: boolean;
 };
 
-class RateLimitMeshStore extends Store {
-  constructor(private cache: CacheWithEvaluate) {
-    super();
-  }
+export type RateLimitCheckFn = (
+  fieldName: string,
+  params: { args: Record<string, unknown>; context: string },
+  options: RateLimitCheckOptions,
+) => MaybePromise<string | undefined>;
 
-  private async identityHash(identity: Identity): Promise<string> {
-    return hashSHA256(JSON.stringify([identity.contextIdentity, identity.fieldIdentity]));
+function getPath(obj: Record<string, unknown>, path: string): unknown {
+  if (!path.includes('.')) {
+    return obj[path];
   }
-
-  /** Legacy JSON timestamp-array keys (get/set path). */
-  private async getLegacyCacheKey(identity: Identity): Promise<string> {
-    return `rate-limit:sha256:${await this.identityHash(identity)}`;
-  }
-
-  /**
-   * Sorted-set keys for atomic consume. Separate namespace so live JSON buckets from
-   * older Mesh versions never WRONGTYPE the Lua path (and vice versa).
-   */
-  private async getAtomicCacheKey(identity: Identity): Promise<string> {
-    return `rate-limit:zset:sha256:${await this.identityHash(identity)}`;
-  }
-
-  async getForIdentity(identity: Identity): Promise<number[]> {
-    return (await this.cache.get(await this.getLegacyCacheKey(identity))) || [];
-  }
-
-  async setForIdentity(identity: Identity, timestamps: number[], windowMs: number) {
-    await this.cache.set(await this.getLegacyCacheKey(identity), timestamps, {
-      ttl: windowMs / 1000,
-    });
-  }
-
-  /**
-   * Atomic admit when the cache can run Lua (Redis). Callers check `hasAtomicConsume`
-   * before preferring this over get/set.
-   */
-  async consume(
-    identity: Identity,
-    options: {
-      max: number;
-      windowMs: number;
-      callCount?: number;
-      uncountRejected?: boolean;
-      readOnly?: boolean;
-      timestamp?: number;
-    },
-  ): Promise<boolean> {
-    if (!this.hasAtomicConsume()) {
-      throw new Error('RateLimitMeshStore.consume requires a cache with evaluate() (Redis)');
+  let cur: unknown = obj;
+  for (const part of path.split('.')) {
+    if (cur == null || typeof cur !== 'object') {
+      return undefined;
     }
-    const timestamp = options.timestamp ?? Date.now();
-    const callCount = options.callCount ?? 1;
-    const key = await this.getAtomicCacheKey(identity);
-    const members = Array.from(
-      { length: callCount },
-      (_, i) => `${timestamp}:${i}:${Math.random()}`,
-    );
-    const admitted = await this.cache.evaluate!(
-      RATE_LIMIT_CONSUME_LUA,
-      [key],
-      [
-        timestamp,
-        options.windowMs,
-        options.max,
-        callCount,
-        options.uncountRejected ? 1 : 0,
-        options.readOnly ? 1 : 0,
-        ...members,
-      ],
-    );
-    return admitted === 1 || admitted === '1';
+    cur = (cur as Record<string, unknown>)[part];
   }
+  return cur;
+}
 
-  hasAtomicConsume(): boolean {
-    return typeof this.cache.evaluate === 'function';
-  }
+/** Field identity segment (argument values when `identityArgs` is set). */
+export function getFieldIdentity(
+  fieldName: string,
+  identityArgs: readonly string[],
+  resolveArgs: Record<string, unknown>,
+): string {
+  const argsKey = identityArgs.map(arg => getPath(resolveArgs, arg));
+  return [fieldName, ...argsKey].join(':');
 }
 
 export function getBucketKey(
@@ -99,53 +52,135 @@ export function getBucketKey(
   return JSON.stringify([identifier, getFieldIdentity(fieldName, identityArgs ?? [], args)]);
 }
 
-export function createRateLimiter(cache: KeyValueCache) {
-  const store = new RateLimitMeshStore(cache);
-  const rateLimiterFn = getGraphQLRateLimiter({
-    identifyContext: identity => identity,
-    store,
-  });
-  const pendingBuckets = new Map<string, Promise<string | undefined>>();
+async function identityHash(contextIdentity: string, fieldIdentity: string): Promise<string> {
+  return hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
+}
 
-  const runCheck: typeof rateLimiterFn = (fieldName, params, options) => {
-    // Mesh owns window parsing (parse-duration). Redis uses the ms value directly;
-    // the non-Redis envelop path re-parses `window`, so pass a normalized `${ms}ms`.
+/** Legacy JSON timestamp-array keys (get/set path and cutover reads). */
+async function getLegacyCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
+  return `rate-limit:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
+}
+
+/** Sorted-set keys for atomic Redis consume. */
+async function getAtomicCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
+  return `rate-limit:zset:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
+}
+
+function countUnexpiredTimestamps(timestamps: number[] | undefined, windowMs: number, now: number) {
+  if (!timestamps?.length) {
+    return 0;
+  }
+  return timestamps.filter(t => t + windowMs > now).length;
+}
+
+/**
+ * Non-Redis (or caches without sliding-window) admit via get/set timestamp arrays.
+ */
+function consumeViaGetSet(
+  cache: KeyValueCache,
+  key: string,
+  options: {
+    windowMs: number;
+    max: number;
+    cost: number;
+    readOnly?: boolean;
+    uncountRejected?: boolean;
+    timestamp: number;
+  },
+): MaybePromise<boolean> {
+  return handleMaybePromise(
+    () => cache.get(key) as MaybePromise<number[] | undefined>,
+    accessTimestamps => {
+      const filtered = (accessTimestamps ?? []).filter(
+        t => t + options.windowMs > options.timestamp,
+      );
+      const limitReached = filtered.length + options.cost > options.max;
+      const toStore = [
+        ...filtered,
+        ...(!options.uncountRejected || !limitReached
+          ? Array.from({ length: options.cost }, () => options.timestamp)
+          : []),
+      ];
+      return handleMaybePromise(
+        () =>
+          options.readOnly ? undefined : cache.set(key, toStore, { ttl: options.windowMs / 1000 }),
+        () => !limitReached,
+      );
+    },
+  );
+}
+
+/**
+ * Mesh owns window parsing (`parse-duration`) and talks to the cache API directly
+ * (sliding-window when available, else get/set). No envelop Store.
+ */
+export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
+  const pendingBuckets = new Map<string, Promise<string | undefined>>();
+  const hasSlidingWindow = isKeyValueCacheSlidingWindow(cache);
+
+  const runCheck: RateLimitCheckFn = (fieldName, params, options) => {
     const windowMs = parseWindowMs(options.window);
-    if (store.hasAtomicConsume() && typeof store.consume === 'function') {
-      const identityArgs = options.identityArgs ?? [];
-      const fieldIdentity = getFieldIdentity(fieldName, identityArgs, params.args);
-      const contextIdentity = String(params.context);
-      const maxCalls = Number(options.max) || 5;
-      const callCount =
-        (options.arrayLengthField &&
-          (params.args[options.arrayLengthField] as { length?: number } | undefined)?.length) ||
-        1;
-      const timestamp = Date.now();
-      return store
-        .consume(
-          { contextIdentity, fieldIdentity },
-          {
-            max: maxCalls,
-            windowMs,
-            callCount,
-            uncountRejected: options.uncountRejected,
-            readOnly: options.readOnly,
-            timestamp,
-          },
-        )
-        .then(admitted =>
-          admitted
-            ? undefined
-            : options.message || `You are trying to access '${fieldName}' too often`,
+    const identityArgs = options.identityArgs ?? [];
+    const fieldIdentity = getFieldIdentity(fieldName, identityArgs, params.args);
+    const contextIdentity = String(params.context);
+    const maxCalls = Number(options.max) || 5;
+    const callCount =
+      (options.arrayLengthField &&
+        (getPath(params.args, options.arrayLengthField) as { length?: number } | undefined)
+          ?.length) ||
+      1;
+    const timestamp = Date.now();
+    const limitedMessage = options.message || `You are trying to access '${fieldName}' too often`;
+
+    const admit = (): MaybePromise<boolean> => {
+      if (hasSlidingWindow) {
+        return handleMaybePromise(
+          () => getLegacyCacheKey(contextIdentity, fieldIdentity),
+          legacyKey =>
+            handleMaybePromise(
+              () => cache.get(legacyKey) as MaybePromise<number[] | undefined>,
+              legacyTimestamps => {
+                // Honor unexpired legacy JSON quota so cutover does not double-admit.
+                const legacyCount = countUnexpiredTimestamps(legacyTimestamps, windowMs, timestamp);
+                const remaining = maxCalls - legacyCount;
+                if (remaining <= 0) {
+                  return false;
+                }
+                return handleMaybePromise(
+                  () => getAtomicCacheKey(contextIdentity, fieldIdentity),
+                  key =>
+                    cache.consumeSlidingWindow({
+                      key,
+                      windowMs,
+                      max: remaining,
+                      cost: callCount,
+                      uncountRejected: options.uncountRejected,
+                      readOnly: options.readOnly,
+                      timestamp,
+                    }),
+                );
+              },
+            ),
         );
-    }
-    return rateLimiterFn(fieldName, params, {
-      ...options,
-      window: `${windowMs}ms`,
-    });
+      }
+      return handleMaybePromise(
+        () => getLegacyCacheKey(contextIdentity, fieldIdentity),
+        key =>
+          consumeViaGetSet(cache, key, {
+            windowMs,
+            max: maxCalls,
+            cost: callCount,
+            readOnly: options.readOnly,
+            uncountRejected: options.uncountRejected,
+            timestamp,
+          }),
+      );
+    };
+
+    return handleMaybePromise(admit, admitted => (admitted ? undefined : limitedMessage));
   };
 
-  const checkRateLimit: typeof rateLimiterFn = (fieldName, params, options) => {
+  const checkRateLimit: RateLimitCheckFn = (fieldName, params, options) => {
     const bucket = getBucketKey(fieldName, params.context, params.args, options.identityArgs);
     const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
     const current = previous
@@ -163,7 +198,7 @@ export function createRateLimiter(cache: KeyValueCache) {
 
 /**
  * Mesh `@rateLimit(window:)` grammar (parse-duration): single units, compounds,
- * clock, and ISO-8601 periods. Rejects non-positive / unparseable input.
+ * clock, and ISO-8601 periods. Whole positive milliseconds only.
  */
 function parseWindowMs(window: string | undefined): number {
   if (!window) {
@@ -176,8 +211,11 @@ function parseWindowMs(window: string | undefined): number {
   }
   const parsed = parseDuration(trimmed);
   if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) {
-    return parsed;
+    return Math.max(1, Math.round(parsed));
   }
   const asNumber = Number(trimmed);
-  return Number.isFinite(asNumber) && asNumber > 0 ? asNumber : 60_000;
+  if (Number.isFinite(asNumber) && asNumber > 0) {
+    return Math.max(1, Math.round(asNumber));
+  }
+  return 60_000;
 }
