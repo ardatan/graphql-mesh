@@ -249,7 +249,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     });
     const key = 'rate-limit:sha256:{short-window-stale-charge-test}';
     const windowMs = 200;
-    // More than 1s behind (triggers bump) but within idemp retention (still recalculates).
+    // Outside the live window vs Redis second, but within idemp retention.
     const staleNow = Date.now() - 5_000;
     const requestId = `${staleNow}:late`;
     const member = `${requestId}:0`;
@@ -269,7 +269,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       [member],
     );
     expect(score == null || score === false).toBe(false);
-    expect(Number(score)).toBeGreaterThan(staleNow + 1_000);
+    expect(Number(score)).toBeGreaterThan(staleNow + windowMs);
 
     const followUpId = `${Date.now()}:fresh`;
     const followUp = await evalOnRedisCache(
@@ -279,6 +279,53 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       consumeArgs(Date.now(), 1, `${followUpId}:0`, 0, windowMs),
     );
     expect(followUp === 0 || followUp === '0').toBe(true);
+  });
+
+  it('does not let a stale-clock request prune a live peer charge', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{stale-clock-prune-test}';
+    const windowMs = 60_000;
+    const freshNow = Date.now();
+    const freshId = `${freshNow}:fresh`;
+    const freshMember = `${freshId}:0`;
+
+    const admittedFresh = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, freshId),
+      consumeArgs(freshNow, 1, freshMember, 0, windowMs),
+    );
+    expect(admittedFresh === 1 || admittedFresh === '1').toBe(true);
+
+    const staleNow = freshNow - 5_000;
+    const staleId = `${staleNow}:stale`;
+    const staleArgs = consumeArgs(staleNow, 1, `${staleId}:0`, 0, windowMs);
+
+    const staleMutating = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, staleId),
+      staleArgs,
+    );
+    expect(staleMutating === 0 || staleMutating === '0').toBe(true);
+
+    const staleReadOnly = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, `${staleId}:ro`),
+      [...staleArgs.slice(0, 5), 1, ...staleArgs.slice(6)],
+    );
+    expect(staleReadOnly === 0 || staleReadOnly === '0').toBe(true);
+
+    const peerScore = await evalOnRedisCache(
+      cache,
+      `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
+      [key],
+      [freshMember],
+    );
+    expect(peerScore == null || peerScore === false).toBe(false);
   });
 
   it('denies without recalculating when ARGV is past the idemp retention horizon', async () => {

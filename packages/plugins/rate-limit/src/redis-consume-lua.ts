@@ -8,11 +8,12 @@
  *
  * ARGV[7] is the idempotency TTL (ms), at least the quota window and typically a
  * longer retry horizon so reconnect resends still hit KEYS[2] after the window.
- * After that horizon, a mutating EVAL whose ARGV clock is older than idempTtlMs
- * returns deny without recalculating (prevents late resends from flipping the
- * decision against a new bucket). Within the horizon, ARGV clocks more than 1s
- * behind Redis TIME are bumped to the end of the current Redis second
- * (`floor + 999`) so a short window cannot prune the charge immediately.
+ * After that horizon, a mutating EVAL whose ARGV age vs Redis TIME exceeds
+ * idempTtlMs returns deny without recalculating. Age uses the end of the Redis
+ * second (`serverFloor + 999`) so flooring TIME seconds cannot understate age by
+ * almost 1s. Charge scores may bump to `serverFloor + 999` when ARGV is already
+ * outside the live window; prune/count cutoffs never use that future value
+ * (stale requests prune with `serverFloor` instead).
  *
  * ARGV[8+] are charge members.
  *
@@ -41,14 +42,25 @@ local skew = 0
 if serverFloor then
   skew = serverFloor - argvNow
 end
-
-local now = argvNow
--- Bump clearly stale clocks to the end of the Redis second so a short window
--- cannot prune the charge on the next fresh check in the same second.
-if skew > 1000 then
-  now = serverFloor + 999
+-- Conservative age vs idemp TTL: end of Redis second so flooring cannot miss
+-- expiry by up to 999 ms.
+local horizonAge = 0
+if serverFloor then
+  horizonAge = (serverFloor + 999) - argvNow
 end
-local minScore = now - windowMs
+
+local chargeNow = argvNow
+local cutoffNow = argvNow
+if skew > 1000 then
+  -- Delayed request: score forward so the charge sticks, but prune/count with
+  -- serverFloor (never a future cutoff that erases live peers).
+  chargeNow = serverFloor + 999
+  cutoffNow = serverFloor
+elseif skew >= windowMs then
+  -- ARGV already outside the live window vs Redis second: bump score only.
+  chargeNow = serverFloor + 999
+end
+local minScore = cutoffNow - windowMs
 
 if readOnly then
   local card = redis.call('ZCOUNT', KEYS[1], '(' .. minScore, '+inf')
@@ -65,7 +77,7 @@ end
 
 -- Past the idempotency retention horizon: do not recalculate a new decision for
 -- this EVAL payload (lost-reply resend after idemp expiry).
-if skew > idempTtlMs then
+if horizonAge > idempTtlMs then
   return 0
 end
 
@@ -83,7 +95,7 @@ if (not limitReached) or (not uncountRejected) then
   local added = {}
   for i = 1, callCount do
     local member = ARGV[7 + i]
-    redis.call('ZADD', KEYS[1], now, member)
+    redis.call('ZADD', KEYS[1], chargeNow, member)
     added[i] = member
   end
   local ok, err = pcall(redis.call, 'PEXPIRE', KEYS[1], windowMs)
