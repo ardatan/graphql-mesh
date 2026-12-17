@@ -65,7 +65,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
   });
 
   // Ported from graphql-hive/gateway e2e/federation-rate-limiting (calmdown + pressure).
-  // Gateway examples are programmatic; Mesh keeps config and adds `@rateLimit` twins.
+  // Full Mesh compose+serve coverage: e2e/federation-rate-limiting (config + @rateLimit).
   describe.each(['config', 'directive'] as const)('%s Gateway e2e ports on RedisCache', mode => {
     it('should rate limit with calmdown on RedisCache', async () => {
       const rateLimitTtl = 200;
