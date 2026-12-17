@@ -22,8 +22,23 @@ env:
   YARN_ENABLE_HARDENED_MODE: 0
 
 jobs:
+  # Populate setup-node's exact yarn.lock cache key before the fan-out. Parallel
+  # jobs otherwise all miss, then race on save ("another job may be creating this
+  # cache") so the key often never lands.
+  yarn-cache:
+    name: yarn-cache
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: the-guild-org/shared-config/setup@v1
+        name: set up env
+        with:
+          node-version-file: .node-version
+
   check:
     name: check
+    needs: [yarn-cache]
     runs-on: ubuntu-latest
     steps:
       - name: checkout
@@ -53,6 +68,7 @@ jobs:
 
   unit-bun:
     name: unit / bun / graphql v${{matrix.graphql-version}}
+    needs: [yarn-cache]
     timeout-minutes: 15
     runs-on: ubuntu-latest
     strategy:
@@ -80,6 +96,7 @@ jobs:
 
   unit:
     name: unit / node ${{matrix.node-version}}
+    needs: [yarn-cache]
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -128,6 +145,7 @@ jobs:
 
   leak-shard:
     name: leak / node 22 / graphql v${{matrix.graphql-version}}
+    needs: [yarn-cache]
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -200,6 +218,7 @@ jobs:
 
   integration:
     name: integration / node ${{matrix.node-version}}
+    needs: [yarn-cache]
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -327,6 +346,7 @@ jobs:
 
   e2e:
     name: e2e / node v${{matrix.node-version}} / graphql v${{matrix.graphql-version}}
+    needs: [yarn-cache]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -386,6 +406,7 @@ jobs:
           new_command_on_retry: node scripts/jest-e2e-ci.js retry
 
   apollo-federation-compatibility:
+    needs: [yarn-cache]
     runs-on: ubuntu-latest
     permissions:
       contents: read
