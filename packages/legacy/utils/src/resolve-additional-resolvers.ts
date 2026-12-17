@@ -306,20 +306,39 @@ export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
  * dotted `result` path (`valuesFromResults`). `selection` wins when both are set.
  */
 /**
- * Flatten a delivery view to own data properties (no accessor evaluation) so
- * no-selection resolve/publish returns a plain object instead of an empty view.
+ * Flatten a delivery view for resolve/publish:
+ * - Keep the delivery view on the prototype so getters, non-enumerable fields,
+ *   and nearer-layer masks stay readable for `result` / valuesFromResults
+ *   mappers (no eager accessor evaluation while building the snapshot).
+ * - Own-copy inherited enumerable data properties so JSON.stringify (Gateway
+ *   Router Runtime `_entities` representations) keeps key fields that lived
+ *   only on the prototype of `Object.create(event)`.
+ * - Treat every nearer own name as shadowed even when not copied, so a
+ *   non-enumerable mask on a republished delivery is not overwritten by an
+ *   enumerable field farther up the chain (filter and mapper stay aligned).
  */
 function snapshotDeliveryData(view: object): Record<string, unknown> {
-  const out: Record<string, unknown> = Object.create(null);
+  const out: Record<string, unknown> = Object.create(view) as Record<string, unknown>;
+  const shadowed = new Set<string>();
   let current: object | null = view;
   while (current && current !== Object.prototype) {
-    for (const key of Object.keys(current)) {
-      if (Object.prototype.hasOwnProperty.call(out, key)) {
+    for (const key of Object.getOwnPropertyNames(current)) {
+      if (shadowed.has(key) || Object.prototype.hasOwnProperty.call(out, key)) {
         continue;
       }
+      // Nearer descriptor wins for lookup even when we do not own-copy it.
+      shadowed.add(key);
       const desc = Object.getOwnPropertyDescriptor(current, key);
-      if (desc && 'value' in desc) {
-        out[key] = desc.value;
+      // Enumerable data only — leave getters / non-enumerable on the chain.
+      // defineProperty: assignment throws when the inherited event property is
+      // non-writable (e.g. Object.freeze on a plain-object bus event).
+      if (desc && desc.enumerable && 'value' in desc) {
+        Object.defineProperty(out, key, {
+          value: desc.value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
     }
     current = Object.getPrototypeOf(current);
@@ -347,17 +366,20 @@ export function mapPubSubPayload(
       env: opts.env ?? process.env,
     });
   }
-  if (opts.valuesFromResults) {
-    return opts.valuesFromResults(payload);
-  }
-  if (
+  // Flatten delivery views before mappers and bare returns. `createObjectDelivery`
+  // uses `Object.create(event)` so keys live on the prototype; callers that wrap
+  // then `JSON.stringify` (Gateway Router Runtime `_entities` representations)
+  // would otherwise drop inherited key fields.
+  const data =
     payload !== null &&
     typeof payload === 'object' &&
     getPubSubDeliveryRegistry().objectParent.has(payload)
-  ) {
-    return snapshotDeliveryData(payload);
+      ? snapshotDeliveryData(payload)
+      : payload;
+  if (opts.valuesFromResults) {
+    return opts.valuesFromResults(data);
   }
-  return payload;
+  return data;
 }
 
 /**

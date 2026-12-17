@@ -6,12 +6,13 @@ import { getBackboneExecutorBySchema, stitchSchemas } from '../../src/index.js';
 
 describe('noFiles on entity hops', () => {
   it('sets noFiles on _entities hop requests and leaves root hops unmarked', async () => {
+    // Concrete root return type so the lean schedule (hopVariables) runs; a
+    // union root rejects lean and classic fetch already sent undefined vars.
     const vehiclesSchema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
         type Query {
-          getVehicle: Vehicle
+          getCar: Car
         }
-        union Vehicle = Car
         type Car {
           id: ID!
           brand: String!
@@ -19,10 +20,7 @@ describe('noFiles on entity hops', () => {
       `,
       resolvers: {
         Query: {
-          getVehicle: () => ({ __typename: 'Car', id: '1', brand: 'Tesla' }),
-        },
-        Vehicle: {
-          __resolveType: () => 'Car',
+          getCar: () => ({ __typename: 'Car', id: '1', brand: 'Tesla' }),
         },
       },
     });
@@ -87,12 +85,10 @@ describe('noFiles on entity hops', () => {
     const result = await getBackboneExecutorBySchema(stitchedSchema)({
       document: parse(/* GraphQL */ `
         {
-          getVehicle {
-            ... on Car {
-              id
-              brand
-              licensePlate
-            }
+          getCar {
+            id
+            brand
+            licensePlate
           }
         }
       `),
@@ -100,7 +96,7 @@ describe('noFiles on entity hops', () => {
 
     expect(result).toEqual({
       data: {
-        getVehicle: {
+        getCar: {
           id: '1',
           brand: 'Tesla',
           licensePlate: 'ZH 1234',
@@ -111,6 +107,8 @@ describe('noFiles on entity hops', () => {
     expect(vehiclesRequests.length).toBeGreaterThan(0);
     for (const request of vehiclesRequests) {
       expect((request as ExecutionRequest & { noFiles?: boolean }).noFiles).not.toBe(true);
+      // Lean root hops with no client variables omit `variables` (no empty `{}`).
+      expect(request.variables).toBeUndefined();
     }
 
     expect(licenseRequests.length).toBeGreaterThan(0);
