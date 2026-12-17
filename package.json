@@ -74,6 +74,17 @@
     "test:website": "playwright test --config ./website/playwright.config.ts --retries 3",
     "typecheck": "yarn generate-config-schema && tsc -p tsconfig.json --noEmit"
   },
+  "dependenciesMeta": {
+    "cpu-features": {
+      "built": false
+    },
+    "ssh2": {
+      "built": false
+    },
+    "unix-dgram": {
+      "built": false
+    }
+  },
   "devDependencies": {
     "@apollo/gateway": "2.14.5",
     "@apollo/subgraph": "2.17.1",
@@ -220,7 +231,7 @@
     "nextra-theme-docs@npm:4.0.5": "patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch",
     "nextra@npm:4.0.5": "patch:nextra@npm%3A4.0.5#~/.yarn/patches/nextra-npm-4.0.5-aee325cc66.patch",
     "node-fetch": "^2.6.7",
-    "node-gyp": "^12.0.0",
+    "node-gyp": "^13.2.0",
     "nth-check": "^2.0.1",
     "on-headers": "1.1.0",
     "postcss": "^8.4.31",

@@ -10,7 +10,7 @@ const TSCONFIG = resolve(ROOT_DIR, 'tsconfig.json');
 const tsconfigStr = readFileSync(TSCONFIG, 'utf8');
 const tsconfig = JSON5.parse(tsconfigStr);
 
-process.env.LC_ALL = 'en_US';
+process.env.LC_ALL = 'en_US.UTF-8';
 
 const platformName = platform();
 const isLinux = platformName === 'linux';
