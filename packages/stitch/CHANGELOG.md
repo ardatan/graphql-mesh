@@ -1,5 +1,15 @@
 # @graphql-tools/stitch
 
+## 12.0.11
+
+### Patch Changes
+
+- [#10225](https://github.com/ardatan/graphql-mesh/pull/10225)
+  [`8b85768`](https://github.com/ardatan/graphql-mesh/commit/8b8576845101f7a6b20896a948015c652f483ff0)
+  Thanks [@ardatan](https://github.com/ardatan)! - All-thin federation lean schedules force leanWire
+  (plain bag, one root stamp). Prefetch plans keep the hash store so nested inventory can tryReuse
+  after early HTTP; only plans without prefetch also skip non-forced hash remember (reuseFrom-only).
+
 ## 12.0.10
 
 ### Patch Changes
