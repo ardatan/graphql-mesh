@@ -6365,7 +6365,7 @@ __metadata:
     "@envelop/depth-limit": "npm:^8.0.2"
     "@graphql-hive/gateway": "npm:^3.1.0"
     "@graphql-mesh/cache-cfw-kv": "workspace:^"
-    "@graphql-mesh/plugin-rate-limit": "npm:^0.110.3"
+    "@graphql-mesh/plugin-rate-limit": "npm:^0.111.0"
     "@graphql-mesh/plugin-response-cache": "npm:^0.108.1"
     graphql: "npm:17.1.0"
     wrangler: "npm:4.158.0"
@@ -7266,7 +7266,7 @@ __metadata:
     "@graphql-mesh/cache-cfw-kv": "npm:0.109.1"
     "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/graphql": "npm:0.108.1"
-    "@graphql-mesh/plugin-rate-limit": "npm:0.110.3"
+    "@graphql-mesh/plugin-rate-limit": "npm:0.111.0"
     "@graphql-mesh/plugin-response-cache": "npm:0.108.1"
     graphql: "npm:17.1.0"
     wrangler: "npm:4.158.0"
@@ -9506,7 +9506,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-mesh/plugin-rate-limit@npm:0.110.3, @graphql-mesh/plugin-rate-limit@npm:^0.110.3, @graphql-mesh/plugin-rate-limit@workspace:packages/plugins/rate-limit":
+"@graphql-mesh/plugin-rate-limit@npm:0.111.0, @graphql-mesh/plugin-rate-limit@npm:^0.111.0, @graphql-mesh/plugin-rate-limit@workspace:packages/plugins/rate-limit":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/plugin-rate-limit@workspace:packages/plugins/rate-limit"
   dependencies:
