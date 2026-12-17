@@ -9762,5 +9762,119 @@ describe('backbone plan quality', () => {
         both.errors?.[0]?.locations?.[0]?.line ?? 0,
       );
     });
+
+    // Gateway upstream-retry / empty-body HTTP: hop returns a GraphQL result
+    // (not a throw) with pathless errors. Passthrough must locate like lean
+    // pushResultErrors so clients still see path + field nulls.
+    it('locates pathless hop result errors onto root fields (gateway retry parity)', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'upstream',
+            schema: remote,
+            executor: async () => ({
+              errors: [
+                new GraphQLError('Error in attempt 3', {
+                  extensions: {
+                    code: 'DOWNSTREAM_SERVICE_ERROR',
+                    serviceName: 'upstream',
+                  },
+                }),
+              ],
+            }),
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          hello
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect(result).toEqual(
+        expect.objectContaining({
+          data: { hello: null },
+          errors: [
+            expect.objectContaining({
+              message: 'Error in attempt 3',
+              path: ['hello'],
+              extensions: expect.objectContaining({
+                code: 'DOWNSTREAM_SERVICE_ERROR',
+                serviceName: 'upstream',
+              }),
+            }),
+          ],
+        }),
+      );
+    });
+
+    it('locates empty-body RESPONSE_VALIDATION_FAILED onto roots (gateway OTEL parity)', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'upstream',
+            schema: remote,
+            executor: async () => ({
+              errors: [
+                new GraphQLError('No response returned', {
+                  extensions: { code: 'RESPONSE_VALIDATION_FAILED' },
+                }),
+              ],
+            }),
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query testOperation {
+          hello
+        }
+      `);
+      expect(
+        buildQueryPlan(schema, document.definitions[0] as any, {}, undefined).passthrough,
+      ).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect(result.data).toEqual({ hello: null });
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          message: 'No response returned',
+          path: ['hello'],
+          extensions: expect.objectContaining({ code: 'RESPONSE_VALIDATION_FAILED' }),
+        }),
+      ]);
+    });
   });
 });
