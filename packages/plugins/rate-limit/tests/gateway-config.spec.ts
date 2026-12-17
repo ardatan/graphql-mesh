@@ -8,14 +8,15 @@ import useMeshRateLimit from '../src/index.js';
 import { createQuery, graphQLEnginePlugin } from './helpers.js';
 
 /**
- * Hive Gateway rateLimiting parity.
+ * Hive Gateway rateLimiting parity (unit).
  *
  * Gateway sources:
  * - No dedicated rate-limit unit suite (identifyFn covered only via Mesh config API).
- * - e2e/federation-rate-limiting: identifier + TTL calmdown/pressure (programmatic config).
+ * - Gateway `e2e/federation-rate-limiting`: identifier + TTL calmdown/pressure
+ *   (programmatic config; Gateway suite stays as-is).
  *
- * Mesh covers programmatic config where that API exists, and adds equivalent `@rateLimit`
- * directive coverage for the same behaviors (Redis twins in consume-redis.spec.ts).
+ * Mesh also has `e2e/federation-rate-limiting` (Hive Gateway + Mesh plugin) for
+ * programmatic config and `@rateLimit`. Redis twins live in consume-redis.spec.ts.
  */
 describe('Rate Limit Plugin (Gateway config parity)', () => {
   // identifyFn is config-only (directive has no identifyFn argument).
