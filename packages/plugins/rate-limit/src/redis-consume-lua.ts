@@ -11,9 +11,8 @@
  * After that horizon, a mutating EVAL whose ARGV age vs Redis TIME exceeds
  * idempTtlMs returns deny without recalculating. Age uses Redis ms (`serverNow`)
  * plus 1s slack so a client clock ahead of Redis cannot understate age past idemp
- * expiry. Charge scores may bump to `serverNow` when ARGV is already outside the
- * live window; prune/count cutoffs always use `serverNow` (never an ahead client
- * timestamp that would erase live peers).
+ * expiry. New charge scores and prune/count cutoffs always use `serverNow`
+ * (never a client timestamp that would expire early or erase live peers).
  *
  * ARGV[8+] are charge members.
  *
@@ -42,20 +41,15 @@ local time = redis.call('TIME')
 -- erase live charges.
 local serverFloor = tonumber(time[1] .. '000')
 local serverNow = serverFloor + math.floor(tonumber(time[2]) / 1000)
-local skew = serverNow - argvNow
 -- Conservative age vs idemp TTL: +1s slack so a client clock ahead of Redis cannot
 -- shrink age and reopen recalculation after the idemp key expires.
 local horizonAge = serverNow - argvNow + 1000
 
--- Always prune/count against Redis time (skew-safe).
+-- Always prune/count and score new charges against Redis time (skew-safe).
+-- argvNow is only for replay/horizon age — a lagging Mesh clock must not place
+-- scores in the past where they expire early under a serverNow cutoff.
 local cutoffNow = serverNow
--- Charge score: never in the future vs Redis; bump stale ARGV into the live window.
-local chargeNow = argvNow
-if argvNow > serverNow then
-  chargeNow = serverNow
-elseif skew > 1000 or skew >= windowMs then
-  chargeNow = serverNow
-end
+local chargeNow = serverNow
 local minScore = cutoffNow - windowMs
 
 if readOnly then

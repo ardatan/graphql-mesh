@@ -229,12 +229,16 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
  * Fractional components allowed (`P0.5M`). Never fall through to `parse-duration`
  * for `P…` strings — that library reads `M` as minutes (`P0.5M` → 30s).
  */
+/** Max window ms Redis `PEXPIRE` / JS safe integers can represent. */
+const MAX_WINDOW_MS = Number.MAX_SAFE_INTEGER;
+
 function parseIso8601PeriodMs(input: string): number | undefined {
   if (!/^P/i.test(input)) {
     return undefined;
   }
+  // When `T` is present, require at least one time component (`P1DT` is invalid).
   const match = input.match(
-    /^P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i,
+    /^P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?=\d)(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i,
   );
   if (!match) {
     return undefined;
@@ -251,7 +255,7 @@ function parseIso8601PeriodMs(input: string): number | undefined {
     (Number(hours) || 0) * 3_600_000 +
     (Number(minutes) || 0) * 60_000 +
     (Number(seconds) || 0) * 1_000;
-  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+  return Number.isFinite(ms) && ms > 0 && ms <= MAX_WINDOW_MS ? ms : undefined;
 }
 
 /**
@@ -278,11 +282,13 @@ export function parseWindowMs(window: string | undefined): number {
   const forParse = trimmed.replace(/msec\b/gi, 'ms');
   const parsed = parseDuration(forParse);
   if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) {
-    return Math.max(1, Math.round(parsed));
+    const rounded = Math.max(1, Math.round(parsed));
+    return rounded <= MAX_WINDOW_MS ? rounded : 60_000;
   }
   const asNumber = Number(trimmed);
   if (Number.isFinite(asNumber) && asNumber > 0) {
-    return Math.max(1, Math.round(asNumber));
+    const rounded = Math.max(1, Math.round(asNumber));
+    return rounded <= MAX_WINDOW_MS ? rounded : 60_000;
   }
   return 60_000;
 }

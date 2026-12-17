@@ -255,6 +255,47 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     expect(replayA === 1 || replayA === '1').toBe(true);
   });
 
+  it('scores charges at Redis TIME so a lagging client cannot expire early', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{lagging-clock-score-test}';
+    const windowMs = 200;
+    // CR: Mesh clock 150ms behind Redis — score must be serverNow, not argvNow.
+    const serverSec = 20;
+    const serverUsec = 950_000;
+    const serverNow = 20_950;
+    const laggingNow = serverNow - 150;
+    const lua = withFixedRedisTime(RATE_LIMIT_CONSUME_LUA, serverSec, serverUsec);
+    const requestA = `${laggingNow}:a`;
+    const first = await evalOnRedisCache(
+      cache,
+      lua,
+      consumeKeys(key, requestA),
+      consumeArgs(laggingNow, 1, `${requestA}:0`, 0, windowMs),
+    );
+    expect(first === 1 || first === '1').toBe(true);
+
+    const score = await evalOnRedisCache(
+      cache,
+      `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
+      [key],
+      [`${requestA}:0`],
+    );
+    expect(Number(score)).toBe(serverNow);
+
+    // 51ms later on Redis: still inside the 200ms window.
+    const luaLater = withFixedRedisTime(RATE_LIMIT_CONSUME_LUA, 21, 1_000);
+    const requestB = `${serverNow + 51}:b`;
+    const denied = await evalOnRedisCache(
+      cache,
+      luaLater,
+      consumeKeys(key, requestB),
+      consumeArgs(serverNow + 51, 1, `${requestB}:0`, 1, windowMs),
+    );
+    expect(denied === 0 || denied === '0').toBe(true);
+  });
+
   it('bumps a stale ARGV clock so a short-window charge survives a fresh follow-up check', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,

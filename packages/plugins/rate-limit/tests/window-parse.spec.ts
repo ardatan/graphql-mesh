@@ -51,5 +51,10 @@ describe('Mesh window parsing (parse-duration)', () => {
     expect(parseWindowMs(undefined)).toBe(60_000);
     // Invalid ISO must not fall through to parse-duration (P0.5X → minutes).
     expect(parseWindowMs('P0.5X')).toBe(60_000);
+    // Empty time section after T is invalid (`P1D` / `P1DT2H` still parse).
+    expect(parseWindowMs('P1DT')).toBe(60_000);
+    // Durations above MAX_SAFE_INTEGER (Redis/JS) fall back — keep P1D valid.
+    expect(parseWindowMs('P1000000000Y')).toBe(60_000);
+    expect(parseWindowMs('P1D')).toBe(86_400_000);
   });
 });

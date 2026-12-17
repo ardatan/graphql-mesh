@@ -46,7 +46,10 @@ then start only the target version. A Redis restart alone does not clear keys wh
 persistence is enabled. Mixed old/new writers under the same key names fail (WRONGTYPE) or reset
 quotas. Redis ACL needs `EVAL` (or `+@scripting`) plus `GET`, `SET`, `TIME`, `ZADD`, `ZREM`,
 `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, and `DEL` (hash-tagged `rate-limit:sha256:{…}`
-buckets and `:idemp:` keys).
+buckets and `:idemp:` keys). Keep Mesh clocks within ~10s of Redis `TIME` (idempotency floor +
+slack): a lagging client clock can deny a fresh request before it charges. Bound request **rate**
+and bulk **array size** at ingress — each mutating attempt (including denies) retains an idempotency
+key for at least the quota window.
 
 ## Annotate subgraph SDL
 
@@ -110,7 +113,7 @@ key into client-facing text.
 | `max`              | Max calls in that window                                                                                                                                                                                                                                                   |
 | `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                                                                      |
 | `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                                                                             |
-| `arrayLengthField` | Count array length as N calls (bulk mutations). Bound array size at ingress; Redis Lua expands one member per item.                                                                                                                                                        |
+| `arrayLengthField` | Count array length as N calls (bulk mutations). Bound request rate and array size at ingress; Redis Lua expands one member per item and keeps an idempotency key per attempt.                                                                                              |
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
 (or edit after generate).
