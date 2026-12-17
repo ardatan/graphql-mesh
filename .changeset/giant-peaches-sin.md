@@ -6,10 +6,10 @@ Rate-limit config accepts Hive Gateway-style `identifyFn` and a mutually exclusi
 
 The plugin no longer depends on `@envelop/rate-limiter`. Shared Redis rate limits use an atomic Lua sliding-window admit **inside the plugin** (RedisCache duck-typed adapter); other caches use get/set timestamp arrays plus same-process bucket serialization. Buckets use `rate-limit:sha256:…` keys (Redis: sorted set; other caches: JSON timestamps). The Mesh Cache API stays generic KV (+ set ops); it does not expose rate-limit or Lua APIs.
 
-`@rateLimit(window:)` parses durations with `parse-duration` (single units, compounds, clock, ISO periods; whole milliseconds). The rate-limit family spec documents that grammar.
+`@rateLimit(window:)` parses durations with `parse-duration` (single units, compounds, clock) plus ISO-8601 periods (`P1D`, `P1DT2H`, `PT1H`; months ≈ 30d, years ≈ 365d). Whole milliseconds only. The rate-limit family spec documents that grammar.
 
 **Migration / rollout:**
 
-- Clear Redis rate-limit state on upgrade (restart Redis or delete `rate-limit:*`). Old JSON string values under the same key names are incompatible with the new sorted-set Lua path.
-- Redis ACL must allow: `ZADD`, `ZREM`, `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, `DEL`.
+- Stop all old Mesh/Gateway writers, then **delete** `rate-limit:*` (do not rely on a Redis restart when RDB/AOF persistence is enabled — restart reloads old string keys and the Lua path WRONGTYPEs). Start only new instances after the delete. Same stop → delete → start sequence for rollback (sorted-set buckets are not readable by the old get/set path).
+- Redis ACL must allow: `EVAL` (or `+@scripting`), plus script commands `ZADD`, `ZREM`, `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, `DEL`.
 - Window compounds / ISO forms work on Mesh plugin; Hive Gateway's built-in `rateLimiting` still uses a narrower parser until it switches to this plugin.

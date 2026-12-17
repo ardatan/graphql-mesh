@@ -7,7 +7,8 @@
  * post-write PEXPIRE fails, DEL the key; if DEL is denied, ZREM only the members
  * just added so a failed expiry cannot leave an unbounded charged bucket.
  *
- * Redis ACL should allow: ZCOUNT, ZREMRANGEBYSCORE, ZCARD, ZADD, ZREM, PEXPIRE, DEL.
+ * Redis ACL should allow: EVAL (or +@scripting), plus ZCOUNT, ZREMRANGEBYSCORE,
+ * ZCARD, ZADD, ZREM, PEXPIRE, DEL.
  *
  * Returns 1 if admitted, 0 if limited.
  */

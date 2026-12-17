@@ -23,9 +23,9 @@
         },
         "window": {
           "defaults": "Optional. When omitted or unparseable, Mesh enforcers default to `60s`.",
-          "constraints": "Human duration string. Supported forms: single units (`1s`, `1m`, `1h`, `1d`, `1w`, `1mo`, `1y`, and long names like `2 days` / `30 seconds`), compounds (`1h 20m`, `1d 2h`, `1hr 20mins`), compact compounds (`1h20m0s`), clock (`1:30:00`, `1:30`), and ISO-8601 periods (`P1D`). Prefer short author strings (under 100 characters).",
+          "constraints": "Human duration string. Supported forms: single units (`1s`, `1m`, `1h`, `1d`, `1w`, `1mo`, `1y`, and long names like `2 days` / `30 seconds`), compounds (`1h 20m`, `1d 2h`, `1hr 20mins`), compact compounds (`1h20m0s`), clock (`1:30:00`, `1:30`), and ISO-8601 periods (`P1D`, `P1DT2H`, `PT1H`; `P1M` is one month ≈ 30 days, `PT1M` is one minute). Prefer short author strings (under 100 characters).",
           "authors": "Length of the rate window. Prefer simple units (`1m`, `1h`, `1d`) unless a compound window is intentional.",
-          "implementers": "Parse with a grammar compatible with `parse-duration` (Mesh plugin uses that library). Accept only positive finite durations; reject or default non-positive / unparseable values. Apply the same parser for every storage backend so Redis and in-process paths never diverge.",
+          "implementers": "Parse with a grammar compatible with `parse-duration` for non-ISO forms (Mesh plugin uses that library), and parse ISO-8601 `P…` periods with correct date/time unit placement (`T` separates date from time so `P1M` is months and `PT1M` is minutes). Accept only positive finite durations; reject or default non-positive / unparseable values. Apply the same parser for every storage backend so Redis and in-process paths never diverge.",
           "example": "window: \"1h 30m\"",
           "validation": "If present, must parse as a positive duration in the grammar above."
         },

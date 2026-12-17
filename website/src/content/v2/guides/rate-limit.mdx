@@ -31,6 +31,11 @@ export const gatewayConfig = defineGatewayConfig({
 Multi-instance deployments share a Redis (or other) cache so counters are not per-process (see the
 Hive Gateway rate limiting page).
 
+When upgrading or rolling back a Mesh plugin that stores Redis rate-limit buckets as sorted sets,
+stop all old writers, delete `rate-limit:*`, then start only the target version. A Redis restart
+alone does not clear keys when RDB/AOF persistence is enabled; mixed old/new writers under the same
+key names fail (WRONGTYPE) or reset quotas.
+
 ## Annotate subgraph SDL
 
 `@rateLimit` is defined on the subgraph, imported with `@link`, and registered with

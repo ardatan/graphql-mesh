@@ -20,12 +20,17 @@ export type RateLimitCheckFn = (
   options: RateLimitCheckOptions,
 ) => MaybePromise<string | undefined>;
 
+/**
+ * Resolve `a.b` / `items[0].id` paths (lodash-style brackets → numeric segments).
+ * Matches former `@envelop/rate-limiter` identityArgs lookup.
+ */
 function getPath(obj: Record<string, unknown>, path: string): unknown {
-  if (!path.includes('.')) {
-    return obj[path];
-  }
+  const parts = path
+    .replace(/\[(\d+)\]/g, '.$1')
+    .split('.')
+    .filter(Boolean);
   let cur: unknown = obj;
-  for (const part of path.split('.')) {
+  for (const part of parts) {
     if (cur == null || typeof cur !== 'object') {
       return undefined;
     }
@@ -167,8 +172,37 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
 }
 
 /**
- * Mesh `@rateLimit(window:)` grammar (parse-duration): single units, compounds,
- * clock, and ISO-8601 periods. Whole positive milliseconds only.
+ * ISO-8601 duration (`P…` / `P…T…`). Months ≈ 30d, years ≈ 365d.
+ * `parse-duration` mishandles compounds (`P1DT2H` → 2h) and `P1M` (minute vs month).
+ */
+function parseIso8601PeriodMs(input: string): number | undefined {
+  if (!/^P/i.test(input)) {
+    return undefined;
+  }
+  const match = input.match(
+    /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i,
+  );
+  if (!match) {
+    return undefined;
+  }
+  const [, years, months, weeks, days, hours, minutes, seconds] = match;
+  if (![years, months, weeks, days, hours, minutes, seconds].some(Boolean)) {
+    return undefined;
+  }
+  const ms =
+    (Number(years) || 0) * 365 * 86_400_000 +
+    (Number(months) || 0) * 30 * 86_400_000 +
+    (Number(weeks) || 0) * 7 * 86_400_000 +
+    (Number(days) || 0) * 86_400_000 +
+    (Number(hours) || 0) * 3_600_000 +
+    (Number(minutes) || 0) * 60_000 +
+    (Number(seconds) || 0) * 1_000;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+/**
+ * Mesh `@rateLimit(window:)` grammar: parse-duration (units, compounds, clock)
+ * plus ISO-8601 periods. Whole positive milliseconds only.
  */
 export function parseWindowMs(window: string | undefined): number {
   if (!window) {
@@ -177,6 +211,10 @@ export function parseWindowMs(window: string | undefined): number {
   const trimmed = window.trim();
   if (!trimmed || trimmed.length > 100) {
     return 60_000;
+  }
+  const isoMs = parseIso8601PeriodMs(trimmed);
+  if (isoMs != null) {
+    return Math.max(1, Math.round(isoMs));
   }
   const parsed = parseDuration(trimmed);
   if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) {

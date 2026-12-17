@@ -1,4 +1,14 @@
-import { parseWindowMs } from '../src/bucket.js';
+import { getFieldIdentity, parseWindowMs } from '../src/bucket.js';
+
+describe('getFieldIdentity path lookup', () => {
+  it('resolves bracket paths like envelop lodash get', () => {
+    expect(
+      getFieldIdentity('Query.bulk', ['items[0].id'], {
+        items: [{ id: 'a' }, { id: 'b' }],
+      }),
+    ).toBe('Query.bulk:a');
+  });
+});
 
 describe('Mesh window parsing (parse-duration)', () => {
   it.each([
@@ -12,6 +22,11 @@ describe('Mesh window parsing (parse-duration)', () => {
     ['1h20m', 4_800_000],
     ['1:30:00', 5_400_000],
     ['P1D', 86_400_000],
+    ['P1DT2H', 86_400_000 + 7_200_000],
+    ['PT1H', 3_600_000],
+    ['PT1M', 60_000],
+    ['P1M', 30 * 86_400_000],
+    ['P1W', 7 * 86_400_000],
     ['1s 0.5ms', 1001],
   ])('parses %j as %d ms', (window, expectedMs) => {
     expect(parseWindowMs(window)).toBe(expectedMs);
