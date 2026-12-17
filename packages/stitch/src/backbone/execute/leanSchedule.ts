@@ -488,16 +488,9 @@ function runRootFetch(
         // Classic Fetch stamps after merge; lean root assign must too so
         // downstream thin entity hops can prefer planner injects over aliases.
         if (node.stitchKeyInjects != null && responseKey in ctx.data) {
-          stampStitchKeysFromSelection(
-            ctx.data[responseKey],
-            node.stitchKeyInjects,
-            ctx.schema,
-          );
+          stampStitchKeysFromSelection(ctx.data[responseKey], node.stitchKeyInjects, ctx.schema);
         }
-        if (
-          node.id &&
-          (producerIdsNeeded == null || producerIdsNeeded.has(node.id))
-        ) {
+        if (node.id && (producerIdsNeeded == null || producerIdsNeeded.has(node.id))) {
           const roots: Array<Record<string, any>> = [];
           const v = (result.data as any)[responseKey];
           if (Array.isArray(v)) {
@@ -1143,11 +1136,7 @@ function runBatchFetch(
             stampEntity(parent, node.subschema);
           }
           if (prep.alias.stitchKeyInjects != null) {
-            stampStitchKeysFromSelection(
-              parent,
-              prep.alias.stitchKeyInjects,
-              ctx.schema,
-            );
+            stampStitchKeysFromSelection(parent, prep.alias.stitchKeyInjects, ctx.schema);
           }
           produced.push(parent);
         }

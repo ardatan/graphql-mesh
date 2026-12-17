@@ -1812,9 +1812,8 @@ describe('CodeRabbit stitch regressions', () => {
     });
 
     it('leanSkipHashRemember skips non-forced hash remember', async () => {
-      const { rememberEntityForReuse, createEntityReuseStore } = await import(
-        '../../src/backbone/execute/entityReuse.js'
-      );
+      const { rememberEntityForReuse, createEntityReuseStore } =
+        await import('../../src/backbone/execute/entityReuse.js');
       const subschema = {
         name: 'INV',
         merge: {
@@ -1831,10 +1830,7 @@ describe('CodeRabbit stitch regressions', () => {
         leanSkipHashRemember: true,
         entityByRepHash: undefined,
         entityReusePlanIndex: new Map([
-          [
-            'INV\0Product',
-            { entityNodeCount: 2, topKeys: new Set(['inStock']) },
-          ],
+          ['INV\0Product', { entityNodeCount: 2, topKeys: new Set(['inStock']) }],
         ]),
       };
       rememberEntityForReuse(ctx, subschema, 'Product', {
@@ -1917,12 +1913,10 @@ describe('CodeRabbit stitch regressions', () => {
     });
 
     it('stamped merge keys win over aliased response fields for entity key()', async () => {
-      const { stampStitchKeysFromSelection } = await import(
-        '../../src/backbone/execute/stitchKeySelection.js'
-      );
-      const { parentWithStitchKeysAsFields, STITCH_KEY_VALUES } = await import(
-        '../../src/backbone/stitchKeyAlias.js'
-      );
+      const { stampStitchKeysFromSelection } =
+        await import('../../src/backbone/execute/stitchKeySelection.js');
+      const { parentWithStitchKeysAsFields, STITCH_KEY_VALUES } =
+        await import('../../src/backbone/stitchKeyAlias.js');
       // Client `upc: name` plus planner inject `__stitch_key_upc_0: upc`.
       const parent: Record<string, any> = {
         __typename: 'Product',
