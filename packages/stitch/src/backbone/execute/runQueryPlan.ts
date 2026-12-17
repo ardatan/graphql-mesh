@@ -72,13 +72,13 @@ export function executeQueryPlanSelection(
       }
     }
     if (allThin) {
-      // Prefetch plans need the hash store across entity nodes (inventory early
-      // HTTP → nested tryReuse). Forcing leanWire / reuseFrom-only here wiped
-      // remember/tryReuse and cost a second inventory hop on Hive GW HTTP.
-      // Only force the plain-bag path when there is no prefetch opportunity.
+      // Plain-bag leanWire is fine with prefetch: inventory early HTTP still
+      // force-seeds the hash store and the real node tryReuse-skips the second
+      // hop. What is not fine is also turning off hash remember (reuseFrom-only)
+      // on prefetch plans — that is what caused the Hive GW double inventory.
+      ctx.leanWire = true;
       const prefetch = prefetchPlanFor(execution);
       if (prefetch == null) {
-        ctx.leanWire = true;
         ctx.leanSkipHashRemember = true;
         ctx.entityByRepHash = undefined;
       }
