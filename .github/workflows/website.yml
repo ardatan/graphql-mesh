@@ -5,6 +5,11 @@ on:
     branches:
       - master
   pull_request:
+  # Re-collect changelogs after stable Releases publish (push can race ahead).
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [master]
 
 env:
   YARN_ENABLE_HARDENED_MODE: 0
@@ -12,7 +17,7 @@ env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions: write-all
@@ -20,16 +25,21 @@ permissions: write-all
 jobs:
   deployment:
     runs-on: ubuntu-latest
-    # Skip for forks, dependabot PRs and the release PR
-    if:
-      github.event.pull_request.head.repo.full_name == github.repository || github.event_name ==
-      'push' && github.event.pull_request.head.repo.fork != true && github.actor !=
-      'dependabot[bot]'
+    # PR: same-repo only, skip dependabot. Push/workflow_run: master production refresh.
+    if: |
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'push') ||
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor != 'dependabot[bot]')
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
+          ref:
+            ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha ||
+            github.sha }}
 
       - uses: the-guild-org/shared-config/setup@v1
         name: set up env
@@ -43,7 +53,7 @@ jobs:
 
       - name: run website e2e tests before deploy for PRs
         run: npm run test:website -- --fail-on-flaky-tests
-        if: ${{ github.ref != 'refs/heads/master' }}
+        if: ${{ github.event_name == 'pull_request' }}
 
       - uses: the-guild-org/shared-config/website-cf@v1
         name: build and deploy website
@@ -56,8 +66,9 @@ jobs:
           # hostname-gated; set NEXT_PUBLIC_MESH_OLD_HOST_REDIRECT=0 to disable it at
           # build time.
           SITE_URL:
-            ${{ github.ref == 'refs/heads/master' && 'https://graphql-mesh.dev' ||
-            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number) }}
+            ${{ (github.event_name == 'pull_request' &&
+            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number))
+            || 'https://graphql-mesh.dev' }}
         with:
           cloudflareAccountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -70,7 +81,7 @@ jobs:
 
       - name: run website e2e tests on master against prod
         run: npm run test:website
-        if: ${{ github.ref == 'refs/heads/master' }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_run' }}
         env:
           AGAINST_PROD: '1'
 
