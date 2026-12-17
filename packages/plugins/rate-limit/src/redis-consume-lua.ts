@@ -1,5 +1,6 @@
 /**
  * Sliding-window rate-limit admit (one sorted-set key; cluster-safe).
+ * Owned by the rate-limit plugin Redis adapter — not part of the Mesh Cache API.
  *
  * readOnly uses ZCOUNT with an exclusive lower bound (matches prune semantics).
  * Mutating path probes PEXPIRE before charging, then ZADDs and PEXPIREs. If the
@@ -10,7 +11,7 @@
  *
  * Returns 1 if admitted, 0 if limited.
  */
-export const SLIDING_WINDOW_CONSUME_LUA = `
+export const RATE_LIMIT_CONSUME_LUA = `
 local now = tonumber(ARGV[1])
 local windowMs = tonumber(ARGV[2])
 local maxCalls = tonumber(ARGV[3])

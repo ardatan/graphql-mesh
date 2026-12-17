@@ -30,7 +30,7 @@ export default function useMeshRateLimit({
   config = [],
   cache,
 }: RateLimitPluginOptions): MeshPlugin<any> {
-  // Mesh-owned limiter (cache sliding-window or get/set). Adapt Mesh templates
+  // Mesh-owned limiter (Redis atomic adapter or get/set). Adapt Mesh templates
   // here so a synthetic identifier argument never reaches messages.
   const checkRateLimit = createRateLimiter(cache);
   const getRateLimitConfig = createRateLimitConfigGetter(config);

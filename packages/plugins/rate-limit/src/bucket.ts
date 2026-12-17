@@ -1,7 +1,8 @@
 import parseDuration from 'parse-duration';
 import { hashSHA256 } from '@graphql-mesh/hash-sha256';
-import { isKeyValueCacheSlidingWindow, type KeyValueCache } from '@graphql-mesh/types';
+import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { isRedisCacheBackend, tryAtomicConsume } from './redis-atomic.js';
 
 export type RateLimitCheckOptions = {
   message?: string;
@@ -61,7 +62,7 @@ async function getLegacyCacheKey(contextIdentity: string, fieldIdentity: string)
   return `rate-limit:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
 }
 
-/** Sorted-set keys for atomic Redis consume. */
+/** Sorted-set keys for atomic Redis consume (plugin Redis adapter only). */
 async function getAtomicCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
   return `rate-limit:zset:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
 }
@@ -73,9 +74,7 @@ function countUnexpiredTimestamps(timestamps: number[] | undefined, windowMs: nu
   return timestamps.filter(t => t + windowMs > now).length;
 }
 
-/**
- * Non-Redis (or caches without sliding-window) admit via get/set timestamp arrays.
- */
+/** Portable admit via KeyValueCache get/set timestamp arrays. */
 function consumeViaGetSet(
   cache: KeyValueCache,
   key: string,
@@ -111,12 +110,12 @@ function consumeViaGetSet(
 }
 
 /**
- * Mesh owns window parsing (`parse-duration`) and talks to the cache API directly
- * (sliding-window when available, else get/set). No envelop Store.
+ * Mesh-owned limiter: RedisCache gets atomic Lua via the plugin adapter;
+ * every other KeyValueCache uses get/set (+ pendingBuckets serialization).
  */
 export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
-  const hasSlidingWindow = isKeyValueCacheSlidingWindow(cache);
+  const useRedisAtomic = isRedisCacheBackend(cache);
 
   const runCheck: RateLimitCheckFn = (fieldName, params, options) => {
     const windowMs = parseWindowMs(options.window);
@@ -133,7 +132,7 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
     const limitedMessage = options.message || `You are trying to access '${fieldName}' too often`;
 
     const admit = (): MaybePromise<boolean> => {
-      if (hasSlidingWindow) {
+      if (useRedisAtomic) {
         return handleMaybePromise(
           () => getLegacyCacheKey(contextIdentity, fieldIdentity),
           legacyKey =>
@@ -148,8 +147,8 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
                 }
                 return handleMaybePromise(
                   () => getAtomicCacheKey(contextIdentity, fieldIdentity),
-                  key =>
-                    cache.consumeSlidingWindow({
+                  key => {
+                    const atomic = tryAtomicConsume(cache, {
                       key,
                       windowMs,
                       max: remaining,
@@ -157,7 +156,10 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
                       uncountRejected: options.uncountRejected,
                       readOnly: options.readOnly,
                       timestamp,
-                    }),
+                    });
+                    // useRedisAtomic implies tryAtomicConsume returns a Promise.
+                    return atomic as Promise<boolean>;
+                  },
                 );
               },
             ),
@@ -200,12 +202,11 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
  * Mesh `@rateLimit(window:)` grammar (parse-duration): single units, compounds,
  * clock, and ISO-8601 periods. Whole positive milliseconds only.
  */
-function parseWindowMs(window: string | undefined): number {
+export function parseWindowMs(window: string | undefined): number {
   if (!window) {
     return 60_000;
   }
   const trimmed = window.trim();
-  // parse-duration recommends keeping sensitive inputs short.
   if (!trimmed || trimmed.length > 100) {
     return 60_000;
   }

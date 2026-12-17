@@ -1,9 +1,10 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { parse } from 'graphql';
 import { envelop, useSchema } from '@envelop/core';
-import RedisCache, { SLIDING_WINDOW_CONSUME_LUA } from '@graphql-mesh/cache-redis';
+import RedisCache from '@graphql-mesh/cache-redis';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
+import { evalOnRedisCache, RATE_LIMIT_CONSUME_LUA } from '../src/redis-atomic.js';
 import { graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin (atomic Redis consume)', () => {
@@ -102,16 +103,17 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     const now = Date.now();
     const member = `${now}:0:member`;
 
-    const patched = SLIDING_WINDOW_CONSUME_LUA.replace(
+    const patched = RATE_LIMIT_CONSUME_LUA.replace(
       /local ok, err = pcall\(redis\.call, 'PEXPIRE', KEYS\[1\], windowMs\)/,
       "local ok, err = false, 'ERR pexpire denied'",
     ).replace(/local delOk = pcall\(redis\.call, 'DEL', KEYS\[1\]\)/, 'local delOk = false');
 
-    await expect(cache.evaluate(patched, [key], [now, 60_000, 5, 1, 0, 0, member])).rejects.toThrow(
-      /pexpire denied/i,
-    );
+    await expect(
+      evalOnRedisCache(cache, patched, [key], [now, 60_000, 5, 1, 0, 0, member]),
+    ).rejects.toThrow(/pexpire denied/i);
 
-    const leftover = await cache.evaluate(
+    const leftover = await evalOnRedisCache(
+      cache,
       `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
       [key],
       [member],
@@ -127,16 +129,16 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     const now = Date.now();
     const member = `${now}:0:member`;
 
-    const patched = SLIDING_WINDOW_CONSUME_LUA.replace(
+    const patched = RATE_LIMIT_CONSUME_LUA.replace(
       /local ok, err = pcall\(redis\.call, 'PEXPIRE', KEYS\[1\], windowMs\)/,
       "local ok, err = false, 'ERR pexpire denied'",
     );
 
-    await expect(cache.evaluate(patched, [key], [now, 60_000, 5, 1, 0, 0, member])).rejects.toThrow(
-      /pexpire denied/i,
-    );
+    await expect(
+      evalOnRedisCache(cache, patched, [key], [now, 60_000, 5, 1, 0, 0, member]),
+    ).rejects.toThrow(/pexpire denied/i);
 
-    const exists = await cache.evaluate(`return redis.call('EXISTS', KEYS[1])`, [key], []);
+    const exists = await evalOnRedisCache(cache, `return redis.call('EXISTS', KEYS[1])`, [key], []);
     expect(exists === 0 || exists === '0').toBe(true);
   });
 });

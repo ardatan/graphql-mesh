@@ -1,4 +1,4 @@
-import { createRateLimiter } from '../src/bucket.js';
+import { parseWindowMs } from '../src/bucket.js';
 
 describe('Mesh window parsing (parse-duration)', () => {
   it.each([
@@ -13,58 +13,14 @@ describe('Mesh window parsing (parse-duration)', () => {
     ['1:30:00', 5_400_000],
     ['P1D', 86_400_000],
     ['1s 0.5ms', 1001],
-  ])('parses %j as %d ms', async (window, expectedMs) => {
-    const windows: number[] = [];
-    const cache = {
-      async get() {
-        return undefined;
-      },
-      async set() {},
-      async delete() {
-        return true;
-      },
-      async getKeysByPrefix() {
-        return [];
-      },
-      async consumeSlidingWindow(options: { windowMs: number }) {
-        windows.push(options.windowMs);
-        return true;
-      },
-    };
-    const check = createRateLimiter(cache);
-    await check('Query.foo', { args: {}, context: 'viewer' }, { max: 1, window: window as string });
-    expect(windows).toEqual([expectedMs]);
+  ])('parses %j as %d ms', (window, expectedMs) => {
+    expect(parseWindowMs(window)).toBe(expectedMs);
   });
 
-  it('falls back to 60s for empty / unparseable / non-positive windows', async () => {
-    const windows: number[] = [];
-    const cache = {
-      async get() {
-        return undefined;
-      },
-      async set() {},
-      async delete() {
-        return true;
-      },
-      async getKeysByPrefix() {
-        return [];
-      },
-      async consumeSlidingWindow(options: { windowMs: number }) {
-        windows.push(options.windowMs);
-        return true;
-      },
-    };
-    const check = createRateLimiter(cache);
-    for (const window of ['', 'not-a-duration', '-1h', undefined]) {
-      await check(
-        'Query.foo',
-        { args: {}, context: 'viewer' },
-        {
-          max: 1,
-          window: window as string | undefined,
-        },
-      );
-    }
-    expect(windows).toEqual([60_000, 60_000, 60_000, 60_000]);
+  it('falls back to 60s for empty / unparseable / non-positive windows', () => {
+    expect(parseWindowMs('')).toBe(60_000);
+    expect(parseWindowMs('not-a-duration')).toBe(60_000);
+    expect(parseWindowMs('-1h')).toBe(60_000);
+    expect(parseWindowMs(undefined)).toBe(60_000);
   });
 });
