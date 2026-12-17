@@ -21,16 +21,65 @@ export type RateLimitCheckFn = (
 ) => MaybePromise<string | undefined>;
 
 /**
- * Resolve `a.b` / `items[0].id` paths (lodash-style brackets → numeric segments).
- * Matches former `@envelop/rate-limiter` identityArgs lookup.
+ * Resolve lodash-style paths for identityArgs: `a.b`, `items[0].id`, `input["id"]`.
+ * Matches former `@envelop/rate-limiter` lookup.
  */
+function tokenizePath(path: string): string[] {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < path.length) {
+    if (path[i] === '.') {
+      i += 1;
+      continue;
+    }
+    if (path[i] === '[') {
+      i += 1;
+      if (path[i] === '"' || path[i] === "'") {
+        const quote = path[i];
+        i += 1;
+        let key = '';
+        while (i < path.length && path[i] !== quote) {
+          if (path[i] === '\\' && i + 1 < path.length) {
+            i += 1;
+          }
+          key += path[i];
+          i += 1;
+        }
+        if (path[i] === quote) {
+          i += 1;
+        }
+        if (path[i] === ']') {
+          i += 1;
+        }
+        parts.push(key);
+        continue;
+      }
+      let index = '';
+      while (i < path.length && path[i] !== ']') {
+        index += path[i];
+        i += 1;
+      }
+      if (path[i] === ']') {
+        i += 1;
+      }
+      parts.push(index);
+      continue;
+    }
+    let segment = '';
+    while (i < path.length && path[i] !== '.' && path[i] !== '[') {
+      segment += path[i];
+      i += 1;
+    }
+    if (segment) {
+      parts.push(segment);
+    }
+  }
+  return parts;
+}
+
 function getPath(obj: Record<string, unknown>, path: string): unknown {
-  const parts = path
-    .replace(/\[(\d+)\]/g, '.$1')
-    .split('.')
-    .filter(Boolean);
   let cur: unknown = obj;
-  for (const part of parts) {
+  for (const part of tokenizePath(path)) {
     if (cur == null || typeof cur !== 'object') {
       return undefined;
     }
@@ -173,14 +222,15 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
 
 /**
  * ISO-8601 duration (`P…` / `P…T…`). Months ≈ 30d, years ≈ 365d.
- * `parse-duration` mishandles compounds (`P1DT2H` → 2h) and `P1M` (minute vs month).
+ * Fractional components allowed (`P0.5M`). Never fall through to `parse-duration`
+ * for `P…` strings — that library reads `M` as minutes (`P0.5M` → 30s).
  */
 function parseIso8601PeriodMs(input: string): number | undefined {
   if (!/^P/i.test(input)) {
     return undefined;
   }
   const match = input.match(
-    /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i,
+    /^P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i,
   );
   if (!match) {
     return undefined;
@@ -212,9 +262,13 @@ export function parseWindowMs(window: string | undefined): number {
   if (!trimmed || trimmed.length > 100) {
     return 60_000;
   }
-  const isoMs = parseIso8601PeriodMs(trimmed);
-  if (isoMs != null) {
-    return Math.max(1, Math.round(isoMs));
+  // `P…` is ISO-only: never hand off to parse-duration (wrong unit for M/D).
+  if (/^P/i.test(trimmed)) {
+    const isoMs = parseIso8601PeriodMs(trimmed);
+    if (isoMs != null) {
+      return Math.max(1, Math.round(isoMs));
+    }
+    return 60_000;
   }
   const parsed = parseDuration(trimmed);
   if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) {

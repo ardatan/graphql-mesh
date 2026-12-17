@@ -32,9 +32,10 @@ Multi-instance deployments share a Redis (or other) cache so counters are not pe
 Hive Gateway rate limiting page).
 
 When upgrading or rolling back a Mesh plugin that stores Redis rate-limit buckets as sorted sets,
-stop all old writers, delete `rate-limit:*`, then start only the target version. A Redis restart
-alone does not clear keys when RDB/AOF persistence is enabled; mixed old/new writers under the same
-key names fail (WRONGTYPE) or reset quotas.
+stop all old writers, delete physical `rate-limit:*` keys (include any Redis/`ioredis` `keyPrefix`,
+e.g. `tenant:rate-limit:*` when `?keyPrefix=tenant:`), then start only the target version. A Redis
+restart alone does not clear keys when RDB/AOF persistence is enabled; mixed old/new writers under
+the same key names fail (WRONGTYPE) or reset quotas.
 
 ## Annotate subgraph SDL
 

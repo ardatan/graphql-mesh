@@ -1,12 +1,22 @@
 import { getFieldIdentity, parseWindowMs } from '../src/bucket.js';
 
 describe('getFieldIdentity path lookup', () => {
-  it('resolves bracket paths like envelop lodash get', () => {
+  it('resolves numeric and quoted bracket paths like envelop lodash get', () => {
     expect(
       getFieldIdentity('Query.bulk', ['items[0].id'], {
         items: [{ id: 'a' }, { id: 'b' }],
       }),
     ).toBe('Query.bulk:a');
+    expect(
+      getFieldIdentity('Query.bulk', ['input["id"]'], {
+        input: { id: 'a' },
+      }),
+    ).toBe('Query.bulk:a');
+    expect(
+      getFieldIdentity('Query.bulk', ["input['id']"], {
+        input: { id: 'b' },
+      }),
+    ).toBe('Query.bulk:b');
   });
 });
 
@@ -26,6 +36,7 @@ describe('Mesh window parsing (parse-duration)', () => {
     ['PT1H', 3_600_000],
     ['PT1M', 60_000],
     ['P1M', 30 * 86_400_000],
+    ['P0.5M', 15 * 86_400_000],
     ['P1W', 7 * 86_400_000],
     ['1s 0.5ms', 1001],
   ])('parses %j as %d ms', (window, expectedMs) => {
@@ -37,5 +48,7 @@ describe('Mesh window parsing (parse-duration)', () => {
     expect(parseWindowMs('not-a-duration')).toBe(60_000);
     expect(parseWindowMs('-1h')).toBe(60_000);
     expect(parseWindowMs(undefined)).toBe(60_000);
+    // Invalid ISO must not fall through to parse-duration (P0.5X → minutes).
+    expect(parseWindowMs('P0.5X')).toBe(60_000);
   });
 });
