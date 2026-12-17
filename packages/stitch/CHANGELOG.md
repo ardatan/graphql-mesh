@@ -1,5 +1,17 @@
 # @graphql-tools/stitch
 
+## 12.0.12
+
+### Patch Changes
+
+- [#10228](https://github.com/ardatan/graphql-mesh/pull/10228)
+  [`9434f74`](https://github.com/ardatan/graphql-mesh/commit/9434f7458b1626092da6f89a2ffe7a15c6eb4614)
+  Thanks [@ardatan](https://github.com/ardatan)! - Locate pathless hop **result** errors on
+  single-subschema passthrough onto active root field paths (and null those fields), matching
+  classic lean `pushResultErrors` and the existing passthrough throw locate. Fixes gateway
+  upstream-retry / empty-body validation responses that return `{ errors }` without `path` instead
+  of throwing.
+
 ## 12.0.11
 
 ### Patch Changes
@@ -1136,8 +1148,8 @@
   `asGetArgumentValuesVariables` from `@graphql-tools/utils`, which works with both versions.
 
   ```ts
-  import { getArgumentValues } from 'graphql'
   import { asGetArgumentValuesVariables } from '@graphql-tools/utils'
+  import { getArgumentValues } from 'graphql'
 
   const args = getArgumentValues(field, fieldNode, asGetArgumentValuesVariables(variables))
   ```
