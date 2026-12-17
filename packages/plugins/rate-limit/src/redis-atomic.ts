@@ -1,5 +1,5 @@
 import type { KeyValueCache } from '@graphql-mesh/types';
-import { RATE_LIMIT_CONSUME_LUA } from './redis-consume-lua.js';
+import { idempotencyTtlMs, RATE_LIMIT_CONSUME_LUA } from './redis-consume-lua.js';
 
 /**
  * Duck-type the ioredis client held by `@graphql-mesh/cache-redis` RedisCache.
@@ -74,9 +74,14 @@ export function atomicConsume(
       cost,
       options.uncountRejected ? 1 : 0,
       options.readOnly ? 1 : 0,
+      idempotencyTtlMs(options.windowMs),
       ...members,
     ],
   ).then(admitted => admitted === 1 || admitted === '1');
 }
 
-export { RATE_LIMIT_CONSUME_LUA };
+export {
+  RATE_LIMIT_CONSUME_LUA,
+  IDEMPOTENCY_TTL_FLOOR_MS,
+  idempotencyTtlMs,
+} from './redis-consume-lua.js';

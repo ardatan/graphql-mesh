@@ -11,7 +11,7 @@ The plugin no longer depends on `@envelop/rate-limiter`. Shared Redis rate limit
 **Migration / rollout:**
 
 - Stop all old Mesh/Gateway writers, then **delete** physical keys matching `rate-limit:*` **including any ioredis `keyPrefix`** (e.g. URL `?keyPrefix=tenant:` stores `tenant:rate-limit:*` — a bare `rate-limit:*` SCAN misses them). Do not rely on a Redis restart when RDB/AOF persistence is enabled — restart reloads old string keys and the Lua path WRONGTYPEs. Start only new instances after the delete. Same stop → delete → start sequence for rollback (sorted-set buckets are not readable by the old get/set path).
-- Redis bucket keys use a Cluster hash tag (`rate-limit:sha256:{…}`) plus per-request idempotency keys (`…:idemp:…`) so a lost-reply EVAL resend returns the stored admit/deny even if another charge landed in between.
-- Redis ACL must allow: `EVAL` (or `+@scripting`), plus `GET`, `SET`, `ZADD`, `ZREM`, `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, `DEL`.
+- Redis bucket keys use a Cluster hash tag (`rate-limit:sha256:{…}`) plus per-request idempotency keys (`…:idemp:…`) so a lost-reply EVAL resend returns the stored admit/deny even if another charge landed in between. Idempotency TTL is at least the quota window and floors at 10s so short windows still cover reconnect resends; charge scores bump a client timestamp that is more than one second behind Redis `TIME`'s current second (lost-reply after idemp expiry) so a stale score cannot prune away immediately.
+- Redis ACL must allow: `EVAL` (or `+@scripting`), plus `GET`, `SET`, `TIME`, `ZADD`, `ZREM`, `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, `DEL`.
 - Window compounds / ISO forms work on Mesh plugin; Hive Gateway's built-in `rateLimiting` still uses a narrower parser until Gateway switches to this plugin (same admit path, Redis Lua, and Mesh window grammar).
 - Large `arrayLengthField` values expand to one Lua ARGV member per item; bound request array size at ingress.

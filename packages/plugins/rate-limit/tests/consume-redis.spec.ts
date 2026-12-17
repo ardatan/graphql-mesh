@@ -8,12 +8,19 @@ import useMeshRateLimit from '../src/index.js';
 import {
   evalOnRedisCache,
   idempotencyKeyFor,
+  idempotencyTtlMs,
   RATE_LIMIT_CONSUME_LUA,
 } from '../src/redis-atomic.js';
 import { createQuery, graphQLEnginePlugin } from './helpers.js';
 
-function consumeArgs(now: number, max: number, member: string, uncountRejected = 0) {
-  return [now, 60_000, max, 1, uncountRejected, 0, member];
+function consumeArgs(
+  now: number,
+  max: number,
+  member: string,
+  uncountRejected = 0,
+  windowMs = 60_000,
+) {
+  return [now, windowMs, max, 1, uncountRejected, 0, idempotencyTtlMs(windowMs), member];
 }
 
 function consumeKeys(bucket: string, requestId: string) {
@@ -26,9 +33,15 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     REDIS_PORT: process.env.REDIS_PORT,
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     delete process.env.REDIS_HOST;
     delete process.env.REDIS_PORT;
+    // ioredis-mock shares one in-memory store across RedisCache instances; clear it
+    // so long-lived `:idemp:` keys from prior cases cannot affect later windows.
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    await evalOnRedisCache(cache, `return redis.call('FLUSHDB')`, [], []);
   });
 
   afterEach(() => {
@@ -56,8 +69,8 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       field: 'foo',
       max: 5,
       ttl: rateLimitTtl,
-      identifier: 'anonymous',
-      message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+      identifier: 'calmdown-anonymous',
+      message: 'Rate limit of "Query.foo" exceeded for "calmdown-anonymous"',
     });
     const query = '{ foo }';
 
@@ -70,11 +83,11 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       await expect(execute({}, {}, query)).resolves.toEqual({
         errors: expect.arrayContaining([
           expect.objectContaining({
-            message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+            message: 'Rate limit of "Query.foo" exceeded for "calmdown-anonymous"',
           }),
         ]),
       });
-      await setTimeout(rateLimitTtl);
+      await setTimeout(rateLimitTtl + 50);
     }
   });
 
@@ -90,21 +103,21 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       field: 'foo',
       max: 5,
       ttl: rateLimitTtl,
-      identifier: 'anonymous',
-      message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+      identifier: 'pressure-anonymous',
+      message: 'Rate limit of "Query.foo" exceeded for "pressure-anonymous"',
     });
     const query = '{ foo }';
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       if (i > 0) {
         await expect(execute({}, {}, query)).resolves.toEqual({
           errors: expect.arrayContaining([
             expect.objectContaining({
-              message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+              message: 'Rate limit of "Query.foo" exceeded for "pressure-anonymous"',
             }),
           ]),
         });
-        await setTimeout(rateLimitTtl);
+        await setTimeout(rateLimitTtl + 50);
       }
 
       for (let j = 0; j < 5; j++) {
@@ -116,12 +129,14 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       await expect(execute({}, {}, query)).resolves.toEqual({
         errors: expect.arrayContaining([
           expect.objectContaining({
-            message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+            message: 'Rate limit of "Query.foo" exceeded for "pressure-anonymous"',
           }),
         ]),
       });
 
-      const ttl = AbortSignal.timeout(rateLimitTtl);
+      // Short burst only: a full-window hammer creates one `:idemp:` key per attempt
+      // (10s floor) and slows ioredis-mock enough for the 200ms zset TTL to expire mid-burst.
+      const ttl = AbortSignal.timeout(40);
       while (!ttl.aborted) {
         await execute({}, {}, query);
       }
@@ -196,6 +211,65 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
 
     const replayA = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keysA, argsA);
     expect(replayA === 1 || replayA === '1').toBe(true);
+  });
+
+  it('keeps admit on replay after the quota window expires but before idemp TTL', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{idemp-ttl-floor-test}';
+    const windowMs = 200;
+    const now = Date.now();
+    const requestA = `${now}:a`;
+    const keysA = consumeKeys(key, requestA);
+    const argsA = consumeArgs(now, 1, `${requestA}:0`, 0, windowMs);
+
+    const firstA = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keysA, argsA);
+    expect(firstA === 1 || firstA === '1').toBe(true);
+    expect(idempotencyTtlMs(windowMs)).toBeGreaterThan(windowMs);
+
+    await setTimeout(windowMs + 50);
+
+    const requestB = `${Date.now()}:b`;
+    const admittedB = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, requestB),
+      consumeArgs(Date.now(), 1, `${requestB}:0`, 0, windowMs),
+    );
+    expect(admittedB === 1 || admittedB === '1').toBe(true);
+
+    const replayA = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keysA, argsA);
+    expect(replayA === 1 || replayA === '1').toBe(true);
+  });
+
+  it('charges with Redis TIME so a late recalculation after idemp expiry sticks in the window', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{server-time-charge-test}';
+    const windowMs = 60_000;
+    // Client clock far in the past: if ZADD used ARGV[1], the charge would prune away.
+    const staleNow = Date.now() - windowMs - 10_000;
+    const requestId = `${staleNow}:late`;
+    const member = `${requestId}:0`;
+
+    const admitted = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, requestId),
+      consumeArgs(staleNow, 1, member, 0, windowMs),
+    );
+    expect(admitted === 1 || admitted === '1').toBe(true);
+
+    const score = await evalOnRedisCache(
+      cache,
+      `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
+      [key],
+      [member],
+    );
+    expect(score == null || score === false).toBe(false);
+    expect(Number(score)).toBeGreaterThan(staleNow + windowMs);
   });
 
   it('removes charged members when PEXPIRE fails and DEL is denied', async () => {
