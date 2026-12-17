@@ -8,6 +8,8 @@ on:
 
 env:
   YARN_ENABLE_HARDENED_MODE: 0
+  # collect-changelogs fetches GitHub Releases for /changelogs pages
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,6 +49,7 @@ jobs:
         name: build and deploy website
         env:
           NEXT_BASE_PATH: ''
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Canonical origin for sitemap/metadata. Master assumes graphql-mesh.dev is a
           # live custom domain on CF Pages project `graphql-mesh`. The temporary old-host
           # browser redirect (website/src/components/old-host-redirect.tsx) is
