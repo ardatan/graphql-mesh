@@ -118,6 +118,16 @@ function stampEntity(parent: Record<string, any>, subschema: Subschema): void {
   (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
 }
 
+/** Own-property write so a `__proto__` response alias cannot rebind the bag. */
+function setOwnDataField(data: Record<string, any>, key: string, value: unknown): void {
+  Object.defineProperty(data, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 function entityTypeIsConcreteObject(ctx: BackboneExecutionContext, typeName: string): boolean {
   const t = ctx.schema.getType(typeName);
   // Object only - interface/union entity hops stay on classic Cast path.
@@ -447,8 +457,8 @@ function runRootFetch(
   const variables = hopVariables(ctx, node.variableNames);
   const writeRootThrowFailure = (err: unknown) => {
     ctx.errors.push(errorFromFetchThrow(err, node.subschema, responseKey, node.rootField!));
-    if (!(responseKey in ctx.data)) {
-      ctx.data[responseKey] = null;
+    if (!Object.prototype.hasOwnProperty.call(ctx.data, responseKey)) {
+      setOwnDataField(ctx.data, responseKey, null);
     }
   };
   return handleMaybePromise(
@@ -479,7 +489,7 @@ function runRootFetch(
           if (existing != null && v != null) {
             routerDeepMerge(ctx.data, result.data);
           } else if (v !== undefined && !(existing != null && v == null)) {
-            ctx.data[responseKey] = v;
+            setOwnDataField(ctx.data, responseKey, v);
           }
         } else {
           const payload = leanStampRootValue(result.data, node.subschema);
@@ -487,7 +497,10 @@ function runRootFetch(
         }
         // Classic Fetch stamps after merge; lean root assign must too so
         // downstream thin entity hops can prefer planner injects over aliases.
-        if (node.stitchKeyInjects != null && responseKey in ctx.data) {
+        if (
+          node.stitchKeyInjects != null &&
+          Object.prototype.hasOwnProperty.call(ctx.data, responseKey)
+        ) {
           stampStitchKeysFromSelection(ctx.data[responseKey], node.stitchKeyInjects, ctx.schema);
         }
         if (node.id && (producerIdsNeeded == null || producerIdsNeeded.has(node.id))) {
@@ -502,8 +515,11 @@ function runRootFetch(
           }
           registerReuseProducer(ctx, node.id, roots);
         }
-      } else if (result.errors?.length && !(responseKey in ctx.data)) {
-        ctx.data[responseKey] = null;
+      } else if (
+        result.errors?.length &&
+        !Object.prototype.hasOwnProperty.call(ctx.data, responseKey)
+      ) {
+        setOwnDataField(ctx.data, responseKey, null);
       }
     },
     writeRootThrowFailure,

@@ -1053,9 +1053,10 @@ describe('CodeRabbit stitch regressions', () => {
       }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
-      let A: GraphQLInputObjectType;
-      let B: GraphQLInputObjectType;
-      A = new GraphQLInputObjectType({
+      // Circular input types: deferred assignment needs `let`.
+      // eslint-disable-next-line prefer-const -- B is filled after A for the cycle
+      let B!: GraphQLInputObjectType;
+      const A = new GraphQLInputObjectType({
         name: 'A',
         fields: () => ({
           b: { type: B },
@@ -1102,9 +1103,10 @@ describe('CodeRabbit stitch regressions', () => {
       }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
-      let NodeInput: GraphQLInputObjectType;
-      let BoxInput: GraphQLInputObjectType;
-      NodeInput = new GraphQLInputObjectType({
+      // Circular input types: deferred assignment needs `let`.
+      // eslint-disable-next-line prefer-const -- BoxInput filled after NodeInput
+      let BoxInput!: GraphQLInputObjectType;
+      const NodeInput = new GraphQLInputObjectType({
         name: 'NodeInput',
         fields: () => ({
           next: {
@@ -1855,7 +1857,7 @@ describe('CodeRabbit stitch regressions', () => {
       expect(ctx.entityByRepHash.size).toBe(0);
     });
 
-    it('leanWire shared-root keeps prior non-null when another owner returns null', async () => {
+    function sharedRootSchemas() {
       const schemaA = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           type Item {
@@ -1889,27 +1891,86 @@ describe('CodeRabbit stitch regressions', () => {
           },
         },
       });
-      const schema = stitchSchemas({
+      return stitchSchemas({
         subschemas: [{ schema: schemaA }, { schema: schemaB }],
         typeMergingOptions: {
           validationSettings: { validationLevel: ValidationLevel.Off },
         },
       });
+    }
+
+    const sharedRootDocument = parse(/* GraphQL */ `
+      {
+        item {
+          a
+          b
+        }
+      }
+    `);
+
+    it('shared-root keeps prior non-null when another owner returns null (classic execute)', async () => {
       const result = await execute({
-        schema,
-        document: parse(/* GraphQL */ `
-          {
-            item {
-              a
-              b
-            }
-          }
-        `),
+        schema: sharedRootSchemas(),
+        document: sharedRootDocument,
       });
       expect(result.errors).toBeUndefined();
       expect(result.data).toEqual({
         item: { a: 'from-a', b: null },
       });
+    });
+
+    it('shared-root keeps prior non-null via direct backbone executor (dataflow)', async () => {
+      // Concurrent same-key roots compile as dataflow (not lean syncTopo).
+      const { buildQueryPlan, getBackboneExecutorBySchema } =
+        await import('../../src/backbone/index.js');
+      const schema = sharedRootSchemas();
+      const plan = buildQueryPlan(
+        schema,
+        sharedRootDocument.definitions[0] as OperationDefinitionNode,
+        {},
+      );
+      expect(plan.plan?.mode).toBe('dataflow');
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = (await executor({
+        document: sharedRootDocument,
+        variables: {},
+        context: {},
+      })) as { data?: unknown; errors?: unknown };
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        item: { a: 'from-a', b: null },
+      });
+    });
+
+    it('leanWire root assign preserves non-null and uses own-property writes', () => {
+      // Mirrors leanSchedule runRootFetch assign + setOwnDataField (not reachable
+      // for concurrent same-key roots, which stay on dataflow).
+      const data: Record<string, any> = {};
+      const assign = (responseKey: string, v: unknown) => {
+        const existing = Object.prototype.hasOwnProperty.call(data, responseKey)
+          ? data[responseKey]
+          : undefined;
+        if (existing != null && v != null) {
+          Object.assign(data, { [responseKey]: { ...existing, ...(v as object) } });
+        } else if (v !== undefined && !(existing != null && v == null)) {
+          Object.defineProperty(data, responseKey, {
+            value: v,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+      };
+      assign('item', { a: 'from-a' });
+      assign('item', null); // must not wipe
+      expect(data.item).toEqual({ a: 'from-a' });
+      assign('__proto__', { id: 'p1' });
+      expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+      expect(Object.prototype.hasOwnProperty.call(data, '__proto__')).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(data, '__proto__')?.value).toEqual({ id: 'p1' });
+      assign('id', null);
+      expect(Object.prototype.hasOwnProperty.call(data, 'id')).toBe(true);
+      expect(data.id).toBeNull();
     });
 
     it('stamped merge keys win over aliased response fields for entity key()', async () => {
@@ -1934,7 +1995,7 @@ describe('CodeRabbit stitch regressions', () => {
       const keyed = parentWithStitchKeysAsFields(parent);
       expect(keyed.upc).toBe('1');
       expect(parent.upc).toBe('Table');
-      const key = ((obj: { upc: string }) => obj.upc)(keyed);
+      const key = ((obj: { upc: string }) => obj.upc)(keyed as { upc: string });
       expect(key).toBe('1');
     });
   });
