@@ -34244,7 +34244,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"marked@npm:^16.3.0":
+"marked@npm:^16.3.0, marked@npm:^16.4.2":
   version: 16.4.2
   resolution: "marked@npm:16.4.2"
   bin:
@@ -44639,6 +44639,7 @@ __metadata:
     cross-env: "npm:10.1.0"
     eslint: "npm:10.16.0"
     eslint-config-next: "npm:16.5.1"
+    marked: "npm:^16.4.2"
     next: "npm:16.5.1"
     next-sitemap: "npm:^4.2.3"
     pagefind: "npm:1.6.0"
