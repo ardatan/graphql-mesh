@@ -7,9 +7,9 @@
  * are split on `## name@version`. Old per-package `@name@version` Releases
  * are included as-is.
  *
- * Requires network. Set GITHUB_TOKEN (or GH_TOKEN) for rate limits — website
- * CI exports GITHUB_TOKEN. Tests may set MESH_CHANGELOG_RELEASES_FIXTURE to a
- * JSON file of { tag_name, body, published_at, html_url }[].
+ * Requires network + GITHUB_TOKEN/GH_TOKEN (GitHub caps unauthenticated
+ * list results at 1000). Tests may set MESH_CHANGELOG_RELEASES_FIXTURE to a
+ * JSON file of { tag_name, body, published_at, html_url, draft? }[].
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -18,8 +18,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = join(__dirname, '..');
 const packagesDir = join(websiteRoot, '..', 'packages');
-const generatedDir = join(websiteRoot, 'src/generated/changelogs');
-const manifestPath = join(websiteRoot, 'src/generated/changelogs-manifest.json');
+const defaultGeneratedDir = join(websiteRoot, 'src/generated/changelogs');
+const defaultManifestPath = join(websiteRoot, 'src/generated/changelogs-manifest.json');
 const REPO = process.env.MESH_CHANGELOG_GITHUB_REPO || 'ardatan/graphql-mesh';
 const API = `https://api.github.com/repos/${REPO}/releases`;
 
@@ -133,16 +133,26 @@ export function listChangelogPackages(packagesRoot) {
 }
 
 /**
- * @returns {Promise<{ tag_name: string, body: string | null, published_at: string, html_url: string }[]>}
+ * @returns {Promise<{ tag_name: string, body: string | null, published_at: string, html_url: string, draft: boolean }[]>}
  */
 export async function fetchGithubReleases() {
   const fixture = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
   if (fixture) {
-    return JSON.parse(readFileSync(fixture, 'utf8'));
+    return JSON.parse(readFileSync(fixture, 'utf8')).map(r => ({
+      ...r,
+      draft: Boolean(r.draft),
+    }));
   }
 
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
-  /** @type {{ tag_name: string, body: string | null, published_at: string, html_url: string }[]} */
+  if (!token) {
+    throw new Error(
+      'collect-changelogs requires GITHUB_TOKEN or GH_TOKEN (GitHub returns HTTP 422 after 1000 unauthenticated list results). ' +
+        'Set a token, or MESH_CHANGELOG_RELEASES_FIXTURE for offline/tests.',
+    );
+  }
+
+  /** @type {{ tag_name: string, body: string | null, published_at: string, html_url: string, draft: boolean }[]} */
   const all = [];
   let page = 1;
   const perPage = 100;
@@ -154,7 +164,7 @@ export async function fetchGithubReleases() {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'graphql-mesh-website-changelogs',
         'X-GitHub-Api-Version': '2022-11-28',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Authorization: `Bearer ${token}`,
       },
     });
     if (!res.ok) {
@@ -169,6 +179,7 @@ export async function fetchGithubReleases() {
         body: r.body,
         published_at: r.published_at,
         html_url: r.html_url,
+        draft: Boolean(r.draft),
       });
     }
     if (batch.length < perPage) break;
@@ -179,7 +190,7 @@ export async function fetchGithubReleases() {
 }
 
 /**
- * @param {{ tag_name: string, body: string | null, published_at: string, html_url: string }[]} releases
+ * @param {{ tag_name: string, body: string | null, published_at: string, html_url: string, draft?: boolean }[]} releases
  * @returns {Map<string, { version: string, content: string, publishedAt: string, htmlUrl: string }[]>}
  */
 export function releasesByPackageName(releases) {
@@ -198,6 +209,7 @@ export function releasesByPackageName(releases) {
   };
 
   for (const release of releases) {
+    if (release.draft) continue;
     const body = release.body || '';
     const tag = release.tag_name;
     if (tag.startsWith('release-')) {
@@ -253,8 +265,13 @@ export function assemblePackageChangelog(versions) {
 
 /**
  * @param {string} packagesRoot
+ * @param {{ generatedDir?: string, manifestPath?: string, bodyPathBase?: string }} [paths]
  */
-export async function collectChangelogs(packagesRoot = packagesDir) {
+export async function collectChangelogs(packagesRoot = packagesDir, paths = {}) {
+  const outDir = paths.generatedDir ?? defaultGeneratedDir;
+  const outManifest = paths.manifestPath ?? defaultManifestPath;
+  const bodyPathBase = paths.bodyPathBase ?? websiteRoot;
+
   const packages = listChangelogPackages(packagesRoot);
   const releases = await fetchGithubReleases();
   const byName = releasesByPackageName(releases);
@@ -262,40 +279,32 @@ export async function collectChangelogs(packagesRoot = packagesDir) {
   /** @type {{ slug: string, name: string, bodyPath: string, releaseCount: number }[]} */
   const entries = [];
 
-  if (existsSync(generatedDir)) rmSync(generatedDir, { recursive: true, force: true });
-  mkdirSync(generatedDir, { recursive: true });
+  if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
 
   for (const pkg of packages) {
     const versions = byName.get(pkg.name) ?? [];
     const body =
       assemblePackageChangelog(versions) || 'No GitHub Releases found for this package yet.';
-    const bodyPath = join(generatedDir, `${pkg.slug}.md`);
+    const bodyPath = join(outDir, `${pkg.slug}.md`);
     mkdirSync(dirname(bodyPath), { recursive: true });
     writeFileSync(bodyPath, `${body}\n`);
     entries.push({
       slug: pkg.slug,
       name: pkg.name,
-      bodyPath: relative(websiteRoot, bodyPath).replace(/\\/g, '/'),
+      bodyPath: relative(bodyPathBase, bodyPath).replace(/\\/g, '/'),
       releaseCount: versions.length,
     });
   }
 
-  return { count: entries.length, entries, releaseCount: releases.length };
-}
-
-async function main() {
-  if (!existsSync(packagesDir)) {
-    throw new Error(`packages/ not found next to website/ (expected ${packagesDir})`);
-  }
-  const { count, entries, releaseCount } = await collectChangelogs(packagesDir);
-  mkdirSync(dirname(manifestPath), { recursive: true });
+  mkdirSync(dirname(outManifest), { recursive: true });
   writeFileSync(
-    manifestPath,
+    outManifest,
     `${JSON.stringify(
       {
         source: 'github-releases',
         repo: REPO,
-        releaseCount,
+        releaseCount: releases.length,
         entries: entries.map(({ slug, name, bodyPath, releaseCount: n }) => ({
           slug,
           name,
@@ -307,6 +316,21 @@ async function main() {
       2,
     )}\n`,
   );
+
+  return {
+    count: entries.length,
+    entries,
+    releaseCount: releases.length,
+    generatedDir: outDir,
+    manifestPath: outManifest,
+  };
+}
+
+async function main() {
+  if (!existsSync(packagesDir)) {
+    throw new Error(`packages/ not found next to website/ (expected ${packagesDir})`);
+  }
+  const { count, releaseCount } = await collectChangelogs(packagesDir);
   console.log(
     `Wrote ${count} changelog pages from ${releaseCount} GitHub Releases → src/generated/changelogs/`,
   );

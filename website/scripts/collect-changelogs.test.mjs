@@ -56,6 +56,7 @@ test('releasesByPackageName merges aggregate and per-package Releases', () => {
       published_at: '2026-01-02T00:00:00Z',
       html_url: 'https://github.com/ardatan/graphql-mesh/releases/tag/release-1',
       body: '## @graphql-mesh/foo@1.0.1\n\n### Patch Changes\n\npatch note\n',
+      draft: false,
     },
     {
       tag_name: '@graphql-mesh/foo@1.0.0',
@@ -63,6 +64,7 @@ test('releasesByPackageName merges aggregate and per-package Releases', () => {
       html_url:
         'https://github.com/ardatan/graphql-mesh/releases/tag/%40graphql-mesh%2Ffoo%401.0.0',
       body: '### Minor Changes\n\n#### First\n',
+      draft: false,
     },
   ]);
   const foo = map.get('@graphql-mesh/foo');
@@ -76,13 +78,40 @@ test('releasesByPackageName merges aggregate and per-package Releases', () => {
   assert.match(md, /^## 1\.0\.0$/m);
 });
 
+test('releasesByPackageName skips draft Releases', () => {
+  const map = releasesByPackageName([
+    {
+      tag_name: '@graphql-mesh/foo@9.9.9',
+      published_at: '2026-06-01T00:00:00Z',
+      html_url: 'https://example.test/draft',
+      body: '### Major Changes\n\n#### Secret draft\n',
+      draft: true,
+    },
+    {
+      tag_name: '@graphql-mesh/foo@1.0.0',
+      published_at: '2026-01-01T00:00:00Z',
+      html_url: 'https://example.test/r',
+      body: '### Minor Changes\n\n#### Published\n',
+      draft: false,
+    },
+  ]);
+  const foo = map.get('@graphql-mesh/foo');
+  assert.deepEqual(
+    foo.map(v => v.version),
+    ['1.0.0'],
+  );
+  assert.doesNotMatch(assemblePackageChangelog(foo), /Secret draft/);
+});
+
 test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
   assert.equal(normalizeReleaseMarkdown('-   Updated dependencies'), '- Updated dependencies');
 });
 
-test('collectChangelogs writes pages from a Releases fixture', async () => {
+test('collectChangelogs writes fixture output into a temporary directory', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-changelogs-'));
   const packagesDir = path.join(root, 'packages');
+  const outDir = path.join(root, 'generated');
+  const manifestPath = path.join(root, 'manifest.json');
   fs.mkdirSync(path.join(packagesDir, 'compose-cli'), { recursive: true });
   fs.writeFileSync(
     path.join(packagesDir, 'compose-cli', 'package.json'),
@@ -97,28 +126,37 @@ test('collectChangelogs writes pages from a Releases fixture', async () => {
         tag_name: '@graphql-mesh/compose-cli@1.0.0',
         published_at: '2026-01-01T00:00:00Z',
         html_url: 'https://example.test/r',
+        draft: false,
         body: '### Minor Changes\n\n#### Init\n\nThanks [@ardatan](https://github.com/ardatan)\n',
+      },
+      {
+        tag_name: '@graphql-mesh/compose-cli@9.9.9',
+        published_at: '2026-06-01T00:00:00Z',
+        html_url: 'https://example.test/draft',
+        draft: true,
+        body: '### Major Changes\n\n#### Draft only\n',
       },
     ]),
   );
 
   const prev = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
   process.env.MESH_CHANGELOG_RELEASES_FIXTURE = fixture;
-  // collectChangelogs writes under website/src/generated — use packagesRoot only;
-  // point fixture via env. Re-import path: function uses websiteRoot for output.
-  // For isolation, only assert list + releases helpers here; full write tested via env+packages.
   try {
     const entries = listChangelogPackages(packagesDir);
     assert.equal(entries.length, 1);
-    const map = releasesByPackageName(JSON.parse(fs.readFileSync(fixture, 'utf8')));
-    assert.equal(map.get('@graphql-mesh/compose-cli')?.length, 1);
-    // End-to-end collect against real website generated dir with fixture
-    const result = await collectChangelogs(packagesDir);
-    assert.ok(result.count >= 1);
+    const result = await collectChangelogs(packagesDir, {
+      generatedDir: outDir,
+      manifestPath,
+      bodyPathBase: root,
+    });
+    assert.equal(result.count, 1);
     const compose = result.entries.find(e => e.name === '@graphql-mesh/compose-cli');
     assert.ok(compose);
     assert.equal(compose.releaseCount, 1);
-    assert.match(fs.readFileSync(path.join(process.cwd(), compose.bodyPath), 'utf8'), /#### Init/);
+    const body = fs.readFileSync(path.join(root, compose.bodyPath), 'utf8');
+    assert.match(body, /#### Init/);
+    assert.doesNotMatch(body, /Draft only/);
+    assert.ok(fs.existsSync(manifestPath));
   } finally {
     if (prev === undefined) delete process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
     else process.env.MESH_CHANGELOG_RELEASES_FIXTURE = prev;
