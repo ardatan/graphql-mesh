@@ -1,7 +1,7 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { parse, specifiedRules, validate } from 'graphql';
 import { envelop, useEngine, useSchema } from '@envelop/core';
-import type InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
+import type { KeyValueCache } from '@graphql-mesh/types';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit, { type RateLimitConfig } from '../src/index.js';
@@ -38,7 +38,7 @@ export function createQuery({
   type = 'Query',
   field = 'foo',
 }: {
-  cache: InMemoryLRUCache;
+  cache: KeyValueCache;
   mode: 'config' | 'directive';
   identifier?: string;
   identifyFn?: (context: unknown, args: Record<string, unknown>) => string;

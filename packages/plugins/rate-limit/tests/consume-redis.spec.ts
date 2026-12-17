@@ -1,4 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies */
+import { setTimeout } from 'timers/promises';
 import { parse } from 'graphql';
 import { envelop, useSchema } from '@envelop/core';
 import RedisCache from '@graphql-mesh/cache-redis';
@@ -9,7 +10,7 @@ import {
   idempotencyKeyFor,
   RATE_LIMIT_CONSUME_LUA,
 } from '../src/redis-atomic.js';
-import { graphQLEnginePlugin } from './helpers.js';
+import { createQuery, graphQLEnginePlugin } from './helpers.js';
 
 function consumeArgs(now: number, max: number, member: string, uncountRejected = 0) {
   return [now, 60_000, max, 1, uncountRejected, 0, member];
@@ -40,6 +41,90 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       delete process.env.REDIS_PORT;
     } else {
       process.env.REDIS_PORT = envBackup.REDIS_PORT;
+    }
+  });
+
+  // Ported from graphql-hive/gateway e2e/federation-rate-limiting (calmdown), Redis path.
+  it('should rate limit with calmdown on RedisCache', async () => {
+    const rateLimitTtl = 200;
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const execute = createQuery({
+      cache,
+      mode: 'config',
+      field: 'foo',
+      max: 5,
+      ttl: rateLimitTtl,
+      identifier: 'anonymous',
+      message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+    });
+    const query = '{ foo }';
+
+    for (let i = 0; i < 5; i++) {
+      for (let j = 0; j < 5; j++) {
+        await expect(execute({}, {}, query)).resolves.toEqual({
+          data: { foo: 'bar' },
+        });
+      }
+      await expect(execute({}, {}, query)).resolves.toEqual({
+        errors: expect.arrayContaining([
+          expect.objectContaining({
+            message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+          }),
+        ]),
+      });
+      await setTimeout(rateLimitTtl);
+    }
+  });
+
+  // Ported from graphql-hive/gateway e2e/federation-rate-limiting (pressure), Redis path.
+  it('should rate limit under pressure on RedisCache', async () => {
+    const rateLimitTtl = 200;
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const execute = createQuery({
+      cache,
+      mode: 'config',
+      field: 'foo',
+      max: 5,
+      ttl: rateLimitTtl,
+      identifier: 'anonymous',
+      message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+    });
+    const query = '{ foo }';
+
+    for (let i = 0; i < 5; i++) {
+      if (i > 0) {
+        await expect(execute({}, {}, query)).resolves.toEqual({
+          errors: expect.arrayContaining([
+            expect.objectContaining({
+              message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+            }),
+          ]),
+        });
+        await setTimeout(rateLimitTtl);
+      }
+
+      for (let j = 0; j < 5; j++) {
+        await expect(execute({}, {}, query)).resolves.toEqual({
+          data: { foo: 'bar' },
+        });
+      }
+
+      await expect(execute({}, {}, query)).resolves.toEqual({
+        errors: expect.arrayContaining([
+          expect.objectContaining({
+            message: 'Rate limit of "Query.foo" exceeded for "anonymous"',
+          }),
+        ]),
+      });
+
+      const ttl = AbortSignal.timeout(rateLimitTtl);
+      while (!ttl.aborted) {
+        await execute({}, {}, query);
+      }
     }
   });
 

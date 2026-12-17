@@ -10,7 +10,8 @@ import { createQuery, graphQLEnginePlugin } from './helpers.js';
 /**
  * Hive Gateway rateLimiting config parity: identifyFn, identityArgs, and identifier
  * mutually exclusive shapes. Gateway has no unit suite for identifyFn; e2e
- * federation-rate-limiting covers identifier + TTL calmdown/pressure and is ported below.
+ * federation-rate-limiting covers identifier + TTL calmdown/pressure (in-memory below;
+ * Redis variants in consume-redis.spec.ts).
  */
 describe('Rate Limit Plugin (Gateway config parity)', () => {
   it('buckets with per-field identifyFn from resolved args', async () => {
