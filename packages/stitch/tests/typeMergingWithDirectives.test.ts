@@ -507,7 +507,7 @@ describe('merging using type merging with directives', () => {
   // Regression: reentry back-edge keys-only on Review.author dropped User.reviews
   // (Gateway armor-options checkMaxDepth depth=7 → reviews:null).
   test('keeps nested User.reviews under reentry back-edge author', async () => {
-    const result = await execute({
+    const result = (await execute({
       schema: stitchedSchema,
       document: parse(/* GraphQL */ `
         query {
@@ -526,7 +526,7 @@ describe('merging using type merging with directives', () => {
           }
         }
       `),
-    });
+    })) as ExecutionResult;
 
     expect(result.errors).toBeUndefined();
     const product0 = (result.data as any)?.topProducts?.[0];
