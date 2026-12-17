@@ -1,6 +1,7 @@
 /**
- * Static-export Mesh docs: write /llms.txt and /v2/**.md twins into public/.
- * Run before `next build` / `next dev` so crawlers and agents get Markdown.
+ * Static-export Mesh docs: write /llms.txt, /llms-full.txt, and /**.md twins into public/.
+ * v2 is the agent index; docs (v0) and v1 also get Markdown twins for crawler parity.
+ * Run before `next build` / `next dev`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,11 +9,19 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const websiteRoot = path.resolve(__dirname, '..');
-const contentRoot = path.join(websiteRoot, 'src/content/v2');
+const contentRoot = path.join(websiteRoot, 'src/content');
+const v2Root = path.join(contentRoot, 'v2');
 const skillsRoot = path.join(websiteRoot, 'skills');
 const publicRoot = path.join(websiteRoot, 'public');
 const siteUrl = (process.env.SITE_URL || 'https://graphql-mesh.dev').replace(/\/$/, '');
 const specsLlms = 'https://specs.graphql-mesh.dev/llms.txt';
+
+/** @type {{ id: string, root: string, hrefBase: string }[]} */
+const DOC_TREES = [
+  { id: 'v2', root: v2Root, hrefBase: '/v2' },
+  { id: 'v1', root: path.join(contentRoot, 'v1'), hrefBase: '/v1' },
+  { id: 'v0', root: path.join(contentRoot, 'docs'), hrefBase: '/docs' },
+];
 
 function readMeta(dir) {
   const metaPath = path.join(dir, '_meta.ts');
@@ -39,21 +48,22 @@ function titleOf(metaValue, fallback) {
 
 function listMdxFiles(dir) {
   const out = [];
+  if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith('_')) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...listMdxFiles(full));
-    else if (entry.name.endsWith('.mdx')) out.push(full);
+    else if (entry.name.endsWith('.mdx') || entry.name.endsWith('.md')) out.push(full);
   }
   return out;
 }
 
-function routeFromFile(file) {
-  let rel = path.relative(contentRoot, file).replace(/\\/g, '/');
-  rel = rel.replace(/\.mdx$/, '');
+function routeFromFile(file, treeRoot, hrefBase) {
+  let rel = path.relative(treeRoot, file).replace(/\\/g, '/');
+  rel = rel.replace(/\.(mdx|md)$/, '');
   if (rel.endsWith('/index')) rel = rel.slice(0, -'/index'.length);
-  if (rel === 'index') return '/v2';
-  return `/v2/${rel}`;
+  if (rel === 'index' || rel === '') return hrefBase;
+  return `${hrefBase}/${rel}`;
 }
 
 function parseFrontmatter(raw) {
@@ -93,7 +103,7 @@ function firstHeading(body) {
   return m ? m[1].trim() : null;
 }
 
-function walkNav(dir, hrefBase, meta) {
+function walkNav(dir, hrefBase, meta, treeRoot) {
   const entries = [];
   const order = meta ? Object.keys(meta) : [];
   const seen = new Set();
@@ -102,22 +112,34 @@ function walkNav(dir, hrefBase, meta) {
     if (seen.has(key) || key.startsWith('_')) return;
     seen.add(key);
     const childDir = path.join(dir, key);
-    const pageFile = path.join(dir, `${key}.mdx`);
-    const indexFile = path.join(childDir, 'index.mdx');
+    const pageFileMdx = path.join(dir, `${key}.mdx`);
+    const pageFileMd = path.join(dir, `${key}.md`);
+    const pageFile = fs.existsSync(pageFileMdx)
+      ? pageFileMdx
+      : fs.existsSync(pageFileMd)
+        ? pageFileMd
+        : null;
+    const indexFileMdx = path.join(childDir, 'index.mdx');
+    const indexFileMd = path.join(childDir, 'index.md');
+    const indexFile = fs.existsSync(indexFileMdx)
+      ? indexFileMdx
+      : fs.existsSync(indexFileMd)
+        ? indexFileMd
+        : null;
     const title = titleOf(meta?.[key], key);
 
     // Nested `_meta` "index" is the section root already registered by the parent key.
     if (key === 'index') {
-      if (fs.existsSync(pageFile)) {
-        const route = hrefBase === '/v2' ? '/v2' : hrefBase;
+      if (pageFile) {
+        const route = hrefBase;
         entries.push({ route, title, file: pageFile });
       }
       return;
     }
 
-    if (fs.existsSync(pageFile)) {
+    if (pageFile) {
       entries.push({ route: `${hrefBase}/${key}`, title, file: pageFile });
-    } else if (fs.existsSync(indexFile)) {
+    } else if (indexFile) {
       entries.push({
         route: `${hrefBase}/${key}`,
         title,
@@ -127,7 +149,7 @@ function walkNav(dir, hrefBase, meta) {
 
     if (fs.existsSync(childDir) && fs.statSync(childDir).isDirectory()) {
       const childMeta = readMeta(childDir);
-      entries.push(...walkNav(childDir, `${hrefBase}/${key}`, childMeta));
+      entries.push(...walkNav(childDir, `${hrefBase}/${key}`, childMeta, treeRoot));
     }
   };
 
@@ -135,7 +157,7 @@ function walkNav(dir, hrefBase, meta) {
 
   // Files not listed in _meta
   for (const file of listMdxFiles(dir)) {
-    const route = routeFromFile(file);
+    const route = routeFromFile(file, treeRoot, hrefBase);
     if (entries.some(e => e.route === route)) continue;
     const raw = fs.readFileSync(file, 'utf8');
     const { body } = parseFrontmatter(raw);
@@ -170,13 +192,18 @@ export function rewriteInternalUrl(url, baseUrl = siteUrl, knownRoutes = null) {
 
   const normalized = relPath.length > 1 ? relPath.replace(/\/+$/, '') : relPath;
   const hasExtension = /\/[^/]+\.[a-z0-9]+$/i.test(normalized);
-  const isV2Twin =
+  const isDocTwin =
     !hasExtension &&
     (knownRoutes
       ? knownRoutes.has(normalized)
-      : normalized === '/v2' || normalized.startsWith('/v2/'));
+      : normalized === '/v2' ||
+        normalized.startsWith('/v2/') ||
+        normalized === '/v1' ||
+        normalized.startsWith('/v1/') ||
+        normalized === '/docs' ||
+        normalized.startsWith('/docs/'));
 
-  if (isV2Twin) {
+  if (isDocTwin) {
     return `${base}${normalized}.md${query}${hash}`;
   }
 
@@ -259,13 +286,14 @@ function writeMarkdownTwin(file, route, knownRoutes) {
     .filter(Boolean)
     .join('\n');
 
+  const twinBody = `${front}\n\n${rewrittenBody}\n`;
   const outPath =
-    route === '/v2'
-      ? path.join(publicRoot, 'v2.md')
+    route === '/v2' || route === '/v1' || route === '/docs'
+      ? path.join(publicRoot, `${route.slice(1)}.md`)
       : path.join(publicRoot, `${route.slice(1)}.md`);
   ensureDir(outPath);
-  fs.writeFileSync(outPath, `${front}\n\n${rewrittenBody}\n`);
-  return { route, title, description };
+  fs.writeFileSync(outPath, twinBody);
+  return { route, title, description, twinBody };
 }
 
 /**
@@ -302,37 +330,61 @@ function copySkills() {
   return published;
 }
 
-function main() {
-  const rootMeta = readMeta(contentRoot) || {};
-  const nav = walkNav(contentRoot, '/v2', rootMeta);
-
-  // Dedupe by route (prefer first / meta-ordered)
+function collectTreePages(tree) {
+  if (!fs.existsSync(tree.root)) return [];
+  const rootMeta = readMeta(tree.root) || {};
+  const nav = walkNav(tree.root, tree.hrefBase, rootMeta, tree.root);
   const byRoute = new Map();
   for (const entry of nav) {
     if (!byRoute.has(entry.route)) byRoute.set(entry.route, entry);
   }
+  return [...byRoute.values()];
+}
 
-  const knownRoutes = new Set(byRoute.keys());
-  const pages = [];
-  for (const entry of byRoute.values()) {
-    pages.push(writeMarkdownTwin(entry.file, entry.route, knownRoutes));
+function main() {
+  /** @type {Map<string, { route: string, title: string, file: string }>} */
+  const allByRoute = new Map();
+  /** @type {Map<string, { route: string, title: string, file: string }[]>} */
+  const byTree = new Map();
+
+  for (const tree of DOC_TREES) {
+    const pages = collectTreePages(tree);
+    byTree.set(tree.id, pages);
+    for (const entry of pages) {
+      if (!allByRoute.has(entry.route)) allByRoute.set(entry.route, entry);
+    }
   }
 
-  // Also expose /v2/index.md twin for agents that append index
-  const indexPage = pages.find(p => p.route === '/v2');
-  if (indexPage) {
-    const src = path.join(publicRoot, 'v2.md');
-    const dest = path.join(publicRoot, 'v2', 'index.md');
+  const knownRoutes = new Set(allByRoute.keys());
+  /** @type {Map<string, { route: string, title: string, description: string, twinBody: string }>} */
+  const written = new Map();
+  for (const entry of allByRoute.values()) {
+    written.set(entry.route, writeMarkdownTwin(entry.file, entry.route, knownRoutes));
+  }
+
+  // Also expose /v2/index.md (and v1/docs) twins for agents that append index
+  for (const hrefBase of ['/v2', '/v1', '/docs']) {
+    const indexPage = written.get(hrefBase);
+    if (!indexPage) continue;
+    const src = path.join(publicRoot, `${hrefBase.slice(1)}.md`);
+    const dest = path.join(publicRoot, hrefBase.slice(1), 'index.md');
     ensureDir(dest);
     fs.copyFileSync(src, dest);
   }
 
   const skills = copySkills();
+  const v2Pages = (byTree.get('v2') || [])
+    .map(e => written.get(e.route))
+    .filter(Boolean);
 
   const lines = [
     '# GraphQL Mesh',
     '',
     '> Federation Framework for any API -- Generate, Hand-write, or Generate-then-edit Mesh subgraph SDL (agents: selective Hand-write first, or Generate + filter for large specs); compose and serve on Hive Gateway or any Federation-compatible gateway.',
+    '',
+    '## Full documentation dump',
+    '',
+    `- [llms-full.txt (v2 docs as one file)](${siteUrl}/llms-full.txt)`,
     '',
     '## Agent skills (preferred agent lever)',
     '',
@@ -347,7 +399,7 @@ function main() {
     '',
     '## GraphQL Mesh documentation (site-for-LLMs page index)',
     '',
-    ...pages.map(p => {
+    ...v2Pages.map(p => {
       const desc = p.description ? `: ${p.description}` : '';
       return `- [${p.title}](${siteUrl}${p.route}.md)${desc}`;
     }),
@@ -355,8 +407,13 @@ function main() {
   ];
 
   fs.writeFileSync(path.join(publicRoot, 'llms.txt'), lines.join('\n'));
+
+  // Concatenate ordered v2 Markdown twins into one dump (Guild-style llms-full).
+  const fullParts = v2Pages.map(p => p.twinBody.trim());
+  fs.writeFileSync(path.join(publicRoot, 'llms-full.txt'), `${fullParts.join('\n\n')}\n`);
+
   console.log(
-    `Wrote public/llms.txt, ${pages.length} Markdown twins under public/v2, and ${skills.length} skill(s)`,
+    `Wrote public/llms.txt, public/llms-full.txt, ${written.size} Markdown twins (v2/v1/docs), and ${skills.length} skill(s)`,
   );
 }
 

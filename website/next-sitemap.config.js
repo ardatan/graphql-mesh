@@ -2,6 +2,15 @@
 export default {
   siteUrl: process.env.SITE_URL || 'https://graphql-mesh.dev',
   generateIndexSitemap: false,
-  exclude: ['*/_meta'],
+  generateRobotsTxt: true,
+  outDir: 'out',
+  exclude: [
+    '*/_meta',
+    '/codesandbox-iframe',
+    '/codesandbox-iframe.html',
+  ],
   output: 'export',
+  robotsTxtOptions: {
+    policies: [{ userAgent: '*', allow: '/' }],
+  },
 };

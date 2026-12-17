@@ -435,12 +435,43 @@ test('default OG and Twitter metadata use the production OG image and a large su
   const metadata = fs.readFileSync(path.resolve(__dirname, '../src/app/metadata.tsx'), 'utf8');
   assert.match(metadata, /ogImageUrl = 'https:\/\/graphql-mesh\.dev\/graphql-mesh-og\.png'/);
   assert.match(metadata, /openGraph:[\s\S]*url: ogImageUrl/);
-  assert.match(metadata, /twitter:[\s\S]*card: 'summary_large_image'[\s\S]*images: \[ogImageUrl\]/);
+  assert.match(
+    metadata,
+    /twitter:[\s\S]*site: '@ardatanrikulu'[\s\S]*card: 'summary_large_image'[\s\S]*images: \[ogImageUrl\]/,
+  );
 
   const png = fs.readFileSync(path.resolve(__dirname, '../public/graphql-mesh-og.png'));
   assert.equal(png.subarray(1, 4).toString('ascii'), 'PNG');
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
+});
+
+test('generated llms-full.txt concatenates v2 Markdown twins', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const fullPath = path.resolve(__dirname, '../public/llms-full.txt');
+  const twinPath = path.resolve(__dirname, '../public/v2/ai/agent-flow.md');
+  assert.ok(
+    fs.existsSync(fullPath) && fs.existsSync(twinPath),
+    'missing generated llms-full.txt or agent-flow.md; run "yarn generate:llm-docs" first',
+  );
+  const full = fs.readFileSync(fullPath, 'utf8');
+  const twin = fs.readFileSync(twinPath, 'utf8').trim();
+  assert.ok(full.includes(twin.slice(0, 120)), 'llms-full should include agent-flow twin content');
+  assert.match(full, /canonical: "https:\/\/graphql-mesh\.dev\/v2"/);
+});
+
+test('collect-changelogs and next config expose /changelogs/compose-cli', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const nextConfig = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
+  assert.match(nextConfig, /'\/changelog': '\/changelogs\/compose-cli'/);
+  assert.match(nextConfig, /'\/changelogs': '\/changelogs\/compose-cli'/);
+  assert.ok(
+    fs.existsSync(path.resolve(__dirname, '../scripts/collect-changelogs.mjs')),
+    'collect-changelogs.mjs missing',
+  );
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+  assert.match(pkg.scripts.build, /collect-changelogs/);
+  assert.match(pkg.scripts.dev, /collect-changelogs/);
 });
 
 test('For Agents menu resolves absolute URLs, limits page prompts to /v2 routes, and clears stale fallback text', () => {
