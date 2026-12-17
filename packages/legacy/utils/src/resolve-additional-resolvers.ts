@@ -306,11 +306,29 @@ export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
  * dotted `result` path (`valuesFromResults`). `selection` wins when both are set.
  */
 /**
- * Flatten a delivery view to own data properties (no accessor evaluation) so
- * no-selection resolve/publish returns a plain object instead of an empty view.
+ * Flatten a delivery view for resolve/publish:
+ * - Keep the published event on the prototype so getters and non-enumerable
+ *   fields stay readable for `result` / valuesFromResults mappers (no eager
+ *   accessor evaluation while building the snapshot).
+ * - Copy inherited enumerable data properties onto the snapshot as own keys so
+ *   JSON.stringify (Gateway Router Runtime `_entities` representations) keeps
+ *   key fields that lived only on the prototype of `Object.create(event)`.
  */
 function snapshotDeliveryData(view: object): Record<string, unknown> {
-  const out: Record<string, unknown> = Object.create(null);
+  // Delivery views are `Object.create(event)`; republished views may nest.
+  // Prefer the innermost plain event as the prototype for accessor lookup.
+  let eventProto: object | null = Object.getPrototypeOf(view);
+  while (
+    eventProto &&
+    eventProto !== Object.prototype &&
+    getPubSubDeliveryRegistry().objectParent.has(eventProto)
+  ) {
+    eventProto = Object.getPrototypeOf(eventProto);
+  }
+  const out: Record<string, unknown> =
+    eventProto && eventProto !== Object.prototype
+      ? (Object.create(eventProto) as Record<string, unknown>)
+      : Object.create(null);
   let current: object | null = view;
   while (current && current !== Object.prototype) {
     for (const key of Object.keys(current)) {
@@ -318,6 +336,7 @@ function snapshotDeliveryData(view: object): Record<string, unknown> {
         continue;
       }
       const desc = Object.getOwnPropertyDescriptor(current, key);
+      // Data properties only — leave getters on the prototype for lazy lookup.
       if (desc && 'value' in desc) {
         out[key] = desc.value;
       }

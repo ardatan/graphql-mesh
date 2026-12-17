@@ -30,6 +30,56 @@ describe('mapPubSubPayload delivery views', () => {
     );
   });
 
+  it('keeps getters readable for result mappers after flatten', async () => {
+    await using pubsub = new MemPubSub();
+    let getterReads = 0;
+    const { subscribe, resolve } = getResolverForPubSubOperation({
+      pubsubTopic: 'getter_product',
+      pubsub,
+      result: 'id',
+    });
+
+    const iterator = await subscribe({}, {}, { pubsub } as any, {} as any);
+    const next = iterator.next();
+    await pubsub.publish('getter_product', {
+      get id() {
+        getterReads += 1;
+        return '60';
+      },
+    });
+    const { value: delivery } = await next;
+    await iterator.return?.();
+
+    // Snapshot must not evaluate unused accessors while building.
+    expect(getterReads).toBe(0);
+    expect(resolve(delivery)).toBe('60');
+    expect(getterReads).toBe(1);
+  });
+
+  it('keeps non-enumerable fields readable for result mappers after flatten', async () => {
+    await using pubsub = new MemPubSub();
+    const { subscribe, resolve } = getResolverForPubSubOperation({
+      pubsubTopic: 'hidden_product',
+      pubsub,
+      result: 'id',
+    });
+
+    const event: Record<string, unknown> = {};
+    Object.defineProperty(event, 'id', {
+      value: '60',
+      enumerable: false,
+      configurable: true,
+    });
+
+    const iterator = await subscribe({}, {}, { pubsub } as any, {} as any);
+    const next = iterator.next();
+    await pubsub.publish('hidden_product', event);
+    const { value: delivery } = await next;
+    await iterator.return?.();
+
+    expect(resolve(delivery)).toBe('60');
+  });
+
   it('still flattens delivery views when no mapper is provided', () => {
     // Direct delivery-view without going through subscribe: build via Object.create
     // is not registry-tracked, so exercise the no-mapper path through resolve only.
