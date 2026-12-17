@@ -57,18 +57,9 @@ async function identityHash(contextIdentity: string, fieldIdentity: string): Pro
   return hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
 }
 
-/** Timestamp-array keys for the portable get/set path. */
-async function getJsonBucketKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
+/** Cache key for both Redis Lua (sorted set) and get/set (JSON timestamps). */
+async function getBucketCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
   return `rate-limit:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
-}
-
-/**
- * Sorted-set keys for Redis Lua admit.
- * Separate from JSON keys so leftover pre-upgrade strings never WRONGTYPE ZADD;
- * those old keys are ignored and expire on their own.
- */
-async function getZsetBucketKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
-  return `rate-limit:zset:sha256:${await identityHash(contextIdentity, fieldIdentity)}`;
 }
 
 /** Portable admit via KeyValueCache get/set timestamp arrays. */
@@ -130,11 +121,11 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
     const limitedMessage = options.message || `You are trying to access '${fieldName}' too often`;
 
     const admit = (): MaybePromise<boolean> => {
-      if (useRedis) {
-        return handleMaybePromise(
-          () => getZsetBucketKey(contextIdentity, fieldIdentity),
-          key =>
-            atomicConsume(cache, {
+      return handleMaybePromise(
+        () => getBucketCacheKey(contextIdentity, fieldIdentity),
+        key => {
+          if (useRedis) {
+            return atomicConsume(cache, {
               key,
               windowMs,
               max: maxCalls,
@@ -142,20 +133,17 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
               uncountRejected: options.uncountRejected,
               readOnly: options.readOnly,
               timestamp,
-            }),
-        );
-      }
-      return handleMaybePromise(
-        () => getJsonBucketKey(contextIdentity, fieldIdentity),
-        key =>
-          consumeViaGetSet(cache, key, {
+            });
+          }
+          return consumeViaGetSet(cache, key, {
             windowMs,
             max: maxCalls,
             cost: callCount,
             readOnly: options.readOnly,
             uncountRejected: options.uncountRejected,
             timestamp,
-          }),
+          });
+        },
       );
     };
 

@@ -77,7 +77,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
     });
-    const key = 'rate-limit:zset:sha256:pexpire-fail-test';
+    const key = 'rate-limit:sha256:pexpire-fail-test';
     const now = Date.now();
     const member = `${now}:0:member`;
 
@@ -103,7 +103,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
     });
-    const key = 'rate-limit:zset:sha256:pexpire-del-test';
+    const key = 'rate-limit:sha256:pexpire-del-test';
     const now = Date.now();
     const member = `${now}:0:member`;
 
