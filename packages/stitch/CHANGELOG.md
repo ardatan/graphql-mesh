@@ -1,5 +1,15 @@
 # @graphql-tools/stitch
 
+## 12.0.14
+
+### Patch Changes
+
+- [#10233](https://github.com/ardatan/graphql-mesh/pull/10233)
+  [`eea1db2`](https://github.com/ardatan/graphql-mesh/commit/eea1db2b80923662561d88c368536b104a608964)
+  Thanks [@ardatan](https://github.com/ardatan)! - Keep local client fields on entity-boundary
+  reentry back-edges (e.g. `User.reviews` under `Review.author`) instead of bare keys-only, which
+  dropped nested selections and left `reviews: null` with no follow-up hop.
+
 ## 12.0.13
 
 ### Patch Changes
