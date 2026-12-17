@@ -76,11 +76,20 @@ jobs:
           node-version-file: .node-version
       - name: Build Mesh packages
         run: yarn build
+      # Yarn merges parent yarnrc into nested checkouts. Mesh's
+      # plugin-disable-typescript-compat strips Gateway's builtin
+      # typescript@patch and fails `yarn install --immutable` (YN0028).
+      # Aside the parent config only for the Gateway install step.
+      - name: Hide Mesh yarnrc for Gateway install
+        run: mv .yarnrc.yml .yarnrc.yml.__mesh_aside
       - name: Set up Gateway env
         uses: the-guild-org/shared-config/setup@v1
         with:
           node-version-file: gateway/.node-version
           working-directory: gateway
+      - name: Restore Mesh yarnrc
+        if: always()
+        run: mv .yarnrc.yml.__mesh_aside .yarnrc.yml
       # Avoid yarn portal/resolutions (YN0071 vs Gateway workspaces). Install Gateway
       # normally, then overwrite the moved packages' installs with Mesh bob builds.
       - name: Overlay Mesh builds into Gateway node_modules

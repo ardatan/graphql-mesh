@@ -1,10 +1,14 @@
 import type { FieldNode, GraphQLError, GraphQLSchema } from 'graphql';
-import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
+import { isAsyncIterable, type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
-import { errorFromFetchThrow, isGraphQLErrorLike } from './execute/errors.js';
+import {
+  errorFromFetchThrow,
+  isGraphQLErrorLike,
+  locateRootFieldErrors,
+} from './execute/errors.js';
 import { getSubschemaExecutor } from './execute/executors.js';
 import { planEnablesLeanWire } from './execute/leanWire.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
@@ -17,6 +21,73 @@ import { completedDataForQueryPlanPublish } from './projectResult.js';
 import { flushQueryPlanPublish, runQueryPlanPublish } from './pubsub/publish/run.js';
 import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type { BackboneExecutionContext, QueryPlan, QueryPlanNodes } from './types.js';
+
+type PassthroughRoot = { responseKey: string; rootField: FieldNode };
+
+function collectActivePassthroughRoots(
+  plan: QueryPlan,
+  gateVars: Record<string, any>,
+): PassthroughRoot[] {
+  const active: PassthroughRoot[] = [];
+  for (const node of plan.plan.nodes) {
+    if (node.kind !== 'Fetch' || node.rootField == null) {
+      continue;
+    }
+    if (!evaluateRunIf(node.runIf, gateVars, plan.variableCoercers)) {
+      continue;
+    }
+    active.push({
+      responseKey: node.rootField.alias?.value ?? node.rootField.name.value,
+      rootField: node.rootField,
+    });
+  }
+  return active;
+}
+
+/**
+ * Passthrough returns the hop result as-is, so lean `pushResultErrors` never
+ * runs. Locate pathless / remappable hop errors onto active roots and null
+ * those fields (parity with classic Fetch + throw locate).
+ */
+function locatePassthroughHopResult(
+  result: ExecutionResult,
+  plan: QueryPlan,
+  gateVars: Record<string, any>,
+): ExecutionResult {
+  if (!result.errors?.length) {
+    return result;
+  }
+  const active = collectActivePassthroughRoots(plan, gateVars);
+  if (active.length === 0) {
+    return result;
+  }
+  const data: Record<string, any> =
+    result.data != null && typeof result.data === 'object' && !Array.isArray(result.data)
+      ? { ...(result.data as Record<string, any>) }
+      : Object.create(null);
+  const errors: GraphQLError[] = [];
+  for (const err of result.errors) {
+    const hasPath = isGraphQLErrorLike(err) && Array.isArray(err.path) && err.path.length > 0;
+    if (hasPath) {
+      const pathKey = String(err.path![0]);
+      const matched = active.find(root => root.responseKey === pathKey) ?? active[0]!;
+      errors.push(
+        ...locateRootFieldErrors([err as GraphQLError], matched.responseKey, matched.rootField),
+      );
+      if (!(matched.responseKey in data)) {
+        data[matched.responseKey] = null;
+      }
+    } else {
+      for (const { responseKey, rootField } of active) {
+        errors.push(...locateRootFieldErrors([err as GraphQLError], responseKey, rootField));
+        if (!(responseKey in data)) {
+          data[responseKey] = null;
+        }
+      }
+    }
+  }
+  return { ...result, data, errors };
+}
 
 function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
   for (const error of errors) {
@@ -104,26 +175,23 @@ export function executeQueryPlan(
           extensions: request.extensions,
           subgraphName: subschema.name,
         }) as MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>>,
-      result => result,
+      result => {
+        if (isAsyncIterable(result)) {
+          return result;
+        }
+        return locatePassthroughHopResult(
+          result,
+          plan,
+          coercedVariableValues ?? Object.create(null),
+        );
+      },
       err => {
         // Match classic root Fetch `writeRootThrowFailure`: locate at each
         // active root response key (lean remapping never runs on passthrough).
         // Passthrough eligibility already excludes non-null roots, so field
         // nulls are safe without gateway null bubbling.
         const gateVars = coercedVariableValues ?? Object.create(null);
-        const active: { responseKey: string; rootField: FieldNode }[] = [];
-        for (const node of plan.plan.nodes) {
-          if (node.kind !== 'Fetch' || node.rootField == null) {
-            continue;
-          }
-          if (!evaluateRunIf(node.runIf, gateVars, plan.variableCoercers)) {
-            continue;
-          }
-          active.push({
-            responseKey: node.rootField.alias?.value ?? node.rootField.name.value,
-            rootField: node.rootField,
-          });
-        }
+        const active = collectActivePassthroughRoots(plan, gateVars);
         const data: Record<string, null> = Object.create(null);
         for (const { responseKey } of active) {
           data[responseKey] = null;
