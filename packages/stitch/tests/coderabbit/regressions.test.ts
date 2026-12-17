@@ -1,5 +1,6 @@
 import {
   buildSchema,
+  execute,
   GraphQLDirective,
   GraphQLEnumType,
   GraphQLInputObjectType,
@@ -1856,6 +1857,91 @@ describe('CodeRabbit stitch regressions', () => {
       // restore empty for createEntityReuseStore smoke
       ctx.entityByRepHash = createEntityReuseStore();
       expect(ctx.entityByRepHash.size).toBe(0);
+    });
+
+    it('leanWire shared-root keeps prior non-null when another owner returns null', async () => {
+      const schemaA = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            a: String
+          }
+          type Query {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Query: {
+            item: () => ({ a: 'from-a' }),
+          },
+        },
+      });
+      const schemaB = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            b: String
+          }
+          type Query {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Query: {
+            item: async () => {
+              await Promise.resolve();
+              return null;
+            },
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [{ schema: schemaA }, { schema: schemaB }],
+        typeMergingOptions: {
+          validationSettings: { validationLevel: ValidationLevel.Off },
+        },
+      });
+      const result = await execute({
+        schema,
+        document: parse(/* GraphQL */ `
+          {
+            item {
+              a
+              b
+            }
+          }
+        `),
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        item: { a: 'from-a', b: null },
+      });
+    });
+
+    it('stamped merge keys win over aliased response fields for entity key()', async () => {
+      const { stampStitchKeysFromSelection } = await import(
+        '../../src/backbone/execute/stitchKeySelection.js'
+      );
+      const { parentWithStitchKeysAsFields, STITCH_KEY_VALUES } = await import(
+        '../../src/backbone/stitchKeyAlias.js'
+      );
+      // Client `upc: name` plus planner inject `__stitch_key_upc_0: upc`.
+      const parent: Record<string, any> = {
+        __typename: 'Product',
+        upc: 'Table',
+        __stitch_key_upc_0: '1',
+      };
+      stampStitchKeysFromSelection(parent, [
+        {
+          responseKey: '__stitch_key_upc_0',
+          fieldName: 'upc',
+          inject: true,
+        },
+      ]);
+      expect((parent as any)[STITCH_KEY_VALUES]).toEqual({ upc: '1' });
+      const keyed = parentWithStitchKeysAsFields(parent);
+      expect(keyed.upc).toBe('1');
+      expect(parent.upc).toBe('Table');
+      const key = ((obj: { upc: string }) => obj.upc)(keyed);
+      expect(key).toBe('1');
     });
   });
 });

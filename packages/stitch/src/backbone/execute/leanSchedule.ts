@@ -78,6 +78,7 @@ import {
 import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
 import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
 import { prefetchPlanFor as prefetchPlanForImport } from './prefetchSchedule.js';
+import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import {
   ensureUsedVariableValues as ensureUsedVariableValuesImport,
   pickClientVariables as pickClientVariablesImport,
@@ -108,6 +109,7 @@ const prefetchEntityFetch = prefetchEntityFetchImport;
 const executeIslandNode = executeIslandNodeImport;
 const leanStampRootValue = leanStampRootValueImport;
 const prefetchPlanFor = prefetchPlanForImport;
+const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const ensureUsedVariableValues = ensureUsedVariableValuesImport;
 const pickClientVariables = pickClientVariablesImport;
 
@@ -468,15 +470,29 @@ function runRootFetch(
       if (result.data && typeof result.data === 'object') {
         if (ctx.leanWire === true) {
           // Single root field hop: assign into the plain bag (no deepMerge walk).
+          // Shared-root Parallel: do not replace an existing non-null with null —
+          // match mergeRootValues / classic routerDeepMerge preservation.
           const v = (result.data as any)[responseKey];
-          if (responseKey in ctx.data && ctx.data[responseKey] != null && v != null) {
+          const existing = Object.prototype.hasOwnProperty.call(ctx.data, responseKey)
+            ? ctx.data[responseKey]
+            : undefined;
+          if (existing != null && v != null) {
             routerDeepMerge(ctx.data, result.data);
-          } else if (v !== undefined) {
+          } else if (v !== undefined && !(existing != null && v == null)) {
             ctx.data[responseKey] = v;
           }
         } else {
           const payload = leanStampRootValue(result.data, node.subschema);
           routerDeepMerge(ctx.data, payload);
+        }
+        // Classic Fetch stamps after merge; lean root assign must too so
+        // downstream thin entity hops can prefer planner injects over aliases.
+        if (node.stitchKeyInjects != null && responseKey in ctx.data) {
+          stampStitchKeysFromSelection(
+            ctx.data[responseKey],
+            node.stitchKeyInjects,
+            ctx.schema,
+          );
         }
         if (
           node.id &&
@@ -762,7 +778,6 @@ function runEntityFetch(
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex = new Array<number>(parents.length);
   const mergeKeyNames = thinMergeKeyNames(node.subschema, node.entityTypeName!, node.mergeKeyNames);
-  const needsStitchKeys = node.stitchKeyInjects != null;
   for (let i = 0; i < parents.length; i++) {
     const parent = parents[i]!;
     // Prior hop marked this entity unavailable — skip before key()/submit so a
@@ -771,8 +786,10 @@ function runEntityFetch(
       parentKeyIndex[i] = -1;
       continue;
     }
-    const keyed = needsStitchKeys ? parentWithStitchKeysAsFields(parent) : parent;
-    const key = entry.key(keyed);
+    // Prefer planner-stamped merge keys over a same-named client alias on the
+    // parent — even when this leaf node has no stitchKeyInjects of its own
+    // (classic entityBatch / batchFetch always read stamped keys).
+    const key = entry.key(parentWithStitchKeysAsFields(parent));
     if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
       parentKeyIndex[i] = -1;
       continue;
@@ -894,6 +911,9 @@ function runEntityFetch(
           routerDeepMerge(parent, entity);
           stampEntity(parent, node.subschema);
         }
+        if (node.stitchKeyInjects != null) {
+          stampStitchKeysFromSelection(parent, node.stitchKeyInjects, ctx.schema);
+        }
         produced.push(parent);
       }
       if (node.id && (producerIdsNeeded == null || producerIdsNeeded.has(node.id))) {
@@ -974,15 +994,14 @@ function runBatchFetch(
     const identityToIndex = new Map<string, number>();
     const parentKeyIndex = new Array<number>(parents.length);
     const mergeKeyNames = thinMergeKeyNames(node.subschema, a.entityTypeName, a.mergeKeyNames);
-    const needsStitchKeys = a.stitchKeyInjects != null;
     for (let i = 0; i < parents.length; i++) {
       const parent = parents[i]!;
       if (isNullEntityParent(parent)) {
         parentKeyIndex[i] = -1;
         continue;
       }
-      const keyed = needsStitchKeys ? parentWithStitchKeysAsFields(parent) : parent;
-      const key = entry.key(keyed);
+      // Same as thin Fetch: stamped keys win over client aliases on the parent.
+      const key = entry.key(parentWithStitchKeysAsFields(parent));
       if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
         parentKeyIndex[i] = -1;
         continue;
@@ -1122,6 +1141,13 @@ function runBatchFetch(
           } else {
             routerDeepMerge(parent, entity);
             stampEntity(parent, node.subschema);
+          }
+          if (prep.alias.stitchKeyInjects != null) {
+            stampStitchKeysFromSelection(
+              parent,
+              prep.alias.stitchKeyInjects,
+              ctx.schema,
+            );
           }
           produced.push(parent);
         }
