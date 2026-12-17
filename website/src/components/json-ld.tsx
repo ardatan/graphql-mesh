@@ -6,8 +6,13 @@ type JsonLdProps = {
   data: Record<string, unknown> | Record<string, unknown>[];
 };
 
+/** JSON for `<script type="application/ld+json">` — escape `<` so `</script` cannot break out. */
+function jsonLdHtml(data: JsonLdProps['data']): string {
+  return JSON.stringify(data).replace(/</g, '\\u003c');
+}
+
 export const JsonLd: FC<JsonLdProps> = ({ data }) => (
-  <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }} />
+  <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(data) }} />
 );
 
 export function softwareApplicationLd() {

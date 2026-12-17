@@ -14,9 +14,7 @@ export const metadata = {
     'Federate any API into a GraphQL Supergraph. Build Federated GraphQL subgraphs, compose, and run with any Federation Gateway and Router.',
   alternates: {
     canonical: '.',
-    types: {
-      'text/markdown': 'https://graphql-mesh.dev/llms.txt',
-    },
+    // No homepage Markdown twin yet; do not advertise llms.txt (docs index) as page content.
   },
   openGraph: {
     ...rootMetadata.openGraph,

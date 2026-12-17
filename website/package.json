@@ -21,13 +21,15 @@
     "next-sitemap": "^4.2.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-icons": "^5.7.0"
+    "react-icons": "^5.7.0",
+    "sanitize-html": "^2.19.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "@theguild/tailwind-config": "0.6.4",
     "@types/node": "^26.6.12",
     "@types/react": "19.3.3",
+    "@types/sanitize-html": "^2",
     "cross-env": "10.1.0",
     "eslint": "10.16.0",
     "eslint-config-next": "16.5.1",
