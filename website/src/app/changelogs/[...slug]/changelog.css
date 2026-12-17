@@ -54,10 +54,27 @@
 }
 
 .changelog-body h4 {
-  margin: 1.25rem 0 0.5rem;
-  font-size: 1rem;
+  margin: 1.75rem 0 0.35rem;
+  font-size: 1.05rem;
   font-weight: 600;
   line-height: 1.4;
+  scroll-margin-top: 6rem;
+}
+
+.changelog-body h5 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--changelog-muted);
+}
+
+/* PR · commit · Thanks line under each entry title */
+.changelog-body h4 + p {
+  margin-top: 0.25rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--changelog-muted);
 }
 
 .changelog-body p {
