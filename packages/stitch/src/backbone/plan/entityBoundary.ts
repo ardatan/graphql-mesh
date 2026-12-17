@@ -136,8 +136,9 @@ function nestedEntityKeysOnlySelection(
 /**
  * Re-entered entity under a parent entity field (Product.reviews → Review when
  * Review is already on the path). Mirrors Hive Router QP entityReuse shaping:
- * keep local leaves; back-edge to the parent is keys-only; `@provides` nested
- * entities expand once more; other nested entities stay keys-only.
+ * keep local leaves; back-edge to the parent keeps locals with nested entities
+ * keys-only (not bare keys — that dropped siblings like User.reviews);
+ * `@provides` nested entities expand once more; other nested entities stay keys-only.
  */
 function shallowEntityReentrySelections(
   selectionSet: SelectionSetNode,
@@ -304,13 +305,31 @@ export function shallowEntityBoundarySelections(
       const nestedIsEntity = isEntityBoundaryType(nestedReturnName, schema, stitchingInfo);
       if (nestedIsEntity && reentry) {
         // Reentry policy (Router entityReuse):
-        // - back-edge to the parent entity → keys only
+        // - back-edge to the parent entity → identity keys + local client fields
+        //   (bare keys-only dropped siblings like User.reviews under Review.author,
+        //   leaving reviews:null with no follow-up hop)
         // - `@provides` nested entity → one side expand when allowed
         // - otherwise → keys only
         if (nestedReturnName === reentry.backEdgeParentType) {
+          // Bare keys-only drops sibling client fields on the back-edge entity
+          // (e.g. User.reviews under Review.author → reviews:null, no follow-up).
+          // Shallow without a reentry flag so nested entity fields use normal
+          // stripComputed shallowing (reviews { id } stays local) instead of
+          // keys-only / recursive reentry that oscillates User↔Review.
+          const providesSS = subschema.merge?.[typeName]?.fields?.[nestedName]?.provides;
+          const providedFromField = providesSS
+            ? fieldNamesFromProvidesSelectionSet(providesSS, nestedReturnName, schema)
+            : providedLeafNames;
           kept.push({
             ...fieldSel,
-            selectionSet: nestedEntityKeysOnlySelection(nestedReturnName, schema, stitchingInfo),
+            selectionSet: shallowEntityBoundarySelections(
+              fieldSel.selectionSet,
+              subschema,
+              nestedReturnName,
+              planCtx,
+              providedFromField,
+              pathForChildren,
+            ),
           });
         } else if (
           reentry.allowProvidesSideExpand &&

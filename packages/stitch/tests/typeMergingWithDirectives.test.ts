@@ -503,4 +503,36 @@ describe('merging using type merging with directives', () => {
 
     expect(result).toEqual(expectedResult);
   });
+
+  // Regression: reentry back-edge keys-only on Review.author dropped User.reviews
+  // (Gateway armor-options checkMaxDepth depth=7 → reviews:null).
+  test('keeps nested User.reviews under reentry back-edge author', async () => {
+    const result = await execute({
+      schema: stitchedSchema,
+      document: parse(/* GraphQL */ `
+        query {
+          topProducts {
+            reviews {
+              author {
+                reviews {
+                  author {
+                    reviews {
+                      id
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      `),
+    });
+
+    expect(result.errors).toBeUndefined();
+    const product0 = (result.data as any)?.topProducts?.[0];
+    expect(product0?.reviews?.[0]?.author?.reviews?.[0]?.author?.reviews).toEqual([
+      { id: '1' },
+      { id: '2' },
+    ]);
+  });
 });
