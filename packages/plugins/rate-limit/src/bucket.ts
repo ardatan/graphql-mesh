@@ -274,7 +274,9 @@ export function parseWindowMs(window: string | undefined): number {
     }
     return 60_000;
   }
-  const parsed = parseDuration(trimmed);
+  // Legacy Envelop/`ms` alias: parse-duration knows `ms` but not `msec`.
+  const forParse = trimmed.replace(/msec\b/gi, 'ms');
+  const parsed = parseDuration(forParse);
   if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) {
     return Math.max(1, Math.round(parsed));
   }

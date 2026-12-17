@@ -286,46 +286,85 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
     });
     const key = 'rate-limit:sha256:{stale-clock-prune-test}';
-    const windowMs = 60_000;
-    const freshNow = Date.now();
-    const freshId = `${freshNow}:fresh`;
-    const freshMember = `${freshId}:0`;
-
-    const admittedFresh = await evalOnRedisCache(
+    const windowMs = 200;
+    const peerMember = 'peer:near-cutoff';
+    // Seed a peer just after Redis second floor. Fixed cutoff (serverFloor - window)
+    // keeps it; the old buggy cutoff (serverFloor + 999 - window) would prune it.
+    const serverFloor = await evalOnRedisCache(
       cache,
-      RATE_LIMIT_CONSUME_LUA,
-      consumeKeys(key, freshId),
-      consumeArgs(freshNow, 1, freshMember, 0, windowMs),
+      `
+local t = redis.call('TIME')
+local floor = tonumber(t[1] .. '000')
+redis.call('ZADD', KEYS[1], floor + 50, ARGV[1])
+redis.call('PEXPIRE', KEYS[1], 60000)
+return floor
+`.trim(),
+      [key],
+      [peerMember],
     );
-    expect(admittedFresh === 1 || admittedFresh === '1').toBe(true);
-
-    const staleNow = freshNow - 5_000;
+    const floor = Number(serverFloor);
+    const staleNow = floor - 5_000;
     const staleId = `${staleNow}:stale`;
     const staleArgs = consumeArgs(staleNow, 1, `${staleId}:0`, 0, windowMs);
+    const readOnlyArgs = [...staleArgs.slice(0, 5), 1, ...staleArgs.slice(6)];
+
+    // Read-only first so denial cannot depend on a rejected mutating charge.
+    const staleReadOnly = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, `${staleId}:ro`),
+      readOnlyArgs,
+    );
+    expect(staleReadOnly === 0 || staleReadOnly === '0').toBe(true);
 
     const staleMutating = await evalOnRedisCache(
       cache,
       RATE_LIMIT_CONSUME_LUA,
       consumeKeys(key, staleId),
-      staleArgs,
+      // uncountRejected so a wrong admit is the only way to add a second charge.
+      consumeArgs(staleNow, 1, `${staleId}:0`, 1, windowMs),
     );
     expect(staleMutating === 0 || staleMutating === '0').toBe(true);
-
-    const staleReadOnly = await evalOnRedisCache(
-      cache,
-      RATE_LIMIT_CONSUME_LUA,
-      consumeKeys(key, `${staleId}:ro`),
-      [...staleArgs.slice(0, 5), 1, ...staleArgs.slice(6)],
-    );
-    expect(staleReadOnly === 0 || staleReadOnly === '0').toBe(true);
 
     const peerScore = await evalOnRedisCache(
       cache,
       `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
       [key],
-      [freshMember],
+      [peerMember],
     );
     expect(peerScore == null || peerScore === false).toBe(false);
+    expect(Number(peerScore)).toBe(floor + 50);
+  });
+
+  it('denies a late replay when the client clock was ahead of Redis at write time', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{ahead-clock-horizon-test}';
+    const windowMs = 200;
+    const idempTtl = 1_000;
+    const floor = Number(
+      await evalOnRedisCache(
+        cache,
+        `local t = redis.call('TIME'); return tonumber(t[1] .. '000')`,
+        [],
+        [],
+      ),
+    );
+    // Client timestamp 1s ahead of Redis second floor (CR discussion_r4965942219).
+    const aheadNow = floor + 1_500;
+    const requestId = `${aheadNow}:ahead`;
+    const member = `${requestId}:0`;
+    const keys = consumeKeys(key, requestId);
+    const args = [aheadNow, windowMs, 1, 1, 0, 0, idempTtl, member];
+
+    const first = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keys, args);
+    expect(first === 0 || first === '0' || first === 1 || first === '1').toBe(true);
+
+    await setTimeout(idempTtl + 150);
+
+    const replay = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keys, args);
+    expect(replay === 0 || replay === '0').toBe(true);
   });
 
   it('denies without recalculating when ARGV is past the idemp retention horizon', async () => {
@@ -397,6 +436,33 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       [],
     );
     expect(idemp == null || idemp === false).toBe(true);
+  });
+
+  it('removes charged members when the idemp SET fails after ZADD', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{idemp-set-fail-test}';
+    const now = Date.now();
+    const requestId = `${now}:idemp-set-fail`;
+    const member = `${requestId}:0`;
+
+    const patched = RATE_LIMIT_CONSUME_LUA.replace(
+      /local setOk, setErr = pcall\(redis\.call, 'SET', KEYS\[2\], admit, 'PX', idempTtlMs\)/,
+      "local setOk, setErr = false, 'ERR set denied'",
+    );
+
+    await expect(
+      evalOnRedisCache(cache, patched, consumeKeys(key, requestId), consumeArgs(now, 5, member)),
+    ).rejects.toThrow(/set denied/i);
+
+    const leftover = await evalOnRedisCache(
+      cache,
+      `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
+      [key],
+      [member],
+    );
+    expect(leftover == null || leftover === false).toBe(true);
   });
 
   it('deletes the key when post-write PEXPIRE fails and DEL works', async () => {

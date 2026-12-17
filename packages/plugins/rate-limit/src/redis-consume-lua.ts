@@ -10,8 +10,8 @@
  * longer retry horizon so reconnect resends still hit KEYS[2] after the window.
  * After that horizon, a mutating EVAL whose ARGV age vs Redis TIME exceeds
  * idempTtlMs returns deny without recalculating. Age uses the end of the Redis
- * second (`serverFloor + 999`) so flooring TIME seconds cannot understate age by
- * almost 1s. Charge scores may bump to `serverFloor + 999` when ARGV is already
+ * second (`serverFloor + 999`) plus 1s slack so flooring and a client clock ahead
+ * of Redis cannot understate age past idemp expiry. Charge scores may bump to `serverFloor + 999` when ARGV is already
  * outside the live window; prune/count cutoffs never use that future value
  * (stale requests prune with `serverFloor` instead).
  *
@@ -43,10 +43,11 @@ if serverFloor then
   skew = serverFloor - argvNow
 end
 -- Conservative age vs idemp TTL: end of Redis second so flooring cannot miss
--- expiry by up to 999 ms.
+-- expiry by up to 999 ms, plus 1s slack so a client clock ahead of Redis cannot
+-- shrink age and reopen recalculation after the idemp key expires.
 local horizonAge = 0
 if serverFloor then
-  horizonAge = (serverFloor + 999) - argvNow
+  horizonAge = (serverFloor + 999) - argvNow + 1000
 end
 
 local chargeNow = argvNow
@@ -85,6 +86,7 @@ redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', minScore)
 local card = redis.call('ZCARD', KEYS[1])
 local limitReached = (card + callCount) > maxCalls
 local admit = limitReached and 0 or 1
+local added = {}
 
 if (not limitReached) or (not uncountRejected) then
   local probeOk, probeErr = pcall(redis.call, 'PEXPIRE', KEYS[1], windowMs)
@@ -92,7 +94,6 @@ if (not limitReached) or (not uncountRejected) then
     error(probeErr)
   end
 
-  local added = {}
   for i = 1, callCount do
     local member = ARGV[7 + i]
     redis.call('ZADD', KEYS[1], chargeNow, member)
@@ -110,7 +111,13 @@ if (not limitReached) or (not uncountRejected) then
   end
 end
 
-redis.call('SET', KEYS[2], admit, 'PX', idempTtlMs)
+local setOk, setErr = pcall(redis.call, 'SET', KEYS[2], admit, 'PX', idempTtlMs)
+if not setOk then
+  for i = 1, #added do
+    redis.call('ZREM', KEYS[1], added[i])
+  end
+  error(setErr)
+end
 return admit
 `.trim();
 

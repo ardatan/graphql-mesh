@@ -26,6 +26,7 @@ describe('Mesh window parsing (parse-duration)', () => {
     ['2 days', 172_800_000],
     ['30 seconds', 30_000],
     ['5000ms', 5_000],
+    ['120000msec', 120_000],
     ['1m', 60_000],
     ['1d 2h', 86_400_000 + 7_200_000],
     ['1 hour 30 minutes', 5_400_000],
