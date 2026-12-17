@@ -8,9 +8,11 @@
  *
  * ARGV[7] is the idempotency TTL (ms), at least the quota window and typically a
  * longer retry horizon so reconnect resends still hit KEYS[2] after the window.
- * Charge scores use ARGV[1]. If ARGV is more than one second behind Redis TIME's
- * current second floor, bump to that floor so a lost-reply after idemp expiry
- * cannot admit with a score that prunes away immediately.
+ * After that horizon, a mutating EVAL whose ARGV clock is older than idempTtlMs
+ * returns deny without recalculating (prevents late resends from flipping the
+ * decision against a new bucket). Within the horizon, ARGV clocks more than 1s
+ * behind Redis TIME are bumped to the end of the current Redis second
+ * (`floor + 999`) so a short window cannot prune the charge immediately.
  *
  * ARGV[8+] are charge members.
  *
@@ -32,13 +34,19 @@ local uncountRejected = ARGV[5] == '1'
 local readOnly = ARGV[6] == '1'
 local idempTtlMs = tonumber(ARGV[7])
 
-local now = tonumber(ARGV[1])
+local argvNow = tonumber(ARGV[1])
 local time = redis.call('TIME')
 local serverFloor = tonumber(time[1] .. '000')
--- Require a full second of skew before replacing ARGV. Comparing against windowMs
--- misfires around second boundaries on short windows and can prune a live burst.
-if serverFloor and now < (serverFloor - 1000) then
-  now = serverFloor
+local skew = 0
+if serverFloor then
+  skew = serverFloor - argvNow
+end
+
+local now = argvNow
+-- Bump clearly stale clocks to the end of the Redis second so a short window
+-- cannot prune the charge on the next fresh check in the same second.
+if skew > 1000 then
+  now = serverFloor + 999
 end
 local minScore = now - windowMs
 
@@ -53,6 +61,12 @@ end
 local prev = redis.call('GET', KEYS[2])
 if prev ~= false then
   return tonumber(prev)
+end
+
+-- Past the idempotency retention horizon: do not recalculate a new decision for
+-- this EVAL payload (lost-reply resend after idemp expiry).
+if skew > idempTtlMs then
+  return 0
 end
 
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', minScore)

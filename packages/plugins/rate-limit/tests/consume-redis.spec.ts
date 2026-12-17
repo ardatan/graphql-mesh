@@ -243,14 +243,14 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     expect(replayA === 1 || replayA === '1').toBe(true);
   });
 
-  it('charges with Redis TIME so a late recalculation after idemp expiry sticks in the window', async () => {
+  it('bumps a stale ARGV clock so a short-window charge survives a fresh follow-up check', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
     });
-    const key = 'rate-limit:sha256:{server-time-charge-test}';
-    const windowMs = 60_000;
-    // Client clock far in the past: if ZADD used ARGV[1], the charge would prune away.
-    const staleNow = Date.now() - windowMs - 10_000;
+    const key = 'rate-limit:sha256:{short-window-stale-charge-test}';
+    const windowMs = 200;
+    // More than 1s behind (triggers bump) but within idemp retention (still recalculates).
+    const staleNow = Date.now() - 5_000;
     const requestId = `${staleNow}:late`;
     const member = `${requestId}:0`;
 
@@ -269,7 +269,52 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       [member],
     );
     expect(score == null || score === false).toBe(false);
-    expect(Number(score)).toBeGreaterThan(staleNow + windowMs);
+    expect(Number(score)).toBeGreaterThan(staleNow + 1_000);
+
+    const followUpId = `${Date.now()}:fresh`;
+    const followUp = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, followUpId),
+      consumeArgs(Date.now(), 1, `${followUpId}:0`, 0, windowMs),
+    );
+    expect(followUp === 0 || followUp === '0').toBe(true);
+  });
+
+  it('denies without recalculating when ARGV is past the idemp retention horizon', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{past-idemp-horizon-test}';
+    const windowMs = 200;
+    const idempTtl = idempotencyTtlMs(windowMs);
+    const staleNow = Date.now() - idempTtl - 2_000;
+    const requestId = `${staleNow}:too-late`;
+    const member = `${requestId}:0`;
+
+    const result = await evalOnRedisCache(
+      cache,
+      RATE_LIMIT_CONSUME_LUA,
+      consumeKeys(key, requestId),
+      consumeArgs(staleNow, 5, member, 0, windowMs),
+    );
+    expect(result === 0 || result === '0').toBe(true);
+
+    const score = await evalOnRedisCache(
+      cache,
+      `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
+      [key],
+      [member],
+    );
+    expect(score == null || score === false).toBe(true);
+
+    const idemp = await evalOnRedisCache(
+      cache,
+      `return redis.call('GET', KEYS[1])`,
+      [idempotencyKeyFor(key, requestId)],
+      [],
+    );
+    expect(idemp == null || idemp === false).toBe(true);
   });
 
   it('removes charged members when PEXPIRE fails and DEL is denied', async () => {
