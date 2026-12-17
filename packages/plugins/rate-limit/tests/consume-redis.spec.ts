@@ -7,6 +7,31 @@ import useMeshRateLimit from '../src/index.js';
 import { graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin (atomic Redis consume)', () => {
+  const envBackup = {
+    REDIS_HOST: process.env.REDIS_HOST,
+    REDIS_PORT: process.env.REDIS_PORT,
+  };
+
+  beforeEach(() => {
+    // Unit CI sets REDIS_HOST=localhost; RedisCache then hits real Redis and hangs.
+    // Clearing these forces the in-process ioredis-mock path.
+    delete process.env.REDIS_HOST;
+    delete process.env.REDIS_PORT;
+  });
+
+  afterEach(() => {
+    if (envBackup.REDIS_HOST === undefined) {
+      delete process.env.REDIS_HOST;
+    } else {
+      process.env.REDIS_HOST = envBackup.REDIS_HOST;
+    }
+    if (envBackup.REDIS_PORT === undefined) {
+      delete process.env.REDIS_PORT;
+    } else {
+      process.env.REDIS_PORT = envBackup.REDIS_PORT;
+    }
+  });
+
   it('does not over-admit concurrent requests on shared Redis mock', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
