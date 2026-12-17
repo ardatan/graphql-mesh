@@ -1,3 +1,4 @@
+import ms from 'ms';
 import { Store, type Identity } from '@envelop/rate-limiter';
 import {
   getFieldIdentity,
@@ -16,24 +17,36 @@ class RateLimitMeshStore extends Store {
     super();
   }
 
-  private async getCacheKey(identity: Identity): Promise<string> {
-    const hash = await hashSHA256(
-      JSON.stringify([identity.contextIdentity, identity.fieldIdentity]),
-    );
-    return `rate-limit:sha256:${hash}`;
+  private async identityHash(identity: Identity): Promise<string> {
+    return hashSHA256(JSON.stringify([identity.contextIdentity, identity.fieldIdentity]));
   }
 
-  async getForIdentity(identity: Identity): Promise<number[]> {
-    return (await this.cache.get(await this.getCacheKey(identity))) || [];
-  }
-
-  async setForIdentity(identity: Identity, timestamps: number[], windowMs: number) {
-    await this.cache.set(await this.getCacheKey(identity), timestamps, { ttl: windowMs / 1000 });
+  /** Legacy JSON timestamp-array keys (get/set path). */
+  private async getLegacyCacheKey(identity: Identity): Promise<string> {
+    return `rate-limit:sha256:${await this.identityHash(identity)}`;
   }
 
   /**
-   * Atomic admit when the cache can run Lua (Redis). Falls back is unused: callers check
-   * `hasAtomicConsume` before preferring this over get/set.
+   * Sorted-set keys for atomic consume. Separate namespace so live JSON buckets from
+   * older Mesh versions never WRONGTYPE the Lua path (and vice versa).
+   */
+  private async getAtomicCacheKey(identity: Identity): Promise<string> {
+    return `rate-limit:zset:sha256:${await this.identityHash(identity)}`;
+  }
+
+  async getForIdentity(identity: Identity): Promise<number[]> {
+    return (await this.cache.get(await this.getLegacyCacheKey(identity))) || [];
+  }
+
+  async setForIdentity(identity: Identity, timestamps: number[], windowMs: number) {
+    await this.cache.set(await this.getLegacyCacheKey(identity), timestamps, {
+      ttl: windowMs / 1000,
+    });
+  }
+
+  /**
+   * Atomic admit when the cache can run Lua (Redis). Callers check `hasAtomicConsume`
+   * before preferring this over get/set.
    */
   async consume(
     identity: Identity,
@@ -51,7 +64,7 @@ class RateLimitMeshStore extends Store {
     }
     const timestamp = options.timestamp ?? Date.now();
     const callCount = options.callCount ?? 1;
-    const key = await this.getCacheKey(identity);
+    const key = await this.getAtomicCacheKey(identity);
     const members = Array.from(
       { length: callCount },
       (_, i) => `${timestamp}:${i}:${Math.random()}`,
@@ -95,8 +108,7 @@ export function createRateLimiter(cache: KeyValueCache) {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
 
   const runCheck: typeof rateLimiterFn = (fieldName, params, options) => {
-    // When Redis evaluate is available, use atomic consume locally until
-    // `@envelop/rate-limiter` preferring Store.consume is published and bumped here.
+    // Prefer atomic Redis consume when the cache exposes evaluate().
     if (store.hasAtomicConsume() && typeof store.consume === 'function') {
       const identityArgs = options.identityArgs ?? [];
       const fieldIdentity = getFieldIdentity(fieldName, identityArgs, params.args);
@@ -145,25 +157,16 @@ export function createRateLimiter(cache: KeyValueCache) {
   return checkRateLimit;
 }
 
+/** Same duration language as `@envelop/rate-limiter` (`ms`). */
 function parseWindowMs(window: string | undefined): number {
   if (!window) {
     return 60_000;
   }
-  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/i.exec(window.trim());
-  if (!match) {
-    const asNumber = Number(window);
-    return Number.isFinite(asNumber) ? asNumber : 60_000;
+  const trimmed = window.trim();
+  const parsed = ms(trimmed as ms.StringValue);
+  if (typeof parsed === 'number' && Number.isFinite(parsed)) {
+    return parsed;
   }
-  const value = Number(match[1]);
-  const unit = (match[2] || 'ms').toLowerCase();
-  switch (unit) {
-    case 's':
-      return value * 1000;
-    case 'm':
-      return value * 60_000;
-    case 'h':
-      return value * 3_600_000;
-    default:
-      return value;
-  }
+  const asNumber = Number(trimmed);
+  return Number.isFinite(asNumber) ? asNumber : 60_000;
 }

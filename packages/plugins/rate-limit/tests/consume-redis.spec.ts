@@ -13,7 +13,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
   };
 
   beforeEach(() => {
-    // Unit CI sets REDIS_HOST=localhost; RedisCache then hits real Redis and hangs.
+    // Unit CI sets REDIS_HOST=localhost without a Redis service on unit/leak jobs.
     // Clearing these forces the in-process ioredis-mock path.
     delete process.env.REDIS_HOST;
     delete process.env.REDIS_PORT;
@@ -32,7 +32,7 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     }
   });
 
-  it('does not over-admit concurrent requests on shared Redis mock', async () => {
+  it('does not over-admit concurrent requests across two plugin instances', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
     });
@@ -40,26 +40,25 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       typeDefs: 'type Query { foo: String }',
       resolvers: { Query: { foo: () => 'bar' } },
     });
-    const getEnveloped = envelop({
-      plugins: [
-        graphQLEnginePlugin,
-        useSchema(schema),
-        useMeshRateLimit({
-          cache,
-          config: [
-            {
-              type: 'Query',
-              field: 'foo',
-              max: 50,
-              ttl: 60_000,
-              identifier: 'shared-client',
-            },
-          ],
-        }),
-      ],
+    const config = [
+      {
+        type: 'Query',
+        field: 'foo',
+        max: 50,
+        ttl: 60_000,
+        identifier: 'shared-client',
+      },
+    ];
+    // Separate plugin instances each own a pendingBuckets queue; sharing one cache
+    // lets their Redis evaluate calls overlap (single-instance queue would hide races).
+    const getEnvelopedA = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config })],
+    });
+    const getEnvelopedB = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config })],
     });
 
-    const run = async () => {
+    const run = async (getEnveloped: typeof getEnvelopedA) => {
       const { schema: s, execute, contextFactory } = getEnveloped({});
       return execute({
         schema: s,
@@ -68,7 +67,9 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
       });
     };
 
-    const results = await Promise.all(Array.from({ length: 60 }, () => run()));
+    const results = await Promise.all(
+      Array.from({ length: 60 }, (_, i) => run(i % 2 === 0 ? getEnvelopedA : getEnvelopedB)),
+    );
     const admitted = results.filter(r => r.data?.foo === 'bar' && !r.errors).length;
     const limited = results.filter(r => r.errors?.length).length;
     expect(admitted).toBe(50);
