@@ -82,15 +82,27 @@ describe('mapPubSubPayload delivery views', () => {
 
   it('preserves non-enumerable masks on republished deliveries for result mappers', async () => {
     await using pubsub = new MemPubSub();
-    const { subscribe, resolve } = getResolverForPubSubOperation({
+    const sender = getResolverForPubSubOperation({
       pubsubTopic: 'masked_product',
       pubsub,
       result: 'id',
     });
+    // Receiver filterBy admits only the masked id — admission and result mapping agree.
+    const receiver = getResolverForPubSubOperation({
+      pubsubTopic: 'masked_product',
+      pubsub,
+      result: 'id',
+      filterBy: 'root.id === "masked"',
+    });
 
-    const senderIter = await subscribe({ role: 'sender' }, {}, { pubsub } as any, {
-      operation: { kind: 'OperationDefinition' },
-    } as any);
+    const senderIter = await sender.subscribe(
+      { role: 'sender' },
+      {},
+      { pubsub } as any,
+      {
+        operation: { kind: 'OperationDefinition' },
+      } as any,
+    );
     const senderNext = senderIter.next();
     await pubsub.publish('masked_product', { id: 'original' });
     const { value: senderDelivery } = await senderNext;
@@ -103,9 +115,14 @@ describe('mapPubSubPayload delivery views', () => {
       configurable: true,
     });
 
-    const receiverIter = await subscribe({ role: 'receiver' }, {}, { pubsub } as any, {
-      operation: { kind: 'OperationDefinition' },
-    } as any);
+    const receiverIter = await receiver.subscribe(
+      { role: 'receiver' },
+      {},
+      { pubsub } as any,
+      {
+        operation: { kind: 'OperationDefinition' },
+      } as any,
+    );
     const receiverNext = receiverIter.next();
     await pubsub.publish('masked_product', senderDelivery);
     const { value: receiverDelivery } = await receiverNext;
@@ -113,7 +130,29 @@ describe('mapPubSubPayload delivery views', () => {
     await receiverIter.return?.();
 
     expect((receiverDelivery as { id?: string }).id).toBe('masked');
-    expect(resolve(receiverDelivery)).toBe('masked');
+    expect(receiver.resolve(receiverDelivery)).toBe('masked');
+  });
+
+  it('own-copies enumerable keys from a frozen plain-object event without throwing', async () => {
+    await using pubsub = new MemPubSub();
+    const { subscribe, resolve } = getResolverForPubSubOperation(
+      { pubsubTopic: 'frozen_product', pubsub },
+      payload => ({ data: { newProduct: payload } }),
+    );
+
+    const event = Object.freeze({ id: '60' });
+    const iterator = await subscribe({}, {}, { pubsub } as any, {} as any);
+    const next = iterator.next();
+    await pubsub.publish('frozen_product', event);
+    const { value: delivery } = await next;
+    await iterator.return?.();
+
+    const wrapped = resolve(delivery) as { data: { newProduct: Record<string, unknown> } };
+    expect(wrapped.data.newProduct.id).toBe('60');
+    expect(Object.prototype.hasOwnProperty.call(wrapped.data.newProduct, 'id')).toBe(true);
+    expect(JSON.stringify({ ...wrapped.data.newProduct, __typename: 'Product' })).toBe(
+      '{"id":"60","__typename":"Product"}',
+    );
   });
 
   it('still flattens delivery views when no mapper is provided', () => {

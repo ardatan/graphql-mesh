@@ -330,8 +330,15 @@ function snapshotDeliveryData(view: object): Record<string, unknown> {
       shadowed.add(key);
       const desc = Object.getOwnPropertyDescriptor(current, key);
       // Enumerable data only — leave getters / non-enumerable on the chain.
+      // defineProperty: assignment throws when the inherited event property is
+      // non-writable (e.g. Object.freeze on a plain-object bus event).
       if (desc && desc.enumerable && 'value' in desc) {
-        out[key] = desc.value;
+        Object.defineProperty(out, key, {
+          value: desc.value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
     }
     current = Object.getPrototypeOf(current);

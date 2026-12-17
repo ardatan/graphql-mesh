@@ -469,18 +469,18 @@ exports[`should consistently explain the query plan 1`] = `
     weight
     __typename
   }
-    }",
+}",
         "subgraphName": "products",
       },
       {
         "query": "query TestQuery {
-    users {
-      id
-      username
-      name
-      __typename
-    }
-  }",
+  users {
+    id
+    username
+    name
+    __typename
+  }
+}",
         "subgraphName": "accounts",
       },
       {
