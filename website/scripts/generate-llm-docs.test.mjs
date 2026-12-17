@@ -472,6 +472,28 @@ test('collect-changelogs and next config expose /changelogs/compose-cli', () => 
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
   assert.match(pkg.scripts.build, /collect-changelogs/);
   assert.match(pkg.scripts.dev, /collect-changelogs/);
+  assert.match(pkg.scripts.analyze, /collect-changelogs/);
+});
+
+test('generated routes do not double-nest section paths under /v2', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const llmsPath = path.resolve(__dirname, '../public/llms.txt');
+  assert.ok(fs.existsSync(llmsPath), 'missing generated public/llms.txt; run yarn generate:llm-docs');
+  const body = fs.readFileSync(llmsPath, 'utf8');
+  assert.doesNotMatch(body, /\/v2\/guides\/migration\/guides\/migration/);
+  assert.match(body, /\/v2\/guides\/migration\/from-v0-v1\.md/);
+});
+
+test('v0 and v1 Markdown twins carry a superseded-version banner', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const v0 = path.resolve(__dirname, '../public/docs.md');
+  const v1 = path.resolve(__dirname, '../public/v1.md');
+  assert.ok(fs.existsSync(v0) && fs.existsSync(v1), 'missing docs.md/v1.md; run yarn generate:llm-docs');
+  for (const file of [v0, v1]) {
+    const body = fs.readFileSync(file, 'utf8');
+    assert.match(body, /superseded/i);
+    assert.match(body, /\/v2\/guides\/migration\.md/);
+  }
 });
 
 test('For Agents menu resolves absolute URLs, limits page prompts to /v2 routes, and clears stale fallback text', () => {

@@ -155,9 +155,11 @@ function walkNav(dir, hrefBase, meta, treeRoot) {
 
   for (const key of order) visitKey(key);
 
-  // Files not listed in _meta
+  // Files not listed in _meta. Relative to `dir` (not treeRoot): hrefBase already
+  // includes the nested section path, so using treeRoot would double segments
+  // (e.g. /v2/guides/migration/guides/migration/from-v0-v1).
   for (const file of listMdxFiles(dir)) {
-    const route = routeFromFile(file, treeRoot, hrefBase);
+    const route = routeFromFile(file, dir, hrefBase);
     if (entries.some(e => e.route === route)) continue;
     const raw = fs.readFileSync(file, 'utf8');
     const { body } = parseFrontmatter(raw);
@@ -270,6 +272,24 @@ export function rewriteInternalLinks(body, baseUrl = siteUrl, knownRoutes = null
   return out.join('\n');
 }
 
+function legacyVersionBanner(route) {
+  if (route === '/docs' || route.startsWith('/docs/')) {
+    return [
+      '> **GraphQL Mesh v0 documentation (superseded).** Prefer [Mesh v2](https://graphql-mesh.dev/v2.md).',
+      '> [Migrate to GraphQL Mesh v2](https://graphql-mesh.dev/v2/guides/migration.md).',
+      '',
+    ].join('\n');
+  }
+  if (route === '/v1' || route.startsWith('/v1/')) {
+    return [
+      '> **GraphQL Mesh v1 documentation (superseded).** Prefer [Mesh v2](https://graphql-mesh.dev/v2.md).',
+      '> [Migrate to GraphQL Mesh v2](https://graphql-mesh.dev/v2/guides/migration.md).',
+      '',
+    ].join('\n');
+  }
+  return '';
+}
+
 function writeMarkdownTwin(file, route, knownRoutes) {
   const raw = fs.readFileSync(file, 'utf8');
   const { data, body } = parseFrontmatter(raw);
@@ -286,11 +306,8 @@ function writeMarkdownTwin(file, route, knownRoutes) {
     .filter(Boolean)
     .join('\n');
 
-  const twinBody = `${front}\n\n${rewrittenBody}\n`;
-  const outPath =
-    route === '/v2' || route === '/v1' || route === '/docs'
-      ? path.join(publicRoot, `${route.slice(1)}.md`)
-      : path.join(publicRoot, `${route.slice(1)}.md`);
+  const twinBody = `${front}\n\n${legacyVersionBanner(route)}${rewrittenBody}\n`;
+  const outPath = path.join(publicRoot, `${route.slice(1)}.md`);
   ensureDir(outPath);
   fs.writeFileSync(outPath, twinBody);
   return { route, title, description, twinBody };
@@ -341,7 +358,19 @@ function collectTreePages(tree) {
   return [...byRoute.values()];
 }
 
+function clearGeneratedDocsArtifacts() {
+  // Replace owned outputs so removed pages do not linger across unclean checkouts.
+  for (const name of ['llms.txt', 'llms-full.txt', 'v2.md', 'v1.md', 'docs.md']) {
+    fs.rmSync(path.join(publicRoot, name), { force: true });
+  }
+  for (const name of ['v2', 'v1', 'docs']) {
+    fs.rmSync(path.join(publicRoot, name), { recursive: true, force: true });
+  }
+}
+
 function main() {
+  clearGeneratedDocsArtifacts();
+
   /** @type {Map<string, { route: string, title: string, file: string }>} */
   const allByRoute = new Map();
   /** @type {Map<string, { route: string, title: string, file: string }[]>} */

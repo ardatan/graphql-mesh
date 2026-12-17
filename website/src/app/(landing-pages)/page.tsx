@@ -5,8 +5,11 @@ import { rootMetadata } from '../metadata';
 import MeshFAQ from './faq.mdx';
 
 export const metadata = {
-  // Keep a string title for Nextra pageMap; root metadata already sets absolute fallback.
-  title: 'GraphQL Mesh',
+  // Absolute so the inherited `%s | GraphQL Mesh` template does not become
+  // "GraphQL Mesh | GraphQL Mesh". Index is display:hidden in app/_meta.
+  title: {
+    absolute: 'GraphQL Mesh',
+  },
   description:
     'Federate any API into a GraphQL Supergraph. Build Federated GraphQL subgraphs, compose, and run with any Federation Gateway and Router.',
   alternates: {
