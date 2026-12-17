@@ -52,7 +52,7 @@
   "dependencies": {
     "@graphql-mesh/json-selection": "workspace:*",
     "@graphql-mesh/string-interpolation": "^0.6.4",
-    "@graphql-mesh/utils": "^0.108.4",
+    "@graphql-mesh/utils": "^0.108.5",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/stitching-directives": "workspace:*",
     "@graphql-tools/utils": "^13.2.3",

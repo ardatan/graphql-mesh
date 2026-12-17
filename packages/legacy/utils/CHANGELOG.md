@@ -1,5 +1,16 @@
 # @graphql-mesh/utils
 
+## 0.108.5
+
+### Patch Changes
+
+- [#10231](https://github.com/ardatan/graphql-mesh/pull/10231)
+  [`546909f`](https://github.com/ardatan/graphql-mesh/commit/546909f9d2ab0ab63c7c90ddf29e6d68c4bd959f)
+  Thanks [@ardatan](https://github.com/ardatan)! - Flatten pubsub object delivery views before
+  `valuesFromResults` mappers in `mapPubSubPayload`. Delivery views from `Object.create(event)` keep
+  keys on the prototype; Gateway Router Runtime wraps then JSON-stringifies `_entities`
+  representations, which dropped inherited key fields (e.g. EDFS `Roomba Xundefined`).
+
 ## 0.108.4
 
 ### Patch Changes
