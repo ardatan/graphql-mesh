@@ -27,6 +27,13 @@ function consumeKeys(bucket: string, requestId: string) {
   return [bucket, idempotencyKeyFor(bucket, requestId)];
 }
 
+/** Pin `redis.call('TIME')` inside a consume script for deterministic skew tests. */
+function withFixedRedisTime(script: string, seconds: number, microseconds: number): string {
+  return script.replace(
+    "local time = redis.call('TIME')",
+    `local time = {'${seconds}', '${microseconds}'}`,
+  );
+}
 describe('Rate Limit Plugin (atomic Redis consume)', () => {
   const envBackup = {
     REDIS_HOST: process.env.REDIS_HOST,
@@ -293,22 +300,28 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     const key = 'rate-limit:sha256:{stale-clock-prune-test}';
     const windowMs = 200;
     const peerMember = 'peer:near-cutoff';
-    // Seed a peer just after Redis second floor. Fixed cutoff (serverFloor - window)
-    // keeps it; the old buggy cutoff (serverFloor + 999 - window) would prune it.
-    const serverFloor = await evalOnRedisCache(
+    // Controlled Redis TIME: peer scored 50ms before serverNow stays inside a 200ms window.
+    // Peer score in (serverNow - window, serverFloor + 999 - window] so the correct
+    // serverNow cutoff keeps it while the old serverFloor+999 cutoff would prune it.
+    const serverSec = 20;
+    const serverUsec = 950_000;
+    const serverFloor = serverSec * 1000;
+    const serverNow = serverFloor + Math.floor(serverUsec / 1000); // 20_950
+    const peerScore = serverFloor + 780; // 20_780: kept by serverNow, pruned by floor+999
+    const lua = withFixedRedisTime(RATE_LIMIT_CONSUME_LUA, serverSec, serverUsec);
+
+    await evalOnRedisCache(
       cache,
       `
-local t = redis.call('TIME')
-local floor = tonumber(t[1] .. '000')
-redis.call('ZADD', KEYS[1], floor + 50, ARGV[1])
+redis.call('ZADD', KEYS[1], tonumber(ARGV[1]), ARGV[2])
 redis.call('PEXPIRE', KEYS[1], 60000)
-return floor
+return 1
 `.trim(),
       [key],
-      [peerMember],
+      [peerScore, peerMember],
     );
-    const floor = Number(serverFloor);
-    const staleNow = floor - 5_000;
+
+    const staleNow = serverNow - 5_000;
     const staleId = `${staleNow}:stale`;
     const staleArgs = consumeArgs(staleNow, 1, `${staleId}:0`, 0, windowMs);
     const readOnlyArgs = [...staleArgs.slice(0, 5), 1, ...staleArgs.slice(6)];
@@ -316,7 +329,7 @@ return floor
     // Read-only first so denial cannot depend on a rejected mutating charge.
     const staleReadOnly = await evalOnRedisCache(
       cache,
-      RATE_LIMIT_CONSUME_LUA,
+      lua,
       consumeKeys(key, `${staleId}:ro`),
       readOnlyArgs,
     );
@@ -324,21 +337,107 @@ return floor
 
     const staleMutating = await evalOnRedisCache(
       cache,
-      RATE_LIMIT_CONSUME_LUA,
+      lua,
       consumeKeys(key, staleId),
       // uncountRejected so a wrong admit is the only way to add a second charge.
       consumeArgs(staleNow, 1, `${staleId}:0`, 1, windowMs),
     );
     expect(staleMutating === 0 || staleMutating === '0').toBe(true);
 
-    const peerScore = await evalOnRedisCache(
+    const kept = await evalOnRedisCache(
       cache,
       `return redis.call('ZSCORE', KEYS[1], ARGV[1])`,
       [key],
       [peerMember],
     );
-    expect(peerScore == null || peerScore === false).toBe(false);
-    expect(Number(peerScore)).toBe(floor + 50);
+    expect(kept == null || kept === false).toBe(false);
+    expect(Number(kept)).toBe(peerScore);
+
+    // Restoring the old future-leaning cutoff (serverFloor + 999) would prune the peer.
+    const buggyCutoff = withFixedRedisTime(
+      RATE_LIMIT_CONSUME_LUA.replace(
+        'local cutoffNow = serverNow',
+        "local cutoffNow = tonumber(time[1] .. '000') + 999",
+      ),
+      serverSec,
+      serverUsec,
+    );
+    await evalOnRedisCache(
+      cache,
+      `
+redis.call('DEL', KEYS[1])
+redis.call('ZADD', KEYS[1], tonumber(ARGV[1]), ARGV[2])
+redis.call('PEXPIRE', KEYS[1], 60000)
+return 1
+`.trim(),
+      [key],
+      [peerScore, peerMember],
+    );
+    const buggyReadOnly = await evalOnRedisCache(
+      cache,
+      buggyCutoff,
+      consumeKeys(key, `${staleId}:buggy-ro`),
+      readOnlyArgs,
+    );
+    expect(buggyReadOnly === 1 || buggyReadOnly === '1').toBe(true);
+  });
+
+  it('does not let an ahead-clock peer prune a live charge (skew-safe cutoff)', async () => {
+    using cache = new RedisCache({
+      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
+    });
+    const key = 'rate-limit:sha256:{ahead-clock-prune-test}';
+    const windowMs = 200;
+    // CR: A charges at Redis 20_950; B at Redis 20_951 with argv 21_151 (200ms ahead)
+    // must not prune A when max=1.
+    const serverSecA = 20;
+    const serverUsecA = 950_000;
+    const serverNowA = 20_950;
+    const luaA = withFixedRedisTime(RATE_LIMIT_CONSUME_LUA, serverSecA, serverUsecA);
+    const requestA = `${serverNowA}:a`;
+    const firstA = await evalOnRedisCache(
+      cache,
+      luaA,
+      consumeKeys(key, requestA),
+      consumeArgs(serverNowA, 1, `${requestA}:0`, 0, windowMs),
+    );
+    expect(firstA === 1 || firstA === '1').toBe(true);
+
+    const luaB = withFixedRedisTime(RATE_LIMIT_CONSUME_LUA, 20, 951_000);
+    const aheadNowB = 21_151;
+    const requestB = `${aheadNowB}:b`;
+    const deniedB = await evalOnRedisCache(
+      cache,
+      luaB,
+      consumeKeys(key, requestB),
+      consumeArgs(aheadNowB, 1, `${requestB}:0`, 1, windowMs),
+    );
+    expect(deniedB === 0 || deniedB === '0').toBe(true);
+
+    // Old cutoff used argvNow → B would prune A and admit.
+    const buggyB = withFixedRedisTime(
+      RATE_LIMIT_CONSUME_LUA.replace('local cutoffNow = serverNow', 'local cutoffNow = argvNow'),
+      20,
+      951_000,
+    );
+    await evalOnRedisCache(
+      cache,
+      `
+redis.call('DEL', KEYS[1])
+redis.call('ZADD', KEYS[1], tonumber(ARGV[1]), ARGV[2])
+redis.call('PEXPIRE', KEYS[1], 60000)
+return 1
+`.trim(),
+      [key],
+      [serverNowA, `${requestA}:0`],
+    );
+    const buggyAdmit = await evalOnRedisCache(
+      cache,
+      buggyB,
+      consumeKeys(key, `${requestB}:buggy`),
+      consumeArgs(aheadNowB, 1, `${requestB}:buggy:0`, 1, windowMs),
+    );
+    expect(buggyAdmit === 1 || buggyAdmit === '1').toBe(true);
   });
 
   it('denies a late replay when the client clock was ahead of Redis at write time', async () => {
@@ -348,30 +447,37 @@ return floor
     const key = 'rate-limit:sha256:{ahead-clock-horizon-test}';
     const windowMs = 200;
     const idempTtl = 1_000;
-    const floor = Number(
-      await evalOnRedisCache(
-        cache,
-        `local t = redis.call('TIME'); return tonumber(t[1] .. '000')`,
-        [],
-        [],
-      ),
-    );
-    // Client timestamp 1s ahead of Redis second floor (CR discussion_r4965942219).
-    const aheadNow = floor + 1_500;
+    // Controlled clocks: client 1.5s ahead at write; after idemp expiry Redis is past ARGV.
+    const writeSec = 100;
+    const writeUsec = 0;
+    const serverNowWrite = writeSec * 1000;
+    const aheadNow = serverNowWrite + 1_500;
     const requestId = `${aheadNow}:ahead`;
     const member = `${requestId}:0`;
     const keys = consumeKeys(key, requestId);
     const args = [aheadNow, windowMs, 1, 1, 0, 0, idempTtl, member];
 
-    const first = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keys, args);
+    const first = await evalOnRedisCache(
+      cache,
+      withFixedRedisTime(RATE_LIMIT_CONSUME_LUA, writeSec, writeUsec),
+      keys,
+      args,
+    );
     expect(first === 0 || first === '0' || first === 1 || first === '1').toBe(true);
 
-    await setTimeout(idempTtl + 150);
+    // Simulate idemp PX expiry (fixed TIME does not advance key TTLs).
+    await evalOnRedisCache(cache, `return redis.call('DEL', KEYS[1])`, [keys[1]], []);
 
-    const replay = await evalOnRedisCache(cache, RATE_LIMIT_CONSUME_LUA, keys, args);
+    // Replay after idemp expiry: Redis now well past aheadNow (horizonAge > TTL).
+    const replaySec = writeSec + 4;
+    const replay = await evalOnRedisCache(
+      cache,
+      withFixedRedisTime(RATE_LIMIT_CONSUME_LUA, replaySec, writeUsec),
+      keys,
+      args,
+    );
     expect(replay === 0 || replay === '0').toBe(true);
   });
-
   it('denies without recalculating when ARGV is past the idemp retention horizon', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,

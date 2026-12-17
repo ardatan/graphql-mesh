@@ -9,11 +9,11 @@
  * ARGV[7] is the idempotency TTL (ms), at least the quota window and typically a
  * longer retry horizon so reconnect resends still hit KEYS[2] after the window.
  * After that horizon, a mutating EVAL whose ARGV age vs Redis TIME exceeds
- * idempTtlMs returns deny without recalculating. Age uses the end of the Redis
- * second (`serverFloor + 999`) plus 1s slack so flooring and a client clock ahead
- * of Redis cannot understate age past idemp expiry. Charge scores may bump to `serverFloor + 999` when ARGV is already
- * outside the live window; prune/count cutoffs never use that future value
- * (stale requests prune with `serverFloor` instead).
+ * idempTtlMs returns deny without recalculating. Age uses Redis ms (`serverNow`)
+ * plus 1s slack so a client clock ahead of Redis cannot understate age past idemp
+ * expiry. Charge scores may bump to `serverNow` when ARGV is already outside the
+ * live window; prune/count cutoffs always use `serverNow` (never an ahead client
+ * timestamp that would erase live peers).
  *
  * ARGV[8+] are charge members.
  *
@@ -37,29 +37,24 @@ local idempTtlMs = tonumber(ARGV[7])
 
 local argvNow = tonumber(ARGV[1])
 local time = redis.call('TIME')
+-- Millisecond Redis clock via string concat (avoid seconds*1000 int overflow in Lua).
+-- Prune/count must follow Redis time, not an ahead client ARGV, or a skewed peer can
+-- erase live charges.
 local serverFloor = tonumber(time[1] .. '000')
-local skew = 0
-if serverFloor then
-  skew = serverFloor - argvNow
-end
--- Conservative age vs idemp TTL: end of Redis second so flooring cannot miss
--- expiry by up to 999 ms, plus 1s slack so a client clock ahead of Redis cannot
+local serverNow = serverFloor + math.floor(tonumber(time[2]) / 1000)
+local skew = serverNow - argvNow
+-- Conservative age vs idemp TTL: +1s slack so a client clock ahead of Redis cannot
 -- shrink age and reopen recalculation after the idemp key expires.
-local horizonAge = 0
-if serverFloor then
-  horizonAge = (serverFloor + 999) - argvNow + 1000
-end
+local horizonAge = serverNow - argvNow + 1000
 
+-- Always prune/count against Redis time (skew-safe).
+local cutoffNow = serverNow
+-- Charge score: never in the future vs Redis; bump stale ARGV into the live window.
 local chargeNow = argvNow
-local cutoffNow = argvNow
-if skew > 1000 then
-  -- Delayed request: score forward so the charge sticks, but prune/count with
-  -- serverFloor (never a future cutoff that erases live peers).
-  chargeNow = serverFloor + 999
-  cutoffNow = serverFloor
-elseif skew >= windowMs then
-  -- ARGV already outside the live window vs Redis second: bump score only.
-  chargeNow = serverFloor + 999
+if argvNow > serverNow then
+  chargeNow = serverNow
+elseif skew > 1000 or skew >= windowMs then
+  chargeNow = serverNow
 end
 local minScore = cutoffNow - windowMs
 
