@@ -307,37 +307,30 @@ export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
  */
 /**
  * Flatten a delivery view for resolve/publish:
- * - Keep the published event on the prototype so getters and non-enumerable
- *   fields stay readable for `result` / valuesFromResults mappers (no eager
- *   accessor evaluation while building the snapshot).
- * - Copy inherited enumerable data properties onto the snapshot as own keys so
- *   JSON.stringify (Gateway Router Runtime `_entities` representations) keeps
- *   key fields that lived only on the prototype of `Object.create(event)`.
+ * - Keep the delivery view on the prototype so getters, non-enumerable fields,
+ *   and nearer-layer masks stay readable for `result` / valuesFromResults
+ *   mappers (no eager accessor evaluation while building the snapshot).
+ * - Own-copy inherited enumerable data properties so JSON.stringify (Gateway
+ *   Router Runtime `_entities` representations) keeps key fields that lived
+ *   only on the prototype of `Object.create(event)`.
+ * - Treat every nearer own name as shadowed even when not copied, so a
+ *   non-enumerable mask on a republished delivery is not overwritten by an
+ *   enumerable field farther up the chain (filter and mapper stay aligned).
  */
 function snapshotDeliveryData(view: object): Record<string, unknown> {
-  // Delivery views are `Object.create(event)`; republished views may nest.
-  // Prefer the innermost plain event as the prototype for accessor lookup.
-  let eventProto: object | null = Object.getPrototypeOf(view);
-  while (
-    eventProto &&
-    eventProto !== Object.prototype &&
-    getPubSubDeliveryRegistry().objectParent.has(eventProto)
-  ) {
-    eventProto = Object.getPrototypeOf(eventProto);
-  }
-  const out: Record<string, unknown> =
-    eventProto && eventProto !== Object.prototype
-      ? (Object.create(eventProto) as Record<string, unknown>)
-      : Object.create(null);
+  const out: Record<string, unknown> = Object.create(view) as Record<string, unknown>;
+  const shadowed = new Set<string>();
   let current: object | null = view;
   while (current && current !== Object.prototype) {
-    for (const key of Object.keys(current)) {
-      if (Object.prototype.hasOwnProperty.call(out, key)) {
+    for (const key of Object.getOwnPropertyNames(current)) {
+      if (shadowed.has(key) || Object.prototype.hasOwnProperty.call(out, key)) {
         continue;
       }
+      // Nearer descriptor wins for lookup even when we do not own-copy it.
+      shadowed.add(key);
       const desc = Object.getOwnPropertyDescriptor(current, key);
-      // Data properties only — leave getters on the prototype for lazy lookup.
-      if (desc && 'value' in desc) {
+      // Enumerable data only — leave getters / non-enumerable on the chain.
+      if (desc && desc.enumerable && 'value' in desc) {
         out[key] = desc.value;
       }
     }

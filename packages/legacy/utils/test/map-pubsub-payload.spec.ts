@@ -80,6 +80,42 @@ describe('mapPubSubPayload delivery views', () => {
     expect(resolve(delivery)).toBe('60');
   });
 
+  it('preserves non-enumerable masks on republished deliveries for result mappers', async () => {
+    await using pubsub = new MemPubSub();
+    const { subscribe, resolve } = getResolverForPubSubOperation({
+      pubsubTopic: 'masked_product',
+      pubsub,
+      result: 'id',
+    });
+
+    const senderIter = await subscribe({ role: 'sender' }, {}, { pubsub } as any, {
+      operation: { kind: 'OperationDefinition' },
+    } as any);
+    const senderNext = senderIter.next();
+    await pubsub.publish('masked_product', { id: 'original' });
+    const { value: senderDelivery } = await senderNext;
+
+    // Mask id on the delivery view (non-enumerable) before republish — filter
+    // and legacy result mappers must keep seeing the mask, not the original.
+    Object.defineProperty(senderDelivery as object, 'id', {
+      value: 'masked',
+      enumerable: false,
+      configurable: true,
+    });
+
+    const receiverIter = await subscribe({ role: 'receiver' }, {}, { pubsub } as any, {
+      operation: { kind: 'OperationDefinition' },
+    } as any);
+    const receiverNext = receiverIter.next();
+    await pubsub.publish('masked_product', senderDelivery);
+    const { value: receiverDelivery } = await receiverNext;
+    await senderIter.return?.();
+    await receiverIter.return?.();
+
+    expect((receiverDelivery as { id?: string }).id).toBe('masked');
+    expect(resolve(receiverDelivery)).toBe('masked');
+  });
+
   it('still flattens delivery views when no mapper is provided', () => {
     // Direct delivery-view without going through subscribe: build via Object.create
     // is not registry-tracked, so exercise the no-mapper path through resolve only.
