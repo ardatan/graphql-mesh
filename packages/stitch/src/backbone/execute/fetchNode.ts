@@ -643,7 +643,7 @@ export function executeFetchNode(
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
-          // Plan-stamped reuseFrom producers (Router sources): register root objects.
+          // Plan-stamped reuseFrom producers: register root objects.
           const produced: Array<Record<string, any>> = [];
           const rootVal = ctx.data[responseKey];
           if (Array.isArray(rootVal)) {
@@ -809,8 +809,20 @@ export function executeFetchNode(
     reusePhase.remember = true;
   }
   // Plan-stamped reuseFrom runs even when hash tryReuse is off (leanWire).
+  // After prefetch, producers are already registered under this node's id —
+  // treat that as sources/copy so nested parents with the same merge key can
+  // skip a second HTTP without the hash store (reuseFrom-only).
   // Contextual identity is never passed here.
-  if (!opts?.forceRememberReuse && (reusePhase.tryReuse || (node.reuseFrom?.length ?? 0) > 0)) {
+  let reuseFrom = node.reuseFrom;
+  if (
+    !opts?.forceRememberReuse &&
+    (reuseFrom == null || reuseFrom.length === 0) &&
+    node.id != null &&
+    (ctx.reuseProducersById?.get(node.id)?.length ?? 0) > 0
+  ) {
+    reuseFrom = [node.id];
+  }
+  if (!opts?.forceRememberReuse && (reusePhase.tryReuse || (reuseFrom?.length ?? 0) > 0)) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(
@@ -821,7 +833,7 @@ export function executeFetchNode(
           node.selectionSet,
           undefined,
           node.reuseSelection,
-          node.reuseFrom,
+          reuseFrom,
         ),
     );
     if (!parentsWithPaths.length) {

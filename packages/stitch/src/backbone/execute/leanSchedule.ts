@@ -78,6 +78,7 @@ import {
 import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
 import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
 import { prefetchPlanFor as prefetchPlanForImport } from './prefetchSchedule.js';
+import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import {
   ensureUsedVariableValues as ensureUsedVariableValuesImport,
   pickClientVariables as pickClientVariablesImport,
@@ -108,12 +109,23 @@ const prefetchEntityFetch = prefetchEntityFetchImport;
 const executeIslandNode = executeIslandNodeImport;
 const leanStampRootValue = leanStampRootValueImport;
 const prefetchPlanFor = prefetchPlanForImport;
+const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const ensureUsedVariableValues = ensureUsedVariableValuesImport;
 const pickClientVariables = pickClientVariablesImport;
 
 /** Stamp subschema on the merged object (wire projection fromSubgraph). */
 function stampEntity(parent: Record<string, any>, subschema: Subschema): void {
   (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
+}
+
+/** Own-property write so a `__proto__` response alias cannot rebind the bag. */
+function setOwnDataField(data: Record<string, any>, key: string, value: unknown): void {
+  Object.defineProperty(data, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
 }
 
 function entityTypeIsConcreteObject(ctx: BackboneExecutionContext, typeName: string): boolean {
@@ -220,11 +232,16 @@ function collectAtPaths(
 ): Array<Record<string, any>> {
   const located: Array<Record<string, any>> = [];
   const seen = new Set<Record<string, any>>();
+  // Thin/leanWire hops are concrete objects only — skip schema.getType matching.
+  const leanConcrete = ctx.leanWire === true;
   for (const path of paths) {
     const chunk: Array<Record<string, any>> = [];
     traverseFlattenPath(data, path, 0, chunk);
     for (const p of chunk) {
-      if (matchEntityParent(p, typeName, ctx.schema) && !seen.has(p)) {
+      const ok = leanConcrete
+        ? p.__typename === typeName
+        : matchEntityParent(p, typeName, ctx.schema);
+      if (ok && !seen.has(p)) {
         seen.add(p);
         located.push(p);
       }
@@ -417,9 +434,22 @@ function hopVariables(
   return pickClientVariables(names, ctx) ?? EMPTY_HOP_VARIABLES;
 }
 
+/** True when some later node lists `id` in reuseFrom (skip unused producer lists). */
+function reuseProducerIdsNeeded(nodes: readonly QueryPlanNode[]): Set<string> | null {
+  let needed: Set<string> | null = null;
+  for (const node of nodes) {
+    const from = (node as { reuseFrom?: readonly string[] }).reuseFrom;
+    if (!from?.length) continue;
+    if (needed == null) needed = new Set();
+    for (const id of from) needed.add(id);
+  }
+  return needed;
+}
+
 function runRootFetch(
   ctx: BackboneExecutionContext,
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+  producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.document || !node.rootField) return;
   const responseKey = node.rootField.alias?.value ?? node.rootField.name.value;
@@ -427,8 +457,8 @@ function runRootFetch(
   const variables = hopVariables(ctx, node.variableNames);
   const writeRootThrowFailure = (err: unknown) => {
     ctx.errors.push(errorFromFetchThrow(err, node.subschema, responseKey, node.rootField!));
-    if (!(responseKey in ctx.data)) {
-      ctx.data[responseKey] = null;
+    if (!Object.prototype.hasOwnProperty.call(ctx.data, responseKey)) {
+      setOwnDataField(ctx.data, responseKey, null);
     }
   };
   return handleMaybePromise(
@@ -448,26 +478,48 @@ function runRootFetch(
         pushResultErrors(ctx, result.errors as GraphQLError[], node.rootField!);
       }
       if (result.data && typeof result.data === 'object') {
-        // All-thin: plain merge - bag stamp set once in executeLeanScheduleSelection.
-        const payload =
-          ctx.leanWire === true ? result.data : leanStampRootValue(result.data, node.subschema);
-        routerDeepMerge(ctx.data, payload);
-        if (node.id) {
+        if (ctx.leanWire === true) {
+          // Single root field hop: assign into the plain bag (no deepMerge walk).
+          // Shared-root Parallel: do not replace an existing non-null with null —
+          // match mergeRootValues / classic routerDeepMerge preservation.
+          const v = (result.data as any)[responseKey];
+          const existing = Object.prototype.hasOwnProperty.call(ctx.data, responseKey)
+            ? ctx.data[responseKey]
+            : undefined;
+          if (existing != null && v != null) {
+            routerDeepMerge(ctx.data, result.data);
+          } else if (v !== undefined && !(existing != null && v == null)) {
+            setOwnDataField(ctx.data, responseKey, v);
+          }
+        } else {
+          const payload = leanStampRootValue(result.data, node.subschema);
+          routerDeepMerge(ctx.data, payload);
+        }
+        // Classic Fetch stamps after merge; lean root assign must too so
+        // downstream thin entity hops can prefer planner injects over aliases.
+        if (
+          node.stitchKeyInjects != null &&
+          Object.prototype.hasOwnProperty.call(ctx.data, responseKey)
+        ) {
+          stampStitchKeysFromSelection(ctx.data[responseKey], node.stitchKeyInjects, ctx.schema);
+        }
+        if (node.id && (producerIdsNeeded == null || producerIdsNeeded.has(node.id))) {
           const roots: Array<Record<string, any>> = [];
-          for (const key of Object.keys(result.data)) {
-            const v = (result.data as any)[key];
-            if (Array.isArray(v)) {
-              for (const item of v) {
-                if (item != null && typeof item === 'object') roots.push(item);
-              }
-            } else if (v != null && typeof v === 'object') {
-              roots.push(v);
+          const v = (result.data as any)[responseKey];
+          if (Array.isArray(v)) {
+            for (const item of v) {
+              if (item != null && typeof item === 'object') roots.push(item);
             }
+          } else if (v != null && typeof v === 'object') {
+            roots.push(v);
           }
           registerReuseProducer(ctx, node.id, roots);
         }
-      } else if (result.errors?.length && !(responseKey in ctx.data)) {
-        ctx.data[responseKey] = null;
+      } else if (
+        result.errors?.length &&
+        !Object.prototype.hasOwnProperty.call(ctx.data, responseKey)
+      ) {
+        setOwnDataField(ctx.data, responseKey, null);
       }
     },
     writeRootThrowFailure,
@@ -673,15 +725,42 @@ function thinMergeKeyNames(
   return entityMergeKeyFieldNames(nodeSubschema, entityTypeName);
 }
 
+/** In-place assign when source keys are absent on target (fed entity hops). */
+function leanAssignEntityFields(parent: Record<string, any>, entity: Record<string, any>): void {
+  let overlap = false;
+  for (const key in entity) {
+    if (key === '__typename' || key === '__proto__') continue;
+    if (Object.prototype.hasOwnProperty.call(parent, key)) {
+      overlap = true;
+      break;
+    }
+  }
+  if (!overlap) {
+    for (const key in entity) {
+      if (key === '__proto__') continue;
+      if (key === '__typename') {
+        if (entity.__typename != null) parent.__typename = entity.__typename;
+        continue;
+      }
+      parent[key] = entity[key];
+    }
+    return;
+  }
+  routerDeepMerge(parent, entity);
+}
+
 function runEntityFetch(
   ctx: BackboneExecutionContext,
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+  producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.entityTypeName || !node.flattenPaths?.length) return;
-  let parents = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
+  // Fuse collect + reuseFrom filter (one pass).
+  const collected = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
   const emptySelection = node.selectionSet as SelectionSetNode;
-  parents = parents.filter(
-    p =>
+  const parents: Array<Record<string, any>> = [];
+  for (const p of collected) {
+    if (
       !tryReuseEntityIntoParent(
         ctx,
         node.subschema,
@@ -691,8 +770,11 @@ function runEntityFetch(
         undefined,
         node.reuseSelection,
         node.reuseFrom,
-      ),
-  );
+      )
+    ) {
+      parents.push(p);
+    }
+  }
   if (!parents.length) return;
 
   const entry = getBatchedMergeEntry(node.subschema, node.entityTypeName);
@@ -713,6 +795,9 @@ function runEntityFetch(
       parentKeyIndex[i] = -1;
       continue;
     }
+    // Prefer planner-stamped merge keys over a same-named client alias on the
+    // parent — even when this leaf node has no stitchKeyInjects of its own
+    // (classic entityBatch / batchFetch always read stamped keys).
     const key = entry.key(parentWithStitchKeysAsFields(parent));
     if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
       parentKeyIndex[i] = -1;
@@ -829,13 +914,20 @@ function runEntityFetch(
           );
           continue;
         }
-        routerDeepMerge(parent, entity);
-        if (ctx.leanWire !== true) {
+        if (ctx.leanWire === true) {
+          leanAssignEntityFields(parent, entity);
+        } else {
+          routerDeepMerge(parent, entity);
           stampEntity(parent, node.subschema);
+        }
+        if (node.stitchKeyInjects != null) {
+          stampStitchKeysFromSelection(parent, node.stitchKeyInjects, ctx.schema);
         }
         produced.push(parent);
       }
-      registerReuseProducer(ctx, node.id, produced);
+      if (node.id && (producerIdsNeeded == null || producerIdsNeeded.has(node.id))) {
+        registerReuseProducer(ctx, node.id, produced);
+      }
     },
     err => {
       const paths = ensurePaths();
@@ -865,6 +957,7 @@ function runEntityFetch(
 function runBatchFetch(
   ctx: BackboneExecutionContext,
   node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
+  producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.document || !node.aliases.length) return;
   const allKeys: any[] = [];
@@ -916,6 +1009,7 @@ function runBatchFetch(
         parentKeyIndex[i] = -1;
         continue;
       }
+      // Same as thin Fetch: stamped keys win over client aliases on the parent.
       const key = entry.key(parentWithStitchKeysAsFields(parent));
       if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
         parentKeyIndex[i] = -1;
@@ -1051,14 +1145,21 @@ function runBatchFetch(
             );
             continue;
           }
-          routerDeepMerge(parent, entity);
-          if (ctx.leanWire !== true) {
+          if (ctx.leanWire === true) {
+            leanAssignEntityFields(parent, entity);
+          } else {
+            routerDeepMerge(parent, entity);
             stampEntity(parent, node.subschema);
+          }
+          if (prep.alias.stitchKeyInjects != null) {
+            stampStitchKeysFromSelection(parent, prep.alias.stitchKeyInjects, ctx.schema);
           }
           produced.push(parent);
         }
       }
-      registerReuseProducer(ctx, node.id, produced);
+      if (node.id && (producerIdsNeeded == null || producerIdsNeeded.has(node.id))) {
+        registerReuseProducer(ctx, node.id, produced);
+      }
     },
     err => {
       for (const prep of prepared) {
@@ -1097,13 +1198,16 @@ function runNode(
   ctx: BackboneExecutionContext,
   node: QueryPlanNode,
   thinRunner: boolean,
+  producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (thinRunner) {
     if (node.kind === 'Fetch') {
-      return node.rootField ? runRootFetch(ctx, node) : runEntityFetch(ctx, node);
+      return node.rootField
+        ? runRootFetch(ctx, node, producerIdsNeeded)
+        : runEntityFetch(ctx, node, producerIdsNeeded);
     }
     if (node.kind === 'BatchFetch') {
-      return runBatchFetch(ctx, node);
+      return runBatchFetch(ctx, node, producerIdsNeeded);
     }
   }
   // Classic runners on the same Kahn schedule.
@@ -1140,7 +1244,7 @@ export function executeLeanScheduleSelection(
   /** Precomputed thin flags from {@link executeQueryPlanSelection}; recomputed when omitted. */
   thinFlags?: readonly boolean[],
 ): MaybePromise<void> {
-  // Exp-style plain bag: one root stamp; projection threads fromSubgraph.
+  // Plain bag: one root stamp; projection threads fromSubgraph.
   // Only when every hop is thin (leanWire) - mixed Island plans keep stamps.
   if (ctx.leanWire === true && (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL] === undefined) {
     (ctx.data as any)[OBJECT_SUBSCHEMA_SYMBOL] = true;
@@ -1150,8 +1254,13 @@ export function executeLeanScheduleSelection(
     thinFlags != null && thinFlags.length === nodes.length
       ? thinFlags
       : nodes.map(n => nodeUsesThinRunner(n, ctx));
+  // Only register producers for ids listed in some reuseFrom.
+  const producerIdsNeeded = reuseProducerIdsNeeded(nodes);
   const waits = execution.dependencies.waits.slice();
   const dependents = execution.dependencies.dependents;
+  // Prefetch overlaps inventory with reviews (Hive GW). After a completed
+  // prefetch, start() uses classic Fetch so hash tryReuse can skip the second
+  // inventory HTTP.
   const prefetch = prefetchPlanFor(execution);
   const prefetchWaits = prefetch ? prefetch.waits.slice() : null;
   // 0 = idle/skipped, 1 = finished, 2 = in flight
@@ -1247,7 +1356,7 @@ export function executeLeanScheduleSelection(
         node.prefetchDependsOn != null &&
         node.prefetchDependsOn.length > 0
           ? executeFetchNode(node, ctx)
-          : runNode(ctx, node, thin[index]!);
+          : runNode(ctx, node, thin[index]!, producerIdsNeeded);
     } catch (e) {
       fail(e);
       return;

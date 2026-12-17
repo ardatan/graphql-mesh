@@ -345,7 +345,7 @@ function projectObjectInPlace(
   }
   // Plain-bag lean wire: only the root bag carries OBJECT_SUBSCHEMA; nested
   // objects inherit fromSubgraph via threading — skip annotation delete +
-  // setPrototypeOf when already clean (Exp-style sticky hot path).
+  // setPrototypeOf when already clean.
   if (
     hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL) ||
     hasOwnAnnotation(value, FIELD_SUBSCHEMA_MAP_SYMBOL) ||
@@ -354,6 +354,7 @@ function projectObjectInPlace(
   ) {
     stripWireAnnotations(value);
   }
+  // Null-proto for V8 / #2816 shape (lean wire bags).
   if (Object.getPrototypeOf(value) !== null) {
     Object.setPrototypeOf(value, null);
   }

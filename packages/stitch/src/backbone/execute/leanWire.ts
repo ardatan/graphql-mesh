@@ -1,12 +1,18 @@
 /**
  * Lean wire execute mode - plan-stamped hot path for plain federation plans.
  *
- * When enabled (wire final result + in-place projection + no cross-node entity
- * reuse):
- * - No entityByRepHash store / tryReuse / remember
+ * When enabled (wire final result + in-place projection):
+ * - Hash remember/tryReuse skipped unless prefetch force-seeds the store
+ * - Plan-stamped reuseFrom covers cross-node copy
  * - unwrapNullabilityAliases is identity when the payload has no aliases
  * - Entity merge assigns fields in place without FIELD_SUBSCHEMA / error maps
- * - Flatten collect uses compiled Router-style walkers
+ * - Flatten collect uses compiled walkers
+ *
+ * {@link planEnablesLeanWire} still bails when the plan can cross-node reuse so
+ * mixed Island / provides-on-interface plans keep the hash path by default.
+ * All-thin lean schedules force leanWire on those federation plans separately
+ * (see {@link executeQueryPlanSelection}) while keeping the hash store when
+ * prefetch needs force-seed.
  *
  * Classic / Island / resolveTo / contextual paths stay on the full interpreter.
  */
@@ -27,7 +33,9 @@ export function planEnablesLeanWire(plan: QueryPlan): boolean {
   if (plan.publish != null) {
     return false;
   }
-  // Cross-node hash reuse still needs the full store/try path.
+  // Cross-node hash reuse still needs the full store/try path for mixed /
+  // abstract plans. All-thin schedules may still force leanWire in
+  // runQueryPlan; prefetch plans keep hash remember for nested tryReuse.
   if (planCanCrossEntityReuse(plan.entityReusePlanIndex)) {
     return false;
   }

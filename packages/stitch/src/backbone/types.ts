@@ -851,7 +851,7 @@ export interface BackboneExecutionContext {
   entityReuseNodeSeen?: Map<string, number>;
   /**
    * Objects produced by completed plan nodes, keyed by node id. Used for
-   * plan-stamped {@link QueryPlanNode} `reuseFrom` copy (Router sources/copy)
+   * plan-stamped {@link QueryPlanNode} `reuseFrom` copy
    * without hashing into {@link entityByRepHash}.
    */
   reuseProducersById?: Map<string, Array<Record<string, any>>>;
@@ -862,11 +862,19 @@ export interface BackboneExecutionContext {
    */
   wireFinalResult?: boolean;
   /**
-   * Lean-schedule lean wire execute: no entity-reuse store, identity unwrap when
-   * alias-free, compiled flatten collect, lean entity merge. Set when the plan
-   * cannot cross-node reuse and allows in-place wire projection.
+   * Lean-schedule lean wire execute: plain bag + one root stamp, identity unwrap
+   * when alias-free, compiled flatten collect, lean entity merge. Set when the
+   * plan allows in-place wire projection (and often when it cannot cross-node
+   * reuse). All-thin lean schedules also force this on for federation plans
+   * that still use plan-stamped reuseFrom; prefetch may keep a hash store.
    */
   leanWire?: boolean;
+  /**
+   * When true, {@link rememberEntityForReuse} skips the hash store except when
+   * prefetch force-seeds it (reuseFrom / presence otherwise). Natural leanWire
+   * and all-thin federation schedules set this.
+   */
+  leanSkipHashRemember?: boolean;
   /**
    * When set, finalize runs client projection once (execute/projection fusion)
    * so the executor does not walk the tree again or rebuild variable bags.

@@ -1,5 +1,6 @@
 import {
   buildSchema,
+  execute,
   GraphQLDirective,
   GraphQLEnumType,
   GraphQLInputObjectType,
@@ -1052,9 +1053,10 @@ describe('CodeRabbit stitch regressions', () => {
       }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
-      let A: GraphQLInputObjectType;
-      let B: GraphQLInputObjectType;
-      A = new GraphQLInputObjectType({
+      // Circular input types: deferred assignment needs `let`.
+      // eslint-disable-next-line prefer-const -- B is filled after A for the cycle
+      let B!: GraphQLInputObjectType;
+      const A = new GraphQLInputObjectType({
         name: 'A',
         fields: () => ({
           b: { type: B },
@@ -1101,9 +1103,10 @@ describe('CodeRabbit stitch regressions', () => {
       }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
-      let NodeInput: GraphQLInputObjectType;
-      let BoxInput: GraphQLInputObjectType;
-      NodeInput = new GraphQLInputObjectType({
+      // Circular input types: deferred assignment needs `let`.
+      // eslint-disable-next-line prefer-const -- BoxInput filled after NodeInput
+      let BoxInput!: GraphQLInputObjectType;
+      const NodeInput = new GraphQLInputObjectType({
         name: 'NodeInput',
         fields: () => ({
           next: {
@@ -1808,6 +1811,192 @@ describe('CodeRabbit stitch regressions', () => {
       );
       expect(parent.items[0]).toMatchObject({ __typename: 'OnlyA', a: 1 });
       expect(parent.items[1]).toMatchObject({ __typename: 'Common', c: 2 });
+    });
+
+    it('leanSkipHashRemember skips non-forced hash remember', async () => {
+      const { rememberEntityForReuse, createEntityReuseStore } =
+        await import('../../src/backbone/execute/entityReuse.js');
+      const subschema = {
+        name: 'INV',
+        merge: {
+          Product: {
+            selectionSet: '{ upc }',
+            fieldName: '_entities',
+            key: (p: any) => ({ upc: p.upc }),
+          },
+        },
+      } as any;
+      const ctx: any = {
+        operation: { operation: 'query' },
+        errors: [],
+        leanSkipHashRemember: true,
+        entityByRepHash: undefined,
+        entityReusePlanIndex: new Map([
+          ['INV\0Product', { entityNodeCount: 2, topKeys: new Set(['inStock']) }],
+        ]),
+      };
+      rememberEntityForReuse(ctx, subschema, 'Product', {
+        __typename: 'Product',
+        upc: '1',
+        inStock: true,
+      });
+      expect(ctx.entityByRepHash).toBeUndefined();
+      rememberEntityForReuse(
+        ctx,
+        subschema,
+        'Product',
+        { __typename: 'Product', upc: '1', inStock: true },
+        undefined,
+        'entity',
+        true,
+      );
+      // force still seeds when leanSkipHashRemember (prefetch legacy path)
+      expect(ctx.entityByRepHash?.size).toBe(1);
+      // restore empty for createEntityReuseStore smoke
+      ctx.entityByRepHash = createEntityReuseStore();
+      expect(ctx.entityByRepHash.size).toBe(0);
+    });
+
+    function sharedRootSchemas() {
+      const schemaA = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            a: String
+          }
+          type Query {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Query: {
+            item: () => ({ a: 'from-a' }),
+          },
+        },
+      });
+      const schemaB = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            b: String
+          }
+          type Query {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Query: {
+            item: async () => {
+              await Promise.resolve();
+              return null;
+            },
+          },
+        },
+      });
+      return stitchSchemas({
+        subschemas: [{ schema: schemaA }, { schema: schemaB }],
+        typeMergingOptions: {
+          validationSettings: { validationLevel: ValidationLevel.Off },
+        },
+      });
+    }
+
+    const sharedRootDocument = parse(/* GraphQL */ `
+      {
+        item {
+          a
+          b
+        }
+      }
+    `);
+
+    it('shared-root keeps prior non-null when another owner returns null (classic execute)', async () => {
+      const result = await execute({
+        schema: sharedRootSchemas(),
+        document: sharedRootDocument,
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        item: { a: 'from-a', b: null },
+      });
+    });
+
+    it('shared-root keeps prior non-null via direct backbone executor (dataflow)', async () => {
+      // Concurrent same-key roots compile as dataflow (not lean syncTopo).
+      const { buildQueryPlan, getBackboneExecutorBySchema } =
+        await import('../../src/backbone/index.js');
+      const schema = sharedRootSchemas();
+      const plan = buildQueryPlan(
+        schema,
+        sharedRootDocument.definitions[0] as OperationDefinitionNode,
+        {},
+      );
+      expect(plan.plan?.mode).toBe('dataflow');
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = (await executor({
+        document: sharedRootDocument,
+        variables: {},
+        context: {},
+      })) as { data?: unknown; errors?: unknown };
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        item: { a: 'from-a', b: null },
+      });
+    });
+
+    it('leanWire root assign preserves non-null and uses own-property writes', () => {
+      // Mirrors leanSchedule runRootFetch assign + setOwnDataField (not reachable
+      // for concurrent same-key roots, which stay on dataflow).
+      const data: Record<string, any> = {};
+      const assign = (responseKey: string, v: unknown) => {
+        const existing = Object.prototype.hasOwnProperty.call(data, responseKey)
+          ? data[responseKey]
+          : undefined;
+        if (existing != null && v != null) {
+          Object.assign(data, { [responseKey]: { ...existing, ...(v as object) } });
+        } else if (v !== undefined && !(existing != null && v == null)) {
+          Object.defineProperty(data, responseKey, {
+            value: v,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+      };
+      assign('item', { a: 'from-a' });
+      assign('item', null); // must not wipe
+      expect(data.item).toEqual({ a: 'from-a' });
+      assign('__proto__', { id: 'p1' });
+      expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+      expect(Object.prototype.hasOwnProperty.call(data, '__proto__')).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(data, '__proto__')?.value).toEqual({ id: 'p1' });
+      assign('id', null);
+      expect(Object.prototype.hasOwnProperty.call(data, 'id')).toBe(true);
+      expect(data.id).toBeNull();
+    });
+
+    it('stamped merge keys win over aliased response fields for entity key()', async () => {
+      const { stampStitchKeysFromSelection } =
+        await import('../../src/backbone/execute/stitchKeySelection.js');
+      const { parentWithStitchKeysAsFields, STITCH_KEY_VALUES } =
+        await import('../../src/backbone/stitchKeyAlias.js');
+      // Client `upc: name` plus planner inject `__stitch_key_upc_0: upc`.
+      const parent: Record<string, any> = {
+        __typename: 'Product',
+        upc: 'Table',
+        __stitch_key_upc_0: '1',
+      };
+      stampStitchKeysFromSelection(parent, [
+        {
+          responseKey: '__stitch_key_upc_0',
+          fieldName: 'upc',
+          inject: true,
+        },
+      ]);
+      expect((parent as any)[STITCH_KEY_VALUES]).toEqual({ upc: '1' });
+      const keyed = parentWithStitchKeysAsFields(parent);
+      expect(keyed.upc).toBe('1');
+      expect(parent.upc).toBe('Table');
+      const key = ((obj: { upc: string }) => obj.upc)(keyed as { upc: string });
+      expect(key).toBe('1');
     });
   });
 });

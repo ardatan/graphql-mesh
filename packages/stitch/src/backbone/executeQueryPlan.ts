@@ -205,6 +205,8 @@ export function executeQueryPlan(
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
     leanWire,
+    // Natural leanWire ⇒ no cross-node hash. All-thin + prefetch clears this.
+    leanSkipHashRemember: leanWire === true,
     // Fuse client projection into finalize (one tree walk, shared variable bag).
     // Subscriptions set projectionExecutionRoot per event before finalize.
     wireProjection:
@@ -266,7 +268,7 @@ export function executeQueryPlan(
     return executeDataflowPlan(selected, ctx);
   };
 
-  // Sticky / lean wire query: sync schedule + no publish → Exp-style finalize
+  // Lean wire query: sync schedule + no publish → lean finalize
   // (no handleMaybePromise nesting, no publish/flush handoff).
   const leanSyncWire =
     wireFinalResult &&
