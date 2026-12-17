@@ -57,92 +57,97 @@ describe('Rate Limit Plugin (atomic Redis consume)', () => {
     }
   });
 
-  // Ported from graphql-hive/gateway e2e/federation-rate-limiting (calmdown), Redis path.
-  it('should rate limit with calmdown on RedisCache', async () => {
-    const rateLimitTtl = 200;
-    using cache = new RedisCache({
-      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
-    });
-    const execute = createQuery({
-      cache,
-      mode: 'config',
-      field: 'foo',
-      max: 5,
-      ttl: rateLimitTtl,
-      identifier: 'calmdown-anonymous',
-      message: 'Rate limit of "Query.foo" exceeded for "calmdown-anonymous"',
-    });
-    const query = '{ foo }';
-
-    for (let i = 0; i < 5; i++) {
-      for (let j = 0; j < 5; j++) {
-        await expect(execute({}, {}, query)).resolves.toEqual({
-          data: { foo: 'bar' },
-        });
-      }
-      await expect(execute({}, {}, query)).resolves.toEqual({
-        errors: expect.arrayContaining([
-          expect.objectContaining({
-            message: 'Rate limit of "Query.foo" exceeded for "calmdown-anonymous"',
-          }),
-        ]),
+  // Ported from graphql-hive/gateway e2e/federation-rate-limiting (calmdown + pressure).
+  // Gateway examples are programmatic; Mesh keeps config and adds `@rateLimit` twins.
+  describe.each(['config', 'directive'] as const)('%s Gateway e2e ports on RedisCache', mode => {
+    it('should rate limit with calmdown on RedisCache', async () => {
+      const rateLimitTtl = 200;
+      const identity = `calmdown-anonymous-${mode}`;
+      const limitedMessage = `Rate limit of "Query.foo" exceeded for "${identity}"`;
+      using cache = new RedisCache({
+        log: { debug() {}, error() {}, info() {}, warn() {} } as never,
       });
-      await setTimeout(rateLimitTtl + 50);
-    }
-  });
+      const execute = createQuery({
+        cache,
+        mode,
+        field: 'foo',
+        max: 5,
+        ttl: rateLimitTtl,
+        identifier: identity,
+        message: limitedMessage,
+      });
+      const query = '{ foo }';
 
-  // Ported from graphql-hive/gateway e2e/federation-rate-limiting (pressure), Redis path.
-  it('should rate limit under pressure on RedisCache', async () => {
-    const rateLimitTtl = 200;
-    using cache = new RedisCache({
-      log: { debug() {}, error() {}, info() {}, warn() {} } as never,
-    });
-    const execute = createQuery({
-      cache,
-      mode: 'config',
-      field: 'foo',
-      max: 5,
-      ttl: rateLimitTtl,
-      identifier: 'pressure-anonymous',
-      message: 'Rate limit of "Query.foo" exceeded for "pressure-anonymous"',
-    });
-    const query = '{ foo }';
-
-    for (let i = 0; i < 3; i++) {
-      if (i > 0) {
+      for (let i = 0; i < 5; i++) {
+        for (let j = 0; j < 5; j++) {
+          await expect(execute({}, {}, query)).resolves.toEqual({
+            data: { foo: 'bar' },
+          });
+        }
         await expect(execute({}, {}, query)).resolves.toEqual({
           errors: expect.arrayContaining([
             expect.objectContaining({
-              message: 'Rate limit of "Query.foo" exceeded for "pressure-anonymous"',
+              message: limitedMessage,
             }),
           ]),
         });
         await setTimeout(rateLimitTtl + 50);
       }
+    });
 
-      for (let j = 0; j < 5; j++) {
-        await expect(execute({}, {}, query)).resolves.toEqual({
-          data: { foo: 'bar' },
-        });
-      }
-
-      await expect(execute({}, {}, query)).resolves.toEqual({
-        errors: expect.arrayContaining([
-          expect.objectContaining({
-            message: 'Rate limit of "Query.foo" exceeded for "pressure-anonymous"',
-          }),
-        ]),
+    it('should rate limit under pressure on RedisCache', async () => {
+      const rateLimitTtl = 200;
+      const identity = `pressure-anonymous-${mode}`;
+      const limitedMessage = `Rate limit of "Query.foo" exceeded for "${identity}"`;
+      using cache = new RedisCache({
+        log: { debug() {}, error() {}, info() {}, warn() {} } as never,
       });
+      const execute = createQuery({
+        cache,
+        mode,
+        field: 'foo',
+        max: 5,
+        ttl: rateLimitTtl,
+        identifier: identity,
+        message: limitedMessage,
+      });
+      const query = '{ foo }';
 
-      // Short burst only: a full-window hammer creates one `:idemp:` key per attempt
-      // (10s floor) and slows ioredis-mock enough for the 200ms zset TTL to expire mid-burst.
-      const ttl = AbortSignal.timeout(40);
-      while (!ttl.aborted) {
-        await execute({}, {}, query);
+      for (let i = 0; i < 3; i++) {
+        if (i > 0) {
+          await expect(execute({}, {}, query)).resolves.toEqual({
+            errors: expect.arrayContaining([
+              expect.objectContaining({
+                message: limitedMessage,
+              }),
+            ]),
+          });
+          await setTimeout(rateLimitTtl + 50);
+        }
+
+        for (let j = 0; j < 5; j++) {
+          await expect(execute({}, {}, query)).resolves.toEqual({
+            data: { foo: 'bar' },
+          });
+        }
+
+        await expect(execute({}, {}, query)).resolves.toEqual({
+          errors: expect.arrayContaining([
+            expect.objectContaining({
+              message: limitedMessage,
+            }),
+          ]),
+        });
+
+        // Short burst only: a full-window hammer creates one `:idemp:` key per attempt
+        // (10s floor) and slows ioredis-mock enough for the 200ms zset TTL to expire mid-burst.
+        const ttl = AbortSignal.timeout(40);
+        while (!ttl.aborted) {
+          await execute({}, {}, query);
+        }
       }
-    }
+    });
   });
-
   it('does not over-admit concurrent requests across two plugin instances', async () => {
     using cache = new RedisCache({
       log: { debug() {}, error() {}, info() {}, warn() {} } as never,
