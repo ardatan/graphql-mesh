@@ -204,7 +204,15 @@ export function createODataBatchFetch(opts: {
         // Empty line terminates embedded HTTP headers before the body (RFC 9112).
         requestBody += crlf;
         requestBody += bodyAsStr;
+      } else {
+        // Empty line terminates embedded HTTP headers for bodiless GET/HEAD.
+        // Required: RFC 2046 treats the CRLF before the next `--boundary` as part of
+        // the MIME delimiter, not the part body. Without this extra blank line, a
+        // standards-compliant parser (SAP Gateway) sees no header terminator and
+        // returns 400; lenient mocks that keep the boundary preamble CRLF hide it.
+        requestBody += crlf;
       }
+      // CRLF that precedes the next MIME boundary (delimiter framing, not part body).
       requestBody += crlf;
     }
     requestBody += `--${requestBoundary}--${crlf}`;

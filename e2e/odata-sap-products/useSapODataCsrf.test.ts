@@ -2,6 +2,7 @@ import { wrapFetchWithHooks } from '@graphql-mesh/utils';
 import {
   bufferFetchBody,
   isSapODataCsrfChallenge,
+  mergeCookieHeader,
   raceAbort,
   setHeaderCaseInsensitive,
   useSapODataCsrf,
@@ -225,10 +226,63 @@ describe('useSapODataCsrf', () => {
   it('preserves generated Content-Type when buffering FormData', async () => {
     const form = new FormData();
     form.append('a', '1');
-    const buffered = await bufferFetchBody({ method: 'POST', body: form });
-    const headers = new Headers(buffered.headers as HeadersInit);
+    const buffered = await bufferFetchBody({ method: 'POST', body: form, headers: {} });
+    const headers = new Headers(buffered.headers);
     expect(headers.get('content-type')).toMatch(/^multipart\/form-data;/i);
     expect(buffered.body).toBeInstanceOf(ArrayBuffer);
+  });
+
+  it('replaces same-named cookies instead of appending duplicates', () => {
+    expect(mergeCookieHeader('SAP_SESSIONID=old; other=1', 'SAP_SESSIONID=fresh')).toBe(
+      'SAP_SESSIONID=fresh; other=1',
+    );
+    expect(mergeCookieHeader(undefined, 'SAP_SESSIONID=fresh')).toBe('SAP_SESSIONID=fresh');
+  });
+
+  it('on retry, replaces caller session cookie when SAP refreshes the same name', async () => {
+    const cookies: string[] = [];
+    let attempt = 0;
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'x-csrf-token': 'token-fresh',
+            'set-cookie': 'SAP_SESSIONID=fresh; path=/',
+          },
+        });
+      }
+      cookies.push(headers.get('cookie') || '');
+      attempt += 1;
+      if (attempt === 1) {
+        return new Response('csrf', {
+          status: 403,
+          headers: { 'x-csrf-token': 'Required' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+
+    const res = await fetchFn(BATCH, {
+      method: 'POST',
+      body: 'x',
+      headers: {
+        'x-csrf-token': 'token-stale',
+        cookie: 'SAP_SESSIONID=old; other=keep',
+      },
+    });
+    expect(res.status).toBe(200);
+    // First attempt keeps caller cookies; retry replaces SAP_SESSIONID only.
+    expect(cookies[0]).toBe('SAP_SESSIONID=old; other=keep');
+    expect(cookies[1]).toBe('SAP_SESSIONID=fresh; other=keep');
+    expect(cookies[1]).not.toMatch(/SAP_SESSIONID=old/);
   });
 
   it('rejects buffering when the signal is already aborted', async () => {
@@ -310,7 +364,7 @@ describe('useSapODataCsrf', () => {
       headers: [
         ['Authorization', 'Bearer secret'],
         ['Accept', 'application/json'],
-      ] as HeadersInit,
+      ] as unknown as Record<string, string>,
     });
     const mutating = calls.find(h => h['x-csrf-token'] === 'token-1');
     expect(mutating).toMatchObject({

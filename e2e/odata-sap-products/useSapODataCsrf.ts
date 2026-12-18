@@ -7,6 +7,12 @@ export type SapODataCsrfOptions = {
   endpoint?: string;
   /** @default 'x-csrf-token' */
   headerName?: string;
+  /**
+   * Independent deadline for the shared CSRF token Fetch (ms).
+   * Caller abort does not cancel that Fetch; this bound clears abandoned work.
+   * @default 30000
+   */
+  tokenFetchTimeoutMs?: number;
 };
 
 type CsrfEntry = { token: string; cookie?: string; root: string };
@@ -86,6 +92,38 @@ function getHeaderCaseInsensitive(
     }
   }
   return undefined;
+}
+
+/**
+ * Merge Cookie headers by cookie-pair name. Later pairs replace earlier ones
+ * with the same name (case-insensitive), so a refreshed SAP session cookie
+ * replaces the caller's stale value instead of appending a duplicate.
+ */
+export function mergeCookieHeader(
+  existing: string | undefined,
+  fresh: string | undefined,
+): string | undefined {
+  if (!fresh) {
+    return existing;
+  }
+  if (!existing) {
+    return fresh;
+  }
+  const byName = new Map<string, string>();
+  const add = (raw: string) => {
+    for (const part of raw.split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const eq = trimmed.indexOf('=');
+      const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim().toLowerCase();
+      byName.set(name, trimmed);
+    }
+  };
+  add(existing);
+  add(fresh);
+  return [...byName.values()].join('; ');
 }
 
 function cancelResponseBody(response: Response): void {
@@ -214,6 +252,7 @@ export async function bufferFetchBody<T extends { body?: BodyInit | null; header
 export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
   const headerName = opts.headerName || 'x-csrf-token';
   const configuredEndpoint = opts.endpoint?.replace(/\/+$/, '');
+  const tokenFetchTimeoutMs = opts.tokenFetchTimeoutMs ?? 30_000;
   let cached: CsrfEntry | undefined;
   const inflightByRoot = new Map<string, Promise<CsrfEntry>>();
 
@@ -241,11 +280,10 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     let next = setHeaderCaseInsensitive(headers, headerName, entry.token);
     if (entry.cookie) {
       const existingCookie = getHeaderCaseInsensitive(next, 'cookie');
-      next = setHeaderCaseInsensitive(
-        next,
-        'cookie',
-        [existingCookie, entry.cookie].filter(Boolean).join('; '),
-      );
+      const merged = mergeCookieHeader(existingCookie, entry.cookie);
+      if (merged) {
+        next = setHeaderCaseInsensitive(next, 'cookie', merged);
+      }
     }
     return next;
   }
@@ -267,13 +305,16 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     if (!inflight) {
       const pending = (async () => {
         // Token Fetch is not tied to a caller AbortSignal so one waiter's cancel
-        // does not abort refresh for other waiters on the same root.
+        // does not abort refresh for other waiters on the same root. Give the
+        // shared work its own deadline so abandoned acquisitions clear.
         const res = await fetchFn(root, {
           method: 'GET',
           headers: setHeaderCaseInsensitive(headers, headerName, 'Fetch'),
+          signal: AbortSignal.timeout(tokenFetchTimeoutMs),
         });
         const token = res.headers.get(headerName) || res.headers.get('X-CSRF-Token');
         if (!token || /^(fetch|required)$/i.test(token)) {
+          cancelResponseBody(res);
           throw new Error(`SAP OData CSRF fetch did not return ${headerName} from ${root}`);
         }
         const setCookie =
@@ -282,6 +323,8 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
                 .getSetCookie()
                 .map(c => c.split(';')[0])
             : [res.headers.get('set-cookie')?.split(';')[0]].filter(Boolean);
+        // Headers alone are enough; release the token GET body promptly.
+        cancelResponseBody(res);
         cached = {
           token,
           cookie: setCookie.length ? setCookie.join('; ') : undefined,

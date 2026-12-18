@@ -1,6 +1,41 @@
 import { createTenv, type Container, type ServeRunner } from '@e2e/tenv';
+import { findMissingHttpHeaderTerminator } from './assertMultipartBatchHttpTerminator';
 
 const { compose, container, serve } = createTenv(__dirname);
+
+describe('multipart $batch HTTP header terminator (SAP 400 mode)', () => {
+  const boundary = 'batch_test';
+
+  it('rejects GET parts that lose the blank line after RFC 2046 MIME framing', () => {
+    // One trailing CRLF before --boundary is delimiter framing, not an HTTP terminator.
+    const broken =
+      `--${boundary}\r\n` +
+      `Content-Type: application/http\r\n` +
+      `Content-Transfer-Encoding: binary\r\n` +
+      `Content-ID: 0\r\n` +
+      `\r\n` +
+      `GET Product('A') HTTP/1.1\r\n` +
+      `Host: example.com\r\n` +
+      `\r\n` +
+      `--${boundary}--\r\n`;
+    expect(findMissingHttpHeaderTerminator(broken, boundary)).toMatch(/missing a blank line/);
+  });
+
+  it('accepts GET parts that keep a blank line after MIME consumes the boundary CRLF', () => {
+    const ok =
+      `--${boundary}\r\n` +
+      `Content-Type: application/http\r\n` +
+      `Content-Transfer-Encoding: binary\r\n` +
+      `Content-ID: 0\r\n` +
+      `\r\n` +
+      `GET Product('A') HTTP/1.1\r\n` +
+      `Host: example.com\r\n` +
+      `\r\n` +
+      `\r\n` +
+      `--${boundary}--\r\n`;
+    expect(findMissingHttpHeaderTerminator(ok, boundary)).toBeUndefined();
+  });
+});
 
 /**
  * Upstream: mock-sap 0.23.0 (S/4HANA-like OData V4 product API).
@@ -56,7 +91,7 @@ describe('SAP S/4HANA-like OData V4 product service (parentheses keys, multipart
       }
     `;
 
-    it('looks up products by parentheses key (batched sibling lookups)', async () => {
+    it('looks up products by parentheses key (batched sibling lookups; GET $batch HTTP terminator)', async () => {
       const composition = await compose({
         output: 'graphql',
         services: [mockSap],

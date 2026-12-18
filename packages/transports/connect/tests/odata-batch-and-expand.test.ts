@@ -559,6 +559,33 @@ describe('OData $batch json coalescing', () => {
       /GET https:\/\/odata\.example\.com\/sap\/opu\/odata\/sap\/API_PRODUCT_SRV/,
     );
     expect(batchBody).toMatch(/Host: odata\.example\.com\r\n/);
+
+    // RFC 2046: the CRLF before `--boundary` is part of the delimiter, not the part body.
+    // After stripping it, each GET application/http message must still end with a blank
+    // line (HTTP header terminator). Without that extra CRLF, SAP Gateway returns 400.
+    const boundaryMatch = batchBody.match(/^--(batch_\d+)/);
+    expect(boundaryMatch).toBeTruthy();
+    const requestBoundary = boundaryMatch![1];
+    const delim = `--${requestBoundary}`;
+    const rawParts = batchBody.split(delim).slice(1);
+    const httpMessages: string[] = [];
+    for (const chunk of rawParts) {
+      if (chunk.startsWith('--')) break;
+      let part = chunk.replace(/^\r\n/, '');
+      // Consume the CRLF that precedes the next boundary (MIME delimiter framing).
+      if (part.endsWith('\r\n')) part = part.slice(0, -2);
+      const headerEnd = part.search(/\r\n\r\n/);
+      expect(headerEnd).toBeGreaterThanOrEqual(0);
+      httpMessages.push(part.slice(headerEnd + 4));
+    }
+    expect(httpMessages.length).toBe(2);
+    for (const http of httpMessages) {
+      expect(http.startsWith('GET ')).toBe(true);
+      // Header terminator must survive MIME framing (not only appear before `--boundary`).
+      expect(http.endsWith('\r\n\r\n')).toBe(true);
+      const afterRequestLine = http.slice(http.indexOf('\n') + 1);
+      expect(afterRequestLine.includes('\r\n\r\n')).toBe(true);
+    }
   });
 });
 
