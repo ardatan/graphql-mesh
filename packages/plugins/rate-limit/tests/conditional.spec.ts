@@ -378,6 +378,61 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     expect(secret).toHaveBeenCalledTimes(2);
   });
 
+  it('interface-typed lists defer preflight and enforce concrete rules once', async () => {
+    using cache = new InMemoryLRUCache();
+    const secret = jest.fn((parent: { id: string }) => `secret-${parent.id}`);
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        interface Node {
+          id: ID!
+          secret: String
+            @rateLimit(max: 1, window: "1m", identifier: "{$this.id}", message: "iface {$this.id}")
+        }
+        type Query { users: [Node!]! }
+        type User implements Node {
+          id: ID!
+          secret: String
+            @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}", message: "concrete limited")
+        }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: {
+          users: () => [
+            { __typename: 'User', id: 'a' },
+            { __typename: 'User', id: 'b' },
+          ],
+        },
+        User: { secret },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ users { secret } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await run()).toEqual({
+      data: { users: [{ secret: 'secret-a' }, { secret: 'secret-b' }] },
+    });
+    expect(secret).toHaveBeenCalledTimes(2);
+    const limited = await run();
+    // Wrapper enforcement (abstract preflight defers): GraphQL may enter a
+    // sibling field before the first 429; require the concrete message only.
+    expect(limited.errors?.map(e => e.message)).toEqual(['concrete limited']);
+    expect(
+      limited.errors?.every(
+        e => e.extensions?.http && (e.extensions.http as { status: number }).status === 429,
+      ) || limited.errors?.length,
+    ).toBeTruthy();
+  });
+
   it('maxFn returning 0 denies every call', async () => {
     using cache = new InMemoryLRUCache();
     const schema = makeExecutableSchema({

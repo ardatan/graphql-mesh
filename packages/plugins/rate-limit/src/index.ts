@@ -4,6 +4,7 @@ import {
   getOperationAST,
   getVariableValues,
   GraphQLError,
+  isAbstractType,
   isInterfaceType,
   isObjectType,
   TypeInfo,
@@ -11,6 +12,8 @@ import {
   visit,
   visitWithTypeInfo,
   type GraphQLField,
+  type GraphQLInterfaceType,
+  type GraphQLObjectType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
@@ -24,7 +27,14 @@ import { resolveBucketIdentity } from './identity.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
-import { decideNestedPreflight, rulesUseParent, selectRateLimitRule } from './rules.js';
+import {
+  decideNestedPreflight,
+  rulesUseParent,
+  ruleUsesParent,
+  selectRateLimitRule,
+} from './rules.js';
+
+type RateLimitParentType = GraphQLObjectType | GraphQLInterfaceType;
 
 export type {
   IdentifyFn,
@@ -37,6 +47,7 @@ export {
   decideNestedPreflight,
   isRateLimitPredicateTrue,
   normalizeRateLimitPredicateTemplate,
+  ruleUsesParent,
   selectRateLimitRule,
 } from './rules.js';
 
@@ -49,6 +60,25 @@ export default function useMeshRateLimit({
   const checkRateLimit = createRateLimiter(cache);
   const getRateLimitRules = createRateLimitConfigGetter(config);
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
+  // Share once-per-response context-only charges between nested preflight and
+  // the resolver wrapper (abstract selections defer in preflight).
+  const contextOnlyChargesByContext = new WeakMap<object, Set<string>>();
+
+  function rememberContextOnlyCharge(context: unknown, key: string): boolean {
+    if (context == null || typeof context !== 'object') {
+      return true;
+    }
+    let seen = contextOnlyChargesByContext.get(context as object);
+    if (!seen) {
+      seen = new Set();
+      contextOnlyChargesByContext.set(context as object, seen);
+    }
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  }
 
   /**
    * One ruleset per field: concrete (or current type) wins; inherit from an
@@ -58,14 +88,14 @@ export default function useMeshRateLimit({
    */
   function effectiveRateLimitRules(
     schema: GraphQLSchema,
-    type: GraphQLResolveInfo['parentType'],
+    type: RateLimitParentType,
     field: GraphQLField<unknown, unknown>,
   ): RateLimitDirectiveArgs[] | undefined {
     const direct = getRateLimitRules(schema, type, field);
     if (direct) {
       return direct;
     }
-    if (!('getInterfaces' in type) || typeof type.getInterfaces !== 'function') {
+    if (!isObjectType(type)) {
       return undefined;
     }
     for (const iface of type.getInterfaces()) {
@@ -81,17 +111,35 @@ export default function useMeshRateLimit({
     return undefined;
   }
 
-  function parentDependentRules(
+  /**
+   * Nested enforcement is required when effective rules need `$this`, or when
+   * the field can be selected under an interface (preflight defers abstracts).
+   */
+  function needsNestedEnforcement(
     schema: GraphQLSchema,
-    type: GraphQLResolveInfo['parentType'],
+    type: GraphQLObjectType,
     field: GraphQLField<unknown, unknown>,
   ): boolean {
-    return rulesUseParent(effectiveRateLimitRules(schema, type, field));
+    const effective = effectiveRateLimitRules(schema, type, field);
+    if (rulesUseParent(effective)) {
+      return true;
+    }
+    for (const iface of type.getInterfaces()) {
+      const ifaceField = iface.getFields()[field.name];
+      if (!ifaceField) {
+        continue;
+      }
+      const ifaceRules = getRateLimitRules(schema, iface, ifaceField);
+      if (effective || ifaceRules) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // Envelop calls onExecute with the schema that will run. onSchemaChange is not
   // guaranteed when the plugin is registered after the schema is already set.
-  function wrapParentDependentFields(schema: GraphQLSchema) {
+  function wrapNestedRateLimitedFields(schema: GraphQLSchema) {
     if (wrappedSchemas.has(schema)) {
       return;
     }
@@ -101,7 +149,7 @@ export default function useMeshRateLimit({
         continue;
       }
       for (const field of Object.values(type.getFields())) {
-        if (!parentDependentRules(schema, type, field)) {
+        if (!needsNestedEnforcement(schema, type, field)) {
           continue;
         }
         const resolve = field.resolve ?? defaultFieldResolver;
@@ -120,16 +168,48 @@ export default function useMeshRateLimit({
     }
   }
 
+  function runtimeParentType(
+    schema: GraphQLSchema,
+    info: GraphQLResolveInfo,
+    parent: unknown,
+  ): RateLimitParentType {
+    if (isObjectType(info.parentType)) {
+      return info.parentType;
+    }
+    // Interface / union selections keep the abstract parentType; prefer runtime.
+    const typename =
+      parent != null &&
+      typeof parent === 'object' &&
+      typeof (parent as { __typename?: unknown }).__typename === 'string'
+        ? (parent as { __typename: string }).__typename
+        : undefined;
+    if (typename) {
+      const runtime = schema.getType(typename);
+      if (isObjectType(runtime)) {
+        return runtime;
+      }
+    }
+    return info.parentType as RateLimitParentType;
+  }
+
   function rulesForResolvedField(
     schema: GraphQLSchema,
     info: GraphQLResolveInfo,
-  ): { field: GraphQLField<unknown, unknown>; rules: RateLimitDirectiveArgs[] } | undefined {
-    const field = info.parentType.getFields()[info.fieldName];
+    parent: unknown,
+  ):
+    | {
+        field: GraphQLField<unknown, unknown>;
+        rules: RateLimitDirectiveArgs[];
+        type: RateLimitParentType;
+      }
+    | undefined {
+    const type = runtimeParentType(schema, info, parent);
+    const field = type.getFields()[info.fieldName];
     if (!field) {
       return undefined;
     }
-    const rules = effectiveRateLimitRules(schema, info.parentType, field);
-    return rules ? { field, rules } : undefined;
+    const rules = effectiveRateLimitRules(schema, type, field);
+    return rules ? { field, rules, type } : undefined;
   }
 
   function responsePathFromInfo(path: GraphQLResolveInfo['path']): Array<string | number> {
@@ -148,31 +228,47 @@ export default function useMeshRateLimit({
     context: unknown,
     info: GraphQLResolveInfo,
   ): Promise<GraphQLError | undefined> {
-    const resolved = rulesForResolvedField(info.schema, info);
+    const resolved = rulesForResolvedField(info.schema, info, parent);
     if (!resolved) {
       return undefined;
     }
-    // Skip when preflight could already select a context-only rule (or skip).
-    // Only charge here when selection / identity needed the GraphQL parent.
     const withoutParent = buildInterpolatorData(context, fieldArgs, {
-      type: info.parentType,
+      type: resolved.type,
       field: resolved.field,
     });
     const preflight = decideNestedPreflight(resolved.rules, context, fieldArgs, withoutParent);
-    if (preflight.kind !== 'defer') {
+    if (preflight.kind === 'none') {
       return undefined;
     }
     const data = buildInterpolatorData(context, fieldArgs, {
       root: parent,
-      type: info.parentType,
+      type: resolved.type,
       field: resolved.field,
     });
-    const options = selectRateLimitRule(resolved.rules, context, fieldArgs, data);
+    // Concrete-over-interface: always select against the runtime parent type.
+    const options =
+      preflight.kind === 'defer'
+        ? selectRateLimitRule(resolved.rules, context, fieldArgs, data)
+        : preflight.rule;
     if (!options) {
       return undefined;
     }
     const { identifier, identityArgs } = resolveBucketIdentity(options, context, fieldArgs, data);
-    const fieldName = `${info.parentType.name}.${info.fieldName}`;
+    const fieldName = `${resolved.type.name}.${info.fieldName}`;
+    const cost =
+      (options.arrayLengthField &&
+        (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)?.length) ||
+      1;
+    // Path-independent: same key as nested preflight rememberContextOnlyCharge.
+    const contextOnlyKey = JSON.stringify([
+      fieldName,
+      getBucketKey(fieldName, identifier, fieldArgs, identityArgs, parseWindowMs(options.window)),
+      String(cost),
+    ]);
+    // Context-only rules charge once per response (shared with nested preflight).
+    if (!ruleUsesParent(options) && !rememberContextOnlyCharge(context, contextOnlyKey)) {
+      return undefined;
+    }
     const responsePath = responsePathFromInfo(info.path);
     const message = String(
       stringInterpolator.parse(options.message ?? `Rate limit of "${fieldName}" exceeded`, data),
@@ -204,11 +300,11 @@ export default function useMeshRateLimit({
 
   return {
     onSchemaChange({ schema }) {
-      wrapParentDependentFields(schema);
+      wrapNestedRateLimitedFields(schema);
     },
     async onExecute({ args, setResultAndStopExecution }) {
       const { schema, document, contextValue: context, variableValues } = args;
-      wrapParentDependentFields(schema);
+      wrapNestedRateLimitedFields(schema);
       const operation = getOperationAST(document, args.operationName);
       if (!operation) {
         return;
@@ -275,6 +371,11 @@ export default function useMeshRateLimit({
             });
             let options: RateLimitDirectiveArgs | undefined;
             if (nested) {
+              // Abstract parents resolve to concrete types at runtime. Defer so
+              // the wrapper applies concrete-over-interface precedence once.
+              if (isAbstractType(type)) {
+                return;
+              }
               // Nested parents do not exist yet. Charge context-only rules once
               // here; defer only when selection needs `$this`.
               const decision = decideNestedPreflight(rules, context, fieldArgs, data);
@@ -316,6 +417,22 @@ export default function useMeshRateLimit({
               return;
             }
             seenFields.add(responseKey);
+            if (nested && !ruleUsesParent(options)) {
+              rememberContextOnlyCharge(
+                context,
+                JSON.stringify([
+                  fieldName,
+                  getBucketKey(
+                    fieldName,
+                    identifier,
+                    fieldArgs,
+                    identityArgs,
+                    parseWindowMs(options.window),
+                  ),
+                  String(cost),
+                ]),
+              );
+            }
             const message = String(
               stringInterpolator.parse(
                 options.message ?? `Rate limit of "${type.name}.${field.name}" exceeded`,
