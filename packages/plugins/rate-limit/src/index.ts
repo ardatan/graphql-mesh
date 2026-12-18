@@ -60,24 +60,74 @@ export default function useMeshRateLimit({
   const checkRateLimit = createRateLimiter(cache);
   const getRateLimitRules = createRateLimitConfigGetter(config);
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
-  // Share once-per-response context-only charges between nested preflight and
-  // the resolver wrapper (abstract selections defer in preflight).
-  const contextOnlyChargesByContext = new WeakMap<object, Set<string>>();
+  // Share once-per-execution context-only admit/deny between nested preflight
+  // and the resolver wrapper (abstract selections defer in preflight).
+  type ContextOnlyState = {
+    admitted: Set<string>;
+    denied: Map<string, GraphQLError>;
+    inflight: Map<string, Promise<GraphQLError | undefined>>;
+  };
+  const contextOnlyByContext = new WeakMap<object, ContextOnlyState>();
 
-  function rememberContextOnlyCharge(context: unknown, key: string): boolean {
+  function resetContextOnlyState(context: unknown): void {
     if (context == null || typeof context !== 'object') {
-      return true;
+      return;
     }
-    let seen = contextOnlyChargesByContext.get(context as object);
-    if (!seen) {
-      seen = new Set();
-      contextOnlyChargesByContext.set(context as object, seen);
+    contextOnlyByContext.set(context as object, {
+      admitted: new Set(),
+      denied: new Map(),
+      inflight: new Map(),
+    });
+  }
+
+  function getContextOnlyState(context: unknown): ContextOnlyState | undefined {
+    return context != null && typeof context === 'object'
+      ? contextOnlyByContext.get(context as object)
+      : undefined;
+  }
+
+  function markContextOnlyAdmitted(context: unknown, key: string): void {
+    getContextOnlyState(context)?.admitted.add(key);
+  }
+
+  /**
+   * Run a context-only bucket check once per key for this execution. Denied
+   * results propagate to every sibling path; admitted keys skip re-check.
+   */
+  async function shareContextOnlyCheck(
+    context: unknown,
+    key: string,
+    run: () => Promise<GraphQLError | undefined>,
+  ): Promise<GraphQLError | undefined> {
+    const state = getContextOnlyState(context);
+    if (!state) {
+      return run();
     }
-    if (seen.has(key)) {
-      return false;
+    const denied = state.denied.get(key);
+    if (denied) {
+      return denied;
     }
-    seen.add(key);
-    return true;
+    if (state.admitted.has(key)) {
+      return undefined;
+    }
+    let pending = state.inflight.get(key);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const error = await run();
+          if (error) {
+            state.denied.set(key, error);
+          } else {
+            state.admitted.add(key);
+          }
+          return error;
+        } finally {
+          state.inflight.delete(key);
+        }
+      })();
+      state.inflight.set(key, pending);
+    }
+    return pending;
   }
 
   /**
@@ -259,43 +309,53 @@ export default function useMeshRateLimit({
       (options.arrayLengthField &&
         (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)?.length) ||
       1;
-    // Path-independent: same key as nested preflight rememberContextOnlyCharge.
     const contextOnlyKey = JSON.stringify([
       fieldName,
       getBucketKey(fieldName, identifier, fieldArgs, identityArgs, parseWindowMs(options.window)),
       String(cost),
     ]);
-    // Context-only rules charge once per response (shared with nested preflight).
-    if (!ruleUsesParent(options) && !rememberContextOnlyCharge(context, contextOnlyKey)) {
-      return undefined;
-    }
     const responsePath = responsePathFromInfo(info.path);
     const message = String(
       stringInterpolator.parse(options.message ?? `Rate limit of "${fieldName}" exceeded`, data),
     );
-    const error = await checkRateLimit(
-      fieldName,
-      { args: fieldArgs, context: identifier },
-      {
-        ...options,
-        max: Number(options.max),
-        identityArgs,
-        message,
-      },
-    );
-    if (!error) {
+    const runCheck = async (): Promise<GraphQLError | undefined> => {
+      const error = await checkRateLimit(
+        fieldName,
+        { args: fieldArgs, context: identifier },
+        {
+          ...options,
+          max: Number(options.max),
+          identityArgs,
+          message,
+        },
+      );
+      if (!error) {
+        return undefined;
+      }
+      return new GraphQLError(error, {
+        nodes: info.fieldNodes,
+        path: responsePath,
+        extensions: {
+          http: {
+            status: 429,
+            ...(options.window ? { headers: { 'Retry-After': options.window } } : {}),
+          },
+        },
+      });
+    };
+    // Context-only: one admit/deny per execution key (shared with preflight).
+    if (!ruleUsesParent(options)) {
+      const shared = await shareContextOnlyCheck(context, contextOnlyKey, runCheck);
+      if (shared) {
+        return new GraphQLError(shared.message, {
+          nodes: info.fieldNodes,
+          path: responsePath,
+          extensions: shared.extensions,
+        });
+      }
       return undefined;
     }
-    return new GraphQLError(error, {
-      nodes: info.fieldNodes,
-      path: responsePath,
-      extensions: {
-        http: {
-          status: 429,
-          ...(options.window ? { headers: { 'Retry-After': options.window } } : {}),
-        },
-      },
-    });
+    return runCheck();
   }
 
   return {
@@ -304,6 +364,8 @@ export default function useMeshRateLimit({
     },
     async onExecute({ args, setResultAndStopExecution }) {
       const { schema, document, contextValue: context, variableValues } = args;
+      // Fresh admit/deny map each execution (do not reuse a prior context object).
+      resetContextOnlyState(context);
       wrapNestedRateLimitedFields(schema);
       const operation = getOperationAST(document, args.operationName);
       if (!operation) {
@@ -417,22 +479,17 @@ export default function useMeshRateLimit({
               return;
             }
             seenFields.add(responseKey);
-            if (nested && !ruleUsesParent(options)) {
-              rememberContextOnlyCharge(
-                context,
-                JSON.stringify([
-                  fieldName,
-                  getBucketKey(
-                    fieldName,
-                    identifier,
-                    fieldArgs,
-                    identityArgs,
-                    parseWindowMs(options.window),
-                  ),
-                  String(cost),
-                ]),
-              );
-            }
+            const contextOnlyKey = JSON.stringify([
+              fieldName,
+              getBucketKey(
+                fieldName,
+                identifier,
+                fieldArgs,
+                identityArgs,
+                parseWindowMs(options.window),
+              ),
+              String(cost),
+            ]);
             const message = String(
               stringInterpolator.parse(
                 options.message ?? `Rate limit of "${type.name}.${field.name}" exceeded`,
@@ -463,6 +520,9 @@ export default function useMeshRateLimit({
                     },
                   },
                 });
+              }
+              if (nested && !ruleUsesParent(options)) {
+                markContextOnlyAdmitted(context, contextOnlyKey);
               }
             });
           },

@@ -423,14 +423,28 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     });
     expect(secret).toHaveBeenCalledTimes(2);
     const limited = await run();
-    // Wrapper enforcement (abstract preflight defers): GraphQL may enter a
-    // sibling field before the first 429; require the concrete message only.
-    expect(limited.errors?.map(e => e.message)).toEqual(['concrete limited']);
-    expect(
-      limited.errors?.every(
-        e => e.extensions?.http && (e.extensions.http as { status: number }).status === 429,
-      ) || limited.errors?.length,
-    ).toBeTruthy();
+    expect(limited.errors?.map(e => e.message).sort()).toEqual([
+      'concrete limited',
+      'concrete limited',
+    ]);
+    expect(limited.data).toEqual({ users: [{ secret: null }, { secret: null }] });
+    expect(secret).toHaveBeenCalledTimes(2);
+
+    // Same context object on a later execute must not reuse admit/deny state.
+    const reused = { userId: 'u1' };
+    const { schema: s, execute } = getEnveloped(reused);
+    const again = () =>
+      execute({
+        schema: s,
+        document: parse('{ users { secret } }'),
+        contextValue: reused,
+      });
+    expect(await again()).toMatchObject({
+      errors: expect.arrayContaining([expect.objectContaining({ message: 'concrete limited' })]),
+    });
+    expect(await again()).toMatchObject({
+      errors: expect.arrayContaining([expect.objectContaining({ message: 'concrete limited' })]),
+    });
   });
 
   it('maxFn returning 0 denies every call', async () => {
