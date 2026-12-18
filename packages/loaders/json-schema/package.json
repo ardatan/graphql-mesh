@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/fusion-composition": "^0.12.7",
     "@graphql-mesh/string-interpolation": "^0.6.4",
@@ -61,7 +61,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-tools/executor": "^4.1.10",
+    "@graphql-tools/executor": "^4.2.0",
     "@types/qs": "6.15.1",
     "@types/to-json-schema": "0.2.4",
     "graphql": "17.1.0"

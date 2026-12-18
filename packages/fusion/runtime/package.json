@@ -62,7 +62,7 @@
     "@graphql-mesh/utils": "^0.108.5",
     "@graphql-tools/batch-execute": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
-    "@graphql-tools/executor": "^4.1.10",
+    "@graphql-tools/executor": "^4.2.0",
     "@graphql-tools/federation": "workspace:*",
     "@graphql-tools/merge": "^10.0.10",
     "@graphql-tools/stitch": "workspace:*",
@@ -76,7 +76,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "graphql": "17.1.0"
   },
   "publishConfig": {
