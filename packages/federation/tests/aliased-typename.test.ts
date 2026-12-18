@@ -92,4 +92,32 @@ describe('Aliased __typename', () => {
       },
     });
   });
+
+  it('resolves entity fields when the client owns the __typename response key', async () => {
+    const result = await normalizedExecutor({
+      schema: supergraph,
+      document: parse(/* GraphQL */ `
+        query {
+          reading {
+            site {
+              name
+              type: __typename
+              __typename: id
+            }
+          }
+        }
+      `),
+    });
+    expect(result).toEqual({
+      data: {
+        reading: {
+          site: {
+            name: 'Site s1',
+            type: 'Site',
+            __typename: 's1',
+          },
+        },
+      },
+    });
+  });
 });

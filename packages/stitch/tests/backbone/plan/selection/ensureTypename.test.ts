@@ -1,4 +1,5 @@
 import { Kind, type FieldNode, type InlineFragmentNode, type SelectionSetNode } from 'graphql';
+import { STITCH_TYPENAME_RESPONSE_KEY } from '../../../../src/backbone/execute/runtimeTypename.js';
 import { ensureTypename } from '../../../../src/backbone/plan/selection/setBasics.js';
 
 function field(name: string, alias?: string): FieldNode {
@@ -35,27 +36,27 @@ describe('ensureTypename', () => {
     expect(topLevelFieldKeys(ensureTypename(input))).toEqual(['__typename', 'id', 'type']);
   });
 
-  it('does not inject when a field already owns the __typename response key', () => {
+  it('injects a private alias when a field already owns the __typename response key', () => {
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
       selections: [field('__typename', 'type'), field('id', '__typename')],
     };
     const out = ensureTypename(input);
-    expect(topLevelFieldKeys(out)).toEqual(['type', '__typename']);
-    expect(out.selections).toHaveLength(2);
+    expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, 'type', '__typename']);
+    expect(out.selections).toHaveLength(3);
   });
 
-  it('does not inject when a same-scope inline fragment owns the __typename response key', () => {
+  it('injects a private alias when a same-scope inline fragment owns __typename', () => {
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
       selections: [field('__typename', 'type'), onType('Site', [field('id', '__typename')])],
     };
     const out = ensureTypename(input);
-    expect(out.selections).toHaveLength(2);
-    expect(topLevelFieldKeys(out)).toEqual(['type']);
+    expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, 'type']);
+    expect(out.selections).toHaveLength(3);
   });
 
-  it('still injects when only a nested field selection owns __typename', () => {
+  it('still injects plain __typename when only a nested field selection owns the key', () => {
     const nestedOwner: FieldNode = {
       ...field('site'),
       selectionSet: {
@@ -68,5 +69,15 @@ describe('ensureTypename', () => {
       selections: [field('__typename', 'type'), nestedOwner],
     };
     expect(topLevelFieldKeys(ensureTypename(input))).toEqual(['__typename', 'type', 'site']);
+  });
+
+  it('does not double-inject when a private alias is already present', () => {
+    const input: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [field('__typename', STITCH_TYPENAME_RESPONSE_KEY), field('id', '__typename')],
+    };
+    const out = ensureTypename(input);
+    expect(out.selections).toHaveLength(2);
+    expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, '__typename']);
   });
 });

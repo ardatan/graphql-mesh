@@ -6,6 +6,7 @@ import {
   type SelectionSetNode,
   type ValueNode,
 } from 'graphql';
+import { STITCH_TYPENAME_RESPONSE_KEY } from '../../execute/runtimeTypename.js';
 import { fieldToSelectionNestingSkipInclude } from './runIfGates.js';
 
 /** Fingerprint a gate argument value without AST `print` (plan hot path). */
@@ -36,6 +37,13 @@ export const TYPENAME_FIELD = Object.freeze<FieldNode>({
   name: { kind: Kind.NAME, value: '__typename' },
 });
 
+/** Private alias when the client already owns the `__typename` response key. */
+export const STITCH_TYPENAME_FIELD = Object.freeze<FieldNode>({
+  kind: Kind.FIELD,
+  alias: { kind: Kind.NAME, value: STITCH_TYPENAME_RESPONSE_KEY },
+  name: { kind: Kind.NAME, value: '__typename' },
+});
+
 export function selectionSetOf(selections: readonly SelectionNode[]): SelectionSetNode {
   // Nest repeated @skip/@include into inline-fragment scopes so stamped
   // same-name gates stay valid GraphQL (non-repeatable on one location).
@@ -48,19 +56,22 @@ export function selectionSetOf(selections: readonly SelectionNode[]): SelectionS
 }
 
 /**
- * True when this object scope already owns `responseKey` via a direct field or a
- * same-scope inline fragment. Does not walk into nested field selection sets.
+ * Walk direct fields and same-scope inline fragments. Does not descend into
+ * nested field selection sets.
  */
-function selectionSetOwnsResponseKey(selectionSet: SelectionSetNode, responseKey: string): boolean {
+function forEachSameScopeField(
+  selectionSet: SelectionSetNode,
+  visit: (field: FieldNode) => boolean | void,
+): boolean {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
-      if ((sel.alias?.value ?? sel.name.value) === responseKey) {
+      if (visit(sel) === true) {
         return true;
       }
       continue;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet != null) {
-      if (selectionSetOwnsResponseKey(sel.selectionSet, responseKey)) {
+      if (forEachSameScopeField(sel.selectionSet, visit)) {
         return true;
       }
     }
@@ -68,12 +79,37 @@ function selectionSetOwnsResponseKey(selectionSet: SelectionSetNode, responseKey
   return false;
 }
 
+function selectionSetOwnsResponseKey(
+  selectionSet: SelectionSetNode,
+  responseKey: string,
+): boolean {
+  return forEachSameScopeField(
+    selectionSet,
+    field => (field.alias?.value ?? field.name.value) === responseKey,
+  );
+}
+
+/** True when a real `__typename` meta-field already uses the `__typename` key. */
+function hasCanonicalTypename(selectionSet: SelectionSetNode): boolean {
+  return forEachSameScopeField(
+    selectionSet,
+    field =>
+      field.name.value === '__typename' &&
+      (field.alias == null || field.alias.value === '__typename'),
+  );
+}
+
 export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
-  // Own the response key `__typename`, not only an unaliased field of that name.
-  // `type: __typename` still needs injection; `__typename: id` (including under a
-  // same-scope inline fragment) must not get a second key.
-  if (selectionSetOwnsResponseKey(selectionSet, '__typename')) {
+  if (
+    hasCanonicalTypename(selectionSet) ||
+    selectionSetOwnsResponseKey(selectionSet, STITCH_TYPENAME_RESPONSE_KEY)
+  ) {
     return selectionSet;
+  }
+  // Client (or fragment) already owns the `__typename` response key via a
+  // non-meta field — inject under a private alias for entity matching.
+  if (selectionSetOwnsResponseKey(selectionSet, '__typename')) {
+    return selectionSetOf([STITCH_TYPENAME_FIELD, ...selectionSet.selections]);
   }
   return selectionSetOf([TYPENAME_FIELD, ...selectionSet.selections]);
 }

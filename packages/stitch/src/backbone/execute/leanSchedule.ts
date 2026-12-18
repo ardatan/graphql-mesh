@@ -78,6 +78,13 @@ import {
 import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
 import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
 import { prefetchPlanFor as prefetchPlanForImport } from './prefetchSchedule.js';
+import {
+  assignMergedRuntimeTypename as assignMergedRuntimeTypenameImport,
+  promoteStitchTypename as promoteStitchTypenameImport,
+  readRuntimeTypename as readRuntimeTypenameImport,
+  STITCH_TYPENAME_RESPONSE_KEY,
+  stampStitchTypenamesInPlace as stampStitchTypenamesInPlaceImport,
+} from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import {
   ensureUsedVariableValues as ensureUsedVariableValuesImport,
@@ -109,6 +116,10 @@ const prefetchEntityFetch = prefetchEntityFetchImport;
 const executeIslandNode = executeIslandNodeImport;
 const leanStampRootValue = leanStampRootValueImport;
 const prefetchPlanFor = prefetchPlanForImport;
+const assignMergedRuntimeTypename = assignMergedRuntimeTypenameImport;
+const promoteStitchTypename = promoteStitchTypenameImport;
+const readRuntimeTypename = readRuntimeTypenameImport;
+const stampStitchTypenamesInPlace = stampStitchTypenamesInPlaceImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const ensureUsedVariableValues = ensureUsedVariableValuesImport;
 const pickClientVariables = pickClientVariablesImport;
@@ -169,8 +180,14 @@ export function routerDeepMerge(target: any, source: any): any {
     }
     return target;
   }
+  stampStitchTypenamesInPlace(source);
+  promoteStitchTypename(target as Record<string, unknown>);
   for (const key in source) {
-    if (key === '__proto__') continue;
+    if (key === '__proto__' || key === STITCH_TYPENAME_RESPONSE_KEY) continue;
+    if (key === '__typename') {
+      assignMergedRuntimeTypename(target, source.__typename);
+      continue;
+    }
     target[key] = Object.hasOwn(target, key)
       ? routerDeepMerge(target[key], source[key])
       : source[key];
@@ -239,7 +256,7 @@ function collectAtPaths(
     traverseFlattenPath(data, path, 0, chunk);
     for (const p of chunk) {
       const ok = leanConcrete
-        ? p.__typename === typeName
+        ? readRuntimeTypename(p) === typeName
         : matchEntityParent(p, typeName, ctx.schema);
       if (ok && !seen.has(p)) {
         seen.add(p);
@@ -729,9 +746,16 @@ function thinMergeKeyNames(
 
 /** In-place assign when source keys are absent on target (fed entity hops). */
 function leanAssignEntityFields(parent: Record<string, any>, entity: Record<string, any>): void {
+  stampStitchTypenamesInPlace(entity);
   let overlap = false;
   for (const key in entity) {
-    if (key === '__typename' || key === '__proto__') continue;
+    if (
+      key === '__typename' ||
+      key === STITCH_TYPENAME_RESPONSE_KEY ||
+      key === '__proto__'
+    ) {
+      continue;
+    }
     if (Object.prototype.hasOwnProperty.call(parent, key)) {
       overlap = true;
       break;
@@ -739,9 +763,9 @@ function leanAssignEntityFields(parent: Record<string, any>, entity: Record<stri
   }
   if (!overlap) {
     for (const key in entity) {
-      if (key === '__proto__') continue;
+      if (key === '__proto__' || key === STITCH_TYPENAME_RESPONSE_KEY) continue;
       if (key === '__typename') {
-        if (entity.__typename != null) parent.__typename = entity.__typename;
+        assignMergedRuntimeTypename(parent, entity.__typename);
         continue;
       }
       parent[key] = entity[key];
