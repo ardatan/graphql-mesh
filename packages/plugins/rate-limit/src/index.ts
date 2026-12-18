@@ -4,6 +4,7 @@ import {
   getOperationAST,
   getVariableValues,
   GraphQLError,
+  isInterfaceType,
   isObjectType,
   TypeInfo,
   versionInfo,
@@ -23,7 +24,12 @@ import { resolveBucketIdentity } from './identity.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
-import { rulesUseParent, ruleUsesParent, selectRateLimitRule } from './rules.js';
+import {
+  decideNestedPreflight,
+  rulesUseParent,
+  ruleUsesParent,
+  selectRateLimitRule,
+} from './rules.js';
 
 export type {
   IdentifyFn,
@@ -33,6 +39,7 @@ export type {
   RateLimitPredicate,
 } from './options.js';
 export {
+  decideNestedPreflight,
   isRateLimitPredicateTrue,
   normalizeRateLimitPredicateTemplate,
   selectRateLimitRule,
@@ -53,20 +60,22 @@ export default function useMeshRateLimit({
     type: GraphQLResolveInfo['parentType'],
     field: GraphQLField<unknown, unknown>,
   ): boolean {
-    let rules = getRateLimitRules(schema, type, field);
-    if (!rules) {
-      for (const iface of type.getInterfaces()) {
-        const ifaceField = iface.getFields()[field.name];
-        if (!ifaceField) {
-          continue;
-        }
-        rules = getRateLimitRules(schema, iface, ifaceField);
-        if (rules) {
-          break;
-        }
+    // Check concrete and interface policies. An interface `$this` rule must still
+    // wrap the concrete resolver even when the concrete field has its own
+    // parent-independent config (otherwise a deferred interface selection is lost).
+    if (rulesUseParent(getRateLimitRules(schema, type, field))) {
+      return true;
+    }
+    for (const iface of type.getInterfaces()) {
+      const ifaceField = iface.getFields()[field.name];
+      if (!ifaceField) {
+        continue;
+      }
+      if (rulesUseParent(getRateLimitRules(schema, iface, ifaceField))) {
+        return true;
       }
     }
-    return rulesUseParent(rules);
+    return false;
   }
 
   // Envelop calls onExecute with the schema that will run. onSchemaChange is not
@@ -109,6 +118,21 @@ export default function useMeshRateLimit({
       return undefined;
     }
     const direct = getRateLimitRules(schema, info.parentType, field);
+    // Prefer parent-dependent rules for the wrapper path. Concrete parent-independent
+    // config must not shadow an interface policy that was deferred from preflight.
+    if (direct?.some(ruleUsesParent)) {
+      return { field, rules: direct };
+    }
+    for (const iface of info.parentType.getInterfaces()) {
+      const ifaceField = iface.getFields()[info.fieldName];
+      if (!ifaceField) {
+        continue;
+      }
+      const inherited = getRateLimitRules(schema, iface, ifaceField);
+      if (inherited?.some(ruleUsesParent)) {
+        return { field, rules: inherited };
+      }
+    }
     if (direct) {
       return { field, rules: direct };
     }
@@ -145,9 +169,14 @@ export default function useMeshRateLimit({
     if (!resolved) {
       return undefined;
     }
-    // Only run nested enforcement for parent-dependent templates; root path
-    // already charged non-parent rules in onExecute.
-    if (!resolved.rules.some(ruleUsesParent)) {
+    // Skip when preflight could already select a context-only rule (or skip).
+    // Only charge here when selection / identity needed the GraphQL parent.
+    const withoutParent = buildInterpolatorData(context, fieldArgs, {
+      type: info.parentType,
+      field: resolved.field,
+    });
+    const preflight = decideNestedPreflight(resolved.rules, context, fieldArgs, withoutParent);
+    if (preflight.kind !== 'defer') {
       return undefined;
     }
     const data = buildInterpolatorData(context, fieldArgs, {
@@ -159,8 +188,6 @@ export default function useMeshRateLimit({
     if (!options) {
       return undefined;
     }
-    // Parent-dependent when/skipIf may select a rule that does not use $this
-    // on identifier/message; still enforce here because selection needed parent.
     const { identifier, identityArgs } = resolveBucketIdentity(options, context, fieldArgs, data);
     const fieldName = `${info.parentType.name}.${info.fieldName}`;
     const responsePath = responsePathFromInfo(info.path);
@@ -238,7 +265,19 @@ export default function useMeshRateLimit({
             if (!type || !field) {
               return;
             }
-            const rules = getRateLimitRules(schema, type, field);
+            let rules = getRateLimitRules(schema, type, field);
+            if (!rules && (isObjectType(type) || isInterfaceType(type))) {
+              for (const iface of type.getInterfaces()) {
+                const ifaceField = iface.getFields()[field.name];
+                if (!ifaceField) {
+                  continue;
+                }
+                rules = getRateLimitRules(schema, iface, ifaceField);
+                if (rules) {
+                  break;
+                }
+              }
+            }
             if (!rules) {
               return;
             }
@@ -248,11 +287,6 @@ export default function useMeshRateLimit({
                 !Array.isArray(ancestor) &&
                 (ancestor as { kind?: string }).kind === 'Field',
             );
-            // A nested parent object does not exist until its field resolves.
-            // Parent-dependent templates are enforced in the wrapped resolver.
-            if (nested && rulesUseParent(rules)) {
-              return;
-            }
             const responsePath = getResponsePath(
               schema,
               executionDocument,
@@ -265,9 +299,20 @@ export default function useMeshRateLimit({
               type,
               field,
             });
-            const options = selectRateLimitRule(rules, context, fieldArgs, data);
-            if (!options) {
-              return;
+            let options: RateLimitDirectiveArgs | undefined;
+            if (nested) {
+              // Nested parents do not exist yet. Charge context-only rules once
+              // here; defer only when selection needs `$this`.
+              const decision = decideNestedPreflight(rules, context, fieldArgs, data);
+              if (decision.kind === 'defer' || decision.kind === 'none') {
+                return;
+              }
+              options = decision.rule;
+            } else {
+              options = selectRateLimitRule(rules, context, fieldArgs, data);
+              if (!options) {
+                return;
+              }
             }
             const { identifier, identityArgs } = resolveBucketIdentity(
               options,
@@ -284,7 +329,7 @@ export default function useMeshRateLimit({
               1;
             const responseKey = JSON.stringify([
               responsePath,
-              getBucketKey(fieldName, identifier, fieldArgs, identityArgs),
+              getBucketKey(fieldName, identifier, fieldArgs, identityArgs, options.window),
               String(cost),
             ]);
             if (seenFields.has(responseKey)) {

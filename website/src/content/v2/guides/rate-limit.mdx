@@ -200,35 +200,37 @@ At most one rule without `when` is allowed (the free-tier fallback).
 
 ### Programmatic equivalent
 
-When ops owns budgets in `gateway.config.ts` instead of SDL, use the same first-match model with JS
-predicates (`whenFn` / `skipIfFn`) or a single rule with `maxFn`:
+When ops owns budgets in code instead of SDL, configure `@graphql-mesh/plugin-rate-limit` with the
+same first-match model using JS predicates (`whenFn` / `skipIfFn`) or a single rule with `maxFn`:
 
 ```ts
-import { defineConfig as defineGatewayConfig } from '@graphql-hive/gateway'
+import useMeshRateLimit from '@graphql-mesh/plugin-rate-limit'
+import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru'
 
-export const gatewayConfig = defineGatewayConfig({
-  rateLimiting: {
-    config: [
-      {
-        type: 'Query',
-        field: 'searchProducts',
-        max: 100,
-        ttl: 60_000,
-        whenFn: ctx => ctx.isPremium === true,
-        skipIfFn: ctx => ctx.isAdmin === true,
-        identifier: '{context.userId}:{args.query}'
-      },
-      {
-        type: 'Query',
-        field: 'searchProducts',
-        max: 10,
-        ttl: 60_000,
-        skipIfFn: ctx => ctx.isAdmin === true,
-        identifier: '{context.userId}:{args.query}',
-        message: 'Too many searches for {args.query}'
-      }
-    ]
-  }
+const cache = new InMemoryLRUCache()
+
+useMeshRateLimit({
+  cache,
+  config: [
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 100,
+      ttl: 60_000,
+      whenFn: ctx => ctx.isPremium === true,
+      skipIfFn: ctx => ctx.isAdmin === true,
+      identifier: '{context.userId}:{args.query}'
+    },
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 10,
+      ttl: 60_000,
+      skipIfFn: ctx => ctx.isAdmin === true,
+      identifier: '{context.userId}:{args.query}',
+      message: 'Too many searches for {args.query}'
+    }
+  ]
 })
 ```
 
@@ -237,10 +239,11 @@ set. `maxFn: (context, args) => number | null` overrides static `max`; return `n
 (handy for a one-rule “admin or 10” policy without a separate `skipIfFn`).
 
 <Callout type="info">
-  Programmatic `rateLimiting.config` fits when limits are ops-owned and should not live in subgraph
-  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field. Programmatic
-  rules today use Gateway built-in identity (`identifier` / `identifyFn` / `identityArgs`); after
-  cutover they share the Mesh plugin admit path.
+  Programmatic Mesh plugin config fits when limits are ops-owned and should not live in subgraph
+  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field. Today’s Hive
+  Gateway `rateLimiting.config` built-in only documents `identifier` / `identifyFn` / `identityArgs`
+  (plus `type` / `field` / `max` / `ttl`); after Gateway cuts over to this plugin, the same `whenFn`
+  / `skipIfFn` / `maxFn` shape applies there too.
 </Callout>
 
 ## Related

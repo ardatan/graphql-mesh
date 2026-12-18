@@ -103,20 +103,34 @@ export function getBucketKey(
   identifier: string,
   args: Record<string, unknown>,
   identityArgs?: readonly string[] | null,
+  window?: string | null,
 ) {
-  return JSON.stringify([identifier, getFieldIdentity(fieldName, identityArgs ?? [], args)]);
+  // Include window so different retention policies never share one history.
+  return JSON.stringify([
+    identifier,
+    getFieldIdentity(fieldName, identityArgs ?? [], args),
+    window ?? '',
+  ]);
 }
 
-async function identityHash(contextIdentity: string, fieldIdentity: string): Promise<string> {
-  return hashSHA256(JSON.stringify([contextIdentity, fieldIdentity]));
+async function identityHash(
+  contextIdentity: string,
+  fieldIdentity: string,
+  windowMs: number,
+): Promise<string> {
+  return hashSHA256(JSON.stringify([contextIdentity, fieldIdentity, windowMs]));
 }
 
 /**
  * Cache key for Redis Lua (sorted set) and get/set (JSON timestamps).
  * `{hash}` keeps the zset and `:idemp:` keys on one Redis Cluster slot.
  */
-async function getBucketCacheKey(contextIdentity: string, fieldIdentity: string): Promise<string> {
-  const hash = await identityHash(contextIdentity, fieldIdentity);
+async function getBucketCacheKey(
+  contextIdentity: string,
+  fieldIdentity: string,
+  windowMs: number,
+): Promise<string> {
+  const hash = await identityHash(contextIdentity, fieldIdentity, windowMs);
   return `rate-limit:sha256:{${hash}}`;
 }
 
@@ -169,7 +183,13 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
     const identityArgs = options.identityArgs ?? [];
     const fieldIdentity = getFieldIdentity(fieldName, identityArgs, params.args);
     const contextIdentity = String(params.context);
-    const maxCalls = Number(options.max) || 5;
+    const rawMax = options.max;
+    const maxCalls = rawMax == null ? 5 : Number(rawMax);
+    if (!Number.isFinite(maxCalls) || maxCalls < 0) {
+      throw new Error(
+        `Rate limit max must be a finite non-negative number (got ${String(rawMax)})`,
+      );
+    }
     const callCount =
       (options.arrayLengthField &&
         (getPath(params.args, options.arrayLengthField) as { length?: number } | undefined)
@@ -180,7 +200,7 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
 
     const admit = (): MaybePromise<boolean> => {
       return handleMaybePromise(
-        () => getBucketCacheKey(contextIdentity, fieldIdentity),
+        () => getBucketCacheKey(contextIdentity, fieldIdentity, windowMs),
         key => {
           if (useRedis) {
             return atomicConsume(cache, {
@@ -209,7 +229,13 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
   };
 
   const checkRateLimit: RateLimitCheckFn = (fieldName, params, options) => {
-    const bucket = getBucketKey(fieldName, params.context, params.args, options.identityArgs);
+    const bucket = getBucketKey(
+      fieldName,
+      params.context,
+      params.args,
+      options.identityArgs,
+      options.window,
+    );
     const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
     const current = previous
       .catch(() => undefined)

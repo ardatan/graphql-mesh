@@ -256,6 +256,134 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     ).toThrow(/multiple unconditional rate-limit rules/);
   });
 
+  it('maxFn returning 0 denies every call', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              maxFn: () => 0,
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const result = await execute({
+      schema: s,
+      document: parse('{ foo }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result.errors?.[0]?.message).toMatch(/exceeded/);
+    expect(result.data).toBeUndefined();
+  });
+
+  it('nested context-only rule charges once even when a later rule uses $this', async () => {
+    using cache = new InMemoryLRUCache();
+    const secret = jest.fn((parent: { id: string }) => `secret-${parent.id}`);
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        type Query { users: [User!]! }
+        type User {
+          id: ID!
+          secret: String
+            @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}", message: "context limited")
+            @rateLimit(max: 1, window: "1m", when: "$this.isVip", identifier: "{$this.id}")
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: () => [
+            { id: 'a', isVip: false },
+            { id: 'b', isVip: false },
+          ],
+        },
+        User: { secret },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ users { secret } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run()).toEqual({
+      data: { users: [{ secret: 'secret-a' }, { secret: 'secret-b' }] },
+    });
+    expect(secret).toHaveBeenCalledTimes(2);
+
+    const limited = await run();
+    expect(limited.errors?.[0]?.message).toBe('context limited');
+    expect(secret).toHaveBeenCalledTimes(2);
+  });
+
+  it('isolates bucket history across different windows for the same identity', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String bar: String }',
+      resolvers: { Query: { foo: () => 'foo', bar: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'shared',
+            },
+            {
+              type: 'Query',
+              field: 'bar',
+              max: 1,
+              ttl: 1_000,
+              identifier: 'shared',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async (query: string) => {
+      const { schema: s, execute, contextFactory } = getEnveloped({});
+      return execute({
+        schema: s,
+        document: parse(query),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run('{ foo }')).toEqual({ data: { foo: 'foo' } });
+    expect((await run('{ foo }')).errors?.[0]?.message).toMatch(/exceeded/);
+    // Different window → separate history; bar still has its own admit slot.
+    expect(await run('{ bar }')).toEqual({ data: { bar: 'bar' } });
+    expect((await run('{ bar }')).errors?.[0]?.message).toMatch(/exceeded/);
+  });
+
   it('when no when-clause matches, the field is unlimited', async () => {
     using cache = new InMemoryLRUCache();
     const schema = makeExecutableSchema({
