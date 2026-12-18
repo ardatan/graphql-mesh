@@ -86,6 +86,7 @@ import {
   prepareResolveToWriteValue,
   resolveToNodeReturnType,
 } from './resolveTo/write.js';
+import { stampStitchTypenamesFromSelection as stampStitchTypenamesFromSelectionImport } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
@@ -109,6 +110,7 @@ const getDefinedRootType = getDefinedRootTypeImport;
 const getStitchingInfo = getStitchingInfoImport;
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const stampStitchTypenamesFromSelection = stampStitchTypenamesFromSelectionImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
 const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
@@ -618,6 +620,7 @@ export function executeFetchNode(
           skipDeep,
         );
         if (annotated != null) {
+          stampStitchTypenamesFromSelection(annotated, rootFieldNode.selectionSet);
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           if (fieldDef) {

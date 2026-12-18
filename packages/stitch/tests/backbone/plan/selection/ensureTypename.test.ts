@@ -1,20 +1,50 @@
-import { Kind, type FieldNode, type InlineFragmentNode, type SelectionSetNode } from 'graphql';
-import { STITCH_TYPENAME_RESPONSE_KEY } from '../../../../src/backbone/execute/runtimeTypename.js';
+import {
+  Kind,
+  type DirectiveNode,
+  type FieldNode,
+  type InlineFragmentNode,
+  type SelectionSetNode,
+} from 'graphql';
+import {
+  createStitchTypenameField,
+  isMarkedPlannerStitchTypenameInject,
+  STITCH_TYPENAME_RESPONSE_KEY,
+} from '../../../../src/backbone/execute/runtimeTypename.js';
 import { ensureTypename } from '../../../../src/backbone/plan/selection/setBasics.js';
 
-function field(name: string, alias?: string): FieldNode {
+function field(name: string, alias?: string, directives?: DirectiveNode[]): FieldNode {
   return {
     kind: Kind.FIELD,
     name: { kind: Kind.NAME, value: name },
     ...(alias ? { alias: { kind: Kind.NAME, value: alias } } : {}),
+    ...(directives ? { directives } : {}),
   };
 }
 
-function onType(typeName: string, selections: FieldNode[]): InlineFragmentNode {
+function includeIf(variable: string): DirectiveNode {
+  return {
+    kind: Kind.DIRECTIVE,
+    name: { kind: Kind.NAME, value: 'include' },
+    arguments: [
+      {
+        kind: Kind.ARGUMENT,
+        name: { kind: Kind.NAME, value: 'if' },
+        value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: variable } },
+      },
+    ],
+  };
+}
+
+function onType(
+  typeName: string,
+  selections: FieldNode[],
+  directives?: DirectiveNode[],
+): InlineFragmentNode {
   return {
     kind: Kind.INLINE_FRAGMENT,
     typeCondition: { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: typeName } },
     selectionSet: { kind: Kind.SELECTION_SET, selections },
+    ...(directives ? { directives } : {}),
   };
 }
 
@@ -44,6 +74,7 @@ describe('ensureTypename', () => {
     const out = ensureTypename(input);
     expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, 'type', '__typename']);
     expect(out.selections).toHaveLength(3);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
   });
 
   it('injects a private alias when a same-scope inline fragment owns __typename', () => {
@@ -71,13 +102,55 @@ describe('ensureTypename', () => {
     expect(topLevelFieldKeys(ensureTypename(input))).toEqual(['__typename', 'type', 'site']);
   });
 
-  it('does not double-inject when a private alias is already present', () => {
+  it('does not treat an unmarked client __stitch_typename spelling as planner metadata', () => {
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
       selections: [field('__typename', STITCH_TYPENAME_RESPONSE_KEY), field('id', '__typename')],
     };
     const out = ensureTypename(input);
+    expect(topLevelFieldKeys(out)).toEqual([
+      STITCH_TYPENAME_RESPONSE_KEY,
+      STITCH_TYPENAME_RESPONSE_KEY,
+      '__typename',
+    ]);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[1] as FieldNode)).toBe(false);
+  });
+
+  it('does not double-inject when a planner-marked private alias is already present', () => {
+    const input: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [createStitchTypenameField(), field('id', '__typename')],
+    };
+    const out = ensureTypename(input);
     expect(out.selections).toHaveLength(2);
     expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, '__typename']);
+  });
+
+  it('still injects when the only __typename is inside an @include fragment', () => {
+    const input: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        field('id'),
+        onType('Site', [field('__typename')], [includeIf('show')]),
+      ],
+    };
+    const out = ensureTypename(input);
+    // Same-scope fragment already claims the `__typename` response key, so the
+    // planner injects the private alias (valid even when $show is true).
+    expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, 'id']);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
+  });
+
+  it('still injects when the only __typename is inside a typed member fragment', () => {
+    const input: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [field('id'), onType('Site', [field('__typename')])],
+    };
+    const out = ensureTypename(input);
+    // Typed member coverage is not universal — inject private metadata so other
+    // abstract members still get a runtime type without a response-key clash.
+    expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, 'id']);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
   });
 });

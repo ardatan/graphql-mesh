@@ -23,9 +23,8 @@ import type { QueryPlan } from '../types.js';
 import { planCanCrossEntityReuse } from './entityReuse.js';
 import {
   assignMergedRuntimeTypename,
-  promoteStitchTypename,
+  readRuntimeTypename,
   STITCH_TYPENAME_RESPONSE_KEY,
-  stampStitchTypenamesInPlace,
 } from './runtimeTypename.js';
 
 /** Plan qualifies for lean wire execute (structural, not a perf flag). */
@@ -60,8 +59,7 @@ export function leanMergeEntityIntoParent(
   subschema: Subschema,
   resolveTypename?: (prior: string | undefined, next: string | undefined) => string | undefined,
 ): void {
-  promoteStitchTypename(parent);
-  stampStitchTypenamesInPlace(entity);
+  // Caller stamps planner-marked `__stitch_typename` via selection before merge.
   for (const key in entity) {
     if (
       key === '__typename' ||
@@ -103,8 +101,8 @@ export function leanMergeEntityIntoParent(
         for (let i = 0; i < prior.length; i++) {
           const left = prior[i] as Record<string, any>;
           const right = next[i] as Record<string, any>;
-          const lt = left.__typename;
-          const rt = right.__typename;
+          const lt = readRuntimeTypename(left);
+          const rt = readRuntimeTypename(right);
           if (lt != null && rt != null && lt !== rt) {
             // First-writer wins (matches mergeShareableArrays).
             continue;
@@ -116,8 +114,8 @@ export function leanMergeEntityIntoParent(
     }
     parent[key] = next;
   }
-  const priorTypename = parent.__typename as string | undefined;
-  const resultTypename = entity.__typename as string | undefined;
+  const priorTypename = readRuntimeTypename(parent);
+  const resultTypename = readRuntimeTypename(entity);
   if (resolveTypename) {
     assignMergedRuntimeTypename(parent, resolveTypename(priorTypename, resultTypename));
   } else {
@@ -137,7 +135,6 @@ export function leanStampRootValue(value: any, subschema: Subschema): any {
     }
     return value;
   }
-  promoteStitchTypename(value as Record<string, unknown>);
   (value as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
   return value;
 }
