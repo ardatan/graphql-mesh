@@ -46,6 +46,11 @@ describe('partitionSelectionsForSubschema sibling typename reservation', () => {
       type Book {
         id: ID!
         title: String
+        child: Child
+      }
+      type Child {
+        id: ID!
+        x: String
       }
     `,
   });
@@ -233,5 +238,93 @@ describe('partitionSelectionsForSubschema sibling typename reservation', () => {
     const printed = available.map(sel => print(sel).replace(/\s+/g, ' ').trim()).join(' ');
     // Fragment book must not reuse __stitch_typename for the inject alias.
     expect(printed).toContain(`${STITCH_TYPENAME_RESPONSE_KEY}_2`);
+  });
+
+  it('reserves descendant client __stitch_typename across same-key parent occurrences', () => {
+    const { available } = partitionViewer([
+      bookField({
+        kind: Kind.SELECTION_SET,
+        selections: [
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: 'child' },
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'id' },
+                  alias: { kind: Kind.NAME, value: '__typename' },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      bookField({
+        kind: Kind.SELECTION_SET,
+        selections: [
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: 'child' },
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'id' },
+                  alias: { kind: Kind.NAME, value: STITCH_TYPENAME_RESPONSE_KEY },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    ]);
+    const printed = printedBookSets(available).join(' ');
+    // Nested child inject must not reuse the sibling's client __stitch_typename key.
+    expect(printed).toContain(`${STITCH_TYPENAME_RESPONSE_KEY}_2`);
+  });
+
+  it('reserves descendant client __typename across same-key parent occurrences', () => {
+    const { available } = partitionViewer([
+      bookField({
+        kind: Kind.SELECTION_SET,
+        selections: [
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: 'child' },
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'x' } }],
+            },
+          },
+        ],
+      }),
+      bookField({
+        kind: Kind.SELECTION_SET,
+        selections: [
+          {
+            kind: Kind.FIELD,
+            name: { kind: Kind.NAME, value: 'child' },
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'id' },
+                  alias: { kind: Kind.NAME, value: '__typename' },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    ]);
+    const printed = printedBookSets(available).join(' ');
+    // Merged book.child keeps client __typename: id and injects under the private alias.
+    expect(printed).toContain('__typename: id');
+    expect(printed).toContain('x');
+    expect(printed).toContain(`${STITCH_TYPENAME_RESPONSE_KEY}: __typename`);
   });
 });

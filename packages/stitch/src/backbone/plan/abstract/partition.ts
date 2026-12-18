@@ -48,7 +48,12 @@ import { expandAbstractSelectionsForSubschema } from './expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
 
 /**
- * Nested response keys under sibling occurrences of the same parent field key.
+ * Nested response keys under sibling occurrences along a response-key path.
+ * A single-segment path (`['book']`) matches the prior direct-child contract.
+ * Longer paths (`['book', 'child']`) follow every same-key parent occurrence
+ * then collect the leaf field's direct keys, so nested `ensureTypename` sees
+ * reservations from sibling `book { child { … } }` occurrences.
+ *
  * Walks inline fragments and named spreads so reservation crosses fragment
  * boundaries in the parent selection.
  *
@@ -60,11 +65,15 @@ import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
  */
 function siblingOccurrenceNestedResponseKeys(
   available: readonly SelectionNode[],
-  responseKey: string,
+  responsePath: string | readonly string[],
   fragments: Record<string, FragmentDefinitionNode>,
 ): Set<string> {
+  const path = typeof responsePath === 'string' ? [responsePath] : responsePath;
   const keys = new Set<string>();
-  const collect = (ss: SelectionSetNode | undefined): void => {
+  if (path.length === 0) {
+    return keys;
+  }
+  const collectDirect = (ss: SelectionSetNode | undefined): void => {
     if (ss == null) {
       return;
     }
@@ -83,27 +92,39 @@ function siblingOccurrenceNestedResponseKeys(
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
-        collect(sel.selectionSet);
+        collectDirect(sel.selectionSet);
         continue;
       }
       if (sel.kind === Kind.FRAGMENT_SPREAD) {
         const frag = fragments[sel.name.value];
         if (frag) {
-          collect(frag.selectionSet);
+          collectDirect(frag.selectionSet);
         }
       }
     }
   };
-  const visitSiblings = (selections: readonly SelectionNode[], seenSpreads: Set<string>): void => {
+  const visitAtPath = (
+    selections: readonly SelectionNode[],
+    remaining: readonly string[],
+    seenSpreads: Set<string>,
+  ): void => {
+    const [head, ...rest] = remaining;
+    if (head == null) {
+      return;
+    }
     for (const sel of selections) {
       if (sel.kind === Kind.FIELD) {
-        if ((sel.alias?.value ?? sel.name.value) === responseKey) {
-          collect(sel.selectionSet);
+        if ((sel.alias?.value ?? sel.name.value) === head) {
+          if (rest.length === 0) {
+            collectDirect(sel.selectionSet);
+          } else if (sel.selectionSet) {
+            visitAtPath(sel.selectionSet.selections, rest, new Set());
+          }
         }
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
-        visitSiblings(sel.selectionSet.selections, seenSpreads);
+        visitAtPath(sel.selectionSet.selections, remaining, seenSpreads);
         continue;
       }
       if (sel.kind === Kind.FRAGMENT_SPREAD) {
@@ -113,12 +134,12 @@ function siblingOccurrenceNestedResponseKeys(
         seenSpreads.add(sel.name.value);
         const frag = fragments[sel.name.value];
         if (frag) {
-          visitSiblings(frag.selectionSet.selections, seenSpreads);
+          visitAtPath(frag.selectionSet.selections, remaining, seenSpreads);
         }
       }
     }
   };
-  visitSiblings(available, new Set());
+  visitAtPath(available, path, new Set());
   return keys;
 }
 
@@ -165,22 +186,37 @@ export function partitionSelectionsForSubschema(
    * Parent selection used to reserve nested response keys across sibling
    * occurrences. Fragment/spread recursion keeps the caller's root so a
    * `book` outside `... on Viewer` still reserves against the fragment's
-   * nested `book`. Nested field partitions reset (omit) this argument.
+   * nested `book`. Nested field partitions keep this root and extend
+   * {@link siblingReservationPath}.
    */
   siblingReservationRoot?: readonly SelectionNode[],
+  /**
+   * Response-key path from {@link siblingReservationRoot} to this selection
+   * set. Nested field partitions append the parent field key so reservations
+   * follow `book` → `child` across every same-key `book` occurrence.
+   */
+  siblingReservationPath?: readonly string[],
 ): { available: SelectionNode[]; unavailable: SelectionNode[] } {
   const fragments = planCtx.fragments;
   const stitchingInfo = planCtx.stitchingInfo;
   const gatewaySchema = planCtx.schema;
   const reservationScope = siblingReservationRoot ?? selectionSet.selections;
+  const reservationPath = siblingReservationPath ?? [];
   // Memoize sibling reservation walks — large operations call ensureTypename
   // for many nested fields against the same parent scope.
   const siblingReservedByKey = new Map<string, Set<string>>();
   const reservedSiblingKeys = (responseKey: string): Set<string> => {
-    let keys = siblingReservedByKey.get(responseKey);
+    const memoKey = reservationPath.length
+      ? `${reservationPath.join('\0')}\0${responseKey}`
+      : responseKey;
+    let keys = siblingReservedByKey.get(memoKey);
     if (keys == null) {
-      keys = siblingOccurrenceNestedResponseKeys(reservationScope, responseKey, fragments);
-      siblingReservedByKey.set(responseKey, keys);
+      keys = siblingOccurrenceNestedResponseKeys(
+        reservationScope,
+        [...reservationPath, responseKey],
+        fragments,
+      );
+      siblingReservedByKey.set(memoKey, keys);
     }
     return keys;
   };
@@ -666,6 +702,7 @@ export function partitionSelectionsForSubschema(
           stitchingInfo != null
             ? refinePathCandidates(stitchingInfo, typeName, selection.name.value, candidates)
             : candidates;
+        const responseKey = selection.alias?.value ?? selection.name.value;
         const nested = partitionSelectionsForSubschema(
           subschema,
           nestedTypeName,
@@ -674,11 +711,14 @@ export function partitionSelectionsForSubschema(
           nestedProvided.size ? nestedProvided : undefined,
           nestedOrigin,
           nestedCandidates,
+          // Keep the reservation root and extend the path so nested
+          // ensureTypename sees sibling keys under this field across parents.
+          reservationScope,
+          [...reservationPath, responseKey],
         );
         if (nested.available.length) {
           // Nested entities need __typename so later Flatten/entity Fetches
           // can match parents (Hive: book{__typename upc}).
-          const responseKey = selection.alias?.value ?? selection.name.value;
           // Reserve keys from every sibling occurrence of this response key in
           // the parent selection (including later gated ones), not only already
           // pushed `available` entries — otherwise an earlier inject can collide
@@ -774,8 +814,9 @@ export function partitionSelectionsForSubschema(
               providedFieldNames,
               providesOrigin,
               candidates,
-              // Keep parent sibling scope across fragment boundaries.
+              // Keep parent sibling scope and path across fragment boundaries.
               reservationScope,
+              reservationPath,
             );
             if (nested.available.length) {
               available.push({
@@ -880,8 +921,9 @@ export function partitionSelectionsForSubschema(
                 providedFieldNames,
                 providesOrigin,
                 candidates,
-                // Keep parent sibling scope across fragment boundaries.
+                // Keep parent sibling scope and path across fragment boundaries.
                 reservationScope,
+                reservationPath,
               );
               emitConcretePartitionFragments(
                 available,
@@ -940,8 +982,9 @@ export function partitionSelectionsForSubschema(
                 providedFieldNames,
                 providesOrigin,
                 candidates,
-                // Keep parent sibling scope across fragment boundaries.
+                // Keep parent sibling scope and path across fragment boundaries.
                 reservationScope,
+                reservationPath,
               );
               emitConcretePartitionFragments(
                 available,
@@ -981,8 +1024,9 @@ export function partitionSelectionsForSubschema(
             providedFieldNames,
             providesOrigin,
             candidates,
-            // Keep parent sibling scope across fragment boundaries.
+            // Keep parent sibling scope and path across fragment boundaries.
             reservationScope,
+            reservationPath,
           );
           if (nested.available.length) {
             available.push({
@@ -1055,8 +1099,9 @@ export function partitionSelectionsForSubschema(
               providedFieldNames,
               providesOrigin,
               candidates,
-              // Keep parent sibling scope across fragment boundaries.
+              // Keep parent sibling scope and path across fragment boundaries.
               reservationScope,
+              reservationPath,
             );
             if (nested.available.length) {
               available.push({
@@ -1150,8 +1195,9 @@ export function partitionSelectionsForSubschema(
                 providedFieldNames,
                 providesOrigin,
                 candidates,
-                // Keep parent sibling scope across fragment boundaries.
+                // Keep parent sibling scope and path across fragment boundaries.
                 reservationScope,
+                reservationPath,
               );
               emitConcretePartitionFragments(
                 available,
@@ -1217,8 +1263,9 @@ export function partitionSelectionsForSubschema(
                 providedFieldNames,
                 providesOrigin,
                 candidates,
-                // Keep parent sibling scope across fragment boundaries.
+                // Keep parent sibling scope and path across fragment boundaries.
                 reservationScope,
+                reservationPath,
               );
               emitConcretePartitionFragments(
                 available,
@@ -1261,8 +1308,9 @@ export function partitionSelectionsForSubschema(
           providedFieldNames,
           providesOrigin,
           candidates,
-          // Keep parent sibling scope across named spreads.
+          // Keep parent sibling scope and path across named spreads.
           reservationScope,
+          reservationPath,
         );
         if (nested.available.length) {
           available.push({

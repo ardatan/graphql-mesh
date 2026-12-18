@@ -64,4 +64,27 @@ describe('mergeRootValues typename restore', () => {
     expect(parent.__typename).toEqual({ a: 'A', b: 'B' });
     expect(readRuntimeTypename(parent)).toBe('Book');
   });
+
+  it('recursively merges nested object children under client __typename', () => {
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      nested: { a: 'A' },
+    });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      nested: { b: 'B' },
+    });
+    mergeRuntimeTypenameFrom(parent, entity, 'Book');
+    expect(parent.__typename).toEqual({ nested: { a: 'A', b: 'B' } });
+  });
+
+  it('recursively merges array children under client __typename', () => {
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      children: [{ a: 'A' }],
+    });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      children: [{ b: 'B' }],
+    });
+    mergeRuntimeTypenameFrom(parent, entity, 'Book');
+    expect(parent.__typename).toEqual({ children: [{ a: 'A', b: 'B' }] });
+    expect(Array.isArray((parent.__typename as { children: unknown }).children)).toBe(true);
+  });
 });
