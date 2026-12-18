@@ -47,11 +47,32 @@ export function selectionSetOf(selections: readonly SelectionNode[]): SelectionS
   };
 }
 
+/**
+ * True when this object scope already owns `responseKey` via a direct field or a
+ * same-scope inline fragment. Does not walk into nested field selection sets.
+ */
+function selectionSetOwnsResponseKey(selectionSet: SelectionSetNode, responseKey: string): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if ((sel.alias?.value ?? sel.name.value) === responseKey) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet != null) {
+      if (selectionSetOwnsResponseKey(sel.selectionSet, responseKey)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
-  const hasTypename = selectionSet.selections.some(
-    sel => sel.kind === Kind.FIELD && sel.name.value === '__typename',
-  );
-  if (hasTypename) {
+  // Own the response key `__typename`, not only an unaliased field of that name.
+  // `type: __typename` still needs injection; `__typename: id` (including under a
+  // same-scope inline fragment) must not get a second key.
+  if (selectionSetOwnsResponseKey(selectionSet, '__typename')) {
     return selectionSet;
   }
   return selectionSetOf([TYPENAME_FIELD, ...selectionSet.selections]);
