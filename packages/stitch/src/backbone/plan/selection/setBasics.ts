@@ -191,7 +191,12 @@ export function ensureTypename(
   }
   // Client (or fragment) already owns the `__typename` response key via a
   // non-meta field — inject under a collision-free planner-marked alias.
-  if (selectionSetOwnsResponseKey(selectionSet, '__typename')) {
+  // Also alias when a sibling occurrence already claimed `__typename` (reserved),
+  // so gated siblings do not emit conflicting plain `__typename` under one key.
+  if (
+    selectionSetOwnsResponseKey(selectionSet, '__typename') ||
+    reservedResponseKeys?.has('__typename')
+  ) {
     return selectionSetOf([
       createStitchTypenameField(allocateStitchTypenameAlias(selectionSet, reservedResponseKeys)),
       ...selectionSet.selections,

@@ -251,6 +251,16 @@ export function assignMergedRuntimeTypename(
   }
 }
 
+export type MergeRuntimeTypenameOptions = {
+  /**
+   * After `mergeDeep` already combined object-valued client `__typename`
+   * children, keep the rebuilt value on `target` and only restore ownership /
+   * runtime symbols. Entity merge paths omit this so incoming object children
+   * are still merged into `target.__typename`.
+   */
+  preserveMergedClientTypename?: boolean;
+};
+
 /**
  * Merge runtime typename metadata from `source` onto `target`, preserving any
  * client-owned (or non-string) enumerable `__typename` response value.
@@ -259,6 +269,7 @@ export function mergeRuntimeTypenameFrom(
   target: Record<string, unknown>,
   source: Record<string, unknown>,
   resolvedRuntime?: string | undefined,
+  options?: MergeRuntimeTypenameOptions,
 ): void {
   const runtime =
     (typeof resolvedRuntime === 'string' ? resolvedRuntime : undefined) ??
@@ -268,16 +279,26 @@ export function mergeRuntimeTypenameFrom(
       : undefined);
 
   if (enumerableTypenameIsClientResponse(source)) {
-    // When both sides already contributed object-valued client `__typename`
-    // children, `mergeDeep` may have combined them on `target`. Keep that
-    // merged enumerable value; only stamp ownership / runtime symbols.
-    const keepMergedObject =
+    const bothObjects =
       Object.prototype.hasOwnProperty.call(target, '__typename') &&
       target.__typename != null &&
       typeof target.__typename === 'object' &&
       source.__typename != null &&
       typeof source.__typename === 'object';
-    if (!keepMergedObject) {
+    if (bothObjects && options?.preserveMergedClientTypename) {
+      // Metadata-restore path: mergeDeep already combined children on target.
+    } else if (bothObjects) {
+      // Entity path: merge incoming object-valued client `__typename` children.
+      Object.defineProperty(target, '__typename', {
+        value: {
+          ...(target.__typename as Record<string, unknown>),
+          ...(source.__typename as Record<string, unknown>),
+        },
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    } else {
       Object.defineProperty(target, '__typename', {
         value: source.__typename,
         writable: true,

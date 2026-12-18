@@ -78,10 +78,14 @@ function restoreRuntimeTypenameMetaDeep(
   seen.add(merged);
   const target = merged as Record<string, unknown>;
   if (left != null && typeof left === 'object' && !Array.isArray(left)) {
-    mergeRuntimeTypenameFrom(target, left as Record<string, unknown>);
+    mergeRuntimeTypenameFrom(target, left as Record<string, unknown>, undefined, {
+      preserveMergedClientTypename: true,
+    });
   }
   if (right != null && typeof right === 'object' && !Array.isArray(right)) {
-    mergeRuntimeTypenameFrom(target, right as Record<string, unknown>);
+    mergeRuntimeTypenameFrom(target, right as Record<string, unknown>, undefined, {
+      preserveMergedClientTypename: true,
+    });
   }
   const leftObj =
     left != null && typeof left === 'object' && !Array.isArray(left)
