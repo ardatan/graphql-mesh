@@ -156,18 +156,33 @@ function hasCoveringPlannerStitchTypename(selectionSet: SelectionSetNode): boole
 }
 
 /** Collision-free response key for a planner-injected private typename. */
-function allocateStitchTypenameAlias(selectionSet: SelectionSetNode): string {
-  if (!selectionSetOwnsResponseKey(selectionSet, STITCH_TYPENAME_RESPONSE_KEY)) {
+function allocateStitchTypenameAlias(
+  selectionSet: SelectionSetNode,
+  reservedResponseKeys?: ReadonlySet<string>,
+): string {
+  const taken = (key: string): boolean =>
+    selectionSetOwnsResponseKey(selectionSet, key) || (reservedResponseKeys?.has(key) ?? false);
+  if (!taken(STITCH_TYPENAME_RESPONSE_KEY)) {
     return STITCH_TYPENAME_RESPONSE_KEY;
   }
   let n = 2;
-  while (selectionSetOwnsResponseKey(selectionSet, `${STITCH_TYPENAME_RESPONSE_KEY}_${n}`)) {
+  while (taken(`${STITCH_TYPENAME_RESPONSE_KEY}_${n}`)) {
     n += 1;
   }
   return `${STITCH_TYPENAME_RESPONSE_KEY}_${n}`;
 }
 
-export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
+/**
+ * Ensure a concrete typename selection is present.
+ *
+ * @param reservedResponseKeys - Response keys already claimed by sibling
+ *   occurrences of the same parent field (gated duplicates). Allocation must
+ *   avoid colliding with those keys so merged same-key selections stay valid.
+ */
+export function ensureTypename(
+  selectionSet: SelectionSetNode,
+  reservedResponseKeys?: ReadonlySet<string>,
+): SelectionSetNode {
   if (
     hasUnconditionalCanonicalTypename(selectionSet) ||
     hasCoveringPlannerStitchTypename(selectionSet)
@@ -178,7 +193,7 @@ export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode
   // non-meta field — inject under a collision-free planner-marked alias.
   if (selectionSetOwnsResponseKey(selectionSet, '__typename')) {
     return selectionSetOf([
-      createStitchTypenameField(allocateStitchTypenameAlias(selectionSet)),
+      createStitchTypenameField(allocateStitchTypenameAlias(selectionSet, reservedResponseKeys)),
       ...selectionSet.selections,
     ]);
   }

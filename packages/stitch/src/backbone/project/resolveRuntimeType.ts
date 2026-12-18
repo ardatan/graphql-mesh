@@ -32,8 +32,9 @@ export function resolveConcreteObjectType(
   }
 
   if (meta.typeKind !== 'interface' && meta.typeKind !== 'union') {
-    if (typeof value.__typename === 'string') {
-      const t = ctx.schema.getType(value.__typename);
+    const runtime = readRuntimeTypename(value);
+    if (runtime != null) {
+      const t = ctx.schema.getType(runtime);
       return isObjectType(t) ? t : undefined;
     }
     return undefined;
@@ -51,11 +52,12 @@ export function resolveConcreteObjectType(
     }
   }
 
-  if (typeof value.__typename === 'string') {
-    const name = value.__typename;
-    const t = ctx.schema.getType(name);
+  // Skip client-owned enumerable `__typename` (readRuntimeTypename ignores it).
+  const runtime = readRuntimeTypename(value);
+  if (runtime != null) {
+    const t = ctx.schema.getType(runtime);
     if (isObjectType(t)) {
-      if (possible && !possible.includes(name)) {
+      if (possible && !possible.includes(runtime)) {
         return null;
       }
       return t;
@@ -63,7 +65,7 @@ export function resolveConcreteObjectType(
     if (t == null) {
       return null;
     }
-    // else: __typename is still an interface (@interfaceObject)
+    // else: runtime name is still an interface (@interfaceObject)
   }
 
   const abstractType = meta.abstractType;

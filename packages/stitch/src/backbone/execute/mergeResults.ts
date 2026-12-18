@@ -30,6 +30,59 @@ import {
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
+/**
+ * After mergeDeep rebuilds nested objects without Symbols, restore runtime
+ * typename metadata from the original left/right trees onto every rebuilt
+ * object (including array elements). String keys only — never walk subschema
+ * symbol graphs.
+ */
+function restoreRuntimeTypenameMetaDeep(
+  left: unknown,
+  right: unknown,
+  merged: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): void {
+  if (merged == null || typeof merged !== 'object') {
+    return;
+  }
+  if (Array.isArray(merged)) {
+    const leftArr = Array.isArray(left) ? left : [];
+    const rightArr = Array.isArray(right) ? right : [];
+    for (let i = 0; i < merged.length; i++) {
+      restoreRuntimeTypenameMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
+    }
+    return;
+  }
+  if (seen.has(merged)) {
+    return;
+  }
+  seen.add(merged);
+  const target = merged as Record<string, unknown>;
+  if (left != null && typeof left === 'object' && !Array.isArray(left)) {
+    mergeRuntimeTypenameFrom(target, left as Record<string, unknown>);
+  }
+  if (right != null && typeof right === 'object' && !Array.isArray(right)) {
+    mergeRuntimeTypenameFrom(target, right as Record<string, unknown>);
+  }
+  const leftObj =
+    left != null && typeof left === 'object' && !Array.isArray(left)
+      ? (left as Record<string, unknown>)
+      : undefined;
+  const rightObj =
+    right != null && typeof right === 'object' && !Array.isArray(right)
+      ? (right as Record<string, unknown>)
+      : undefined;
+  for (const key of Object.keys(target)) {
+    if (isDangerousObjectKey(key)) {
+      continue;
+    }
+    const child = target[key];
+    if (child != null && typeof child === 'object') {
+      restoreRuntimeTypenameMetaDeep(leftObj?.[key], rightObj?.[key], child, seen);
+    }
+  }
+}
+
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
@@ -616,17 +669,9 @@ export function mergeRootValues(existing: any, incoming: any): any {
     // Do not merge symbols via mergeDeep — Subschema graphs are cyclic.
     const merged = mergeDeep([existing, incoming], false, true, true);
     if (merged && typeof merged === 'object') {
-      // mergeDeep drops non-enumerable runtime typename stamps; restore them.
-      copyRuntimeTypenameMeta(
-        existing as Record<string, unknown>,
-        merged as Record<string, unknown>,
-      );
-      if (readRuntimeTypename(merged as Record<string, unknown>) == null) {
-        copyRuntimeTypenameMeta(
-          incoming as Record<string, unknown>,
-          merged as Record<string, unknown>,
-        );
-      }
+      // Reconcile runtime / client-owned typename metadata from the originals
+      // (never use merged.__typename to decide). Walk nested rebuilds too.
+      restoreRuntimeTypenameMetaDeep(existing, incoming, merged);
       const sourceSub =
         (existing as any)[OBJECT_SUBSCHEMA_SYMBOL] ?? (incoming as any)[OBJECT_SUBSCHEMA_SYMBOL];
       if (sourceSub) {

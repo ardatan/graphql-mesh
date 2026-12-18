@@ -37,11 +37,14 @@ export function projectAbstractObject(
   // Plain `{}` (gateway #2816): V8 fast properties on the projected response.
   const projected: Record<string, any> = {};
 
+  // Prefer RUNTIME_TYPENAME — never treat a client-owned `__typename` scalar as
+  // the concrete arm for fragment selection.
+  const runtimeName = readRuntimeTypename(value);
   const abstractArmOk = (cond: string): boolean => {
-    if (value.__typename === cond) {
+    if (runtimeName === cond) {
       return true;
     }
-    if (!value.__typename && cond) {
+    if (runtimeName == null && cond) {
       const concrete = ctx.schema.getType(cond);
       if (
         isObjectType(concrete) &&
@@ -62,20 +65,13 @@ export function projectAbstractObject(
     abstractArmOk,
   );
 
-  const parentTypeName =
-    (typeof value.__typename === 'string' ? value.__typename : undefined) ??
-    plan.typeName ??
-    abstractType?.name ??
-    'Unknown';
+  const parentTypeName = runtimeName ?? plan.typeName ?? abstractType?.name ?? 'Unknown';
 
   for (const nested of fields) {
     const hasResponseKey = Object.hasOwn(value, nested.responseKey);
     const hasFieldName = Object.hasOwn(value, nested.fieldName);
     if (nested.fieldName === '__typename') {
-      projected[nested.responseKey] =
-        readRuntimeTypename(value) ??
-        (typeof value.__typename === 'string' ? value.__typename : undefined) ??
-        plan.typeName;
+      projected[nested.responseKey] = readRuntimeTypename(value) ?? plan.typeName;
       continue;
     }
     if (!hasResponseKey && !hasFieldName) {
