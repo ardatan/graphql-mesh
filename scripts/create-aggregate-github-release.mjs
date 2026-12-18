@@ -13,6 +13,8 @@
  *   GITHUB_REPOSITORY — owner/repo (default ardatan/graphql-mesh)
  *   GITHUB_RELEASE_NAME — optional title (default: today's UTC "Month D, YYYY")
  *   GITHUB_RELEASE_TAG — optional tag (default: release-<ms>)
+ *   GITHUB_SHA — optional; set as target_commitish so the tag matches the
+ *     commit that produced the notes (workflow run SHA)
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,6 +25,23 @@ import { getPackages } from '@manypkg/get-packages';
 export const GITHUB_RELEASE_BODY_LIMIT = 125_000;
 /** Leave room for the truncation notice. */
 export const GITHUB_RELEASE_BODY_SOFT_LIMIT = 124_500;
+
+/** Visible in clipped bodies; collect-changelogs uses this to mark partial counts. */
+export const RELEASE_BODY_TRUNCATION_NOTICE =
+  '_Release notes truncated to fit GitHub’s 125000-character limit. See package CHANGELOG.md files for the full text._';
+
+/**
+ * Stable marker so reruns with the same published set can skip creating a
+ * duplicate dated Release.
+ * @param {{ name: string, version: string }[]} published
+ */
+export function publishedPackagesMarker(published) {
+  const key = [...published]
+    .map(p => `${p.name}@${p.version}`)
+    .sort()
+    .join(',');
+  return `<!-- mesh-aggregate:${key} -->`;
+}
 
 /**
  * @param {string} changelog
@@ -58,8 +77,7 @@ export function clipReleaseBody(body, limit = GITHUB_RELEASE_BODY_SOFT_LIMIT) {
   if (body.length <= limit) {
     return { body, clipped: false };
   }
-  const notice =
-    '\n\n---\n\n_Release notes truncated to fit GitHub’s 125000-character limit. See package CHANGELOG.md files for the full text._\n';
+  const notice = `\n\n---\n\n${RELEASE_BODY_TRUNCATION_NOTICE}\n`;
   const budget = Math.max(0, limit - notice.length);
   let clippedBody = body.slice(0, budget);
   // Prefer cutting on a section boundary when possible.
@@ -107,6 +125,43 @@ export async function buildAggregateReleaseBody(published, workspace) {
   return sections.join('\n\n');
 }
 
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {string} marker
+ * @returns {Promise<{ html_url: string, tag_name: string } | null>}
+ */
+export async function findReleaseWithMarker(owner, repoName, token, marker) {
+  // Recent publishes land on the first pages; scan enough to catch same-day reruns.
+  for (let page = 1; page <= 5; page++) {
+    const url = `https://api.github.com/repos/${owner}/${repoName}/releases?per_page=100&page=${page}`;
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'graphql-mesh-aggregate-release',
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`GitHub list releases ${res.status}: ${text.slice(0, 200)}`);
+    }
+    /** @type {{ html_url: string, tag_name: string, body: string | null, draft: boolean }[]} */
+    const batch = await res.json();
+    if (!Array.isArray(batch) || batch.length === 0) return null;
+    for (const release of batch) {
+      if (release.draft) continue;
+      if ((release.body || '').includes(marker)) {
+        return { html_url: release.html_url, tag_name: release.tag_name };
+      }
+    }
+    if (batch.length < 100) return null;
+  }
+  return null;
+}
+
 export async function main() {
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
   if (!token) throw new Error('GITHUB_TOKEN or GH_TOKEN is required');
@@ -123,9 +178,23 @@ export async function main() {
   const [owner, repoName] = repo.split('/');
   if (!owner || !repoName) throw new Error(`Invalid GITHUB_REPOSITORY: ${repo}`);
 
+  const marker = publishedPackagesMarker(published);
+  const existing = await findReleaseWithMarker(owner, repoName, token, marker);
+  if (existing) {
+    console.log(
+      `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
+    );
+    return;
+  }
+
   const workspace = await getPackages(process.cwd());
   const fullBody = await buildAggregateReleaseBody(published, workspace);
-  const { body, clipped } = clipReleaseBody(fullBody);
+  const prefix = `${marker}\n\n`;
+  const { body: clippedNotes, clipped } = clipReleaseBody(
+    fullBody,
+    Math.max(0, GITHUB_RELEASE_BODY_SOFT_LIMIT - prefix.length),
+  );
+  const body = `${prefix}${clippedNotes}`;
   if (body.length > GITHUB_RELEASE_BODY_LIMIT) {
     throw new Error(
       `Clipped body still exceeds GitHub limit (${body.length} > ${GITHUB_RELEASE_BODY_LIMIT})`,
@@ -134,6 +203,18 @@ export async function main() {
   const name = process.env.GITHUB_RELEASE_NAME || defaultReleaseName();
   const tag_name = process.env.GITHUB_RELEASE_TAG || `release-${Date.now()}`;
   const prerelease = published.every(p => String(p.version).includes('-'));
+  const target_commitish = process.env.GITHUB_SHA || undefined;
+
+  /** @type {Record<string, unknown>} */
+  const payload = {
+    name,
+    tag_name,
+    body,
+    draft: false,
+    prerelease,
+    make_latest: 'true',
+  };
+  if (target_commitish) payload.target_commitish = target_commitish;
 
   const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases`, {
     method: 'POST',
@@ -144,14 +225,7 @@ export async function main() {
       'User-Agent': 'graphql-mesh-aggregate-release',
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      name,
-      tag_name,
-      body,
-      draft: false,
-      prerelease,
-      make_latest: 'true',
-    }),
+    body: JSON.stringify(payload),
   });
 
   if (!res.ok) {

@@ -8,6 +8,7 @@ import {
   datedReleasesForSite,
   isDatedReleaseTag,
   normalizeReleaseMarkdown,
+  packageCountFromReleaseBody,
   parsePackageTag,
   splitAggregateReleaseBody,
 } from './collect-changelogs.mjs';
@@ -102,6 +103,23 @@ test('datedReleasesForSite keeps only release-* and skips per-package + drafts',
 
 test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
   assert.equal(normalizeReleaseMarkdown('-   Updated dependencies'), '- Updated dependencies');
+});
+
+test('packageCountFromReleaseBody prefers mesh-aggregate marker over retained headings', () => {
+  const body = [
+    '<!-- mesh-aggregate:@graphql-mesh/foo@1.0.0,@graphql-mesh/bar@2.0.0,@graphql-mesh/baz@3.0.0 -->',
+    '',
+    '## @graphql-mesh/foo@1.0.0',
+    '',
+    'kept',
+    '',
+    '---',
+    '',
+    '_Release notes truncated to fit GitHub’s 125000-character limit. See package CHANGELOG.md files for the full text._',
+  ].join('\n');
+  const counts = packageCountFromReleaseBody(body);
+  assert.equal(counts.packageCount, 3);
+  assert.equal(counts.packageCountClipped, true);
 });
 
 test('collectChangelogs writes dated fixture output into a temporary directory', async () => {

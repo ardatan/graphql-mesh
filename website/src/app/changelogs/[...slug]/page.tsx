@@ -16,6 +16,9 @@ function entryForSlug(slugParts: string[]): ChangelogRow | undefined {
 }
 
 export function generateStaticParams() {
+  // `output: 'export'` rejects an empty dynamic-params list; keep a placeholder
+  // when there are no dated Releases yet (renders via notFound below).
+  if (manifest.entries.length === 0) return [{ slug: ['__none__'] }];
   return manifest.entries.map(entry => ({
     slug: entry.slug.split('/'),
   }));
