@@ -5,6 +5,8 @@ import {
   getChangelogEntry,
   GITHUB_RELEASE_BODY_LIMIT,
   GITHUB_RELEASE_BODY_SOFT_LIMIT,
+  publishedPackagesMarker,
+  RELEASE_BODY_TRUNCATION_NOTICE,
 } from './create-aggregate-github-release.mjs';
 
 test('getChangelogEntry extracts a version section', () => {
@@ -48,4 +50,22 @@ test('clipReleaseBody truncates oversized bodies under the GitHub limit', () => 
   assert.ok(body.length <= GITHUB_RELEASE_BODY_LIMIT);
   assert.ok(body.length <= GITHUB_RELEASE_BODY_SOFT_LIMIT + 200);
   assert.match(body, /truncated/);
+  assert.match(body, new RegExp(RELEASE_BODY_TRUNCATION_NOTICE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('publishedPackagesMarker is stable regardless of input order', () => {
+  assert.equal(
+    publishedPackagesMarker([
+      { name: '@b/pkg', version: '2.0.0' },
+      { name: '@a/pkg', version: '1.0.0' },
+    ]),
+    publishedPackagesMarker([
+      { name: '@a/pkg', version: '1.0.0' },
+      { name: '@b/pkg', version: '2.0.0' },
+    ]),
+  );
+  assert.match(
+    publishedPackagesMarker([{ name: '@a/pkg', version: '1.0.0' }]),
+    /<!-- mesh-aggregate:@a\/pkg@1\.0\.0 -->/,
+  );
 });

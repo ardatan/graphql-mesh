@@ -69,7 +69,11 @@ export default function ChangelogsIndexPage() {
               <span className="text-sm text-neutral-500 dark:text-neutral-400">
                 {formatDay(entry.publishedAt)}
                 {entry.packageCount > 0
-                  ? ` · ${entry.packageCount} ${entry.packageCount === 1 ? 'package' : 'packages'}`
+                  ? ` · ${entry.packageCount}${entry.packageCountClipped ? '+' : ''} ${
+                      entry.packageCount === 1 && !entry.packageCountClipped
+                        ? 'package'
+                        : 'packages'
+                    }`
                   : ''}
               </span>
             </li>

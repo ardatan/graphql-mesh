@@ -143,13 +143,47 @@ export async function fetchGithubReleases() {
   return all;
 }
 
+/** Matches scripts/create-aggregate-github-release.mjs truncation notice. */
+export const RELEASE_BODY_TRUNCATION_MARKER =
+  'Release notes truncated to fit GitHub’s 125000-character limit';
+
+/**
+ * Prefer the producer’s published-package marker when present (survives clipping
+ * of later ## sections). Falls back to counting retained headings.
+ * @param {string} body
+ * @returns {{ packageCount: number, packageCountClipped: boolean }}
+ */
+export function packageCountFromReleaseBody(body) {
+  const marker = body.match(/<!--\s*mesh-aggregate:([^>]*?)\s*-->/);
+  if (marker) {
+    const listed = marker[1]
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (listed.length > 0) {
+      const sections = splitAggregateReleaseBody(body);
+      const retained = sections.length;
+      return {
+        packageCount: listed.length,
+        packageCountClipped: retained < listed.length || body.includes(RELEASE_BODY_TRUNCATION_MARKER),
+      };
+    }
+  }
+  const sections = splitAggregateReleaseBody(body);
+  const clipped = body.includes(RELEASE_BODY_TRUNCATION_MARKER);
+  return {
+    packageCount: sections.length || 1,
+    packageCountClipped: clipped,
+  };
+}
+
 /**
  * Keep only dated aggregate Releases for the website timeline.
  * @param {{ tag_name: string, name?: string | null, body: string | null, published_at: string, html_url: string, draft?: boolean }[]} releases
- * @returns {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number }[]}
+ * @returns {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number, packageCountClipped: boolean }[]}
  */
 export function datedReleasesForSite(releases) {
-  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number }[]} */
+  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number, packageCountClipped: boolean }[]} */
   const rows = [];
   for (const release of releases) {
     if (release.draft) continue;
@@ -157,7 +191,7 @@ export function datedReleasesForSite(releases) {
     if (!isDatedReleaseTag(tag)) continue;
     const body = normalizeReleaseMarkdown(release.body || '');
     if (!body) continue;
-    const sections = splitAggregateReleaseBody(body);
+    const { packageCount, packageCountClipped } = packageCountFromReleaseBody(body);
     rows.push({
       slug: tag,
       tag,
@@ -165,7 +199,8 @@ export function datedReleasesForSite(releases) {
       publishedAt: release.published_at,
       htmlUrl: release.html_url,
       body,
-      packageCount: sections.length || 1,
+      packageCount,
+      packageCountClipped,
     });
   }
 
@@ -192,7 +227,7 @@ export async function collectChangelogs(_packagesRoot, paths = {}) {
   const releases = await fetchGithubReleases();
   const dated = datedReleasesForSite(releases);
 
-  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, bodyPath: string, packageCount: number }[]} */
+  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, bodyPath: string, packageCount: number, packageCountClipped: boolean }[]} */
   const entries = [];
 
   if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true });
@@ -209,6 +244,7 @@ export async function collectChangelogs(_packagesRoot, paths = {}) {
       htmlUrl: row.htmlUrl,
       bodyPath: relative(bodyPathBase, bodyPath).replace(/\\/g, '/'),
       packageCount: row.packageCount,
+      packageCountClipped: row.packageCountClipped,
     });
   }
 
