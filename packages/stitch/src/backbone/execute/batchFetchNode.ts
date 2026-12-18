@@ -549,8 +549,8 @@ export function executeBatchFetchNode(
                 ctx.schema,
                 node.subschema,
                 ctx,
-                aliasMeta?.selectionSet,
                 aliasMeta?.stitchKeyInjects,
+                aliasMeta?.stitchTypenameInjects,
               );
               if (prep.rememberEntities !== false) {
                 rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
@@ -586,6 +586,7 @@ export function executeBatchFetchNode(
         leafKeySelection: a.leafKeySelection,
         reuseSelection: a.reuseSelection,
         stitchKeyInjects: a.stitchKeyInjects,
+        stitchTypenameInjects: a.stitchTypenameInjects,
         nullEntityLeafNames: a.nullEntityLeafNames,
         mergeKeyNames: a.mergeKeyNames,
         allMergeKeyNames: a.allMergeKeyNames,

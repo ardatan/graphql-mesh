@@ -467,8 +467,8 @@ export function tryExecuteEntitiesBatchWithContext(
         ctx.schema,
         node.subschema,
         undefined,
-        node.selectionSet,
         node.stitchKeyInjects,
+        node.stitchTypenameInjects,
       );
       rememberEntityForReuse(
         ctx,

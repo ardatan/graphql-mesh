@@ -5,7 +5,6 @@ import {
   type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
-  type SelectionSetNode,
 } from 'graphql';
 import {
   FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
@@ -20,13 +19,13 @@ import {
 } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
-import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
+import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import {
   copyRuntimeTypenameMeta,
   mergeRuntimeTypenameFrom,
   readRuntimeTypename,
-  stampStitchTypenamesFromSelection,
+  stampStitchTypenamesFromInjects,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
@@ -415,17 +414,12 @@ export function mergeEntityIntoParent(
   schema: GraphQLSchema,
   subschema: Subschema,
   ctx?: BackboneExecutionContext,
-  nodeSelectionSet?: SelectionSetNode,
   stitchKeyInjects?: readonly StitchKeyInject[],
+  stitchTypenameInjects?: readonly StitchTypenameInject[],
 ): void {
-  // Promote planner-marked private aliases before merge so lean / classic
-  // paths read RUNTIME_TYPENAME instead of a client-owned `__typename` key.
-  if (nodeSelectionSet != null) {
-    stampStitchTypenamesFromSelection(resolverResult, nodeSelectionSet, {
-      schema,
-      variableValues: ctx?.variableValues,
-    });
-  }
+  // Promote plan-compiled private typename aliases before merge so lean /
+  // classic paths read RUNTIME_TYPENAME instead of a client-owned key.
+  stampStitchTypenamesFromInjects(resolverResult, stitchTypenameInjects, schema);
   // Lean wire + concrete entity: lean-schedule single-pass assign. Abstract
   // (interface/union) parents keep classic merge for typename / shareable-list.
   if (ctx?.leanWire === true) {
