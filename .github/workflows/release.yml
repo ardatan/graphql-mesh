@@ -58,14 +58,39 @@ jobs:
       releaseScript: release
       versionScript: 'changeset-version'
       node-version-file: .node-version
-      # Per-package Releases (not aggregate): each body is one version's notes
-      # from CHANGELOG.md, so we stay under GitHub's 125000-character limit.
-      # Aggregate previously blew that limit and failed the job after npm publish.
-      # Website /changelogs pages consume these Releases (see collect-changelogs).
-      createGithubReleases: 'true'
+      # Dated aggregates are created by github-aggregate-release (clipped for
+      # GitHub's 125000-character body limit). Built-in createGithubReleases:
+      # aggregate matches the shape but does not clip, so large publish days
+      # failed after npm publish.
+      createGithubReleases: 'false'
     secrets:
       githubToken: ${{ secrets.GITHUB_TOKEN }}
       npmToken: ${{ secrets.NODE_AUTH_TOKEN }}
+
+  github-aggregate-release:
+    name: GitHub aggregate Release (dated, clipped)
+    needs: [stable]
+    if: github.ref == 'refs/heads/master' && needs.stable.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - name: Set up env
+        uses: the-guild-org/shared-config/setup@v1
+        with:
+          node-version-file: .node-version
+      - name: Create dated aggregate Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PUBLISHED_PACKAGES: ${{ needs.stable.outputs.publishedPackages }}
+        run: |
+          # Match shared-config release-stable date title ("Month D, YYYY" UTC).
+          export GITHUB_RELEASE_NAME
+          GITHUB_RELEASE_NAME=$(date -u +"%B %-d, %Y")
+          node scripts/create-aggregate-github-release.mjs
 
   docker-hive-external-composition:
     name: Docker image (@graphql-mesh/hive-external-composition)

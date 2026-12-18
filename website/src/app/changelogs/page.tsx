@@ -3,7 +3,7 @@ import { breadcrumbLd, JsonLd } from '../../components/json-ld';
 import manifest from '../../generated/changelogs-manifest.json';
 
 const description =
-  'Package changelogs for GraphQL Mesh and related packages, from GitHub Releases.';
+  'Dated GraphQL Mesh release notes from GitHub Releases (aggregate day buckets).';
 
 export const metadata: Metadata = {
   // String title only — Nextra pageMap cannot render `{ absolute }` title objects.
@@ -16,14 +16,19 @@ export const metadata: Metadata = {
 
 type ChangelogRow = (typeof manifest.entries)[number];
 
-function packagesWithReleases(entries: ChangelogRow[]) {
-  return [...entries]
-    .filter(entry => entry.releaseCount > 0)
-    .sort((a, b) => a.name.localeCompare(b.name));
+function formatDay(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 export default function ChangelogsIndexPage() {
-  const packages = packagesWithReleases(manifest.entries);
+  const releases = [...(manifest.entries as ChangelogRow[])];
 
   return (
     <>
@@ -47,10 +52,10 @@ export default function ChangelogsIndexPage() {
           Changelogs
         </h1>
         <p className="mb-10 text-base text-neutral-600 dark:text-neutral-400">
-          Release notes from GitHub Releases (changesets), one page per published package.
+          Dated release notes from GitHub Releases (changesets aggregates).
         </p>
-        <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
-          {packages.map(entry => (
+        <ol className="divide-y divide-neutral-200 dark:divide-neutral-800">
+          {releases.map(entry => (
             <li
               key={entry.slug}
               className="flex flex-wrap items-baseline justify-between gap-2 py-3"
@@ -59,14 +64,17 @@ export default function ChangelogsIndexPage() {
                 href={`/changelogs/${entry.slug}`}
                 className="font-medium text-blue-700 underline-offset-2 hover:underline dark:text-blue-300"
               >
-                {entry.name}
+                {entry.title}
               </a>
               <span className="text-sm text-neutral-500 dark:text-neutral-400">
-                {entry.releaseCount} {entry.releaseCount === 1 ? 'release' : 'releases'}
+                {formatDay(entry.publishedAt)}
+                {entry.packageCount > 0
+                  ? ` · ${entry.packageCount} ${entry.packageCount === 1 ? 'package' : 'packages'}`
+                  : ''}
               </span>
             </li>
           ))}
-        </ul>
+        </ol>
       </main>
     </>
   );
