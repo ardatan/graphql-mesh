@@ -120,7 +120,7 @@ other Mesh templates. Do not use a raw role string path — non-booleans never m
 | `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                                                                      |
 | `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                                                                             |
 | `arrayLengthField` | Count array length as N calls (bulk mutations). Bound request rate and array size at ingress; Redis Lua expands one member per item and keeps an idempotency key per attempt.                                                                                              |
-| `when`             | Optional boolean predicate. Prefer unbraced `$context.isPremium` (must be boolean `true`). Braced `{$context.isPremium}` also works. First matching `@rateLimit` wins; omit for one unconditional fallback. See [Per-role limits](#per-role-and-conditional-limits).        |
+| `when`             | Optional boolean predicate. Prefer unbraced `$context.isPremium` (must be boolean `true`). Braced `{$context.isPremium}` also works. First matching `@rateLimit` wins; omit for one unconditional fallback. See [Per-role limits](#per-role-and-conditional-limits).       |
 | `skipIf`           | Optional boolean predicate. Prefer unbraced `$context.isAdmin`. After the rule matches, skip limiting when the value is `true` (admin bypass). Does not try later rules.                                                                                                   |
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
@@ -140,14 +140,15 @@ resolves to a string (for example `$context.role`) never matches — only boolea
 
 An e-commerce catalog exposes `Query.searchProducts`. Product wants:
 
-| Caller | Budget |
-| --- | --- |
-| Free / anonymous | 10 searches / minute |
-| Premium subscriber | 100 / minute |
-| Support admin | Unlimited (bypass) |
+| Caller             | Budget               |
+| ------------------ | -------------------- |
+| Free / anonymous   | 10 searches / minute |
+| Premium subscriber | 100 / minute         |
+| Support admin      | Unlimited (bypass)   |
 
 Auth (JWT plugin, gateway middleware, or similar) validates the token and sets booleans on context
-before execution — the same place you already attach the viewer for [authentication](/v2/guides/auth):
+before execution — the same place you already attach the viewer for
+[authentication](/v2/guides/auth):
 
 ```ts
 // After JWT verify — sketch only
@@ -233,7 +234,7 @@ export const gatewayConfig = defineGatewayConfig({
         ttl: 60_000,
         whenFn: ctx => ctx.isAdmin === true,
         skipIfFn: ctx => ctx.isAdmin === true,
-        identifier: '{context.userId}',
+        identifier: '{context.userId}'
       },
       {
         type: 'Query',
@@ -241,7 +242,7 @@ export const gatewayConfig = defineGatewayConfig({
         max: 100,
         ttl: 60_000,
         whenFn: ctx => ctx.isPremium === true,
-        identifier: '{context.userId}:{args.query}',
+        identifier: '{context.userId}:{args.query}'
       },
       {
         type: 'Query',
@@ -249,10 +250,10 @@ export const gatewayConfig = defineGatewayConfig({
         max: 10,
         ttl: 60_000,
         identifier: '{context.userId}:{args.query}',
-        message: 'Too many searches for {args.query}',
-      },
-    ],
-  },
+        message: 'Too many searches for {args.query}'
+      }
+    ]
+  }
 })
 ```
 

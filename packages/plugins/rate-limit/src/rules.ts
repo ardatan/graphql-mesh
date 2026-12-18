@@ -50,13 +50,7 @@ export function ruleMatchesWhen(
   fieldArgs: Record<string, unknown>,
   interpolatorData: Record<string, unknown>,
 ): boolean {
-  const result = evaluatePredicate(
-    rule.whenFn,
-    rule.when,
-    context,
-    fieldArgs,
-    interpolatorData,
-  );
+  const result = evaluatePredicate(rule.whenFn, rule.when, context, fieldArgs, interpolatorData);
   return result === undefined ? true : result;
 }
 

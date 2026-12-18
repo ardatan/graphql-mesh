@@ -4,10 +4,7 @@ import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
-import {
-  isRateLimitPredicateTrue,
-  normalizeRateLimitPredicateTemplate,
-} from '../src/rules.js';
+import { isRateLimitPredicateTrue, normalizeRateLimitPredicateTemplate } from '../src/rules.js';
 import { directiveSDL, graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin (per-role / conditional)', () => {

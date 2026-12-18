@@ -23,7 +23,7 @@ import { resolveBucketIdentity } from './identity.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
-import { ruleUsesParent, rulesUseParent, selectRateLimitRule } from './rules.js';
+import { rulesUseParent, ruleUsesParent, selectRateLimitRule } from './rules.js';
 
 export type {
   IdentifyFn,
