@@ -1,3 +1,7 @@
+// Overlapping executes that reuse one context object need execution-scoped
+// storage; AsyncLocalStorage is the Node primitive for that isolation.
+// eslint-disable-next-line import/no-nodejs-modules
+import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   defaultFieldResolver,
   getArgumentValues,
@@ -61,33 +65,51 @@ export default function useMeshRateLimit({
   const getRateLimitRules = createRateLimitConfigGetter(config);
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
   // Share once-per-execution context-only admit/deny between nested preflight
-  // and the resolver wrapper (abstract selections defer in preflight).
+  // and the resolver wrapper (abstract selections defer in preflight). Scoped
+  // via AsyncLocalStorage so overlapping executes that reuse one context object
+  // cannot share admissions.
   type ContextOnlyState = {
     admitted: Set<string>;
     denied: Map<string, GraphQLError>;
     inflight: Map<string, Promise<GraphQLError | undefined>>;
   };
-  const contextOnlyByContext = new WeakMap<object, ContextOnlyState>();
+  const contextOnlyAls = new AsyncLocalStorage<ContextOnlyState>();
 
-  function resetContextOnlyState(context: unknown): void {
-    if (context == null || typeof context !== 'object') {
-      return;
-    }
-    contextOnlyByContext.set(context as object, {
+  function createContextOnlyState(): ContextOnlyState {
+    return {
       admitted: new Set(),
       denied: new Map(),
       inflight: new Map(),
-    });
+    };
   }
 
-  function getContextOnlyState(context: unknown): ContextOnlyState | undefined {
-    return context != null && typeof context === 'object'
-      ? contextOnlyByContext.get(context as object)
-      : undefined;
+  function markContextOnlyAdmitted(key: string): void {
+    contextOnlyAls.getStore()?.admitted.add(key);
   }
 
-  function markContextOnlyAdmitted(context: unknown, key: string): void {
-    getContextOnlyState(context)?.admitted.add(key);
+  /**
+   * Drop list indices / list markers so matching list items share one
+   * context-only result. Keep string response keys (including aliases) so
+   * distinct locations stay distinct. Works for both runtime info paths
+   * (`users.0.secret`) and document paths from {@link getResponsePath}
+   * (`users.@.secret` or `users.secret`).
+   */
+  function normalizeResponseAncestry(path: ReadonlyArray<string | number>): string[] {
+    return path.filter((part): part is string => typeof part === 'string' && part !== '@');
+  }
+
+  function contextOnlyShareKey(
+    fieldName: string,
+    bucketKey: string,
+    cost: unknown,
+    responsePath: ReadonlyArray<string | number>,
+  ): string {
+    return JSON.stringify([
+      fieldName,
+      bucketKey,
+      String(cost ?? 1),
+      normalizeResponseAncestry(responsePath),
+    ]);
   }
 
   /**
@@ -95,11 +117,10 @@ export default function useMeshRateLimit({
    * results propagate to every sibling path; admitted keys skip re-check.
    */
   async function shareContextOnlyCheck(
-    context: unknown,
     key: string,
     run: () => Promise<GraphQLError | undefined>,
   ): Promise<GraphQLError | undefined> {
-    const state = getContextOnlyState(context);
+    const state = contextOnlyAls.getStore();
     if (!state) {
       return run();
     }
@@ -309,12 +330,13 @@ export default function useMeshRateLimit({
       (options.arrayLengthField &&
         (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)?.length) ||
       1;
-    const contextOnlyKey = JSON.stringify([
+    const responsePath = responsePathFromInfo(info.path);
+    const contextOnlyKey = contextOnlyShareKey(
       fieldName,
       getBucketKey(fieldName, identifier, fieldArgs, identityArgs, parseWindowMs(options.window)),
-      String(cost),
-    ]);
-    const responsePath = responsePathFromInfo(info.path);
+      cost,
+      responsePath,
+    );
     const message = String(
       stringInterpolator.parse(options.message ?? `Rate limit of "${fieldName}" exceeded`, data),
     );
@@ -345,7 +367,7 @@ export default function useMeshRateLimit({
     };
     // Context-only: one admit/deny per execution key (shared with preflight).
     if (!ruleUsesParent(options)) {
-      const shared = await shareContextOnlyCheck(context, contextOnlyKey, runCheck);
+      const shared = await shareContextOnlyCheck(contextOnlyKey, runCheck);
       if (shared) {
         return new GraphQLError(shared.message, {
           nodes: info.fieldNodes,
@@ -362,180 +384,186 @@ export default function useMeshRateLimit({
     onSchemaChange({ schema }) {
       wrapNestedRateLimitedFields(schema);
     },
-    async onExecute({ args, setResultAndStopExecution }) {
+    async onExecute({ args, setResultAndStopExecution, setExecuteFn, executeFn }) {
       const { schema, document, contextValue: context, variableValues } = args;
-      // Fresh admit/deny map each execution (do not reuse a prior context object).
-      resetContextOnlyState(context);
+      // Fresh admit/deny map for this execute call (ALS-scoped, not context object).
+      // Wrap execute so resolvers see the same store even when overlapping executes
+      // reuse one context object.
+      const contextOnlyState = createContextOnlyState();
+      setExecuteFn(execArgs => contextOnlyAls.run(contextOnlyState, () => executeFn(execArgs)));
       wrapNestedRateLimitedFields(schema);
-      const operation = getOperationAST(document, args.operationName);
-      if (!operation) {
-        return;
-      }
-      const coercedVariables = coerceGetVariableValuesResult(
-        getVariableValues(schema, operation.variableDefinitions ?? [], variableValues ?? {}),
-      );
-      if ('errors' in coercedVariables) {
-        // Let execution report its own coercion errors without charging a bucket.
-        return;
-      }
-      // GraphQL 17 also needs source metadata; GraphQL 16 accepts the flat map.
-      const argumentVariables = (
-        versionInfo.major >= 17
-          ? coercedVariables.variableValues
-          : coercedVariables.variableValues.coerced
-      ) as Parameters<typeof getArgumentValues>[2];
-      let executionDocument: ReturnType<typeof getExecutionDocument>;
-      try {
-        executionDocument = getExecutionDocument(document, operation, argumentVariables);
-      } catch (error) {
-        if (error instanceof RateLimitExpansionError) {
-          setResultAndStopExecution({ errors: [error] });
+      return contextOnlyAls.run(contextOnlyState, async () => {
+        const operation = getOperationAST(document, args.operationName);
+        if (!operation) {
           return;
         }
-        throw error;
-      }
-      const typeInfo = new TypeInfo(schema);
-      const checks: (() => Promise<GraphQLError | undefined>)[] = [];
-      const seenFields = new Set<string>();
-      visit(
-        executionDocument,
-        visitWithTypeInfo(typeInfo, {
-          Field(node, _key, _parent, path, ancestors) {
-            const type = typeInfo.getParentType();
-            const field = typeInfo.getFieldDef();
-            if (!type || !field) {
-              return;
-            }
-            const rules =
-              isObjectType(type) || isInterfaceType(type)
-                ? effectiveRateLimitRules(schema, type, field)
-                : getRateLimitRules(schema, type, field);
-            if (!rules) {
-              return;
-            }
-            const nested = ancestors.some(
-              ancestor =>
-                ancestor != null &&
-                !Array.isArray(ancestor) &&
-                (ancestor as { kind?: string }).kind === 'Field',
-            );
-            const responsePath = getResponsePath(
-              schema,
-              executionDocument,
-              path,
-              args.operationName,
-            );
-            const fieldArgs = getArgumentValues(field, node, argumentVariables);
-            const data = buildInterpolatorData(context, fieldArgs, {
-              root: args.rootValue,
-              type,
-              field,
-            });
-            let options: RateLimitDirectiveArgs | undefined;
-            if (nested) {
-              // Abstract parents resolve to concrete types at runtime. Defer so
-              // the wrapper applies concrete-over-interface precedence once.
-              if (isAbstractType(type)) {
+        const coercedVariables = coerceGetVariableValuesResult(
+          getVariableValues(schema, operation.variableDefinitions ?? [], variableValues ?? {}),
+        );
+        if ('errors' in coercedVariables) {
+          // Let execution report its own coercion errors without charging a bucket.
+          return;
+        }
+        // GraphQL 17 also needs source metadata; GraphQL 16 accepts the flat map.
+        const argumentVariables = (
+          versionInfo.major >= 17
+            ? coercedVariables.variableValues
+            : coercedVariables.variableValues.coerced
+        ) as Parameters<typeof getArgumentValues>[2];
+        let executionDocument: ReturnType<typeof getExecutionDocument>;
+        try {
+          executionDocument = getExecutionDocument(document, operation, argumentVariables);
+        } catch (error) {
+          if (error instanceof RateLimitExpansionError) {
+            setResultAndStopExecution({ errors: [error] });
+            return;
+          }
+          throw error;
+        }
+        const typeInfo = new TypeInfo(schema);
+        const checks: (() => Promise<GraphQLError | undefined>)[] = [];
+        const seenFields = new Set<string>();
+        visit(
+          executionDocument,
+          visitWithTypeInfo(typeInfo, {
+            Field(node, _key, _parent, path, ancestors) {
+              const type = typeInfo.getParentType();
+              const field = typeInfo.getFieldDef();
+              if (!type || !field) {
                 return;
               }
-              // Nested parents do not exist yet. Charge context-only rules once
-              // here; defer only when selection needs `$this`.
-              const decision = decideNestedPreflight(rules, context, fieldArgs, data);
-              if (decision.kind === 'defer' || decision.kind === 'none') {
+              const rules =
+                isObjectType(type) || isInterfaceType(type)
+                  ? effectiveRateLimitRules(schema, type, field)
+                  : getRateLimitRules(schema, type, field);
+              if (!rules) {
                 return;
               }
-              options = decision.rule;
-            } else {
-              options = selectRateLimitRule(rules, context, fieldArgs, data);
-              if (!options) {
-                return;
-              }
-            }
-            const { identifier, identityArgs } = resolveBucketIdentity(
-              options,
-              context,
-              fieldArgs,
-              data,
-            );
-            const fieldName = `${type.name}.${field.name}`;
-            // Capture argument effects without requiring JSON serializable scalar values.
-            const cost =
-              (options.arrayLengthField &&
-                (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)
-                  ?.length) ||
-              1;
-            const responseKey = JSON.stringify([
-              responsePath,
-              getBucketKey(
-                fieldName,
-                identifier,
-                fieldArgs,
-                identityArgs,
-                parseWindowMs(options.window),
-              ),
-              String(cost),
-            ]);
-            if (seenFields.has(responseKey)) {
-              return;
-            }
-            seenFields.add(responseKey);
-            const contextOnlyKey = JSON.stringify([
-              fieldName,
-              getBucketKey(
-                fieldName,
-                identifier,
-                fieldArgs,
-                identityArgs,
-                parseWindowMs(options.window),
-              ),
-              String(cost),
-            ]);
-            const message = String(
-              stringInterpolator.parse(
-                options.message ?? `Rate limit of "${type.name}.${field.name}" exceeded`,
-                data,
-              ),
-            );
-            checks.push(async () => {
-              const error = await checkRateLimit(
-                fieldName,
-                { args: fieldArgs, context: identifier },
-                {
-                  ...options,
-                  max: Number(options.max),
-                  // An explicit identifier or identifyFn is the complete key. Only the
-                  // default-viewer path appends identityArgs.
-                  identityArgs,
-                  message,
-                },
+              const nested = ancestors.some(
+                ancestor =>
+                  ancestor != null &&
+                  !Array.isArray(ancestor) &&
+                  (ancestor as { kind?: string }).kind === 'Field',
               );
-              if (error) {
-                return new GraphQLError(error, {
-                  nodes: [node],
-                  path: responsePath,
-                  extensions: {
-                    http: {
-                      status: 429,
-                      ...(options.window ? { headers: { 'Retry-After': options.window } } : {}),
-                    },
+              const responsePath = getResponsePath(
+                schema,
+                executionDocument,
+                path,
+                args.operationName,
+              );
+              const fieldArgs = getArgumentValues(field, node, argumentVariables);
+              const data = buildInterpolatorData(context, fieldArgs, {
+                root: args.rootValue,
+                type,
+                field,
+              });
+              let options: RateLimitDirectiveArgs | undefined;
+              if (nested) {
+                // Abstract parents resolve to concrete types at runtime. Defer so
+                // the wrapper applies concrete-over-interface precedence once.
+                if (isAbstractType(type)) {
+                  return;
+                }
+                // Nested parents do not exist yet. Charge context-only rules once
+                // here; defer only when selection needs `$this`.
+                const decision = decideNestedPreflight(rules, context, fieldArgs, data);
+                if (decision.kind === 'defer' || decision.kind === 'none') {
+                  return;
+                }
+                options = decision.rule;
+              } else {
+                options = selectRateLimitRule(rules, context, fieldArgs, data);
+                if (!options) {
+                  return;
+                }
+              }
+              const { identifier, identityArgs } = resolveBucketIdentity(
+                options,
+                context,
+                fieldArgs,
+                data,
+              );
+              const fieldName = `${type.name}.${field.name}`;
+              // Capture argument effects without requiring JSON serializable scalar values.
+              const cost =
+                (options.arrayLengthField &&
+                  (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)
+                    ?.length) ||
+                1;
+              const responseKey = JSON.stringify([
+                responsePath,
+                getBucketKey(
+                  fieldName,
+                  identifier,
+                  fieldArgs,
+                  identityArgs,
+                  parseWindowMs(options.window),
+                ),
+                String(cost),
+              ]);
+              if (seenFields.has(responseKey)) {
+                return;
+              }
+              seenFields.add(responseKey);
+              const contextOnlyKey = contextOnlyShareKey(
+                fieldName,
+                getBucketKey(
+                  fieldName,
+                  identifier,
+                  fieldArgs,
+                  identityArgs,
+                  parseWindowMs(options.window),
+                ),
+                cost,
+                responsePath,
+              );
+              const message = String(
+                stringInterpolator.parse(
+                  options.message ?? `Rate limit of "${type.name}.${field.name}" exceeded`,
+                  data,
+                ),
+              );
+              checks.push(async () => {
+                const error = await checkRateLimit(
+                  fieldName,
+                  { args: fieldArgs, context: identifier },
+                  {
+                    ...options,
+                    max: Number(options.max),
+                    // An explicit identifier or identifyFn is the complete key. Only the
+                    // default-viewer path appends identityArgs.
+                    identityArgs,
+                    message,
                   },
-                });
-              }
-              if (nested && !ruleUsesParent(options)) {
-                markContextOnlyAdmitted(context, contextOnlyKey);
-              }
-            });
-          },
-        }),
-      );
-      // Bucket queues serialize shared keys; independent checks run concurrently.
-      // Promise.all retains visit order even if cache requests finish out of order.
-      const errors = (await Promise.all(checks.map(check => check()))).filter(
-        (error): error is GraphQLError => error !== undefined,
-      );
-      if (errors.length) {
-        setResultAndStopExecution({ errors });
-      }
+                );
+                if (error) {
+                  return new GraphQLError(error, {
+                    nodes: [node],
+                    path: responsePath,
+                    extensions: {
+                      http: {
+                        status: 429,
+                        ...(options.window ? { headers: { 'Retry-After': options.window } } : {}),
+                      },
+                    },
+                  });
+                }
+                if (nested && !ruleUsesParent(options)) {
+                  markContextOnlyAdmitted(contextOnlyKey);
+                }
+              });
+            },
+          }),
+        );
+        // Bucket queues serialize shared keys; independent checks run concurrently.
+        // Promise.all retains visit order even if cache requests finish out of order.
+        const errors = (await Promise.all(checks.map(check => check()))).filter(
+          (error): error is GraphQLError => error !== undefined,
+        );
+        if (errors.length) {
+          setResultAndStopExecution({ errors });
+        }
+      });
     },
     onContextBuilding({ extendContext }) {
       extendContext({

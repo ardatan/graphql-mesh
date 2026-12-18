@@ -575,6 +575,105 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     expect((await run('{ bar }')).errors?.[0]?.message).toMatch(/exceeded/);
   });
 
+  it('overlapping executes that reuse one context keep separate admissions', async () => {
+    using cache = new InMemoryLRUCache();
+    let releaseUsers!: () => void;
+    const usersGate = new Promise<void>(resolve => {
+      releaseUsers = resolve;
+    });
+    const secret = jest.fn(() => 'secret');
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        interface Node {
+          id: ID!
+          secret: String
+            @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}", message: "limited")
+        }
+        type Query { users: [Node!]! }
+        type User implements Node {
+          id: ID!
+          secret: String
+        }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: {
+          users: async () => {
+            await usersGate;
+            return [{ __typename: 'User', id: 'a' }];
+          },
+        },
+        User: { secret },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const shared = { userId: 'u1' };
+    const { schema: s, execute } = getEnveloped(shared);
+    const run = () =>
+      execute({
+        schema: s,
+        document: parse('{ users { secret } }'),
+        contextValue: shared,
+      });
+
+    const first = run();
+    // Let A park inside the root resolver before B starts.
+    await new Promise(resolve => setImmediate(resolve));
+    const second = run();
+    releaseUsers();
+    const results = await Promise.all([first, second]);
+    const ok = results.filter(result => result.errors == null);
+    const limited = results.filter(result =>
+      result.errors?.some(error => error.message === 'limited'),
+    );
+    expect(ok).toHaveLength(1);
+    expect(limited).toHaveLength(1);
+    expect(secret).toHaveBeenCalledTimes(1);
+  });
+
+  it('aliased interface fields charge distinct context-only locations', async () => {
+    using cache = new InMemoryLRUCache();
+    const secret = jest.fn(() => 'secret');
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        interface Node {
+          id: ID!
+          secret: String
+            @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}", message: "limited")
+        }
+        type Query { user: Node! }
+        type User implements Node {
+          id: ID!
+          secret: String
+        }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: {
+          user: () => ({ __typename: 'User', id: 'a' }),
+        },
+        User: { secret },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const result = await execute({
+      schema: s,
+      document: parse('{ user { first: secret second: secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result.errors?.map(error => error.message)).toEqual(['limited']);
+    expect(result.errors?.[0]?.path).toEqual(['user', 'second']);
+    expect(result.data).toEqual({ user: { first: 'secret', second: null } });
+    expect(secret).toHaveBeenCalledTimes(1);
+  });
+
   it('when no when-clause matches, the field is unlimited', async () => {
     using cache = new InMemoryLRUCache();
     const schema = makeExecutableSchema({
