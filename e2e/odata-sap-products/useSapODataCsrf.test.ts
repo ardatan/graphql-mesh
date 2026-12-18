@@ -1,4 +1,5 @@
 import { wrapFetchWithHooks } from '@graphql-mesh/utils';
+import { FormData as WhatwgFormData } from '@whatwg-node/fetch';
 import {
   bufferFetchBody,
   isSapODataCsrfChallenge,
@@ -230,6 +231,18 @@ describe('useSapODataCsrf', () => {
     const headers = new Headers(buffered.headers);
     expect(headers.get('content-type')).toMatch(/^multipart\/form-data;/i);
     expect(buffered.body).toBeInstanceOf(ArrayBuffer);
+  });
+
+  it('serializes ponyfill FormData as multipart (not text/plain)', async () => {
+    const form = new WhatwgFormData();
+    form.append('a', '1');
+    // Global FormData !== @whatwg-node/fetch FormData in this runtime.
+    expect(form instanceof FormData).toBe(false);
+    const buffered = await bufferFetchBody({ method: 'POST', body: form, headers: {} });
+    const headers = new Headers(buffered.headers);
+    expect(headers.get('content-type')).toMatch(/^multipart\/form-data;/i);
+    expect(buffered.body).toBeInstanceOf(ArrayBuffer);
+    expect((buffered.body as unknown as ArrayBuffer).byteLength).toBeGreaterThan(20);
   });
 
   it('replaces same-named cookies instead of appending duplicates', () => {

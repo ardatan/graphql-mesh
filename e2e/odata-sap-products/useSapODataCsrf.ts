@@ -1,4 +1,5 @@
 import type { GatewayPlugin } from '@graphql-hive/gateway';
+import { Response as FetchResponse } from '@whatwg-node/fetch';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MERGE']);
 
@@ -220,7 +221,9 @@ export async function bufferFetchBody<T extends { body?: BodyInit | null; header
     throw abortReason(signal);
   }
 
-  const serialized = new Response(body);
+  // Use the same fetch stack Response as Hive Gateway. A mismatched FormData
+  // ponyfill passed to the wrong Response ctor can serialize as text/plain.
+  const serialized = new FetchResponse(body);
   const generatedType = serialized.headers.get('content-type');
   const stream = serialized.body;
   const ab = stream
