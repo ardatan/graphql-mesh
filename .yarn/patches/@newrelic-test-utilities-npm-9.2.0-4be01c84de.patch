@@ -1,0 +1,22 @@
+diff --git a/lib/util.js b/lib/util.js
+index e9173403b4a1df741eec17ae7a9a24b7a8adf082..29ec0a1e43e8c6b9600a4a252e0f6344f11df5c3 100644
+--- a/lib/util.js
++++ b/lib/util.js
+@@ -8,7 +8,16 @@
+ const semver = require('semver')
+ const newRelicLoc = getNewRelicLocation()
+ const urltils = require(newRelicLoc + '/lib/util/urltils')
+-const clmUtils = require(newRelicLoc + '/lib/util/code-level-metrics')
++// newrelic@14.15.0 removed code-level-metrics; keep optional for older agents.
++let clmUtils
++try {
++  clmUtils = require(newRelicLoc + '/lib/util/code-level-metrics')
++} catch (err) {
++  if (err && err.code !== 'MODULE_NOT_FOUND') {
++    throw err
++  }
++  clmUtils = undefined
++}
+ const symbols = require(newRelicLoc + '/lib/symbols')
+ 
+ /**
