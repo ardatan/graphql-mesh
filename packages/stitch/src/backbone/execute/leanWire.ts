@@ -21,11 +21,7 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { isDangerousObjectKey } from '@graphql-tools/utils';
 import type { QueryPlan } from '../types.js';
 import { planCanCrossEntityReuse } from './entityReuse.js';
-import {
-  assignMergedRuntimeTypename,
-  readRuntimeTypename,
-  STITCH_TYPENAME_RESPONSE_KEY,
-} from './runtimeTypename.js';
+import { mergeRuntimeTypenameFrom, readRuntimeTypename } from './runtimeTypename.js';
 
 /** Plan qualifies for lean wire execute (structural, not a perf flag). */
 export function planEnablesLeanWire(plan: QueryPlan): boolean {
@@ -59,9 +55,10 @@ export function leanMergeEntityIntoParent(
   subschema: Subschema,
   resolveTypename?: (prior: string | undefined, next: string | undefined) => string | undefined,
 ): void {
-  // Caller stamps planner-marked `__stitch_typename` via selection before merge.
+  // Caller stamps planner-marked private aliases via selection before merge.
+  // Unmarked client `__stitch_typename` aliases are ordinary response keys.
   for (const key in entity) {
-    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY || isDangerousObjectKey(key)) {
+    if (key === '__typename' || isDangerousObjectKey(key)) {
       continue;
     }
     const next = entity[key];
@@ -112,11 +109,10 @@ export function leanMergeEntityIntoParent(
   }
   const priorTypename = readRuntimeTypename(parent);
   const resultTypename = readRuntimeTypename(entity);
-  if (resolveTypename) {
-    assignMergedRuntimeTypename(parent, resolveTypename(priorTypename, resultTypename));
-  } else {
-    assignMergedRuntimeTypename(parent, resultTypename);
-  }
+  const resolved = resolveTypename
+    ? resolveTypename(priorTypename, resultTypename)
+    : resultTypename;
+  mergeRuntimeTypenameFrom(parent, entity, resolved);
   (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
 }
 

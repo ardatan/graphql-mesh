@@ -620,7 +620,10 @@ export function executeFetchNode(
           skipDeep,
         );
         if (annotated != null) {
-          stampStitchTypenamesFromSelection(annotated, rootFieldNode.selectionSet);
+          stampStitchTypenamesFromSelection(annotated, rootFieldNode.selectionSet, {
+            schema: ctx.schema,
+            variableValues: ctx.variableValues,
+          });
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           if (fieldDef) {

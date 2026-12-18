@@ -79,11 +79,10 @@ import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
 import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
 import { prefetchPlanFor as prefetchPlanForImport } from './prefetchSchedule.js';
 import {
-  assignMergedRuntimeTypename as assignMergedRuntimeTypenameImport,
   copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
+  mergeRuntimeTypenameFrom as mergeRuntimeTypenameFromImport,
   readRuntimeTypename as readRuntimeTypenameImport,
   stampStitchTypenamesFromSelection as stampStitchTypenamesFromSelectionImport,
-  STITCH_TYPENAME_RESPONSE_KEY,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import {
@@ -116,8 +115,8 @@ const prefetchEntityFetch = prefetchEntityFetchImport;
 const executeIslandNode = executeIslandNodeImport;
 const leanStampRootValue = leanStampRootValueImport;
 const prefetchPlanFor = prefetchPlanForImport;
-const assignMergedRuntimeTypename = assignMergedRuntimeTypenameImport;
 const copyRuntimeTypenameMeta = copyRuntimeTypenameMetaImport;
+const mergeRuntimeTypenameFrom = mergeRuntimeTypenameFromImport;
 const readRuntimeTypename = readRuntimeTypenameImport;
 const stampStitchTypenamesFromSelection = stampStitchTypenamesFromSelectionImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
@@ -181,9 +180,12 @@ export function routerDeepMerge(target: any, source: any): any {
     return target;
   }
   for (const key in source) {
-    if (key === '__proto__' || key === STITCH_TYPENAME_RESPONSE_KEY) continue;
+    if (key === '__proto__') continue;
     if (key === '__typename') {
-      assignMergedRuntimeTypename(target, readRuntimeTypename(source as Record<string, unknown>));
+      mergeRuntimeTypenameFrom(
+        target as Record<string, unknown>,
+        source as Record<string, unknown>,
+      );
       continue;
     }
     target[key] = Object.hasOwn(target, key)
@@ -499,7 +501,10 @@ function runRootFetch(
       if (result.data && typeof result.data === 'object') {
         const rootSel = node.rootField?.selectionSet;
         if (rootSel != null) {
-          stampStitchTypenamesFromSelection((result.data as any)[responseKey], rootSel);
+          stampStitchTypenamesFromSelection((result.data as any)[responseKey], rootSel, {
+            schema: ctx.schema,
+            variableValues: ctx.variableValues,
+          });
         }
         if (ctx.leanWire === true) {
           // Single root field hop: assign into the plain bag (no deepMerge walk).
@@ -753,7 +758,7 @@ function leanAssignEntityFields(parent: Record<string, any>, entity: Record<stri
   // Caller stamps planner-marked private aliases via selection before assign.
   let overlap = false;
   for (const key in entity) {
-    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY || key === '__proto__') {
+    if (key === '__typename' || key === '__proto__') {
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(parent, key)) {
@@ -763,9 +768,9 @@ function leanAssignEntityFields(parent: Record<string, any>, entity: Record<stri
   }
   if (!overlap) {
     for (const key in entity) {
-      if (key === '__proto__' || key === STITCH_TYPENAME_RESPONSE_KEY) continue;
+      if (key === '__proto__') continue;
       if (key === '__typename') {
-        assignMergedRuntimeTypename(parent, readRuntimeTypename(entity));
+        mergeRuntimeTypenameFrom(parent, entity);
         continue;
       }
       parent[key] = entity[key];
@@ -941,7 +946,10 @@ function runEntityFetch(
           );
           continue;
         }
-        stampStitchTypenamesFromSelection(entity, node.selectionSet);
+        stampStitchTypenamesFromSelection(entity, node.selectionSet, {
+          schema: ctx.schema,
+          variableValues: ctx.variableValues,
+        });
         if (ctx.leanWire === true) {
           leanAssignEntityFields(parent, entity);
         } else {
@@ -1173,7 +1181,10 @@ function runBatchFetch(
             );
             continue;
           }
-          stampStitchTypenamesFromSelection(entity, prep.alias.selectionSet);
+          stampStitchTypenamesFromSelection(entity, prep.alias.selectionSet, {
+            schema: ctx.schema,
+            variableValues: ctx.variableValues,
+          });
           if (ctx.leanWire === true) {
             leanAssignEntityFields(parent, entity);
           } else {
