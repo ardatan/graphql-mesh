@@ -59,7 +59,8 @@ export default async function ChangelogPage({ params }: { params: Promise<{ slug
           techArticleLd({ title: `${entry.name} changelog`, description, path }),
           breadcrumbLd([
             { name: 'GraphQL Mesh', path: '/' },
-            { name: 'Changelogs', path: '/changelogs/compose-cli' },
+            { name: 'Changelogs', path: '/changelogs' },
+
             { name: entry.name, path },
           ]),
         ]}
@@ -69,6 +70,13 @@ export default async function ChangelogPage({ params }: { params: Promise<{ slug
         className="changelog-page mx-auto w-full max-w-3xl px-4 py-10 md:px-8"
       >
         <p className="mb-3 text-sm text-neutral-500 dark:text-neutral-400">
+          <a
+            href="/changelogs"
+            className="font-medium text-blue-700 underline underline-offset-2 hover:no-underline dark:text-blue-300"
+          >
+            All package changelogs
+          </a>
+          {' · '}
           <a
             href={releasesUrl}
             className="font-medium text-blue-700 underline underline-offset-2 hover:no-underline dark:text-blue-300"
