@@ -76,6 +76,41 @@ describe('mergeRootValues typename restore', () => {
     expect(parent.__typename).toEqual({ nested: { a: 'A', b: 'B' } });
   });
 
+  it('preserves nested runtime metadata when recursively merging client __typename', () => {
+    const leftNested = stampClientOwned(stampRuntime({ a: 'A' }, 'User'), 'u1');
+    const rightNested = stampClientOwned(stampRuntime({ b: 'B' }, 'User'), 'u1');
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      nested: leftNested,
+    });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      nested: rightNested,
+    });
+    mergeRuntimeTypenameFrom(parent, entity, 'Book');
+    const nested = (parent.__typename as { nested: Record<string, unknown> }).nested;
+    expect(nested).toEqual({ a: 'A', b: 'B', __typename: 'u1' });
+    expect(readRuntimeTypename(nested)).toBe('User');
+    expect((nested as Record<PropertyKey, unknown>)[CLIENT_OWNED_TYPENAME_KEY]).toBe(true);
+  });
+
+  it('skips dangerous keys when recursively merging client __typename objects', () => {
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      safe: 'ok',
+    });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {});
+    Object.defineProperty(entity.__typename as object, '__proto__', {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    mergeRuntimeTypenameFrom(parent, entity, 'Book');
+    expect(Object.prototype.hasOwnProperty.call(parent.__typename as object, '__proto__')).toBe(
+      false,
+    );
+    expect(parent.__typename).toEqual({ safe: 'ok' });
+    expect(({} as any).polluted).toBeUndefined();
+  });
+
   it('recursively merges array children under client __typename', () => {
     const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
       children: [{ a: 'A' }],
@@ -86,5 +121,19 @@ describe('mergeRootValues typename restore', () => {
     mergeRuntimeTypenameFrom(parent, entity, 'Book');
     expect(parent.__typename).toEqual({ children: [{ a: 'A', b: 'B' }] });
     expect(Array.isArray((parent.__typename as { children: unknown }).children)).toBe(true);
+  });
+
+  it('preserves runtime metadata on recursively merged array elements', () => {
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      children: [stampClientOwned(stampRuntime({ a: 'A' }, 'User'), 'u1')],
+    });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      children: [stampClientOwned(stampRuntime({ b: 'B' }, 'User'), 'u1')],
+    });
+    mergeRuntimeTypenameFrom(parent, entity, 'Book');
+    const child = (parent.__typename as { children: Array<Record<string, unknown>> }).children[0]!;
+    expect(child).toEqual({ a: 'A', b: 'B', __typename: 'u1' });
+    expect(readRuntimeTypename(child)).toBe('User');
+    expect((child as Record<PropertyKey, unknown>)[CLIENT_OWNED_TYPENAME_KEY]).toBe(true);
   });
 });

@@ -571,6 +571,7 @@ export function partitionSelectionsForSubschema(
               // do not refinePathCandidates / multi-candidate prune (would
               // strip exclusive OnlyA.tag to __typename while author still
               // needs the real field).
+              const depKey = dep.alias?.value ?? dep.name.value;
               const nestedDep = partitionSelectionsForSubschema(
                 subschema,
                 depReturn.name,
@@ -582,9 +583,13 @@ export function partitionSelectionsForSubschema(
                   parentFieldName: dep.name.value,
                 },
                 [subschema],
+                // Keep client sibling reservations through resolve-to deps so
+                // nested ensureTypename still sees e.g. `profile → child`
+                // client-owned `__typename` keys from the parent selection.
+                reservationScope,
+                [...reservationPath, depKey],
               );
               if (nestedDep.available.length) {
-                const depKey = dep.alias?.value ?? dep.name.value;
                 const toPush: FieldNode = {
                   ...dep,
                   selectionSet: ensureTypename(
