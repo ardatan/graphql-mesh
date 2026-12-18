@@ -17,12 +17,15 @@ env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 concurrency:
-  # Push and release-refresh share one production group so an earlier push
-  # cannot upload an older changelog snapshot after the refresh deploys.
-  # PR previews stay isolated by ref.
+  # Push and eligible release-refresh share one production group so an earlier
+  # push cannot upload an older changelog snapshot after the refresh deploys.
+  # Failed/cancelled release completions get a unique group so they cannot
+  # cancel an in-progress production deploy. PR previews stay isolated by ref.
   group:
     ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) ||
-    format('{0}-production', github.workflow) }}
+    (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' &&
+    format('{0}-ineligible-{1}', github.workflow, github.run_id)) || format('{0}-production',
+    github.workflow) }}
   cancel-in-progress: true
 
 permissions: write-all
@@ -30,9 +33,11 @@ permissions: write-all
 jobs:
   deployment:
     runs-on: ubuntu-latest
-    # PR: same-repo only, skip dependabot. Push/workflow_run: master production refresh.
+    # PR: same-repo only, skip dependabot. Push: master. workflow_run: same-repo
+    # successful release only (fork PRs with a master head branch must not deploy).
     if: |
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository) ||
       (github.event_name == 'push') ||
       (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
@@ -42,9 +47,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
-          ref:
-            ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha ||
-            github.sha }}
+          # workflow_run always takes current master so a delayed older release
+          # completion cannot redeploy stale site code. Changelog bodies still
+          # come from live GitHub Releases at build time.
+          ref: ${{ github.event_name == 'workflow_run' && 'master' || github.sha }}
 
       - uses: the-guild-org/shared-config/setup@v1
         name: set up env
