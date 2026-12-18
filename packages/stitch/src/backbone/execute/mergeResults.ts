@@ -23,11 +23,10 @@ import { projectDataToOperation } from '../project/projectData.js';
 import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import {
-  assignMergedRuntimeTypename,
   copyRuntimeTypenameMeta,
+  mergeRuntimeTypenameFrom,
   readRuntimeTypename,
   stampStitchTypenamesFromSelection,
-  STITCH_TYPENAME_RESPONSE_KEY,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
@@ -252,9 +251,6 @@ export function annotateValue(
     return value;
   }
   for (const key of Object.keys(value)) {
-    if (key === STITCH_TYPENAME_RESPONSE_KEY) {
-      continue;
-    }
     const child = value[key];
     if (child != null && typeof child === 'object') {
       annotateValue(child, [], subschema, seen, skipDeep);
@@ -318,8 +314,8 @@ export function mergeShareableArrays(existing: any[], incoming: any[]): any[] {
       !Array.isArray(left) &&
       !Array.isArray(right)
     ) {
-      const lt = (left as any).__typename;
-      const rt = (right as any).__typename;
+      const lt = readRuntimeTypename(left as Record<string, unknown>);
+      const rt = readRuntimeTypename(right as Record<string, unknown>);
       if (lt != null && rt != null && lt !== rt) {
         out[i] = left;
         continue;
@@ -371,7 +367,7 @@ function mergeEntityValuesInPlace(left: Record<string, any>, right: Record<strin
     if (isDangerousObjectKey(key)) {
       continue;
     }
-    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY) {
+    if (key === '__typename') {
       continue;
     }
     const lv = left[key];
@@ -398,8 +394,9 @@ function mergeEntityValuesInPlace(left: Record<string, any>, right: Record<strin
     }
     left[key] = mergeEntityValues(lv, rv);
   }
-  // Prefer an already-resolved concrete typename over interfaceObject.
-  assignMergedRuntimeTypename(left, lt != null ? lt : rt);
+  // Prefer an already-resolved concrete typename over interfaceObject; keep
+  // any client-owned enumerable `__typename` from `right`.
+  mergeRuntimeTypenameFrom(left, right, lt != null ? lt : rt);
 }
 
 /**
@@ -424,7 +421,10 @@ export function mergeEntityIntoParent(
   // Promote planner-marked private aliases before merge so lean / classic
   // paths read RUNTIME_TYPENAME instead of a client-owned `__typename` key.
   if (nodeSelectionSet != null) {
-    stampStitchTypenamesFromSelection(resolverResult, nodeSelectionSet);
+    stampStitchTypenamesFromSelection(resolverResult, nodeSelectionSet, {
+      schema,
+      variableValues: ctx?.variableValues,
+    });
   }
   // Lean wire + concrete entity: lean-schedule single-pass assign. Abstract
   // (interface/union) parents keep classic merge for typename / shareable-list.
@@ -501,7 +501,7 @@ export function mergeEntityIntoParentOne(
 ): void {
   let hasNested = false;
   for (const key in resolverResult) {
-    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY) {
+    if (key === '__typename') {
       continue;
     }
     const v = resolverResult[key];
@@ -514,17 +514,14 @@ export function mergeEntityIntoParentOne(
   const resultTypename = readRuntimeTypename(resolverResult);
   if (!hasNested) {
     for (const key in resolverResult) {
-      if (
-        isDangerousObjectKey(key) ||
-        key === '__typename' ||
-        key === STITCH_TYPENAME_RESPONSE_KEY
-      ) {
+      if (isDangerousObjectKey(key) || key === '__typename') {
         continue;
       }
       parent[key] = resolverResult[key];
     }
-    assignMergedRuntimeTypename(
+    mergeRuntimeTypenameFrom(
       parent,
+      resolverResult,
       resolveMergedTypename(priorTypename, resultTypename, schema),
     );
     stampSubschema(parent, subschema, undefined, skipDeep);
@@ -535,7 +532,7 @@ export function mergeEntityIntoParentOne(
   // parents that only hold identity leaves from an earlier hop.
   let keyOverlap = false;
   for (const key in resolverResult) {
-    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY || isDangerousObjectKey(key)) {
+    if (key === '__typename' || isDangerousObjectKey(key)) {
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(parent, key)) {
@@ -545,17 +542,14 @@ export function mergeEntityIntoParentOne(
   }
   if (!keyOverlap) {
     for (const key in resolverResult) {
-      if (
-        isDangerousObjectKey(key) ||
-        key === '__typename' ||
-        key === STITCH_TYPENAME_RESPONSE_KEY
-      ) {
+      if (isDangerousObjectKey(key) || key === '__typename') {
         continue;
       }
       parent[key] = resolverResult[key];
     }
-    assignMergedRuntimeTypename(
+    mergeRuntimeTypenameFrom(
       parent,
+      resolverResult,
       resolveMergedTypename(priorTypename, resultTypename, schema),
     );
     stampSubschema(parent, subschema, undefined, skipDeep);
@@ -563,7 +557,7 @@ export function mergeEntityIntoParentOne(
       return;
     }
     for (const key in resolverResult) {
-      if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY) {
+      if (key === '__typename') {
         continue;
       }
       const v = parent[key];
@@ -576,7 +570,11 @@ export function mergeEntityIntoParentOne(
   // Overlapping keys: first-writer shareable lists + in-place deep merge
   // (avoid `{ ...parent }` + Object.assign that flips OnlyA ↔ OnlyB).
   mergeEntityValuesInPlace(parent, resolverResult);
-  assignMergedRuntimeTypename(parent, resolveMergedTypename(priorTypename, resultTypename, schema));
+  mergeRuntimeTypenameFrom(
+    parent,
+    resolverResult,
+    resolveMergedTypename(priorTypename, resultTypename, schema),
+  );
   stampSubschema(parent, subschema, undefined, skipDeep);
   // Annotate fresh nested objects from the node so later entity nodes can find
   // OBJECT_SUBSCHEMA_SYMBOL on children (root-proxy / full project only).
@@ -584,7 +582,7 @@ export function mergeEntityIntoParentOne(
     return;
   }
   for (const key in resolverResult) {
-    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY) {
+    if (key === '__typename') {
       continue;
     }
     const v = parent[key];

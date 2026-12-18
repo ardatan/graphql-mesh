@@ -102,14 +102,14 @@ describe('ensureTypename', () => {
     expect(topLevelFieldKeys(ensureTypename(input))).toEqual(['__typename', 'type', 'site']);
   });
 
-  it('does not treat an unmarked client __stitch_typename spelling as planner metadata', () => {
+  it('allocates a collision-free private alias when the client already spells __stitch_typename', () => {
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
       selections: [field('__typename', STITCH_TYPENAME_RESPONSE_KEY), field('id', '__typename')],
     };
     const out = ensureTypename(input);
     expect(topLevelFieldKeys(out)).toEqual([
-      STITCH_TYPENAME_RESPONSE_KEY,
+      `${STITCH_TYPENAME_RESPONSE_KEY}_2`,
       STITCH_TYPENAME_RESPONSE_KEY,
       '__typename',
     ]);
