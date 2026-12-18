@@ -1,5 +1,15 @@
 # @graphql-mesh/migrate-config-cli
 
+## 2.0.2
+
+### Patch Changes
+
+- [#10245](https://github.com/ardatan/graphql-mesh/pull/10245)
+  [`4f86288`](https://github.com/ardatan/graphql-mesh/commit/4f86288ccb8dae7d1e5b0db504af8befa97db0ab)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`prettier@^3.10.3` ↗︎](https://www.npmjs.com/package/prettier/v/3.10.3) (from
+    `^3.10.2`, in `dependencies`)
+
 ## 2.0.1
 
 ### Patch Changes
