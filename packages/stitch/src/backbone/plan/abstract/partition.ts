@@ -501,7 +501,8 @@ export function partitionSelectionsForSubschema(
                   ...dep,
                   selectionSet: ensureTypename(
                     selectionSetOf(nestedDep.available),
-                    siblingOccurrenceNestedResponseKeys(available, depKey),
+                    // Full parent selection (not only already-pushed available).
+                    siblingOccurrenceNestedResponseKeys(selectionSet.selections, depKey),
                   ),
                 };
                 // Isolate under __mesh_rss_* when args differ, or when merging
@@ -626,7 +627,14 @@ export function partitionSelectionsForSubschema(
           // Nested entities need __typename so later Flatten/entity Fetches
           // can match parents (Hive: book{__typename upc}).
           const responseKey = selection.alias?.value ?? selection.name.value;
-          const reserved = siblingOccurrenceNestedResponseKeys(available, responseKey);
+          // Reserve keys from every sibling occurrence of this response key in
+          // the parent selection (including later gated ones), not only already
+          // pushed `available` entries — otherwise an earlier inject can collide
+          // with a later client `__stitch_typename` leaf.
+          const reserved = siblingOccurrenceNestedResponseKeys(
+            selectionSet.selections,
+            responseKey,
+          );
           const nestedSs =
             nestedReturn && (isObjectType(nestedReturn) || isAbstractType(nestedReturn))
               ? ensureTypename(selectionSetOf(nested.available), reserved)

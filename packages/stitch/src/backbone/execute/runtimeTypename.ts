@@ -268,12 +268,23 @@ export function mergeRuntimeTypenameFrom(
       : undefined);
 
   if (enumerableTypenameIsClientResponse(source)) {
-    Object.defineProperty(target, '__typename', {
-      value: source.__typename,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
+    // When both sides already contributed object-valued client `__typename`
+    // children, `mergeDeep` may have combined them on `target`. Keep that
+    // merged enumerable value; only stamp ownership / runtime symbols.
+    const keepMergedObject =
+      Object.prototype.hasOwnProperty.call(target, '__typename') &&
+      target.__typename != null &&
+      typeof target.__typename === 'object' &&
+      source.__typename != null &&
+      typeof source.__typename === 'object';
+    if (!keepMergedObject) {
+      Object.defineProperty(target, '__typename', {
+        value: source.__typename,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
     Object.defineProperty(target, CLIENT_OWNED_TYPENAME_KEY, {
       value: true,
       writable: true,

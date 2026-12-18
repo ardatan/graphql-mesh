@@ -48,6 +48,25 @@ function restoreRuntimeTypenameMetaDeep(
   if (Array.isArray(merged)) {
     const leftArr = Array.isArray(left) ? left : [];
     const rightArr = Array.isArray(right) ? right : [];
+    // mergeDeep([a,b], …, respectArrays, respectArrayLength): equal lengths
+    // merge by index; unequal lengths concatenate (flat). Match that here.
+    const indexAligned = leftArr.length === rightArr.length && merged.length === leftArr.length;
+    if (indexAligned) {
+      for (let i = 0; i < merged.length; i++) {
+        restoreRuntimeTypenameMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
+      }
+      return;
+    }
+    if (merged.length === leftArr.length + rightArr.length) {
+      for (let i = 0; i < leftArr.length; i++) {
+        restoreRuntimeTypenameMetaDeep(leftArr[i], undefined, merged[i], seen);
+      }
+      for (let i = 0; i < rightArr.length; i++) {
+        restoreRuntimeTypenameMetaDeep(undefined, rightArr[i], merged[leftArr.length + i], seen);
+      }
+      return;
+    }
+    // Fallback: restore from whichever side has an element at this index.
     for (let i = 0; i < merged.length; i++) {
       restoreRuntimeTypenameMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
     }
