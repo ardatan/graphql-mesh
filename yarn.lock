@@ -5282,7 +5282,7 @@ __metadata:
     "@graphql-mesh/transport-mongo": "npm:0.2.1"
     "@omnigraph/mongo": "npm:0.2.1"
     graphql: "npm:^17.1.0"
-    mongoose: "npm:^9.13.4"
+    mongoose: "npm:^9.13.5"
   languageName: unknown
   linkType: soft
 
@@ -6913,7 +6913,7 @@ __metadata:
     "@graphql-mesh/mongoose": "npm:0.108.1"
     graphql: "npm:17.1.0"
     jest: "npm:30.4.2"
-    mongoose: "npm:9.13.4"
+    mongoose: "npm:9.13.5"
   languageName: unknown
   linkType: soft
 
@@ -9259,7 +9259,7 @@ __metadata:
     graphql-compose-connection: "npm:^8.2.1"
     graphql-compose-mongoose: "npm:^10.1.0"
     graphql-compose-pagination: "npm:^8.3.0"
-    mongoose: "npm:9.13.4"
+    mongoose: "npm:9.13.5"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -10237,7 +10237,7 @@ __metadata:
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.10.0"
-    mongoose: "npm:^9.13.4"
+    mongoose: "npm:^9.13.5"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -14099,7 +14099,7 @@ __metadata:
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
     mongodb: "npm:^7.10.0"
-    mongoose: "npm:^9.13.4"
+    mongoose: "npm:^9.13.5"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
     mongoose: "*"
@@ -35438,9 +35438,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mongoose@npm:9.13.4, mongoose@npm:^9.13.4":
-  version: 9.13.4
-  resolution: "mongoose@npm:9.13.4"
+"mongoose@npm:9.13.5, mongoose@npm:^9.13.5":
+  version: 9.13.5
+  resolution: "mongoose@npm:9.13.5"
   dependencies:
     "@standard-schema/spec": "npm:^1.1.0"
     kareem: "npm:3.4.1"
@@ -35449,7 +35449,7 @@ __metadata:
     mquery: "npm:6.0.1"
     ms: "npm:2.1.3"
     sift: "npm:17.1.4"
-  checksum: 10c0/aa749e7336d12e57f198fc2dff941b700d9e911efbaf49a39fb21f0234d86b5e1816156cddf52d56753649fa8df971bc954ba3313935291a0d18723b7c7b1de7
+  checksum: 10c0/05ad9961fa5c2817fe7ae77f94d117d0af4d4de4a91ba601c0620862214d2d75bc3c797b8894a452ee922e0c033697ec0181e2af3d7ca1d8998fe45502704cbb
   languageName: node
   linkType: hard
 
