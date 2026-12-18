@@ -26,12 +26,4 @@ type RateLimitTransformConfig @md {
   The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
   """
   identifier: String!
-  """
-  Boolean predicate path (prefer `$context.isPremium`; braced `{$context.isPremium}` also works). Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
-  """
-  when: String
-  """
-  Boolean predicate path (prefer `$context.isAdmin`). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
-  """
-  skipIf: String
 }

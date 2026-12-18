@@ -192,7 +192,6 @@ export interface Source {
  * Point to the handler you wish to use, it can either be a predefined handler, or a custom
  */
 export interface Handler {
-  mongoose?: MongooseHandler;
   /**
    * Handler for remote/local/third-party GraphQL schema (Any of: GraphQLHandlerHTTPConfiguration, GraphQLHandlerCodeFirstConfiguration, GraphQLHandlerMultipleHTTPConfiguration)
    */
@@ -202,6 +201,7 @@ export interface Handler {
     | GraphQLHandlerMultipleHTTPConfiguration;
   grpc?: GrpcHandler;
   jsonSchema?: JsonSchemaHandler;
+  mongoose?: MongooseHandler;
   mysql?: MySQLHandler;
   neo4j?: Neo4JHandler;
   odata?: ODataHandler;
@@ -213,137 +213,6 @@ export interface Handler {
   thrift?: ThriftHandler;
   tuql?: TuqlHandler;
   [k: string]: any;
-}
-export interface MongooseHandler {
-  connectionString?: string;
-  models?: MongooseModel[];
-  discriminators?: MongooseModel[];
-}
-export interface MongooseModel {
-  name: string;
-  path: string;
-  options?: ComposeWithMongooseOpts;
-}
-export interface ComposeWithMongooseOpts {
-  name?: string;
-  description?: string;
-  fields?: ComposeWithMongooseFieldsOpts;
-  inputType?: ComposeMongooseInputType;
-  resolvers?: TypeConverterResolversOpts;
-}
-export interface ComposeWithMongooseFieldsOpts {
-  only?: string[];
-  remove?: string[];
-  required?: string[];
-}
-export interface ComposeMongooseInputType {
-  name?: string;
-  description?: string;
-  fields?: ComposeWithMongooseFieldsOpts;
-  resolvers?: TypeConverterResolversOpts;
-}
-export interface TypeConverterResolversOpts {
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findByIds?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  findMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  updateMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeById?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  removeMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  createOne?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  createMany?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, ComposeWithMongooseResolverOpts
-   */
-  count?: boolean | ComposeWithMongooseResolverOpts;
-  /**
-   * Any of: Boolean, JSON
-   */
-  connection?:
-    | boolean
-    | {
-        [k: string]: any;
-      };
-  /**
-   * Any of: Boolean, PaginationResolverOpts
-   */
-  pagination?: boolean | PaginationResolverOpts;
-}
-export interface ComposeWithMongooseResolverOpts {
-  filter?: FilterHelperArgsOpts;
-  sort?: SortHelperArgsOpts;
-  limit?: LimitHelperArgsOpts;
-  record?: RecordHelperArgsOpts;
-  skip?: boolean;
-}
-export interface FilterHelperArgsOpts {
-  filterTypeName?: string;
-  isRequired?: boolean;
-  onlyIndexed?: boolean;
-  requiredFields?: string[];
-  /**
-   * Any of: Boolean, JSON
-   */
-  operators?:
-    | boolean
-    | {
-        [k: string]: any;
-      };
-  removeFields?: string[];
-}
-export interface SortHelperArgsOpts {
-  sortTypeName?: string;
-}
-export interface LimitHelperArgsOpts {
-  defaultValue?: number;
-}
-export interface RecordHelperArgsOpts {
-  recordTypeName?: string;
-  isRequired?: boolean;
-  removeFields?: string[];
-  requiredFields?: string[];
-}
-export interface PaginationResolverOpts {
-  perPage?: number;
 }
 export interface GraphQLHandlerHTTPConfiguration {
   /**
@@ -732,6 +601,137 @@ export interface QueryStringOptions {
    * (default: false)
    */
   jsonStringify?: boolean;
+}
+export interface MongooseHandler {
+  connectionString?: string;
+  models?: MongooseModel[];
+  discriminators?: MongooseModel[];
+}
+export interface MongooseModel {
+  name: string;
+  path: string;
+  options?: ComposeWithMongooseOpts;
+}
+export interface ComposeWithMongooseOpts {
+  name?: string;
+  description?: string;
+  fields?: ComposeWithMongooseFieldsOpts;
+  inputType?: ComposeMongooseInputType;
+  resolvers?: TypeConverterResolversOpts;
+}
+export interface ComposeWithMongooseFieldsOpts {
+  only?: string[];
+  remove?: string[];
+  required?: string[];
+}
+export interface ComposeMongooseInputType {
+  name?: string;
+  description?: string;
+  fields?: ComposeWithMongooseFieldsOpts;
+  resolvers?: TypeConverterResolversOpts;
+}
+export interface TypeConverterResolversOpts {
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  findById?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  findByIds?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  findOne?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  findMany?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  updateById?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  updateOne?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  updateMany?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  removeById?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  removeOne?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  removeMany?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  createOne?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  createMany?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, ComposeWithMongooseResolverOpts
+   */
+  count?: boolean | ComposeWithMongooseResolverOpts;
+  /**
+   * Any of: Boolean, JSON
+   */
+  connection?:
+    | boolean
+    | {
+        [k: string]: any;
+      };
+  /**
+   * Any of: Boolean, PaginationResolverOpts
+   */
+  pagination?: boolean | PaginationResolverOpts;
+}
+export interface ComposeWithMongooseResolverOpts {
+  filter?: FilterHelperArgsOpts;
+  sort?: SortHelperArgsOpts;
+  limit?: LimitHelperArgsOpts;
+  record?: RecordHelperArgsOpts;
+  skip?: boolean;
+}
+export interface FilterHelperArgsOpts {
+  filterTypeName?: string;
+  isRequired?: boolean;
+  onlyIndexed?: boolean;
+  requiredFields?: string[];
+  /**
+   * Any of: Boolean, JSON
+   */
+  operators?:
+    | boolean
+    | {
+        [k: string]: any;
+      };
+  removeFields?: string[];
+}
+export interface SortHelperArgsOpts {
+  sortTypeName?: string;
+}
+export interface LimitHelperArgsOpts {
+  defaultValue?: number;
+}
+export interface RecordHelperArgsOpts {
+  recordTypeName?: string;
+  isRequired?: boolean;
+  removeFields?: string[];
+  requiredFields?: string[];
+}
+export interface PaginationResolverOpts {
+  perPage?: number;
 }
 export interface MySQLHandler {
   /**
@@ -1533,14 +1533,6 @@ export interface RateLimitTransformConfig {
    * The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
    */
   identifier: string;
-  /**
-   * Boolean predicate path (prefer `$context.isPremium`; braced `{$context.isPremium}` also works). Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
-   */
-  when?: string;
-  /**
-   * Boolean predicate path (prefer `$context.isAdmin`). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
-   */
-  skipIf?: string;
 }
 export interface RenameTransform {
   /**
@@ -2407,7 +2399,41 @@ export interface OperationFieldPermission {
  * RateLimit plugin
  */
 export interface RateLimitPluginConfig {
-  config: RateLimitTransformConfig[];
+  config: RateLimitPluginRuleConfig[];
+}
+export interface RateLimitPluginRuleConfig {
+  /**
+   * The type name that the following field belongs to
+   */
+  type: string;
+  /**
+   * The field of the type that the rate limit is applied to
+   */
+  field: string;
+  /**
+   * The maximum number of requests that can be made in a given time period
+   */
+  max: number;
+  /**
+   * The time period in which the rate limit is applied (milliseconds)
+   */
+  ttl: number;
+  /**
+   * The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
+   */
+  identifier: string;
+  /**
+   * Error message when the limit is exceeded (Mesh string interpolator)
+   */
+  message?: string;
+  /**
+   * Boolean predicate path (prefer `$context.isPremium`; braced `{$context.isPremium}` also works). Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
+   */
+  when?: string;
+  /**
+   * Boolean predicate path (prefer `$context.isAdmin`). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
+   */
+  skipIf?: string;
 }
 export interface ResponseCacheConfig {
   /**

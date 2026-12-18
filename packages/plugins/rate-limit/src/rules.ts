@@ -71,9 +71,19 @@ export function shouldSkipRateLimit(
   return result === true;
 }
 
+function assertFiniteNonNegativeMax(max: number, source: string): number {
+  if (!Number.isFinite(max) || max < 0) {
+    throw new Error(
+      `Rate limit ${source} must return a finite non-negative number or null/undefined for unlimited`,
+    );
+  }
+  return max;
+}
+
 /**
  * Resolve the numeric max for a matched rule.
  * `maxFn` returning `null` / `undefined` means unlimited (skip).
+ * Finite `0` is kept (deny all); non-finite / negative values throw.
  */
 export function resolveRuleMax(
   rule: RateLimitDirectiveArgs,
@@ -85,9 +95,9 @@ export function resolveRuleMax(
     if (resolved == null) {
       return { skip: true };
     }
-    return { max: Number(resolved) };
+    return { max: assertFiniteNonNegativeMax(Number(resolved), 'maxFn') };
   }
-  return { max: Number(rule.max) };
+  return { max: assertFiniteNonNegativeMax(Number(rule.max), 'max') };
 }
 
 /**
@@ -136,4 +146,44 @@ export function ruleUsesParent(rule: RateLimitDirectiveArgs): boolean {
 
 export function rulesUseParent(rules: readonly RateLimitDirectiveArgs[] | undefined): boolean {
   return Boolean(rules?.some(ruleUsesParent));
+}
+
+export type NestedPreflightDecision =
+  { kind: 'defer' } | { kind: 'none' } | { kind: 'limit'; rule: RateLimitDirectiveArgs };
+
+/**
+ * Decide whether a nested field can be charged in the operation preflight.
+ * Walk rules in order without a GraphQL parent. Defer when an earlier `when` /
+ * `skipIf`, or the matched rule's `identifier` / `message`, needs `$this`.
+ * Otherwise charge (or skip) the matched context-only rule once per response path.
+ */
+export function decideNestedPreflight(
+  rules: readonly RateLimitDirectiveArgs[],
+  context: unknown,
+  fieldArgs: Record<string, unknown>,
+  interpolatorData: Record<string, unknown>,
+): NestedPreflightDecision {
+  for (const rule of rules) {
+    if (predicateUsesParent(rule.when)) {
+      return { kind: 'defer' };
+    }
+    if (!ruleMatchesWhen(rule, context, fieldArgs, interpolatorData)) {
+      continue;
+    }
+    if (predicateUsesParent(rule.skipIf)) {
+      return { kind: 'defer' };
+    }
+    if (shouldSkipRateLimit(rule, context, fieldArgs, interpolatorData)) {
+      return { kind: 'none' };
+    }
+    const max = resolveRuleMax(rule, context, fieldArgs);
+    if ('skip' in max) {
+      return { kind: 'none' };
+    }
+    if (templateUsesParent(rule.identifier) || templateUsesParent(rule.message)) {
+      return { kind: 'defer' };
+    }
+    return { kind: 'limit', rule: { ...rule, max: max.max } };
+  }
+  return { kind: 'none' };
 }
