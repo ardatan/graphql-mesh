@@ -458,7 +458,8 @@ test('generated llms-full.txt concatenates v2 Markdown twins', () => {
   const twin = fs.readFileSync(twinPath, 'utf8').trim();
   assert.ok(full.includes(twin.slice(0, 120)), 'llms-full should include agent-flow twin content');
   const siteUrl = (process.env.SITE_URL || 'https://graphql-mesh.dev').replace(/\/$/, '');
-  assert.match(full, new RegExp(`canonical: ${JSON.stringify(`${siteUrl}/v2`)}`));
+  // Literal includes: SITE_URL may contain regex metacharacters (e.g. [::1]).
+  assert.ok(full.includes(`canonical: ${JSON.stringify(`${siteUrl}/v2`)}`));
 });
 
 test('collect-changelogs and next config expose dated /changelogs timeline', () => {

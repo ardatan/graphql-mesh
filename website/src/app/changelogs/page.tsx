@@ -16,15 +16,25 @@ export const metadata: Metadata = {
 
 type ChangelogRow = (typeof manifest.entries)[number];
 
-function formatDay(iso: string) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+function formatDay(msOrIso: number | string) {
+  const d = typeof msOrIso === 'number' ? new Date(msOrIso) : new Date(msOrIso);
+  if (Number.isNaN(d.getTime())) return String(msOrIso);
   return d.toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
     timeZone: 'UTC',
   });
+}
+
+/** Prefer release-<ms> bucket day over GitHub publishedAt (backfill skew). */
+function displayDay(entry: ChangelogRow) {
+  const slug = entry.slug;
+  if (typeof slug === 'string' && /^release-\d+$/.test(slug)) {
+    const ms = Number(slug.slice('release-'.length));
+    if (Number.isFinite(ms)) return formatDay(ms);
+  }
+  return formatDay(entry.publishedAt);
 }
 
 export default function ChangelogsIndexPage() {
@@ -67,7 +77,7 @@ export default function ChangelogsIndexPage() {
                 {entry.title}
               </a>
               <span className="text-sm text-neutral-500 dark:text-neutral-400">
-                {formatDay(entry.publishedAt)}
+                {displayDay(entry)}
                 {entry.packageCount > 0
                   ? ` · ${entry.packageCount}${entry.packageCountClipped ? '+' : ''} ${
                       entry.packageCount === 1 && !entry.packageCountClipped
