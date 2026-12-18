@@ -4,6 +4,11 @@ Connectors-path coverage for parentheses entity keys, multipart `$batch`, and an
 Gateway CSRF `onFetch` helper against [mock-sap](https://pypi.org/project/mock-sap/) `0.23.0`
 (`python:3.12-slim`; no published Hub image).
 
+The gateway also installs `useAssertMultipartBatchHttpTerminator`: mock-sap is lenient about a
+missing blank line after bodiless GET `$batch` part headers, while SAP Gateway returns 400 once RFC
+2046 treats the CRLF before `--boundary` as delimiter framing. The assert plugin rejects that
+failure mode before the mock can hide it.
+
 Compose fetches **`$metadata` live** from the mock container (`{endpoint}/$metadata`) — there is no
 checked-in metadata fixture.
 
