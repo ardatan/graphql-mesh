@@ -21,6 +21,12 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { isDangerousObjectKey } from '@graphql-tools/utils';
 import type { QueryPlan } from '../types.js';
 import { planCanCrossEntityReuse } from './entityReuse.js';
+import {
+  assignMergedRuntimeTypename,
+  promoteStitchTypename,
+  STITCH_TYPENAME_RESPONSE_KEY,
+  stampStitchTypenamesInPlace,
+} from './runtimeTypename.js';
 
 /** Plan qualifies for lean wire execute (structural, not a perf flag). */
 export function planEnablesLeanWire(plan: QueryPlan): boolean {
@@ -54,8 +60,14 @@ export function leanMergeEntityIntoParent(
   subschema: Subschema,
   resolveTypename?: (prior: string | undefined, next: string | undefined) => string | undefined,
 ): void {
+  promoteStitchTypename(parent);
+  stampStitchTypenamesInPlace(entity);
   for (const key in entity) {
-    if (key === '__typename' || isDangerousObjectKey(key)) {
+    if (
+      key === '__typename' ||
+      key === STITCH_TYPENAME_RESPONSE_KEY ||
+      isDangerousObjectKey(key)
+    ) {
       continue;
     }
     const next = entity[key];
@@ -107,12 +119,9 @@ export function leanMergeEntityIntoParent(
   const priorTypename = parent.__typename as string | undefined;
   const resultTypename = entity.__typename as string | undefined;
   if (resolveTypename) {
-    const resolved = resolveTypename(priorTypename, resultTypename);
-    if (resolved != null) {
-      parent.__typename = resolved;
-    }
-  } else if (typeof resultTypename === 'string') {
-    parent.__typename = resultTypename;
+    assignMergedRuntimeTypename(parent, resolveTypename(priorTypename, resultTypename));
+  } else {
+    assignMergedRuntimeTypename(parent, resultTypename);
   }
   (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
 }
@@ -128,6 +137,7 @@ export function leanStampRootValue(value: any, subschema: Subschema): any {
     }
     return value;
   }
+  promoteStitchTypename(value as Record<string, unknown>);
   (value as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
   return value;
 }
