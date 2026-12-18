@@ -82,8 +82,8 @@ import {
   assignMergedRuntimeTypename as assignMergedRuntimeTypenameImport,
   copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
   readRuntimeTypename as readRuntimeTypenameImport,
-  STITCH_TYPENAME_RESPONSE_KEY,
   stampStitchTypenamesFromSelection as stampStitchTypenamesFromSelectionImport,
+  STITCH_TYPENAME_RESPONSE_KEY,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import {
@@ -753,11 +753,7 @@ function leanAssignEntityFields(parent: Record<string, any>, entity: Record<stri
   // Caller stamps planner-marked private aliases via selection before assign.
   let overlap = false;
   for (const key in entity) {
-    if (
-      key === '__typename' ||
-      key === STITCH_TYPENAME_RESPONSE_KEY ||
-      key === '__proto__'
-    ) {
+    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY || key === '__proto__') {
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(parent, key)) {

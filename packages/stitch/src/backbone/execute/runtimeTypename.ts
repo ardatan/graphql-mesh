@@ -11,9 +11,7 @@ export const RUNTIME_TYPENAME = Symbol.for('graphql-tools.stitch.runtimeTypename
  * Set when a planner-injected `__stitch_typename` was promoted beside an
  * existing enumerable `__typename` (client owns that key).
  */
-export const CLIENT_OWNED_TYPENAME_KEY = Symbol.for(
-  'graphql-tools.stitch.clientOwnedTypenameKey',
-);
+export const CLIENT_OWNED_TYPENAME_KEY = Symbol.for('graphql-tools.stitch.clientOwnedTypenameKey');
 
 /** Marks FieldNodes created by {@link createStitchTypenameField}. */
 export const PLANNER_STITCH_TYPENAME_INJECT = Symbol.for(

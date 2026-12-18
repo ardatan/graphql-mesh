@@ -97,10 +97,7 @@ function forEachSameScopeField(
   return false;
 }
 
-function selectionSetOwnsResponseKey(
-  selectionSet: SelectionSetNode,
-  responseKey: string,
-): boolean {
+function selectionSetOwnsResponseKey(selectionSet: SelectionSetNode, responseKey: string): boolean {
   return forEachSameScopeField(
     selectionSet,
     field => (field.alias?.value ?? field.name.value) === responseKey,
