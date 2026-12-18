@@ -41,6 +41,21 @@ describe('SAP S/4HANA-like OData V4 product service (parentheses keys, multipart
   });
 
   describe.each(['hive'] as ServeRunner[])('execute with %s', runner => {
+    const productLookup = /* GraphQL */ `
+      query {
+        a: ProductByProduct(Product: "MZ-FG-C100") {
+          Product
+          ProductType
+          ProductGroup
+          BaseUnit
+        }
+        b: ProductByProduct(Product: "MZ-RM-S200") {
+          Product
+          ProductType
+        }
+      }
+    `;
+
     it('looks up products by parentheses key (batched sibling lookups)', async () => {
       const composition = await compose({
         output: 'graphql',
@@ -51,20 +66,7 @@ describe('SAP S/4HANA-like OData V4 product service (parentheses keys, multipart
         supergraph: composition.output,
       });
       const queryResult = await execute({
-        query: /* GraphQL */ `
-          query {
-            a: ProductByProduct(Product: "MZ-FG-C100") {
-              Product
-              ProductType
-              ProductGroup
-              BaseUnit
-            }
-            b: ProductByProduct(Product: "MZ-RM-S200") {
-              Product
-              ProductType
-            }
-          }
-        `,
+        query: productLookup,
       });
       expect(queryResult.errors).toBeFalsy();
       expect(queryResult.data).toMatchObject({
@@ -80,5 +82,38 @@ describe('SAP S/4HANA-like OData V4 product service (parentheses keys, multipart
         },
       });
     });
+
+    it('refreshes CSRF after mock session expiry (403 Required) and retries once', async () => {
+      const composition = await compose({
+        output: 'graphql',
+        services: [mockSap],
+      });
+      const { execute } = await serve({
+        runner,
+        supergraph: composition.output,
+      });
+
+      const first = await execute({ query: productLookup });
+      expect(first.errors).toBeFalsy();
+      expect(first.data).toMatchObject({
+        a: { Product: 'MZ-FG-C100' },
+        b: { Product: 'MZ-RM-S200' },
+      });
+
+      // Simulate SAP session / CSRF token expiry: mock-sap drops issued tokens.
+      const reset = await fetch(`http://127.0.0.1:${mockSap.port}/_mock/reset`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ seed: 42 }),
+      });
+      expect(reset.ok).toBe(true);
+
+      const afterExpiry = await execute({ query: productLookup });
+      expect(afterExpiry.errors).toBeFalsy();
+      expect(afterExpiry.data).toMatchObject({
+        a: { Product: 'MZ-FG-C100' },
+        b: { Product: 'MZ-RM-S200' },
+      });
+    }, 120_000);
   });
 });
