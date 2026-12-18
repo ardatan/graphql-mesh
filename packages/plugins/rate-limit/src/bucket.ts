@@ -103,13 +103,14 @@ export function getBucketKey(
   identifier: string,
   args: Record<string, unknown>,
   identityArgs?: readonly string[] | null,
-  window?: string | null,
+  /** Parsed window ms so equivalent spellings share one pending queue. */
+  windowMs?: number | null,
 ) {
   // Include window so different retention policies never share one history.
   return JSON.stringify([
     identifier,
     getFieldIdentity(fieldName, identityArgs ?? [], args),
-    window ?? '',
+    windowMs ?? 0,
   ]);
 }
 
@@ -229,12 +230,15 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
   };
 
   const checkRateLimit: RateLimitCheckFn = (fieldName, params, options) => {
+    // Queue on parsed ms (same as cache hash), not the raw window string, so
+    // "1m" and "60000ms" serialize through one pending promise for get/set.
+    const windowMs = parseWindowMs(options.window);
     const bucket = getBucketKey(
       fieldName,
       params.context,
       params.args,
       options.identityArgs,
-      options.window,
+      windowMs,
     );
     const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
     const current = previous

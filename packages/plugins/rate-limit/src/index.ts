@@ -17,19 +17,14 @@ import {
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshPlugin } from '@graphql-mesh/types';
 import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
-import { createRateLimiter, getBucketKey } from './bucket.js';
+import { createRateLimiter, getBucketKey, parseWindowMs } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
 import { resolveBucketIdentity } from './identity.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
-import {
-  decideNestedPreflight,
-  rulesUseParent,
-  ruleUsesParent,
-  selectRateLimitRule,
-} from './rules.js';
+import { decideNestedPreflight, rulesUseParent, selectRateLimitRule } from './rules.js';
 
 export type {
   IdentifyFn,
@@ -55,27 +50,43 @@ export default function useMeshRateLimit({
   const getRateLimitRules = createRateLimitConfigGetter(config);
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
 
-  function parentDependentRules(
+  /**
+   * One ruleset per field: concrete (or current type) wins; inherit from an
+   * interface only when the concrete field has no rate-limit rules. Preflight
+   * and the nested wrapper must share this precedence so a field is never
+   * charged against two policies.
+   */
+  function effectiveRateLimitRules(
     schema: GraphQLSchema,
     type: GraphQLResolveInfo['parentType'],
     field: GraphQLField<unknown, unknown>,
-  ): boolean {
-    // Check concrete and interface policies. An interface `$this` rule must still
-    // wrap the concrete resolver even when the concrete field has its own
-    // parent-independent config (otherwise a deferred interface selection is lost).
-    if (rulesUseParent(getRateLimitRules(schema, type, field))) {
-      return true;
+  ): RateLimitDirectiveArgs[] | undefined {
+    const direct = getRateLimitRules(schema, type, field);
+    if (direct) {
+      return direct;
+    }
+    if (!('getInterfaces' in type) || typeof type.getInterfaces !== 'function') {
+      return undefined;
     }
     for (const iface of type.getInterfaces()) {
       const ifaceField = iface.getFields()[field.name];
       if (!ifaceField) {
         continue;
       }
-      if (rulesUseParent(getRateLimitRules(schema, iface, ifaceField))) {
-        return true;
+      const inherited = getRateLimitRules(schema, iface, ifaceField);
+      if (inherited) {
+        return inherited;
       }
     }
-    return false;
+    return undefined;
+  }
+
+  function parentDependentRules(
+    schema: GraphQLSchema,
+    type: GraphQLResolveInfo['parentType'],
+    field: GraphQLField<unknown, unknown>,
+  ): boolean {
+    return rulesUseParent(effectiveRateLimitRules(schema, type, field));
   }
 
   // Envelop calls onExecute with the schema that will run. onSchemaChange is not
@@ -117,36 +128,8 @@ export default function useMeshRateLimit({
     if (!field) {
       return undefined;
     }
-    const direct = getRateLimitRules(schema, info.parentType, field);
-    // Prefer parent-dependent rules for the wrapper path. Concrete parent-independent
-    // config must not shadow an interface policy that was deferred from preflight.
-    if (direct?.some(ruleUsesParent)) {
-      return { field, rules: direct };
-    }
-    for (const iface of info.parentType.getInterfaces()) {
-      const ifaceField = iface.getFields()[info.fieldName];
-      if (!ifaceField) {
-        continue;
-      }
-      const inherited = getRateLimitRules(schema, iface, ifaceField);
-      if (inherited?.some(ruleUsesParent)) {
-        return { field, rules: inherited };
-      }
-    }
-    if (direct) {
-      return { field, rules: direct };
-    }
-    for (const iface of info.parentType.getInterfaces()) {
-      const ifaceField = iface.getFields()[info.fieldName];
-      if (!ifaceField) {
-        continue;
-      }
-      const inherited = getRateLimitRules(schema, iface, ifaceField);
-      if (inherited) {
-        return { field, rules: inherited };
-      }
-    }
-    return undefined;
+    const rules = effectiveRateLimitRules(schema, info.parentType, field);
+    return rules ? { field, rules } : undefined;
   }
 
   function responsePathFromInfo(path: GraphQLResolveInfo['path']): Array<string | number> {
@@ -265,19 +248,10 @@ export default function useMeshRateLimit({
             if (!type || !field) {
               return;
             }
-            let rules = getRateLimitRules(schema, type, field);
-            if (!rules && (isObjectType(type) || isInterfaceType(type))) {
-              for (const iface of type.getInterfaces()) {
-                const ifaceField = iface.getFields()[field.name];
-                if (!ifaceField) {
-                  continue;
-                }
-                rules = getRateLimitRules(schema, iface, ifaceField);
-                if (rules) {
-                  break;
-                }
-              }
-            }
+            const rules =
+              isObjectType(type) || isInterfaceType(type)
+                ? effectiveRateLimitRules(schema, type, field)
+                : getRateLimitRules(schema, type, field);
             if (!rules) {
               return;
             }
@@ -329,7 +303,13 @@ export default function useMeshRateLimit({
               1;
             const responseKey = JSON.stringify([
               responsePath,
-              getBucketKey(fieldName, identifier, fieldArgs, identityArgs, options.window),
+              getBucketKey(
+                fieldName,
+                identifier,
+                fieldArgs,
+                identityArgs,
+                parseWindowMs(options.window),
+              ),
               String(cost),
             ]);
             if (seenFields.has(responseKey)) {
