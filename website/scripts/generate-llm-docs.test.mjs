@@ -460,10 +460,12 @@ test('generated llms-full.txt concatenates v2 Markdown twins', () => {
   assert.match(full, /canonical: "https:\/\/graphql-mesh\.dev\/v2"/);
 });
 
-test('collect-changelogs and next config expose /changelogs index', () => {
+test('collect-changelogs and next config expose dated /changelogs timeline', () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const nextConfig = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
   assert.match(nextConfig, /'\/changelog': '\/changelogs'/);
+  assert.match(nextConfig, /'\/changelogs\/compose-cli': '\/changelogs'/);
+  assert.match(nextConfig, /'\/changelogs\/legacy\/:path\*': '\/changelogs'/);
   assert.doesNotMatch(nextConfig, /'\/changelogs':\s*'\/changelogs\//);
   assert.ok(
     fs.existsSync(path.resolve(__dirname, '../scripts/collect-changelogs.mjs')),
@@ -474,7 +476,14 @@ test('collect-changelogs and next config expose /changelogs index', () => {
     'utf8',
   );
   assert.match(indexPage, /manifest\.entries/);
+  assert.match(indexPage, /Dated release notes/);
   assert.doesNotMatch(indexPage, /permanentRedirect/);
+  const collect = fs.readFileSync(
+    path.resolve(__dirname, '../scripts/collect-changelogs.mjs'),
+    'utf8',
+  );
+  assert.match(collect, /github-releases-dated/);
+  assert.match(collect, /isDatedReleaseTag/);
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
   assert.match(pkg.scripts.build, /collect-changelogs/);
   assert.match(pkg.scripts.dev, /collect-changelogs/);

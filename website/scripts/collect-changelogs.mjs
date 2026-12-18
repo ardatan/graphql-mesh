@@ -1,23 +1,21 @@
 /**
- * Build /changelogs/* from GitHub Releases (not local CHANGELOG.md).
+ * Build /changelogs from dated GitHub Releases (`release-*` tags).
  *
- * Release tooling (changesets + createGithubReleases: true) publishes one
- * Release per package version with clean markdown from
- * scripts/changelog-github-mesh.mjs. Historical aggregate `release-*` bodies
- * are split on `## name@version`. Old per-package `@name@version` Releases
- * are included as-is.
+ * Release tooling publishes aggregate Releases (createGithubReleases:
+ * aggregate, or Mesh's clipped creator). Bodies are package sections under
+ * `## name@version`. Per-package `@name@version` Releases are ignored for
+ * the site — only dated aggregates appear on /changelogs.
  *
  * Requires network + GITHUB_TOKEN/GH_TOKEN (GitHub caps unauthenticated
  * list results at 1000). Tests may set MESH_CHANGELOG_RELEASES_FIXTURE to a
- * JSON file of { tag_name, body, published_at, html_url, draft? }[].
+ * JSON file of { tag_name, name?, body, published_at, html_url, draft? }[].
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = join(__dirname, '..');
-const packagesDir = join(websiteRoot, '..', 'packages');
 const defaultGeneratedDir = join(websiteRoot, 'src/generated/changelogs');
 const defaultManifestPath = join(websiteRoot, 'src/generated/changelogs-manifest.json');
 const REPO = process.env.MESH_CHANGELOG_GITHUB_REPO || 'ardatan/graphql-mesh';
@@ -33,6 +31,14 @@ export function normalizeReleaseMarkdown(markdown) {
     .replace(/\\+([\[\]])/g, '$1')
     .replace(/^- {2,}/gm, '- ')
     .trim();
+}
+
+/**
+ * @param {string} tag
+ * @returns {boolean}
+ */
+export function isDatedReleaseTag(tag) {
+  return typeof tag === 'string' && /^release-\d+$/.test(tag);
 }
 
 /**
@@ -79,67 +85,14 @@ export function splitAggregateReleaseBody(body) {
 }
 
 /**
- * @param {string} a
- * @param {string} b
- */
-function compareVersionsDesc(a, b) {
-  const pa = a.split(/[.-]/).map(x => (/^\d+$/.test(x) ? Number(x) : x));
-  const pb = b.split(/[.-]/).map(x => (/^\d+$/.test(x) ? Number(x) : x));
-  const n = Math.max(pa.length, pb.length);
-  for (let i = 0; i < n; i++) {
-    const x = pa[i];
-    const y = pb[i];
-    if (x === undefined) return 1;
-    if (y === undefined) return -1;
-    if (typeof x === 'number' && typeof y === 'number') {
-      if (x !== y) return y - x;
-      continue;
-    }
-    const sx = String(x);
-    const sy = String(y);
-    if (sx !== sy) return sx < sy ? 1 : -1;
-  }
-  return 0;
-}
-
-/**
- * @typedef {{ slug: string, name: string, packageDir: string }} PackageRow
- */
-
-/**
- * @param {string} packagesRoot
- * @returns {PackageRow[]}
- */
-export function listChangelogPackages(packagesRoot) {
-  /** @type {PackageRow[]} */
-  const entries = [];
-  const walk = dir => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name === 'dist') continue;
-      const packageDir = join(dir, entry.name);
-      const manifest = join(packageDir, 'package.json');
-      if (existsSync(manifest)) {
-        const { name, private: isPrivate } = JSON.parse(readFileSync(manifest, 'utf8'));
-        if (name && !isPrivate) {
-          const slug = relative(packagesRoot, packageDir).replace(/\\/g, '/');
-          entries.push({ slug, name, packageDir });
-        }
-      }
-      walk(packageDir);
-    }
-  };
-  walk(packagesRoot);
-  return entries.sort((a, b) => a.slug.localeCompare(b.slug));
-}
-
-/**
- * @returns {Promise<{ tag_name: string, body: string | null, published_at: string, html_url: string, draft: boolean }[]>}
+ * @returns {Promise<{ tag_name: string, name: string | null, body: string | null, published_at: string, html_url: string, draft: boolean }[]>}
  */
 export async function fetchGithubReleases() {
   const fixture = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
   if (fixture) {
     return JSON.parse(readFileSync(fixture, 'utf8')).map(r => ({
       ...r,
+      name: r.name ?? null,
       draft: Boolean(r.draft),
     }));
   }
@@ -152,7 +105,7 @@ export async function fetchGithubReleases() {
     );
   }
 
-  /** @type {{ tag_name: string, body: string | null, published_at: string, html_url: string, draft: boolean }[]} */
+  /** @type {{ tag_name: string, name: string | null, body: string | null, published_at: string, html_url: string, draft: boolean }[]} */
   const all = [];
   let page = 1;
   const perPage = 100;
@@ -176,6 +129,7 @@ export async function fetchGithubReleases() {
     for (const r of batch) {
       all.push({
         tag_name: r.tag_name,
+        name: r.name ?? null,
         body: r.body,
         published_at: r.published_at,
         html_url: r.html_url,
@@ -190,110 +144,71 @@ export async function fetchGithubReleases() {
 }
 
 /**
- * @param {{ tag_name: string, body: string | null, published_at: string, html_url: string, draft?: boolean }[]} releases
- * @returns {Map<string, { version: string, content: string, publishedAt: string, htmlUrl: string }[]>}
+ * Keep only dated aggregate Releases for the website timeline.
+ * @param {{ tag_name: string, name?: string | null, body: string | null, published_at: string, html_url: string, draft?: boolean }[]} releases
+ * @returns {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number }[]}
  */
-export function releasesByPackageName(releases) {
-  /** @type {Map<string, { version: string, content: string, publishedAt: string, htmlUrl: string }[]>} */
-  const map = new Map();
-  const push = (name, version, content, publishedAt, htmlUrl) => {
-    if (!name || !version || !content.trim()) return;
-    const list = map.get(name) ?? [];
-    list.push({
-      version,
-      content: normalizeReleaseMarkdown(content),
-      publishedAt,
-      htmlUrl,
-    });
-    map.set(name, list);
-  };
-
+export function datedReleasesForSite(releases) {
+  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number }[]} */
+  const rows = [];
   for (const release of releases) {
     if (release.draft) continue;
-    const body = release.body || '';
     const tag = release.tag_name;
-    if (tag.startsWith('release-')) {
-      for (const section of splitAggregateReleaseBody(body)) {
-        push(
-          section.name,
-          section.version,
-          section.content,
-          release.published_at,
-          release.html_url,
-        );
-      }
-      continue;
-    }
-    const parsed = parsePackageTag(tag);
-    if (parsed) {
-      push(parsed.name, parsed.version, body, release.published_at, release.html_url);
-    }
-  }
-
-  for (const [name, list] of map) {
-    list.sort((a, b) => {
-      const t = Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
-      if (t !== 0) return t;
-      return compareVersionsDesc(a.version, b.version);
+    if (!isDatedReleaseTag(tag)) continue;
+    const body = normalizeReleaseMarkdown(release.body || '');
+    if (!body) continue;
+    const sections = splitAggregateReleaseBody(body);
+    rows.push({
+      slug: tag,
+      tag,
+      title: (release.name && String(release.name).trim()) || tag,
+      publishedAt: release.published_at,
+      htmlUrl: release.html_url,
+      body,
+      packageCount: sections.length || 1,
     });
-    const seen = new Set();
-    const deduped = [];
-    for (const row of list) {
-      if (seen.has(row.version)) continue;
-      seen.add(row.version);
-      deduped.push(row);
-    }
-    deduped.sort((a, b) => compareVersionsDesc(a.version, b.version));
-    map.set(name, deduped);
   }
-  return map;
+
+  rows.sort((a, b) => {
+    // Prefer release-<ms> (day / chunk order) over published_at so backfilled
+    // historical buckets sort by their day, not by when the Release was created.
+    const am = Number(a.tag.slice('release-'.length));
+    const bm = Number(b.tag.slice('release-'.length));
+    if (Number.isFinite(am) && Number.isFinite(bm) && am !== bm) return bm - am;
+    return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+  });
+  return rows;
 }
 
 /**
- * @param {{ version: string, content: string, htmlUrl: string }[]} versions
- */
-export function assemblePackageChangelog(versions) {
-  if (!versions.length) return '';
-  return versions
-    .map(v => {
-      const content = v.content.replace(/^\s*## .+\n+/, '').trim();
-      return [`## ${v.version}`, '', content].join('\n');
-    })
-    .join('\n\n')
-    .trim();
-}
-
-/**
- * @param {string} packagesRoot
+ * @param {string} [_packagesRoot] unused; kept so callers/tests can pass packagesDir
  * @param {{ generatedDir?: string, manifestPath?: string, bodyPathBase?: string }} [paths]
  */
-export async function collectChangelogs(packagesRoot = packagesDir, paths = {}) {
+export async function collectChangelogs(_packagesRoot, paths = {}) {
   const outDir = paths.generatedDir ?? defaultGeneratedDir;
   const outManifest = paths.manifestPath ?? defaultManifestPath;
   const bodyPathBase = paths.bodyPathBase ?? websiteRoot;
 
-  const packages = listChangelogPackages(packagesRoot);
   const releases = await fetchGithubReleases();
-  const byName = releasesByPackageName(releases);
+  const dated = datedReleasesForSite(releases);
 
-  /** @type {{ slug: string, name: string, bodyPath: string, releaseCount: number }[]} */
+  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, bodyPath: string, packageCount: number }[]} */
   const entries = [];
 
   if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
 
-  for (const pkg of packages) {
-    const versions = byName.get(pkg.name) ?? [];
-    const body =
-      assemblePackageChangelog(versions) || 'No GitHub Releases found for this package yet.';
-    const bodyPath = join(outDir, `${pkg.slug}.md`);
-    mkdirSync(dirname(bodyPath), { recursive: true });
-    writeFileSync(bodyPath, `${body}\n`);
+  for (const row of dated) {
+    const bodyPath = join(outDir, `${row.slug}.md`);
+    writeFileSync(bodyPath, `${row.body}\n`);
     entries.push({
-      slug: pkg.slug,
-      name: pkg.name,
+      slug: row.slug,
+      tag: row.tag,
+      title: row.title,
+      publishedAt: row.publishedAt,
+      htmlUrl: row.htmlUrl,
       bodyPath: relative(bodyPathBase, bodyPath).replace(/\\/g, '/'),
-      releaseCount: versions.length,
+      packageCount: row.packageCount,
     });
   }
 
@@ -302,15 +217,11 @@ export async function collectChangelogs(packagesRoot = packagesDir, paths = {}) 
     outManifest,
     `${JSON.stringify(
       {
-        source: 'github-releases',
+        source: 'github-releases-dated',
         repo: REPO,
         releaseCount: releases.length,
-        entries: entries.map(({ slug, name, bodyPath, releaseCount: n }) => ({
-          slug,
-          name,
-          bodyPath,
-          releaseCount: n,
-        })),
+        datedReleaseCount: entries.length,
+        entries,
       },
       null,
       2,
@@ -327,12 +238,9 @@ export async function collectChangelogs(packagesRoot = packagesDir, paths = {}) 
 }
 
 async function main() {
-  if (!existsSync(packagesDir)) {
-    throw new Error(`packages/ not found next to website/ (expected ${packagesDir})`);
-  }
-  const { count, releaseCount } = await collectChangelogs(packagesDir);
+  const { count, releaseCount } = await collectChangelogs();
   console.log(
-    `Wrote ${count} changelog pages from ${releaseCount} GitHub Releases → src/generated/changelogs/`,
+    `Wrote ${count} dated changelog pages from ${releaseCount} GitHub Releases → src/generated/changelogs/`,
   );
 }
 
