@@ -1,16 +1,16 @@
 {
   "directives": {
     "@rateLimit": {
-      "summary": "Declares a per-field rate limit (max requests in a time window, optionally keyed by a Mesh interpolation identifier).",
+      "summary": "Declares a per-field rate limit (max requests in a time window, optionally keyed by a Mesh interpolation identifier). Repeatable for role/scope-specific when-clauses.",
       "authors": {
-        "intro": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])` and `@composeDirective` so composition keeps the directive. Annotate fields that should be throttled. Without a conforming enforcer the annotation is inert. Set `identifier` as the full bucket key (include viewer identity and any args). `identifier` and `message` use the shared Mesh string interpolator (`{$request.headers...}`, `{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`).",
-        "example": "extend schema\n  @link(\n    url: \"https://specs.apollo.dev/federation/v2.6\"\n    import: [\"@composeDirective\"]\n  )\n  @link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])\n  @composeDirective(name: \"@rateLimit\")\n\ntype Query {\n  search(q: String!): [Item!]!\n    @rateLimit(\n      max: 10\n      window: \"1s\"\n      identifier: \"{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.q}\"\n      message: \"Too many searches for {$args.q}\"\n    )\n}"
+        "intro": "Import with `@link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])` and `@composeDirective` so composition keeps the directive. Annotate fields that should be throttled. Without a conforming enforcer the annotation is inert. Set `identifier` as the full bucket key (include viewer identity and any args). `identifier`, `message`, `when`, and `skipIf` use the shared Mesh string interpolator (`{$request.headers...}`, `{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`). Stack multiple `@rateLimit` annotations (repeatable): first matching `when` wins; omit `when` for an unconditional fallback. Use `skipIf` for admin/role bypass.",
+        "example": "extend schema\n  @link(\n    url: \"https://specs.apollo.dev/federation/v2.6\"\n    import: [\"@composeDirective\"]\n  )\n  @link(url: \"https://specs.graphql-mesh.dev/rate-limit/v0.1\", import: [\"@rateLimit\"])\n  @composeDirective(name: \"@rateLimit\")\n\ntype Query {\n  search(q: String!): [Item!]!\n    @rateLimit(\n      max: 100\n      window: \"1m\"\n      when: \"{$context.isPremium}\"\n      identifier: \"{$request.headers.authorization->first}:{$args.q}\"\n    )\n    @rateLimit(\n      max: 10\n      window: \"1m\"\n      skipIf: \"{$context.isAdmin}\"\n      identifier: \"{$request.headers.authorization->first}:{$args.q}\"\n      message: \"Too many searches for {$args.q}\"\n    )\n}"
       },
       "implementers": {
-        "intro": "On each annotated field resolve, compute an identity key from `identifier` (Mesh string interpolation over context, args, env, and request headers) or, for legacy schemas, from viewer identity plus `identityArgs`. Apply optional array-length cost, then allow or reject according to `max` / `window`. On reject, return a GraphQL field error using `message` when set (also interpolated).",
-        "compose": "Preserve `@rateLimit` and its args on the Supergraph.",
-        "runtime": "Enforce before or around the field resolver. Evaluate `identifier` with Mesh string interpolation (`{$request.headers...->first}`, `{$args...}`, `{$context...}`, `{$env...}`, `??` / `?!`). Track counts per field and identity key for the window; exceeding `max` fails the field. When `identifier` is set it is the whole bucket key: do not prepend default viewer identity or append `identityArgs`. Hash stored cache keys so credentials used as identifiers are not persisted in plain text.",
-        "validation": "When enforcing, require a positive `max` and a parseable `window`. When `identifier` is set, treat it as the full identity key. Without `identifier`, legacy `identityArgs` must name existing field arguments. `arrayLengthField`, when present, must name an existing array argument and applies with or without `identifier`."
+        "intro": "On each annotated field, collect all `@rateLimit` args (repeatable). Select the first rule whose `when` is absent or truthy after Mesh interpolation. If the selected rule's `skipIf` is truthy, skip limiting. Otherwise compute an identity key from `identifier` (or viewer identity plus `identityArgs`), apply optional array-length cost, then allow or reject according to `max` / `window`. On reject, return a GraphQL field error using `message` when set (also interpolated).",
+        "compose": "Preserve every `@rateLimit` and its args on the Supergraph (repeatable).",
+        "runtime": "Enforce before or around the field resolver. Evaluate `when` / `skipIf` / `identifier` with Mesh string interpolation. Whole-template booleans/numbers keep their types; string forms treat empty, false, 0, no, null, and undefined as falsy. Track counts per field and identity key for the window; exceeding `max` fails the field. When `identifier` is set it is the whole bucket key: do not prepend default viewer identity or append `identityArgs`. Hash stored cache keys so credentials used as identifiers are not persisted in plain text. At most one unconditional (no `when`) rule per field.",
+        "validation": "When enforcing a selected rule, require a positive `max` and a parseable `window`. When `identifier` is set, treat it as the full identity key. Without `identifier`, legacy `identityArgs` must name existing field arguments. `arrayLengthField`, when present, must name an existing array argument and applies with or without `identifier`."
       },
       "args": {
         "max": {
@@ -56,6 +56,22 @@
           "constraints": "Argument name whose array length multiplies cost.",
           "authors": "Charge N tokens for an array input of length N.",
           "implementers": "Multiply token cost by that argument's array length."
+        },
+        "when": {
+          "defaults": "Optional. When omitted, the rule always matches (unconditional fallback).",
+          "constraints": "Mesh braced template. Truthy interpolated value selects this rule. First matching `@rateLimit` on the field wins.",
+          "authors": "Prefer a boolean on context (e.g. `{$context.isPremium}`). Put role flags on context from auth; do not embed secrets.",
+          "implementers": "Evaluate with Mesh string interpolation before identity/max. Skip the rule when falsy and try the next `@rateLimit`.",
+          "example": "when: \"{$context.isPremium}\"",
+          "validation": "Optional. At most one unconditional (no `when`) rule per field."
+        },
+        "skipIf": {
+          "defaults": "Optional.",
+          "constraints": "Mesh braced template. After the rule matches, a truthy value skips limiting entirely (no fall-through).",
+          "authors": "Use for admin/role bypass on the selected rule (e.g. `{$context.isAdmin}`).",
+          "implementers": "Evaluate after `when`. When truthy, do not charge a bucket and do not apply later rules.",
+          "example": "skipIf: \"{$context.isAdmin}\"",
+          "validation": "Optional."
         }
       }
     }

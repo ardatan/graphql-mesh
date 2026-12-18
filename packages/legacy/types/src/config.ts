@@ -1533,6 +1533,14 @@ export interface RateLimitTransformConfig {
    * The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
    */
   identifier: string;
+  /**
+   * Mesh template: apply this rule only when the interpolated value is truthy (first match wins). Omit for an unconditional fallback (at most one per field).
+   */
+  when?: string;
+  /**
+   * Mesh template: after the rule matches, skip limiting entirely when truthy (e.g. admin bypass).
+   */
+  skipIf?: string;
 }
 export interface RenameTransform {
   /**

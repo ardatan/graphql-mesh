@@ -3,6 +3,23 @@ import picomatch from 'picomatch';
 import { getDirectiveExtensions, memoize3 } from '@graphql-tools/utils';
 import type { RateLimitConfig, RateLimitDirectiveArgs } from './options.js';
 
+function hasWhen(rule: Pick<RateLimitDirectiveArgs, 'when' | 'whenFn'>): boolean {
+  return rule.when != null || rule.whenFn != null;
+}
+
+function assertAtMostOneUnconditional(
+  fieldLabel: string,
+  rules: readonly RateLimitDirectiveArgs[],
+): void {
+  const unconditional = rules.filter(rule => !hasWhen(rule));
+  if (unconditional.length > 1) {
+    throw new Error(
+      `Config error: field '${fieldLabel}' has multiple unconditional rate-limit rules; ` +
+        `use when/whenFn for role-specific rules and at most one fallback`,
+    );
+  }
+}
+
 export function createRateLimitConfigGetter(config: RateLimitConfig[]) {
   const fieldConfigs = config.map(({ type, field, ttl, ...options }) => ({
     ...options,
@@ -15,22 +32,24 @@ export function createRateLimitConfigGetter(config: RateLimitConfig[]) {
       schema: GraphQLSchema,
       type: GraphQLNamedOutputType,
       field: GraphQLField<any, any>,
-    ): RateLimitDirectiveArgs | undefined => {
+    ): RateLimitDirectiveArgs[] | undefined => {
       const matches = fieldConfigs.filter(
-        config => config.matchesType(type.name) && config.matchesField(field.name),
+        entry => entry.matchesType(type.name) && entry.matchesField(field.name),
       );
-      if (matches.length > 1) {
-        throw new Error(
-          `Config error: field '${type.name}.${field.name}' has multiple matching configuration`,
-        );
-      }
-      const directive = getDirectiveExtensions(field, schema).rateLimit?.[0];
-      if (directive && matches.length) {
+      const directives = getDirectiveExtensions(field, schema).rateLimit ?? [];
+      if (directives.length && matches.length) {
         throw new Error(
           `Config error: field '${type.name}.${field.name}' has both a configuration and a directive`,
         );
       }
-      return directive || matches[0];
+      const rules: RateLimitDirectiveArgs[] = directives.length
+        ? (directives as RateLimitDirectiveArgs[])
+        : matches.map(({ matchesType: _t, matchesField: _f, ...rule }) => rule);
+      if (!rules.length) {
+        return undefined;
+      }
+      assertAtMostOneUnconditional(`${type.name}.${field.name}`, rules);
+      return rules;
     },
   );
 }

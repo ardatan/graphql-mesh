@@ -20,11 +20,19 @@ import { createRateLimiter, getBucketKey } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
 import { resolveBucketIdentity } from './identity.js';
-import { buildInterpolatorData, defaultIdentify, templateUsesParent } from './interpolation.js';
+import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
+import { ruleUsesParent, rulesUseParent, selectRateLimitRule } from './rules.js';
 
-export type { IdentifyFn, RateLimitConfig, RateLimitPluginOptions } from './options.js';
+export type {
+  IdentifyFn,
+  RateLimitConfig,
+  RateLimitMaxFn,
+  RateLimitPluginOptions,
+  RateLimitPredicate,
+} from './options.js';
+export { isTruthyRateLimitValue, selectRateLimitRule } from './rules.js';
 
 export default function useMeshRateLimit({
   config = [],
@@ -33,30 +41,28 @@ export default function useMeshRateLimit({
   // Mesh-owned limiter (Redis atomic adapter or get/set). Adapt Mesh templates
   // here so a synthetic identifier argument never reaches messages.
   const checkRateLimit = createRateLimiter(cache);
-  const getRateLimitConfig = createRateLimitConfigGetter(config);
+  const getRateLimitRules = createRateLimitConfigGetter(config);
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
 
-  function parentDependentOptions(
+  function parentDependentRules(
     schema: GraphQLSchema,
     type: GraphQLResolveInfo['parentType'],
     field: GraphQLField<unknown, unknown>,
   ): boolean {
-    let options = getRateLimitConfig(schema, type, field);
-    if (!options) {
+    let rules = getRateLimitRules(schema, type, field);
+    if (!rules) {
       for (const iface of type.getInterfaces()) {
         const ifaceField = iface.getFields()[field.name];
         if (!ifaceField) {
           continue;
         }
-        options = getRateLimitConfig(schema, iface, ifaceField);
-        if (options) {
+        rules = getRateLimitRules(schema, iface, ifaceField);
+        if (rules) {
           break;
         }
       }
     }
-    return Boolean(
-      options && (templateUsesParent(options.identifier) || templateUsesParent(options.message)),
-    );
+    return rulesUseParent(rules);
   }
 
   // Envelop calls onExecute with the schema that will run. onSchemaChange is not
@@ -71,7 +77,7 @@ export default function useMeshRateLimit({
         continue;
       }
       for (const field of Object.values(type.getFields())) {
-        if (!parentDependentOptions(schema, type, field)) {
+        if (!parentDependentRules(schema, type, field)) {
           continue;
         }
         const resolve = field.resolve ?? defaultFieldResolver;
@@ -90,26 +96,26 @@ export default function useMeshRateLimit({
     }
   }
 
-  function configForResolvedField(
+  function rulesForResolvedField(
     schema: GraphQLSchema,
     info: GraphQLResolveInfo,
-  ): { field: GraphQLField<unknown, unknown>; options: RateLimitDirectiveArgs } | undefined {
+  ): { field: GraphQLField<unknown, unknown>; rules: RateLimitDirectiveArgs[] } | undefined {
     const field = info.parentType.getFields()[info.fieldName];
     if (!field) {
       return undefined;
     }
-    const direct = getRateLimitConfig(schema, info.parentType, field);
+    const direct = getRateLimitRules(schema, info.parentType, field);
     if (direct) {
-      return { field, options: direct };
+      return { field, rules: direct };
     }
     for (const iface of info.parentType.getInterfaces()) {
       const ifaceField = iface.getFields()[info.fieldName];
       if (!ifaceField) {
         continue;
       }
-      const inherited = getRateLimitConfig(schema, iface, ifaceField);
+      const inherited = getRateLimitRules(schema, iface, ifaceField);
       if (inherited) {
-        return { field, options: inherited };
+        return { field, rules: inherited };
       }
     }
     return undefined;
@@ -131,12 +137,13 @@ export default function useMeshRateLimit({
     context: unknown,
     info: GraphQLResolveInfo,
   ): Promise<GraphQLError | undefined> {
-    const resolved = configForResolvedField(info.schema, info);
+    const resolved = rulesForResolvedField(info.schema, info);
     if (!resolved) {
       return undefined;
     }
-    const { options } = resolved;
-    if (!templateUsesParent(options.identifier) && !templateUsesParent(options.message)) {
+    // Only run nested enforcement for parent-dependent templates; root path
+    // already charged non-parent rules in onExecute.
+    if (!resolved.rules.some(ruleUsesParent)) {
       return undefined;
     }
     const data = buildInterpolatorData(context, fieldArgs, {
@@ -144,6 +151,12 @@ export default function useMeshRateLimit({
       type: info.parentType,
       field: resolved.field,
     });
+    const options = selectRateLimitRule(resolved.rules, context, fieldArgs, data);
+    if (!options) {
+      return undefined;
+    }
+    // Parent-dependent when/skipIf may select a rule that does not use $this
+    // on identifier/message; still enforce here because selection needed parent.
     const { identifier, identityArgs } = resolveBucketIdentity(options, context, fieldArgs, data);
     const fieldName = `${info.parentType.name}.${info.fieldName}`;
     const responsePath = responsePathFromInfo(info.path);
@@ -221,8 +234,8 @@ export default function useMeshRateLimit({
             if (!type || !field) {
               return;
             }
-            const options = getRateLimitConfig(schema, type, field);
-            if (!options) {
+            const rules = getRateLimitRules(schema, type, field);
+            if (!rules) {
               return;
             }
             const nested = ancestors.some(
@@ -233,10 +246,7 @@ export default function useMeshRateLimit({
             );
             // A nested parent object does not exist until its field resolves.
             // Parent-dependent templates are enforced in the wrapped resolver.
-            if (
-              nested &&
-              (templateUsesParent(options.identifier) || templateUsesParent(options.message))
-            ) {
+            if (nested && rulesUseParent(rules)) {
               return;
             }
             const responsePath = getResponsePath(
@@ -251,6 +261,10 @@ export default function useMeshRateLimit({
               type,
               field,
             });
+            const options = selectRateLimitRule(rules, context, fieldArgs, data);
+            if (!options) {
+              return;
+            }
             const { identifier, identityArgs } = resolveBucketIdentity(
               options,
               context,

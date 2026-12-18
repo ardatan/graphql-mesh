@@ -26,4 +26,12 @@ type RateLimitTransformConfig @md {
   The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
   """
   identifier: String!
+  """
+  Mesh template: apply this rule only when the interpolated value is truthy (first match wins). Omit for an unconditional fallback (at most one per field).
+  """
+  when: String
+  """
+  Mesh template: after the rule matches, skip limiting entirely when truthy (e.g. admin bypass).
+  """
+  skipIf: String
 }

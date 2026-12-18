@@ -6,6 +6,21 @@ export type IdentifyFn<ContextType = unknown> = (
   args: Record<string, unknown>,
 ) => string;
 
+/** Predicate for `when` / `skipIf` (programmatic config). */
+export type RateLimitPredicate<ContextType = unknown> = (
+  context: ContextType,
+  args: Record<string, unknown>,
+) => boolean;
+
+/**
+ * Dynamic max for a matched rule. Return `null` / `undefined` to skip limiting
+ * (unlimited for this request).
+ */
+export type RateLimitMaxFn<ContextType = unknown> = (
+  context: ContextType,
+  args: Record<string, unknown>,
+) => number | null | undefined;
+
 type RateLimitConfigBase = {
   type: string;
   field: string;
@@ -13,12 +28,34 @@ type RateLimitConfigBase = {
   ttl: number;
   /** Client-facing Mesh template. Select explicit safe fields, not secret headers. */
   message?: string;
+  /**
+   * Mesh template: rule applies only when the interpolated value is truthy.
+   * First matching rule for the field wins. Omit for an unconditional fallback.
+   */
+  when?: string;
+  /** Programmatic `when` (takes precedence over `when` template when both are set). */
+  whenFn?: RateLimitPredicate;
+  /**
+   * Mesh template: after the rule matches, skip limiting entirely when truthy
+   * (e.g. admin bypass). Does not fall through to later rules.
+   */
+  skipIf?: string;
+  /** Programmatic `skipIf` (takes precedence over `skipIf` template when both are set). */
+  skipIfFn?: RateLimitPredicate;
+  /**
+   * Dynamic max for this rule. Return `null` / `undefined` for unlimited.
+   * When set, overrides static `max`.
+   */
+  maxFn?: RateLimitMaxFn;
 };
 
 /**
  * Field rate-limit config. `identifier`, `identifyFn`, and `identityArgs` are mutually exclusive
  * (same shape as Hive Gateway `rateLimiting` field entries). Omit all three to use the default
  * viewer identity (auth / IP / host).
+ *
+ * Multiple entries may target the same `type`+`field` when they use `when` / `whenFn` (first
+ * match wins). At most one unconditional (no `when` / `whenFn`) entry is allowed per field.
  */
 export type RateLimitConfig = RateLimitConfigBase &
   (
@@ -69,4 +106,9 @@ export type RateLimitDirectiveArgs = {
   uncountRejected?: boolean;
   identifier?: string;
   identifyFn?: IdentifyFn;
+  when?: string;
+  whenFn?: RateLimitPredicate;
+  skipIf?: string;
+  skipIfFn?: RateLimitPredicate;
+  maxFn?: RateLimitMaxFn;
 };
