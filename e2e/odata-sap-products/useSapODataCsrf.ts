@@ -24,9 +24,57 @@ export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf
   return /^required$/i.test(value.trim());
 }
 
-/** Buffer a fetch body so a CSRF retry can resend after the first attempt. */
-export async function bufferFetchBody<T extends { body?: BodyInit | null }>(
+function headerRecord(headers?: HeadersInit): Record<string, string> {
+  return getHeadersObj(headers || {});
+}
+
+/** Drop any header whose name matches `name` case-insensitively, then set `name`. */
+export function setHeaderCaseInsensitive(
+  headers: Record<string, string>,
+  name: string,
+  value: string,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  const lower = name.toLowerCase();
+  for (const [key, val] of Object.entries(headers)) {
+    if (key.toLowerCase() !== lower) {
+      next[key] = val;
+    }
+  }
+  next[name] = value;
+  return next;
+}
+
+function getHeaderCaseInsensitive(
+  headers: Record<string, string>,
+  name: string,
+): string | undefined {
+  const lower = name.toLowerCase();
+  for (const [key, val] of Object.entries(headers)) {
+    if (key.toLowerCase() === lower) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function cancelResponseBody(response: Response): void {
+  try {
+    response.body?.cancel().catch(() => undefined);
+  } catch {
+    // Best-effort: some runtimes throw if the body is already locked/consumed.
+  }
+}
+
+/**
+ * Buffer a fetch body so a CSRF retry can resend after the first attempt.
+ * Honors `signal` (including already-aborted). When serializing FormData /
+ * URLSearchParams / Blob, preserves a generated Content-Type if the caller
+ * did not set one.
+ */
+export async function bufferFetchBody<T extends { body?: BodyInit | null; headers?: HeadersInit }>(
   options: T,
+  signal?: AbortSignal | null,
 ): Promise<T> {
   const body = options.body;
   if (
@@ -37,8 +85,49 @@ export async function bufferFetchBody<T extends { body?: BodyInit | null }>(
   ) {
     return options;
   }
-  const ab = await new Response(body).arrayBuffer();
-  return { ...options, body: ab };
+
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error
+      ? signal.reason
+      : new DOMException('Aborted', 'AbortError');
+  }
+
+  const serialized = new Response(body);
+  const generatedType = serialized.headers.get('content-type');
+  const read = serialized.arrayBuffer();
+
+  let onAbort: (() => void) | undefined;
+  try {
+    const ab = await (signal
+      ? new Promise<ArrayBuffer>((resolve, reject) => {
+          onAbort = () => {
+            reject(
+              signal.reason instanceof Error
+                ? signal.reason
+                : new DOMException('Aborted', 'AbortError'),
+            );
+            serialized.body?.cancel().catch(() => undefined);
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          read.then(resolve, reject);
+        })
+      : read);
+
+    const headers = headerRecord(options.headers);
+    const hasContentType = getHeaderCaseInsensitive(headers, 'content-type') != null;
+    if (!hasContentType && generatedType) {
+      return {
+        ...options,
+        body: ab,
+        headers: setHeaderCaseInsensitive(headers, 'content-type', generatedType),
+      };
+    }
+    return { ...options, body: ab };
+  } finally {
+    if (onAbort && signal) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
 }
 
 /**
@@ -48,12 +137,14 @@ export async function bufferFetchBody<T extends { body?: BodyInit | null }>(
  * Caches the token for mutating calls. On 403 with `X-CSRF-Token: Required`
  * (session / token expiry), clears the cache, fetches a fresh token, and
  * retries the upstream request once (body is buffered so the retry can resend).
+ *
+ * Scope one helper instance to one SAP service root and one credential context.
  */
 export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
   const headerName = opts.headerName || 'x-csrf-token';
   const configuredEndpoint = opts.endpoint?.replace(/\/+$/, '');
   let cached: CsrfEntry | undefined;
-  let inflight: Promise<CsrfEntry> | undefined;
+  const inflightByRoot = new Map<string, Promise<CsrfEntry>>();
 
   function csrfRootFromRequestUrl(requestUrl: string): string {
     if (configuredEndpoint) {
@@ -76,12 +167,14 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     headers: Record<string, string>,
     entry: CsrfEntry,
   ): Record<string, string> {
-    const next = {
-      ...headers,
-      [headerName]: entry.token,
-    };
+    let next = setHeaderCaseInsensitive(headers, headerName, entry.token);
     if (entry.cookie) {
-      next.cookie = [headers.cookie, entry.cookie].filter(Boolean).join('; ');
+      const existingCookie = getHeaderCaseInsensitive(next, 'cookie');
+      next = setHeaderCaseInsensitive(
+        next,
+        'cookie',
+        [existingCookie, entry.cookie].filter(Boolean).join('; '),
+      );
     }
     return next;
   }
@@ -90,7 +183,6 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     fetchFn: typeof fetch,
     root: string,
     headers: Record<string, string>,
-    signal?: AbortSignal | null,
     force = false,
   ) {
     if (!force && cached?.token && cached.root === root) {
@@ -98,16 +190,16 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     }
     if (force) {
       cached = undefined;
+      inflightByRoot.delete(root);
     }
+    let inflight = inflightByRoot.get(root);
     if (!inflight) {
       inflight = (async () => {
+        // Token Fetch is not tied to a caller AbortSignal so one waiter's cancel
+        // does not abort refresh for other waiters on the same root.
         const res = await fetchFn(root, {
           method: 'GET',
-          headers: {
-            ...headers,
-            [headerName]: 'Fetch',
-          },
-          signal: signal || undefined,
+          headers: setHeaderCaseInsensitive(headers, headerName, 'Fetch'),
         });
         const token = res.headers.get(headerName) || res.headers.get('X-CSRF-Token');
         if (!token || /^(fetch|required)$/i.test(token)) {
@@ -126,8 +218,9 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         };
         return cached;
       })().finally(() => {
-        inflight = undefined;
+        inflightByRoot.delete(root);
       });
+      inflightByRoot.set(root, inflight);
     }
     return inflight;
   }
@@ -149,13 +242,15 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       const innerFetch = fetchFn as HookFetch;
 
       setFetchFn(async (requestUrl, requestOptions, context, info) => {
-        const buffered = await bufferFetchBody(requestOptions || {});
-        const headers = getHeadersObj(buffered.headers || {});
-        const existing = headers[headerName] || headers['X-CSRF-Token'];
+        const buffered = await bufferFetchBody(requestOptions || {}, requestOptions?.signal);
+        const headers = headerRecord(buffered.headers);
+        const existing =
+          getHeaderCaseInsensitive(headers, headerName) ||
+          getHeaderCaseInsensitive(headers, 'X-CSRF-Token');
         const entry =
           existing && !/^(fetch|required)$/i.test(String(existing))
             ? ({ token: String(existing), root } satisfies CsrfEntry)
-            : await ensureToken(innerFetch as typeof fetch, root, headers, buffered.signal);
+            : await ensureToken(innerFetch as typeof fetch, root, headers);
 
         const withToken = {
           ...buffered,
@@ -166,14 +261,10 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
           return response;
         }
 
+        cancelResponseBody(response);
+
         // Session / token expiry: drop cache, fetch a fresh token, retry once.
-        const fresh = await ensureToken(
-          innerFetch as typeof fetch,
-          root,
-          headers,
-          buffered.signal,
-          true,
-        );
+        const fresh = await ensureToken(innerFetch as typeof fetch, root, headers, true);
         return innerFetch(
           String(requestUrl),
           {

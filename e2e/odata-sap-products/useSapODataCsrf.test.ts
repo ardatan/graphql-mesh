@@ -1,5 +1,10 @@
 import { wrapFetchWithHooks } from '@graphql-mesh/utils';
-import { isSapODataCsrfChallenge, useSapODataCsrf } from './useSapODataCsrf';
+import {
+  bufferFetchBody,
+  isSapODataCsrfChallenge,
+  setHeaderCaseInsensitive,
+  useSapODataCsrf,
+} from './useSapODataCsrf';
 
 const ROOT = 'http://sap.example/sap/opu/odata4/sap/api_product/0001';
 const BATCH = `${ROOT}/$batch`;
@@ -204,5 +209,71 @@ describe('useSapODataCsrf', () => {
     expect(res.status).toBe(403);
     // Initial Fetch + one refresh Fetch after 403 (no further loops)
     expect(fetchCount).toBe(2);
+  });
+
+  it('replaces CSRF headers case-insensitively (no duplicate keys)', () => {
+    const next = setHeaderCaseInsensitive(
+      { 'X-CSRF-Token': 'stale', Accept: 'application/json' },
+      'x-csrf-token',
+      'fresh',
+    );
+    expect(next).toEqual({ Accept: 'application/json', 'x-csrf-token': 'fresh' });
+    expect(new Headers(next).get('x-csrf-token')).toBe('fresh');
+  });
+
+  it('preserves generated Content-Type when buffering FormData', async () => {
+    const form = new FormData();
+    form.append('a', '1');
+    const buffered = await bufferFetchBody({ method: 'POST', body: form });
+    const headers = new Headers(buffered.headers as HeadersInit);
+    expect(headers.get('content-type')).toMatch(/^multipart\/form-data;/i);
+    expect(buffered.body).toBeInstanceOf(ArrayBuffer);
+  });
+
+  it('rejects buffering when the signal is already aborted', async () => {
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('chunk'));
+      },
+    });
+    const signal = AbortSignal.abort();
+    await expect(bufferFetchBody({ method: 'POST', body: stream }, signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+  });
+
+  it('keeps separate in-flight token fetches per SAP root', async () => {
+    const rootA = 'http://sap.example/a';
+    const rootB = 'http://sap.example/b';
+    const fetchRoots: string[] = [];
+    const upstream: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        fetchRoots.push(url);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        return new Response(null, {
+          status: 200,
+          headers: { 'x-csrf-token': `tok-${url.endsWith('/a') ? 'a' : 'b'}` },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+
+    const [ra, rb] = await Promise.all([
+      fetchFn(`${rootA}/$batch`, { method: 'POST', body: 'a' }),
+      fetchFn(`${rootB}/$batch`, { method: 'POST', body: 'b' }),
+    ]);
+    expect(ra.status).toBe(200);
+    expect(rb.status).toBe(200);
+    expect(fetchRoots.sort()).toEqual([rootA, rootB].sort());
   });
 });
