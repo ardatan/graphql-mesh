@@ -61,11 +61,7 @@ export function leanMergeEntityIntoParent(
 ): void {
   // Caller stamps planner-marked `__stitch_typename` via selection before merge.
   for (const key in entity) {
-    if (
-      key === '__typename' ||
-      key === STITCH_TYPENAME_RESPONSE_KEY ||
-      isDangerousObjectKey(key)
-    ) {
+    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY || isDangerousObjectKey(key)) {
       continue;
     }
     const next = entity[key];

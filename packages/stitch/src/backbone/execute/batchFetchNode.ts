@@ -27,8 +27,8 @@ import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { compileFlattenCollector } from './flattenProgram.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
-import { readRuntimeTypename } from './runtimeTypename.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
+import { readRuntimeTypename } from './runtimeTypename.js';
 import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;

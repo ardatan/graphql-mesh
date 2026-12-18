@@ -130,10 +130,7 @@ describe('ensureTypename', () => {
   it('still injects when the only __typename is inside an @include fragment', () => {
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
-      selections: [
-        field('id'),
-        onType('Site', [field('__typename')], [includeIf('show')]),
-      ],
+      selections: [field('id'), onType('Site', [field('__typename')], [includeIf('show')])],
     };
     const out = ensureTypename(input);
     // Same-scope fragment already claims the `__typename` response key, so the

@@ -26,8 +26,8 @@ import {
   assignMergedRuntimeTypename,
   copyRuntimeTypenameMeta,
   readRuntimeTypename,
-  STITCH_TYPENAME_RESPONSE_KEY,
   stampStitchTypenamesFromSelection,
+  STITCH_TYPENAME_RESPONSE_KEY,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
@@ -429,8 +429,7 @@ export function mergeEntityIntoParent(
   // Lean wire + concrete entity: lean-schedule single-pass assign. Abstract
   // (interface/union) parents keep classic merge for typename / shareable-list.
   if (ctx?.leanWire === true) {
-    const typeName =
-      readRuntimeTypename(parent) ?? readRuntimeTypename(resolverResult);
+    const typeName = readRuntimeTypename(parent) ?? readRuntimeTypename(resolverResult);
     const named = typeName != null ? schema.getType(typeName) : undefined;
     if (named != null && isObjectType(named)) {
       leanMergeEntityIntoParent(parent, resolverResult, subschema, (prior, next) =>
@@ -536,11 +535,7 @@ export function mergeEntityIntoParentOne(
   // parents that only hold identity leaves from an earlier hop.
   let keyOverlap = false;
   for (const key in resolverResult) {
-    if (
-      key === '__typename' ||
-      key === STITCH_TYPENAME_RESPONSE_KEY ||
-      isDangerousObjectKey(key)
-    ) {
+    if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY || isDangerousObjectKey(key)) {
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(parent, key)) {
@@ -581,10 +576,7 @@ export function mergeEntityIntoParentOne(
   // Overlapping keys: first-writer shareable lists + in-place deep merge
   // (avoid `{ ...parent }` + Object.assign that flips OnlyA ↔ OnlyB).
   mergeEntityValuesInPlace(parent, resolverResult);
-  assignMergedRuntimeTypename(
-    parent,
-    resolveMergedTypename(priorTypename, resultTypename, schema),
-  );
+  assignMergedRuntimeTypename(parent, resolveMergedTypename(priorTypename, resultTypename, schema));
   stampSubschema(parent, subschema, undefined, skipDeep);
   // Annotate fresh nested objects from the node so later entity nodes can find
   // OBJECT_SUBSCHEMA_SYMBOL on children (root-proxy / full project only).
