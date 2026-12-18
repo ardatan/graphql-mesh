@@ -130,6 +130,18 @@ describe('ensureTypename', () => {
     expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
   });
 
+  it('aliases when a sibling reserved the __typename response key', () => {
+    // Sibling occurrence selected title only; reservation still claims
+    // `__typename` so this inject must not emit a plain `__typename` field.
+    const input: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [field('title')],
+    };
+    const out = ensureTypename(input, new Set(['__typename']));
+    expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, 'title']);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
+  });
+
   it('avoids a later sibling client __stitch_typename whether reserved before or after', () => {
     // Partition must pass nested keys from every sibling occurrence (not only
     // earlier available pushes). Both orders reserve the client key the same way.

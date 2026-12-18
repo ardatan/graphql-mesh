@@ -56,4 +56,12 @@ describe('mergeRootValues typename restore', () => {
     const merged = mergeRootValues(left, right) as Record<string, unknown>;
     expect(merged.__typename).toEqual({ a: 'A', b: 'B' });
   });
+
+  it('merges object-valued client __typename children on the entity path', () => {
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), { a: 'A' });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), { b: 'B' });
+    mergeRuntimeTypenameFrom(parent, entity, 'Book');
+    expect(parent.__typename).toEqual({ a: 'A', b: 'B' });
+    expect(readRuntimeTypename(parent)).toBe('Book');
+  });
 });
