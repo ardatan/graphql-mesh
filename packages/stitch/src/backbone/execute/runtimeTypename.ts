@@ -1,4 +1,5 @@
 import { isObjectType, isTypeSubTypeOf, Kind, type FieldNode, type GraphQLSchema } from 'graphql';
+import { isDangerousObjectKey } from '@graphql-tools/utils';
 import type { StitchTypenameInject } from '../types.js';
 
 /**
@@ -84,7 +85,10 @@ function applyPromotedTypename(
       configurable: true,
     });
   }
-  delete value[responseKey];
+  // Planner inject keys are `__stitch_typename[_N]`; still guard dynamic delete.
+  if (!isDangerousObjectKey(responseKey)) {
+    Reflect.deleteProperty(value, responseKey);
+  }
 }
 
 function fragmentAppliesToValue(
