@@ -41,7 +41,7 @@ export const composeConfig = defineConfig({
     {
       sourceHandler: loadODataSubgraph('ProductService', {
         endpoint: 'https://host/sap/opu/odata4/sap/api_product/srvd_a2x/sap/api_product/0001/',
-        // no `source:` — fetch $metadata from the endpoint
+        // no `source:` - fetch $metadata from the endpoint
         entityKeyFormat: 'parentheses',
         batch: 'multipart',
         expandNavProps: true
@@ -56,7 +56,7 @@ Emitted entity lookup paths look like `/Product('{$args.Product}')` instead of t
 
 ## Gateway CSRF (`onFetch` plugin)
 
-SAP Gateway expects an `X-CSRF-Token` on modifying OData calls (including `POST /$batch`). See SAP’s
+SAP Gateway expects an `X-CSRF-Token` on modifying OData calls (including `POST /$batch`). See SAP's
 [Cross-Site Request Forgery Protection](https://help.sap.com/docs/abap_platform/68bf513362174d54b58cddec28794093/b35c22518bc72214e10000000a44176d.html)
 for the official handshake (`X-CSRF-Token: Fetch` on a non-modifying request, then send the token
 and session cookies on writes).
@@ -84,7 +84,7 @@ export const gatewayConfig = defineConfig({
 ## Local mock / e2e
 
 No published Docker Hub image for mock-sap. The e2e spins up **`python:3.12-slim`**,
-`pip install mock-sap==0.23.0`, and composes against that container’s live `$metadata`.
+`pip install mock-sap==0.23.0`, and composes against that container's live `$metadata`.
 
 ```sh
 yarn test:e2e e2e/odata-sap-products
