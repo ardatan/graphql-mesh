@@ -1,0 +1,59 @@
+import { mergeRootValues } from '../../../src/backbone/execute/mergeResults.js';
+import {
+  CLIENT_OWNED_TYPENAME_KEY,
+  mergeRuntimeTypenameFrom,
+  readRuntimeTypename,
+  RUNTIME_TYPENAME,
+} from '../../../src/backbone/execute/runtimeTypename.js';
+
+function stampRuntime(obj: Record<string, unknown>, typename: string): Record<string, unknown> {
+  Object.defineProperty(obj, RUNTIME_TYPENAME, {
+    value: typename,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  return obj;
+}
+
+function stampClientOwned(
+  obj: Record<string, unknown>,
+  typenameValue: unknown,
+): Record<string, unknown> {
+  obj.__typename = typenameValue as any;
+  Object.defineProperty(obj, CLIENT_OWNED_TYPENAME_KEY, {
+    value: true,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  return obj;
+}
+
+describe('mergeRootValues typename restore', () => {
+  it('preserves per-element metadata when mergeDeep concatenates unequal arrays', () => {
+    const left = {
+      items: [stampRuntime({ id: 'a' }, 'A')],
+    };
+    const right = {
+      items: [stampRuntime({ id: 'b' }, 'B'), stampRuntime({ id: 'c' }, 'B')],
+    };
+    const merged = mergeRootValues(left, right) as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(merged.items).toHaveLength(3);
+    expect(readRuntimeTypename(merged.items[0]!)).toBe('A');
+    expect(readRuntimeTypename(merged.items[1]!)).toBe('B');
+    expect(readRuntimeTypename(merged.items[2]!)).toBe('B');
+  });
+
+  it('keeps merged object-valued client __typename when restoring metadata', () => {
+    const left = stampClientOwned({}, { a: 'A' });
+    const right = stampClientOwned({}, { b: 'B' });
+    mergeRuntimeTypenameFrom(left, stampRuntime({ __typename: 'Left' }, 'Left'));
+    mergeRuntimeTypenameFrom(right, stampRuntime({ __typename: 'Right' }, 'Right'));
+
+    const merged = mergeRootValues(left, right) as Record<string, unknown>;
+    expect(merged.__typename).toEqual({ a: 'A', b: 'B' });
+  });
+});

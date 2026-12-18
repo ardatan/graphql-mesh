@@ -130,6 +130,32 @@ describe('ensureTypename', () => {
     expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
   });
 
+  it('avoids a later sibling client __stitch_typename whether reserved before or after', () => {
+    // Partition must pass nested keys from every sibling occurrence (not only
+    // earlier available pushes). Both orders reserve the client key the same way.
+    const earlierOwnsTypename: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [field('id', '__typename')],
+    };
+    const laterClientStitch = new Set([STITCH_TYPENAME_RESPONSE_KEY]);
+    const earlyFirst = ensureTypename(earlierOwnsTypename, laterClientStitch);
+    expect(topLevelFieldKeys(earlyFirst)).toEqual([
+      `${STITCH_TYPENAME_RESPONSE_KEY}_2`,
+      '__typename',
+    ]);
+
+    const laterOwnsTypename: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [field('id', '__typename')],
+    };
+    const earlierClientStitch = new Set([STITCH_TYPENAME_RESPONSE_KEY]);
+    const lateFirst = ensureTypename(laterOwnsTypename, earlierClientStitch);
+    expect(topLevelFieldKeys(lateFirst)).toEqual([
+      `${STITCH_TYPENAME_RESPONSE_KEY}_2`,
+      '__typename',
+    ]);
+  });
+
   it('does not double-inject when a planner-marked private alias is already present', () => {
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
