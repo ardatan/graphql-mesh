@@ -264,7 +264,9 @@ export type MergeRuntimeTypenameOptions = {
 /**
  * Recursively merge client-owned `__typename` payload values (nested objects
  * and index-aligned arrays). Shallow object spread drops nested keys and turns
- * arrays into plain objects.
+ * arrays into plain objects. Rebuilt objects restore `RUNTIME_TYPENAME` /
+ * `CLIENT_OWNED_TYPENAME_KEY` from both sides (spread cannot copy symbols).
+ * Dangerous keys (`__proto__`, etc.) are skipped like `mergeDeep`.
  */
 function mergeClientOwnedTypenameValues(target: unknown, source: unknown): unknown {
   if (Array.isArray(target) && Array.isArray(source)) {
@@ -300,6 +302,9 @@ function mergeClientOwnedTypenameValues(target: unknown, source: unknown): unkno
     const right = source as Record<string, unknown>;
     const out: Record<string, unknown> = { ...left };
     for (const key of Object.keys(right)) {
+      if (isDangerousObjectKey(key)) {
+        continue;
+      }
       if (
         Object.prototype.hasOwnProperty.call(out, key) &&
         out[key] != null &&
@@ -312,6 +317,10 @@ function mergeClientOwnedTypenameValues(target: unknown, source: unknown): unkno
         out[key] = right[key];
       }
     }
+    // Object spread drops non-enumerable symbols — restore from both sides
+    // (right wins when both stamped a runtime typename).
+    copyRuntimeTypenameMeta(left, out);
+    copyRuntimeTypenameMeta(right, out);
     return out;
   }
   return source;
