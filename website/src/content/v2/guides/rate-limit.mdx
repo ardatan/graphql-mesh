@@ -129,12 +129,21 @@ Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on
 ## Per-role and conditional limits
 
 A single static `max` is not enough when free users, paid tiers, and operators share a field.
-`@rateLimit` is **repeatable**: stack rules with `when` (first truthy match wins) and optionally one
-unconditional fallback. Use `skipIf` on a matched rule for admin bypass (no fall-through).
+`@rateLimit` is **repeatable**: stack rules with first-match semantics and at most one unconditional
+fallback.
 
-Prefer **boolean flags** on the GraphQL context from your auth layer (`isPremium`, `isAdmin`). Write
-predicates as `$context.isAdmin` (unbraced). Braced `{$context.isAdmin}` works too. A path that
-resolves to a string (for example `$context.role`) never matches — only boolean `true` does.
+| Arg      | Role                                                                                                                    |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `when`   | **Which rule applies.** Only when the predicate is boolean `true`. First matching rule wins. Omit on the fallback rule. |
+| `skipIf` | **Exempt after a rule matches.** When `true`, do not charge a bucket (bypass). Does not fall through to later rules.    |
+
+Use different predicates for each: `when` selects a tier (`$context.isPremium`), `skipIf` exempts
+operators (`$context.isAdmin`). Do not set `when` and `skipIf` to the same path on one rule — that
+reads as “match admins, then skip admins” and is hard to follow.
+
+Prefer **boolean flags** on context from auth (`isPremium`, `isAdmin`). Write predicates unbraced
+(`$context.isAdmin`); braced `{$context.isAdmin}` still works. A path that resolves to a string (for
+example `$context.role`) never matches — only boolean `true` does.
 
 ### Use case: catalog search by plan
 
@@ -157,20 +166,20 @@ context.isAdmin = claims.roles?.includes('admin') === true
 context.userId = claims.sub ?? 'anonymous'
 ```
 
-Subgraph SDL then encodes the budgets next to the field:
+Put `skipIf: "$context.isAdmin"` on **every** quota rule so admins stay unlimited even when they
+also match a tier `when` (for example premium + admin):
 
 ```graphql
 type Query {
   searchProducts(query: String!): [Product!]!
-    # Premium first: when truthy, this rule wins (100/min)
     @rateLimit(
       window: "1m"
       max: 100
       when: "$context.isPremium"
+      skipIf: "$context.isAdmin"
       identifier: "{$context.userId}:{$args.query}"
       message: "Premium search budget exceeded for {$args.query}"
     )
-    # Everyone else: 10/min, unless admin (skipIf → no bucket charge)
     @rateLimit(
       window: "1m"
       max: 10
@@ -181,40 +190,13 @@ type Query {
 }
 ```
 
-What happens at runtime:
+Runtime:
 
-1. Premium + not admin → first rule matches → 100/min bucket keyed by user + query.
-2. Admin (even if also premium) → first rule may match; if you need admins unlimited on every tier,
-   put `skipIf: "$context.isAdmin"` on **each** rule, or use a leading rule that only skips.
-   Simpler: omit premium when for admins by evaluating admin first:
+1. Premium (not admin) → first rule matches → 100/min.
+2. Admin (with or without premium) → matching rule’s `skipIf` → no limit.
+3. Everyone else → fallback → 10/min.
 
-```graphql
-type Query {
-  searchProducts(query: String!): [Product!]!
-    @rateLimit(
-      window: "1m"
-      max: 1
-      when: "$context.isAdmin"
-      skipIf: "$context.isAdmin"
-      identifier: "{$context.userId}"
-    )
-    @rateLimit(
-      window: "1m"
-      max: 100
-      when: "$context.isPremium"
-      identifier: "{$context.userId}:{$args.query}"
-    )
-    @rateLimit(
-      window: "1m"
-      max: 10
-      identifier: "{$context.userId}:{$args.query}"
-      message: "Too many searches for {$args.query}"
-    )
-}
-```
-
-Here admin matches the first rule and `skipIf` bypasses limiting; premium gets 100; everyone else
-gets 10. At most one rule without `when` is allowed (the free-tier fallback).
+At most one rule without `when` is allowed (the free-tier fallback).
 
 ### Programmatic equivalent
 
@@ -230,18 +212,10 @@ export const gatewayConfig = defineGatewayConfig({
       {
         type: 'Query',
         field: 'searchProducts',
-        max: 1,
-        ttl: 60_000,
-        whenFn: ctx => ctx.isAdmin === true,
-        skipIfFn: ctx => ctx.isAdmin === true,
-        identifier: '{context.userId}'
-      },
-      {
-        type: 'Query',
-        field: 'searchProducts',
         max: 100,
         ttl: 60_000,
         whenFn: ctx => ctx.isPremium === true,
+        skipIfFn: ctx => ctx.isAdmin === true,
         identifier: '{context.userId}:{args.query}'
       },
       {
@@ -249,6 +223,7 @@ export const gatewayConfig = defineGatewayConfig({
         field: 'searchProducts',
         max: 10,
         ttl: 60_000,
+        skipIfFn: ctx => ctx.isAdmin === true,
         identifier: '{context.userId}:{args.query}',
         message: 'Too many searches for {args.query}'
       }
@@ -259,7 +234,7 @@ export const gatewayConfig = defineGatewayConfig({
 
 `whenFn` / `skipIfFn` take `(context, args)` and win over `when` / `skipIf` templates when both are
 set. `maxFn: (context, args) => number | null` overrides static `max`; return `null` for unlimited
-(handy for a one-rule “admin or 10” policy).
+(handy for a one-rule “admin or 10” policy without a separate `skipIfFn`).
 
 <Callout type="info">
   Programmatic `rateLimiting.config` fits when limits are ops-owned and should not live in subgraph
