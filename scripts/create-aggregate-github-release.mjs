@@ -72,14 +72,23 @@ export function getChangelogEntry(changelog, version) {
   }
   if (start < 0) return null;
   let end = lines.length;
-  let inFence = false;
+  /** @type {{ char: string, len: number } | null} */
+  let openFence = null;
   for (let i = start; i < lines.length; i++) {
     const trimmed = lines[i].trim();
-    if (/^```/.test(trimmed)) {
-      inFence = !inFence;
+    const fence = /^(```+|~~~+)/.exec(trimmed);
+    if (fence) {
+      const marker = fence[1];
+      const char = marker[0];
+      const len = marker.length;
+      if (openFence == null) {
+        openFence = { char, len };
+      } else if (openFence.char === char && len >= openFence.len) {
+        openFence = null;
+      }
       continue;
     }
-    if (inFence) continue;
+    if (openFence != null) continue;
     if (isChangelogVersionHeading(lines[i])) {
       end = i;
       break;

@@ -46,6 +46,10 @@ test('getChangelogEntry keeps numbered content headings and fenced version-like 
     '## 9.9.9',
     '```',
     '',
+    '~~~md',
+    '## 8.8.8',
+    '~~~',
+    '',
     '## 1.0.0',
     '',
     '- older',
@@ -56,6 +60,7 @@ test('getChangelogEntry keeps numbered content headings and fenced version-like 
   assert.match(entry.content, /Upgrade steps/);
   assert.match(entry.content, /do the thing/);
   assert.match(entry.content, /## 9\.9\.9/);
+  assert.match(entry.content, /## 8\.8\.8/);
   assert.doesNotMatch(entry.content, /older/);
 });
 
