@@ -262,6 +262,62 @@ export type MergeRuntimeTypenameOptions = {
 };
 
 /**
+ * Recursively merge client-owned `__typename` payload values (nested objects
+ * and index-aligned arrays). Shallow object spread drops nested keys and turns
+ * arrays into plain objects.
+ */
+function mergeClientOwnedTypenameValues(target: unknown, source: unknown): unknown {
+  if (Array.isArray(target) && Array.isArray(source)) {
+    const length = Math.max(target.length, source.length);
+    const out: unknown[] = new Array(length);
+    for (let i = 0; i < length; i++) {
+      if (i >= target.length) {
+        out[i] = source[i];
+      } else if (i >= source.length) {
+        out[i] = target[i];
+      } else if (
+        target[i] != null &&
+        typeof target[i] === 'object' &&
+        source[i] != null &&
+        typeof source[i] === 'object'
+      ) {
+        out[i] = mergeClientOwnedTypenameValues(target[i], source[i]);
+      } else {
+        out[i] = source[i];
+      }
+    }
+    return out;
+  }
+  if (
+    target != null &&
+    typeof target === 'object' &&
+    !Array.isArray(target) &&
+    source != null &&
+    typeof source === 'object' &&
+    !Array.isArray(source)
+  ) {
+    const left = target as Record<string, unknown>;
+    const right = source as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...left };
+    for (const key of Object.keys(right)) {
+      if (
+        Object.prototype.hasOwnProperty.call(out, key) &&
+        out[key] != null &&
+        typeof out[key] === 'object' &&
+        right[key] != null &&
+        typeof right[key] === 'object'
+      ) {
+        out[key] = mergeClientOwnedTypenameValues(out[key], right[key]);
+      } else {
+        out[key] = right[key];
+      }
+    }
+    return out;
+  }
+  return source;
+}
+
+/**
  * Merge runtime typename metadata from `source` onto `target`, preserving any
  * client-owned (or non-string) enumerable `__typename` response value.
  */
@@ -288,12 +344,9 @@ export function mergeRuntimeTypenameFrom(
     if (bothObjects && options?.preserveMergedClientTypename) {
       // Metadata-restore path: mergeDeep already combined children on target.
     } else if (bothObjects) {
-      // Entity path: merge incoming object-valued client `__typename` children.
+      // Entity path: recursively merge object/list-valued client `__typename`.
       Object.defineProperty(target, '__typename', {
-        value: {
-          ...(target.__typename as Record<string, unknown>),
-          ...(source.__typename as Record<string, unknown>),
-        },
+        value: mergeClientOwnedTypenameValues(target.__typename, source.__typename),
         writable: true,
         enumerable: true,
         configurable: true,
