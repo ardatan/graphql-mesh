@@ -44,7 +44,7 @@
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.3",
     "lodash.kebabcase": "^4.1.1",
-    "prettier": "^3.10.2",
+    "prettier": "^3.10.3",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
