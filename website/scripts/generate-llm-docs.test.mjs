@@ -460,15 +460,21 @@ test('generated llms-full.txt concatenates v2 Markdown twins', () => {
   assert.match(full, /canonical: "https:\/\/graphql-mesh\.dev\/v2"/);
 });
 
-test('collect-changelogs and next config expose /changelogs/compose-cli', () => {
+test('collect-changelogs and next config expose /changelogs index', () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const nextConfig = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
-  assert.match(nextConfig, /'\/changelog': '\/changelogs\/compose-cli'/);
-  assert.match(nextConfig, /'\/changelogs': '\/changelogs\/compose-cli'/);
+  assert.match(nextConfig, /'\/changelog': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs':\s*'\/changelogs\//);
   assert.ok(
     fs.existsSync(path.resolve(__dirname, '../scripts/collect-changelogs.mjs')),
     'collect-changelogs.mjs missing',
   );
+  const indexPage = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/changelogs/page.tsx'),
+    'utf8',
+  );
+  assert.match(indexPage, /manifest\.entries/);
+  assert.doesNotMatch(indexPage, /permanentRedirect/);
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
   assert.match(pkg.scripts.build, /collect-changelogs/);
   assert.match(pkg.scripts.dev, /collect-changelogs/);
