@@ -6,7 +6,11 @@ import {
   type SelectionSetNode,
   type ValueNode,
 } from 'graphql';
-import { STITCH_TYPENAME_RESPONSE_KEY } from '../../execute/runtimeTypename.js';
+import {
+  createStitchTypenameField,
+  isMarkedPlannerStitchTypenameInject,
+  STITCH_TYPENAME_RESPONSE_KEY,
+} from '../../execute/runtimeTypename.js';
 import { fieldToSelectionNestingSkipInclude } from './runIfGates.js';
 
 /** Fingerprint a gate argument value without AST `print` (plan hot path). */
@@ -37,13 +41,6 @@ export const TYPENAME_FIELD = Object.freeze<FieldNode>({
   name: { kind: Kind.NAME, value: '__typename' },
 });
 
-/** Private alias when the client already owns the `__typename` response key. */
-export const STITCH_TYPENAME_FIELD = Object.freeze<FieldNode>({
-  kind: Kind.FIELD,
-  alias: { kind: Kind.NAME, value: STITCH_TYPENAME_RESPONSE_KEY },
-  name: { kind: Kind.NAME, value: '__typename' },
-});
-
 export function selectionSetOf(selections: readonly SelectionNode[]): SelectionSetNode {
   // Nest repeated @skip/@include into inline-fragment scopes so stamped
   // same-name gates stay valid GraphQL (non-repeatable on one location).
@@ -55,23 +52,44 @@ export function selectionSetOf(selections: readonly SelectionNode[]): SelectionS
   };
 }
 
+function hasSkipOrInclude(dirs: readonly DirectiveNode[] | undefined): boolean {
+  if (dirs == null || dirs.length === 0) {
+    return false;
+  }
+  for (const d of dirs) {
+    const n = d.name.value;
+    if (n === 'skip' || n === 'include') {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Walk direct fields and same-scope inline fragments. Does not descend into
- * nested field selection sets.
+ * nested field selection sets. Optional `unconditionalOnly` skips gated fields
+ * and fragments (`@skip` / `@include`).
  */
 function forEachSameScopeField(
   selectionSet: SelectionSetNode,
   visit: (field: FieldNode) => boolean | void,
+  unconditionalOnly = false,
 ): boolean {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
+      if (unconditionalOnly && hasSkipOrInclude(sel.directives)) {
+        continue;
+      }
       if (visit(sel) === true) {
         return true;
       }
       continue;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet != null) {
-      if (forEachSameScopeField(sel.selectionSet, visit)) {
+      if (unconditionalOnly && hasSkipOrInclude(sel.directives)) {
+        continue;
+      }
+      if (forEachSameScopeField(sel.selectionSet, visit, unconditionalOnly)) {
         return true;
       }
     }
@@ -89,27 +107,55 @@ function selectionSetOwnsResponseKey(
   );
 }
 
-/** True when a real `__typename` meta-field already uses the `__typename` key. */
-function hasCanonicalTypename(selectionSet: SelectionSetNode): boolean {
-  return forEachSameScopeField(
-    selectionSet,
-    field =>
-      field.name.value === '__typename' &&
-      (field.alias == null || field.alias.value === '__typename'),
-  );
+function hasPlannerStitchTypename(selectionSet: SelectionSetNode): boolean {
+  return forEachSameScopeField(selectionSet, field => isMarkedPlannerStitchTypenameInject(field));
+}
+
+/**
+ * True when an unconditional canonical `__typename` is present on a path that
+ * covers every possible runtime type: direct fields, or untyped inline
+ * fragments (gate wrappers). Typenames only inside `@skip`/`@include` or
+ * type-conditioned member fragments do not suppress injection — those cannot
+ * supply a type for every abstract result.
+ */
+function hasUnconditionalCanonicalTypename(selectionSet: SelectionSetNode): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (hasSkipOrInclude(sel.directives)) {
+        continue;
+      }
+      if (
+        sel.name.value === '__typename' &&
+        (sel.alias == null || sel.alias.value === '__typename')
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (
+      sel.kind === Kind.INLINE_FRAGMENT &&
+      sel.typeCondition == null &&
+      sel.selectionSet != null
+    ) {
+      if (hasSkipOrInclude(sel.directives)) {
+        continue;
+      }
+      if (hasUnconditionalCanonicalTypename(sel.selectionSet)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function ensureTypename(selectionSet: SelectionSetNode): SelectionSetNode {
-  if (
-    hasCanonicalTypename(selectionSet) ||
-    selectionSetOwnsResponseKey(selectionSet, STITCH_TYPENAME_RESPONSE_KEY)
-  ) {
+  if (hasUnconditionalCanonicalTypename(selectionSet) || hasPlannerStitchTypename(selectionSet)) {
     return selectionSet;
   }
   // Client (or fragment) already owns the `__typename` response key via a
-  // non-meta field — inject under a private alias for entity matching.
+  // non-meta field — inject under a private planner-marked alias.
   if (selectionSetOwnsResponseKey(selectionSet, '__typename')) {
-    return selectionSetOf([STITCH_TYPENAME_FIELD, ...selectionSet.selections]);
+    return selectionSetOf([createStitchTypenameField(), ...selectionSet.selections]);
   }
   return selectionSetOf([TYPENAME_FIELD, ...selectionSet.selections]);
 }

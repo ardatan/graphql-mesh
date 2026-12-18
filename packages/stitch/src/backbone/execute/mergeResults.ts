@@ -24,9 +24,10 @@ import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import {
   assignMergedRuntimeTypename,
-  promoteStitchTypename,
+  copyRuntimeTypenameMeta,
+  readRuntimeTypename,
   STITCH_TYPENAME_RESPONSE_KEY,
-  stampStitchTypenamesInPlace,
+  stampStitchTypenamesFromSelection,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
@@ -86,11 +87,8 @@ export function stampConcreteTypename(value: any, returnType: GraphQLOutputType)
     }
     return;
   }
-  if (typeof value === 'object') {
-    promoteStitchTypename(value as Record<string, unknown>);
-    if (value.__typename == null) {
-      value.__typename = named.name;
-    }
+  if (typeof value === 'object' && value.__typename == null) {
+    value.__typename = named.name;
   }
 }
 
@@ -249,7 +247,6 @@ export function annotateValue(
     }
     return value;
   }
-  promoteStitchTypename(value as Record<string, unknown>);
   stampSubschema(value, subschema, errors, skipDeep);
   if (skipDeep) {
     return value;
@@ -355,6 +352,7 @@ export function mergeEntityValues(existing: any, incoming: any): any {
     const left = existing as Record<string, any>;
     const right = incoming as Record<string, any>;
     const out: Record<string, any> = { ...left };
+    copyRuntimeTypenameMeta(left, out);
     mergeEntityValuesInPlace(out, right);
     return out;
   }
@@ -367,10 +365,8 @@ export function mergeEntityValues(existing: any, incoming: any): any {
  * do not allocate `{ ...parent }` + Object.assign per nested entity.
  */
 function mergeEntityValuesInPlace(left: Record<string, any>, right: Record<string, any>): void {
-  promoteStitchTypename(left);
-  stampStitchTypenamesInPlace(right);
-  const lt = left.__typename as string | undefined;
-  const rt = right.__typename as string | undefined;
+  const lt = readRuntimeTypename(left);
+  const rt = readRuntimeTypename(right);
   for (const key of Object.keys(right)) {
     if (isDangerousObjectKey(key)) {
       continue;
@@ -425,12 +421,16 @@ export function mergeEntityIntoParent(
   nodeSelectionSet?: SelectionSetNode,
   stitchKeyInjects?: readonly StitchKeyInject[],
 ): void {
+  // Promote planner-marked private aliases before merge so lean / classic
+  // paths read RUNTIME_TYPENAME instead of a client-owned `__typename` key.
+  if (nodeSelectionSet != null) {
+    stampStitchTypenamesFromSelection(resolverResult, nodeSelectionSet);
+  }
   // Lean wire + concrete entity: lean-schedule single-pass assign. Abstract
   // (interface/union) parents keep classic merge for typename / shareable-list.
   if (ctx?.leanWire === true) {
     const typeName =
-      (typeof parent.__typename === 'string' ? parent.__typename : undefined) ??
-      (typeof resolverResult.__typename === 'string' ? resolverResult.__typename : undefined);
+      readRuntimeTypename(parent) ?? readRuntimeTypename(resolverResult);
     const named = typeName != null ? schema.getType(typeName) : undefined;
     if (named != null && isObjectType(named)) {
       leanMergeEntityIntoParent(parent, resolverResult, subschema, (prior, next) =>
@@ -500,8 +500,6 @@ export function mergeEntityIntoParentOne(
   subschema: Subschema,
   skipDeep = false,
 ): void {
-  promoteStitchTypename(parent);
-  stampStitchTypenamesInPlace(resolverResult);
   let hasNested = false;
   for (const key in resolverResult) {
     if (key === '__typename' || key === STITCH_TYPENAME_RESPONSE_KEY) {
@@ -513,8 +511,8 @@ export function mergeEntityIntoParentOne(
       break;
     }
   }
-  const priorTypename = parent.__typename as string | undefined;
-  const resultTypename = resolverResult.__typename as string | undefined;
+  const priorTypename = readRuntimeTypename(parent);
+  const resultTypename = readRuntimeTypename(resolverResult);
   if (!hasNested) {
     for (const key in resolverResult) {
       if (
@@ -634,6 +632,17 @@ export function mergeRootValues(existing: any, incoming: any): any {
     // Do not merge symbols via mergeDeep — Subschema graphs are cyclic.
     const merged = mergeDeep([existing, incoming], false, true, true);
     if (merged && typeof merged === 'object') {
+      // mergeDeep drops non-enumerable runtime typename stamps; restore them.
+      copyRuntimeTypenameMeta(
+        existing as Record<string, unknown>,
+        merged as Record<string, unknown>,
+      );
+      if (readRuntimeTypename(merged as Record<string, unknown>) == null) {
+        copyRuntimeTypenameMeta(
+          incoming as Record<string, unknown>,
+          merged as Record<string, unknown>,
+        );
+      }
       const sourceSub =
         (existing as any)[OBJECT_SUBSCHEMA_SYMBOL] ?? (incoming as any)[OBJECT_SUBSCHEMA_SYMBOL];
       if (sourceSub) {
