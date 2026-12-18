@@ -5,7 +5,6 @@ import {
   type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
-  type SelectionSetNode,
 } from 'graphql';
 import {
   FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
@@ -20,10 +19,92 @@ import {
 } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
-import type { BackboneExecutionContext, StitchKeyInject } from '../types.js';
+import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
+import {
+  copyRuntimeTypenameMeta,
+  mergeRuntimeTypenameFrom,
+  readRuntimeTypename,
+  stampStitchTypenamesFromInjects,
+} from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
+
+/**
+ * After mergeDeep rebuilds nested objects without Symbols, restore runtime
+ * typename metadata from the original left/right trees onto every rebuilt
+ * object (including array elements). String keys only — never walk subschema
+ * symbol graphs.
+ */
+function restoreRuntimeTypenameMetaDeep(
+  left: unknown,
+  right: unknown,
+  merged: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): void {
+  if (merged == null || typeof merged !== 'object') {
+    return;
+  }
+  if (Array.isArray(merged)) {
+    const leftArr = Array.isArray(left) ? left : [];
+    const rightArr = Array.isArray(right) ? right : [];
+    // mergeDeep([a,b], …, respectArrays, respectArrayLength): equal lengths
+    // merge by index; unequal lengths concatenate (flat). Match that here.
+    const indexAligned = leftArr.length === rightArr.length && merged.length === leftArr.length;
+    if (indexAligned) {
+      for (let i = 0; i < merged.length; i++) {
+        restoreRuntimeTypenameMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
+      }
+      return;
+    }
+    if (merged.length === leftArr.length + rightArr.length) {
+      for (let i = 0; i < leftArr.length; i++) {
+        restoreRuntimeTypenameMetaDeep(leftArr[i], undefined, merged[i], seen);
+      }
+      for (let i = 0; i < rightArr.length; i++) {
+        restoreRuntimeTypenameMetaDeep(undefined, rightArr[i], merged[leftArr.length + i], seen);
+      }
+      return;
+    }
+    // Fallback: restore from whichever side has an element at this index.
+    for (let i = 0; i < merged.length; i++) {
+      restoreRuntimeTypenameMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
+    }
+    return;
+  }
+  if (seen.has(merged)) {
+    return;
+  }
+  seen.add(merged);
+  const target = merged as Record<string, unknown>;
+  if (left != null && typeof left === 'object' && !Array.isArray(left)) {
+    mergeRuntimeTypenameFrom(target, left as Record<string, unknown>, undefined, {
+      preserveMergedClientTypename: true,
+    });
+  }
+  if (right != null && typeof right === 'object' && !Array.isArray(right)) {
+    mergeRuntimeTypenameFrom(target, right as Record<string, unknown>, undefined, {
+      preserveMergedClientTypename: true,
+    });
+  }
+  const leftObj =
+    left != null && typeof left === 'object' && !Array.isArray(left)
+      ? (left as Record<string, unknown>)
+      : undefined;
+  const rightObj =
+    right != null && typeof right === 'object' && !Array.isArray(right)
+      ? (right as Record<string, unknown>)
+      : undefined;
+  for (const key of Object.keys(target)) {
+    if (isDangerousObjectKey(key)) {
+      continue;
+    }
+    const child = target[key];
+    if (child != null && typeof child === 'object') {
+      restoreRuntimeTypenameMetaDeep(leftObj?.[key], rightObj?.[key], child, seen);
+    }
+  }
+}
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
@@ -308,8 +389,8 @@ export function mergeShareableArrays(existing: any[], incoming: any[]): any[] {
       !Array.isArray(left) &&
       !Array.isArray(right)
     ) {
-      const lt = (left as any).__typename;
-      const rt = (right as any).__typename;
+      const lt = readRuntimeTypename(left as Record<string, unknown>);
+      const rt = readRuntimeTypename(right as Record<string, unknown>);
       if (lt != null && rt != null && lt !== rt) {
         out[i] = left;
         continue;
@@ -342,6 +423,7 @@ export function mergeEntityValues(existing: any, incoming: any): any {
     const left = existing as Record<string, any>;
     const right = incoming as Record<string, any>;
     const out: Record<string, any> = { ...left };
+    copyRuntimeTypenameMeta(left, out);
     mergeEntityValuesInPlace(out, right);
     return out;
   }
@@ -354,8 +436,8 @@ export function mergeEntityValues(existing: any, incoming: any): any {
  * do not allocate `{ ...parent }` + Object.assign per nested entity.
  */
 function mergeEntityValuesInPlace(left: Record<string, any>, right: Record<string, any>): void {
-  const lt = left.__typename as string | undefined;
-  const rt = right.__typename as string | undefined;
+  const lt = readRuntimeTypename(left);
+  const rt = readRuntimeTypename(right);
   for (const key of Object.keys(right)) {
     if (isDangerousObjectKey(key)) {
       continue;
@@ -387,12 +469,9 @@ function mergeEntityValuesInPlace(left: Record<string, any>, right: Record<strin
     }
     left[key] = mergeEntityValues(lv, rv);
   }
-  // Prefer an already-resolved concrete typename over interfaceObject.
-  if (lt != null) {
-    left.__typename = lt;
-  } else if (rt != null) {
-    left.__typename = rt;
-  }
+  // Prefer an already-resolved concrete typename over interfaceObject; keep
+  // any client-owned enumerable `__typename` from `right`.
+  mergeRuntimeTypenameFrom(left, right, lt != null ? lt : rt);
 }
 
 /**
@@ -411,15 +490,16 @@ export function mergeEntityIntoParent(
   schema: GraphQLSchema,
   subschema: Subschema,
   ctx?: BackboneExecutionContext,
-  nodeSelectionSet?: SelectionSetNode,
   stitchKeyInjects?: readonly StitchKeyInject[],
+  stitchTypenameInjects?: readonly StitchTypenameInject[],
 ): void {
+  // Promote plan-compiled private typename aliases before merge so lean /
+  // classic paths read RUNTIME_TYPENAME instead of a client-owned key.
+  stampStitchTypenamesFromInjects(resolverResult, stitchTypenameInjects, schema);
   // Lean wire + concrete entity: lean-schedule single-pass assign. Abstract
   // (interface/union) parents keep classic merge for typename / shareable-list.
   if (ctx?.leanWire === true) {
-    const typeName =
-      (typeof parent.__typename === 'string' ? parent.__typename : undefined) ??
-      (typeof resolverResult.__typename === 'string' ? resolverResult.__typename : undefined);
+    const typeName = readRuntimeTypename(parent) ?? readRuntimeTypename(resolverResult);
     const named = typeName != null ? schema.getType(typeName) : undefined;
     if (named != null && isObjectType(named)) {
       leanMergeEntityIntoParent(parent, resolverResult, subschema, (prior, next) =>
@@ -500,8 +580,8 @@ export function mergeEntityIntoParentOne(
       break;
     }
   }
-  const priorTypename = parent.__typename as string | undefined;
-  const resultTypename = resolverResult.__typename as string | undefined;
+  const priorTypename = readRuntimeTypename(parent);
+  const resultTypename = readRuntimeTypename(resolverResult);
   if (!hasNested) {
     for (const key in resolverResult) {
       if (isDangerousObjectKey(key) || key === '__typename') {
@@ -509,7 +589,11 @@ export function mergeEntityIntoParentOne(
       }
       parent[key] = resolverResult[key];
     }
-    parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+    mergeRuntimeTypenameFrom(
+      parent,
+      resolverResult,
+      resolveMergedTypename(priorTypename, resultTypename, schema),
+    );
     stampSubschema(parent, subschema, undefined, skipDeep);
     return;
   }
@@ -533,7 +617,11 @@ export function mergeEntityIntoParentOne(
       }
       parent[key] = resolverResult[key];
     }
-    parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+    mergeRuntimeTypenameFrom(
+      parent,
+      resolverResult,
+      resolveMergedTypename(priorTypename, resultTypename, schema),
+    );
     stampSubschema(parent, subschema, undefined, skipDeep);
     if (skipDeep) {
       return;
@@ -552,7 +640,11 @@ export function mergeEntityIntoParentOne(
   // Overlapping keys: first-writer shareable lists + in-place deep merge
   // (avoid `{ ...parent }` + Object.assign that flips OnlyA ↔ OnlyB).
   mergeEntityValuesInPlace(parent, resolverResult);
-  parent.__typename = resolveMergedTypename(priorTypename, resultTypename, schema);
+  mergeRuntimeTypenameFrom(
+    parent,
+    resolverResult,
+    resolveMergedTypename(priorTypename, resultTypename, schema),
+  );
   stampSubschema(parent, subschema, undefined, skipDeep);
   // Annotate fresh nested objects from the node so later entity nodes can find
   // OBJECT_SUBSCHEMA_SYMBOL on children (root-proxy / full project only).
@@ -600,6 +692,9 @@ export function mergeRootValues(existing: any, incoming: any): any {
     // Do not merge symbols via mergeDeep — Subschema graphs are cyclic.
     const merged = mergeDeep([existing, incoming], false, true, true);
     if (merged && typeof merged === 'object') {
+      // Reconcile runtime / client-owned typename metadata from the originals
+      // (never use merged.__typename to decide). Walk nested rebuilds too.
+      restoreRuntimeTypenameMetaDeep(existing, incoming, merged);
       const sourceSub =
         (existing as any)[OBJECT_SUBSCHEMA_SYMBOL] ?? (incoming as any)[OBJECT_SUBSCHEMA_SYMBOL];
       if (sourceSub) {
