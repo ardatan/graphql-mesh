@@ -39,7 +39,7 @@
   "dependencies": {
     "@apollo/subgraph": "^2.17.1",
     "@graphql-hive/logger": "^1.2.0",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/json-selection": "workspace:*",
     "@graphql-mesh/string-interpolation": "workspace:*",
     "@graphql-mesh/transport-common": "^2.0.5",
