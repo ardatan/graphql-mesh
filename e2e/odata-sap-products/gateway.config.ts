@@ -3,7 +3,7 @@ import { useAssertMultipartBatchHttpTerminator } from './assertMultipartBatchHtt
 import { useSapODataCsrf } from './useSapODataCsrf.js';
 
 /**
- * Inline SAP Gateway CSRF `onFetch` pattern (copy-paste from docs Examples).
+ * Inline SAP Gateway CSRF `onFetch` helper (referenced from v2 Examples).
  * Not a published plugin package; transport-connect stays CSRF-free.
  *
  * `useAssertMultipartBatchHttpTerminator` rejects bodiless GET `$batch` parts that
