@@ -70,13 +70,22 @@ directive @rateLimit(
   message: String
   identifier: String
   arrayLengthField: String
-) on FIELD_DEFINITION
+  when: String
+  skipIf: String
+) repeatable on FIELD_DEFINITION
 
 type Query {
   searchProducts(query: String!): [Product!]!
     @rateLimit(
       window: "1m"
+      max: 100
+      when: "{$context.isPremium}"
+      identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.query}"
+    )
+    @rateLimit(
+      window: "1m"
       max: 30
+      skipIf: "{$context.isAdmin}"
       identifier: "{$request.headers.authorization->first ?? $request.headers['x-forwarded-for']->first}:{$args.query}"
       message: "Too many searches for {$args.query}"
     )
@@ -96,13 +105,18 @@ type Mutation {
 ```
 
 Set `identifier` as the full bucket key, including viewer identity and any field arguments.
-`identifier` and `message` use the shared Mesh string interpolator (`{$request.headers...}`,
-`{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`). Spec:
+`identifier`, `message`, `when`, and `skipIf` use the shared Mesh string interpolator
+(`{$request.headers...}`, `{$args...}`, `{$context...}`, `{$env...}`, and `??` / `?!`). Spec:
 [`@rateLimit.identifier`](https://specs.graphql-mesh.dev/rate-limit/v0.1#@rateLimit.identifier).
 Shared syntax: [Variables and methods](/v2/guides/interpolation). When `identifier` is omitted, Mesh
 buckets by the default viewer identity (authorization header, then client IP, forwarded-for, or
 host). Select explicit safe fields in `message`. Do not copy secret headers or the resolved bucket
 key into client-facing text.
+
+`@rateLimit` is **repeatable**. Stack role/scope rules with `when` (first truthy match wins) and
+optionally one unconditional fallback. Use `skipIf` on a matched rule for admin bypass (no
+fall-through). Prefer boolean flags on context from auth (`isAdmin`, `isPremium`) rather than
+embedding raw role strings in templates.
 
 `@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
 (`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`.
@@ -114,6 +128,40 @@ key into client-facing text.
 | `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                                                                      |
 | `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                                                                             |
 | `arrayLengthField` | Count array length as N calls (bulk mutations). Bound request rate and array size at ingress; Redis Lua expands one member per item and keeps an idempotency key per attempt.                                                                                              |
+| `when`             | Optional Mesh template. Rule applies only when truthy. First matching `@rateLimit` on the field wins; omit for an unconditional fallback (at most one).                                                                                                                    |
+| `skipIf`           | Optional Mesh template. After the rule matches, skip limiting entirely when truthy (e.g. admin bypass). Does not try later rules.                                                                                                                                          |
+
+### Programmatic per-role limits
+
+In gateway / plugin config you can use the same first-match model with JS predicates, or a single
+rule with `maxFn` / `skipIfFn`:
+
+```ts
+rateLimiting: {
+  config: [
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 100,
+      ttl: 60_000,
+      whenFn: ctx => ctx.role === 'premium',
+      identifier: '{context.userId}',
+    },
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 30,
+      ttl: 60_000,
+      skipIfFn: ctx => ctx.role === 'admin',
+      identifier: '{context.userId}',
+      message: 'Too many searches',
+    },
+  ],
+}
+```
+
+`whenFn` / `skipIfFn` take `(context, args)` and win over `when` / `skipIf` templates when both are
+set. `maxFn: (context, args) => number | null` overrides static `max`; return `null` for unlimited.
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
 (or edit after generate).

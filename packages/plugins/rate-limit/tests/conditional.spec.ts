@@ -1,0 +1,290 @@
+/* eslint-disable import/no-extraneous-dependencies */
+import { parse } from 'graphql';
+import { envelop, useSchema } from '@envelop/core';
+import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import useMeshRateLimit from '../src/index.js';
+import { isTruthyRateLimitValue } from '../src/rules.js';
+import { directiveSDL, graphQLEnginePlugin } from './helpers.js';
+
+describe('Rate Limit Plugin (per-role / conditional)', () => {
+  describe('isTruthyRateLimitValue', () => {
+    it.each([
+      [true, true],
+      [false, false],
+      [1, true],
+      [0, false],
+      ['admin', true],
+      ['false', false],
+      ['0', false],
+      ['', false],
+      [null, false],
+      [undefined, false],
+    ])('%j → %s', (value, expected) => {
+      expect(isTruthyRateLimitValue(value)).toBe(expected);
+    });
+  });
+
+  it('skipIfFn bypasses limiting for admins while still limiting others', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              skipIfFn: ctx => (ctx as { role?: string }).role === 'admin',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async (context: Record<string, unknown>) => {
+      const { schema: s, execute, contextFactory } = getEnveloped(context);
+      return execute({
+        schema: s,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run({ userId: 'u1', role: 'user' })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ userId: 'u1', role: 'user' })).errors?.[0]?.message).toBe(
+      'Rate limit of "Query.foo" exceeded',
+    );
+
+    for (let i = 0; i < 5; i++) {
+      expect(await run({ userId: 'admin-1', role: 'admin' })).toEqual({ data: { foo: 'bar' } });
+    }
+  });
+
+  it('skipIf template bypasses when the interpolated value is truthy', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        type Query {
+          foo: String @rateLimit(max: 1, window: "1m", skipIf: "{$context.isAdmin}")
+        }
+      `,
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const run = async (context: Record<string, unknown>) => {
+      const { schema: s, execute, contextFactory } = getEnveloped(context);
+      return execute({
+        schema: s,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run({ isAdmin: false })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ isAdmin: false })).errors?.[0]?.message).toMatch(/exceeded/);
+    expect(await run({ isAdmin: true })).toEqual({ data: { foo: 'bar' } });
+    expect(await run({ isAdmin: true })).toEqual({ data: { foo: 'bar' } });
+  });
+
+  it('first-match whenFn selects different max per role', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 3,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              whenFn: ctx => (ctx as { role?: string }).role === 'premium',
+            },
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async (context: Record<string, unknown>) => {
+      const { schema: s, execute, contextFactory } = getEnveloped(context);
+      return execute({
+        schema: s,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run({ userId: 'p1', role: 'premium' })).toEqual({ data: { foo: 'bar' } });
+    expect(await run({ userId: 'p1', role: 'premium' })).toEqual({ data: { foo: 'bar' } });
+    expect(await run({ userId: 'p1', role: 'premium' })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ userId: 'p1', role: 'premium' })).errors?.[0]?.message).toMatch(/exceeded/);
+
+    expect(await run({ userId: 'u1', role: 'user' })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ userId: 'u1', role: 'user' })).errors?.[0]?.message).toMatch(/exceeded/);
+  });
+
+  it('maxFn returning null skips limiting for that request', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              maxFn: ctx => ((ctx as { role?: string }).role === 'admin' ? null : 1),
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async (context: Record<string, unknown>) => {
+      const { schema: s, execute, contextFactory } = getEnveloped(context);
+      return execute({
+        schema: s,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run({ userId: 'a1', role: 'admin' })).toEqual({ data: { foo: 'bar' } });
+    expect(await run({ userId: 'a1', role: 'admin' })).toEqual({ data: { foo: 'bar' } });
+    expect(await run({ userId: 'u1', role: 'user' })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ userId: 'u1', role: 'user' })).errors?.[0]?.message).toMatch(/exceeded/);
+  });
+
+  it('repeatable @rateLimit directives use first matching when', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        type Query {
+          foo: String
+            @rateLimit(max: 3, window: "1m", when: "{$context.isPremium}", identifier: "{$context.userId}")
+            @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}")
+        }
+      `,
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const run = async (context: Record<string, unknown>) => {
+      const { schema: s, execute, contextFactory } = getEnveloped(context);
+      return execute({
+        schema: s,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run({ userId: 'p1', isPremium: true })).toEqual({ data: { foo: 'bar' } });
+    expect(await run({ userId: 'p1', isPremium: true })).toEqual({ data: { foo: 'bar' } });
+    expect(await run({ userId: 'p1', isPremium: true })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ userId: 'p1', isPremium: true })).errors?.[0]?.message).toMatch(/exceeded/);
+
+    expect(await run({ userId: 'u1', isPremium: false })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ userId: 'u1', isPremium: false })).errors?.[0]?.message).toMatch(
+      /exceeded/,
+    );
+  });
+
+  it('rejects multiple unconditional rules for the same field', () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    expect(() =>
+      envelop({
+        plugins: [
+          graphQLEnginePlugin,
+          useSchema(schema),
+          useMeshRateLimit({
+            cache,
+            config: [
+              { type: 'Query', field: 'foo', max: 1, ttl: 60_000, identifier: 'a' },
+              { type: 'Query', field: 'foo', max: 2, ttl: 60_000, identifier: 'b' },
+            ],
+          }),
+        ],
+      }),
+    ).toThrow(/multiple unconditional rate-limit rules/);
+  });
+
+  it('when no when-clause matches, the field is unlimited', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              whenFn: ctx => (ctx as { role?: string }).role === 'limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async (context: Record<string, unknown>) => {
+      const { schema: s, execute, contextFactory } = getEnveloped(context);
+      return execute({
+        schema: s,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    for (let i = 0; i < 5; i++) {
+      expect(await run({ userId: 'u1', role: 'guest' })).toEqual({ data: { foo: 'bar' } });
+    }
+    expect(await run({ userId: 'u2', role: 'limited' })).toEqual({ data: { foo: 'bar' } });
+    expect((await run({ userId: 'u2', role: 'limited' })).errors?.[0]?.message).toMatch(/exceeded/);
+  });
+});

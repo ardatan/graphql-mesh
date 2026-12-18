@@ -22,12 +22,19 @@ npm i @graphql-mesh/plugin-rate-limit
 plugins:
   - rateLimit:
       config:
-        # Add as many rules as you want
+        # Higher limit for premium (when truthy); fallback for everyone else
         - type: Query
           field: foo
-          max: 5 # requests limit for a time period
-          ttl: 5000 # time period
+          max: 50
+          ttl: 5000
           identifier: '{context.userId}'
+          when: '{context.isPremium}'
+        - type: Query
+          field: foo
+          max: 5
+          ttl: 5000
+          identifier: '{context.userId}'
+          skipIf: '{context.isAdmin}' # admin bypass
 ```
 
 ## Config API Reference
