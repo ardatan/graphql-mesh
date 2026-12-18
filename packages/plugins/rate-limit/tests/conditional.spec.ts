@@ -2,6 +2,7 @@
 import { parse } from 'graphql';
 import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
+import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
 import { isRateLimitPredicateTrue, normalizeRateLimitPredicateTemplate } from '../src/rules.js';
@@ -713,5 +714,102 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     }
     expect(await run({ userId: 'u2', role: 'limited' })).toEqual({ data: { foo: 'bar' } });
     expect((await run({ userId: 'u2', role: 'limited' })).errors?.[0]?.message).toMatch(/exceeded/);
+  });
+
+  it('inherited interface quotas share one bucket across implementing types', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        interface Node {
+          id: ID!
+          secret: String
+            @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}", message: "limited")
+        }
+        type Query {
+          user: Node!
+          admin: Node!
+        }
+        type User implements Node {
+          id: ID!
+          secret: String
+        }
+        type Admin implements Node {
+          id: ID!
+          secret: String
+        }
+      `,
+      resolvers: {
+        Node: {
+          __resolveType: (parent: { __typename?: string }) => parent.__typename ?? 'User',
+        },
+        Query: {
+          user: () => ({ __typename: 'User', id: 'u' }),
+          admin: () => ({ __typename: 'Admin', id: 'a' }),
+        },
+        User: { secret: () => 'user-secret' },
+        Admin: { secret: () => 'admin-secret' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const run = async (document: string) => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse(document),
+        contextValue: await contextFactory(),
+      });
+    };
+
+    expect(await run('{ user { secret } }')).toEqual({
+      data: { user: { secret: 'user-secret' } },
+    });
+    // Same identity under Admin must share the Node.secret quota.
+    const limited = await run('{ admin { secret } }');
+    expect(limited.errors?.map(error => error.message)).toEqual(['limited']);
+    expect(limited.data).toEqual({ admin: { secret: null } });
+  });
+
+  it('keeps context-only share when a later plugin replaces the executor', async () => {
+    using cache = new InMemoryLRUCache();
+    const secret = jest.fn(() => 'secret');
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        ${directiveSDL}
+        type Query { user: User! }
+        type User {
+          id: ID!
+          secret: String
+            @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}", message: "limited")
+        }
+      `,
+      resolvers: {
+        Query: { user: () => ({ id: 'a' }) },
+        User: { secret },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({ cache, config: [] }),
+        // Mimic useJIT: replace execute without composing any prior wrapper.
+        {
+          onExecute({ setExecuteFn }) {
+            setExecuteFn(args => normalizedExecutor(args));
+          },
+        },
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const result = await execute({
+      schema: s,
+      document: parse('{ user { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({ data: { user: { secret: 'secret' } } });
+    expect(secret).toHaveBeenCalledTimes(1);
   });
 });

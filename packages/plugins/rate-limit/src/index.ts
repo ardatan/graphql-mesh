@@ -74,6 +74,9 @@ export default function useMeshRateLimit({
     inflight: Map<string, Promise<GraphQLError | undefined>>;
   };
   const contextOnlyAls = new AsyncLocalStorage<ContextOnlyState>();
+  // Coordinate preflight (this plugin's onExecute) with a trailing onExecute that
+  // wraps the final executor after later plugins (e.g. useJIT) call setExecuteFn.
+  const contextOnlyStateByArgs = new WeakMap<object, ContextOnlyState>();
 
   function createContextOnlyState(): ContextOnlyState {
     return {
@@ -81,6 +84,15 @@ export default function useMeshRateLimit({
       denied: new Map(),
       inflight: new Map(),
     };
+  }
+
+  function stateForExecuteArgs(args: object): ContextOnlyState {
+    let state = contextOnlyStateByArgs.get(args);
+    if (!state) {
+      state = createContextOnlyState();
+      contextOnlyStateByArgs.set(args, state);
+    }
+    return state;
   }
 
   function markContextOnlyAdmitted(key: string): void {
@@ -156,15 +168,24 @@ export default function useMeshRateLimit({
    * interface only when the concrete field has no rate-limit rules. Preflight
    * and the nested wrapper must share this precedence so a field is never
    * charged against two policies.
+   *
+   * `bucketType` is the type coordinate used in bucket keys: the concrete type
+   * when rules are direct, or the interface when rules are inherited. That keeps
+   * an interface quota shared across implementing types (base behavior).
    */
   function effectiveRateLimitRules(
     schema: GraphQLSchema,
     type: RateLimitParentType,
     field: GraphQLField<unknown, unknown>,
-  ): RateLimitDirectiveArgs[] | undefined {
+  ):
+    | {
+        rules: RateLimitDirectiveArgs[];
+        bucketType: RateLimitParentType;
+      }
+    | undefined {
     const direct = getRateLimitRules(schema, type, field);
     if (direct) {
-      return direct;
+      return { rules: direct, bucketType: type };
     }
     if (!isObjectType(type)) {
       return undefined;
@@ -176,7 +197,7 @@ export default function useMeshRateLimit({
       }
       const inherited = getRateLimitRules(schema, iface, ifaceField);
       if (inherited) {
-        return inherited;
+        return { rules: inherited, bucketType: iface };
       }
     }
     return undefined;
@@ -192,7 +213,7 @@ export default function useMeshRateLimit({
     field: GraphQLField<unknown, unknown>,
   ): boolean {
     const effective = effectiveRateLimitRules(schema, type, field);
-    if (rulesUseParent(effective)) {
+    if (rulesUseParent(effective?.rules)) {
       return true;
     }
     for (const iface of type.getInterfaces()) {
@@ -272,6 +293,7 @@ export default function useMeshRateLimit({
         field: GraphQLField<unknown, unknown>;
         rules: RateLimitDirectiveArgs[];
         type: RateLimitParentType;
+        bucketType: RateLimitParentType;
       }
     | undefined {
     const type = runtimeParentType(schema, info, parent);
@@ -279,8 +301,10 @@ export default function useMeshRateLimit({
     if (!field) {
       return undefined;
     }
-    const rules = effectiveRateLimitRules(schema, type, field);
-    return rules ? { field, rules, type } : undefined;
+    const effective = effectiveRateLimitRules(schema, type, field);
+    return effective
+      ? { field, rules: effective.rules, type, bucketType: effective.bucketType }
+      : undefined;
   }
 
   function responsePathFromInfo(path: GraphQLResolveInfo['path']): Array<string | number> {
@@ -325,7 +349,8 @@ export default function useMeshRateLimit({
       return undefined;
     }
     const { identifier, identityArgs } = resolveBucketIdentity(options, context, fieldArgs, data);
-    const fieldName = `${resolved.type.name}.${info.fieldName}`;
+    // Bucket coordinate: interface name when rules are inherited, else runtime type.
+    const fieldName = `${resolved.bucketType.name}.${info.fieldName}`;
     const cost =
       (options.arrayLengthField &&
         (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)?.length) ||
@@ -381,16 +406,23 @@ export default function useMeshRateLimit({
   }
 
   return {
+    onPluginInit({ plugins }) {
+      // Append after every plugin registered so far (and any later siblings once
+      // the init loop reaches them). This onExecute runs last and re-wraps
+      // whatever executor won setExecuteFn, including useJIT replacements.
+      plugins.push({
+        onExecute({ args, setExecuteFn, executeFn }) {
+          const state = stateForExecuteArgs(args);
+          setExecuteFn(execArgs => contextOnlyAls.run(state, () => executeFn(execArgs)));
+        },
+      });
+    },
     onSchemaChange({ schema }) {
       wrapNestedRateLimitedFields(schema);
     },
-    async onExecute({ args, setResultAndStopExecution, setExecuteFn, executeFn }) {
+    async onExecute({ args, setResultAndStopExecution }) {
       const { schema, document, contextValue: context, variableValues } = args;
-      // Fresh admit/deny map for this execute call (ALS-scoped, not context object).
-      // Wrap execute so resolvers see the same store even when overlapping executes
-      // reuse one context object.
-      const contextOnlyState = createContextOnlyState();
-      setExecuteFn(execArgs => contextOnlyAls.run(contextOnlyState, () => executeFn(execArgs)));
+      const contextOnlyState = stateForExecuteArgs(args);
       wrapNestedRateLimitedFields(schema);
       return contextOnlyAls.run(contextOnlyState, async () => {
         const operation = getOperationAST(document, args.operationName);
@@ -432,13 +464,15 @@ export default function useMeshRateLimit({
               if (!type || !field) {
                 return;
               }
-              const rules =
+              const effective =
                 isObjectType(type) || isInterfaceType(type)
                   ? effectiveRateLimitRules(schema, type, field)
-                  : getRateLimitRules(schema, type, field);
+                  : undefined;
+              const rules = effective?.rules ?? getRateLimitRules(schema, type, field);
               if (!rules) {
                 return;
               }
+              const bucketType = effective?.bucketType ?? (type as RateLimitParentType);
               const nested = ancestors.some(
                 ancestor =>
                   ancestor != null &&
@@ -483,7 +517,7 @@ export default function useMeshRateLimit({
                 fieldArgs,
                 data,
               );
-              const fieldName = `${type.name}.${field.name}`;
+              const fieldName = `${bucketType.name}.${field.name}`;
               // Capture argument effects without requiring JSON serializable scalar values.
               const cost =
                 (options.arrayLengthField &&
@@ -519,7 +553,7 @@ export default function useMeshRateLimit({
               );
               const message = String(
                 stringInterpolator.parse(
-                  options.message ?? `Rate limit of "${type.name}.${field.name}" exceeded`,
+                  options.message ?? `Rate limit of "${fieldName}" exceeded`,
                   data,
                 ),
               );
