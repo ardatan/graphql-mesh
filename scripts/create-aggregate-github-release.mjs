@@ -56,6 +56,25 @@ export function isChangelogVersionHeading(line) {
 }
 
 /**
+ * Parse a CommonMark fence line. Rejects inline code spans such as
+ * ```` ```example``` ```` (backtick fence info cannot contain backticks).
+ * @param {string} trimmed
+ * @returns {{ char: string, len: number, infoEmpty: boolean } | null}
+ */
+export function parseFenceLine(trimmed) {
+  const fence = /^(```+|~~~+)(.*)$/.exec(trimmed);
+  if (!fence) return null;
+  const marker = fence[1];
+  const rest = fence[2];
+  const char = marker[0];
+  const len = marker.length;
+  const infoEmpty = /^\s*$/.test(rest);
+  // Opening backtick fences cannot put backticks in the info string (CommonMark).
+  if (char === '`' && !infoEmpty && rest.includes('`')) return null;
+  return { char, len, infoEmpty };
+}
+
+/**
  * @param {string} changelog
  * @param {string} version
  * @returns {{ content: string } | null}
@@ -76,14 +95,12 @@ export function getChangelogEntry(changelog, version) {
   let openFence = null;
   for (let i = start; i < lines.length; i++) {
     const trimmed = lines[i].trim();
-    const fence = /^(```+|~~~+)/.exec(trimmed);
+    const fence = parseFenceLine(trimmed);
     if (fence) {
-      const marker = fence[1];
-      const char = marker[0];
-      const len = marker.length;
       if (openFence == null) {
-        openFence = { char, len };
-      } else if (openFence.char === char && len >= openFence.len) {
+        // Opener: empty info (` ``` `) or language id (` ```md `).
+        openFence = { char: fence.char, len: fence.len };
+      } else if (fence.infoEmpty && fence.char === openFence.char && fence.len >= openFence.len) {
         openFence = null;
       }
       continue;
@@ -154,6 +171,21 @@ export async function buildAggregateReleaseBody(published, workspace) {
 }
 
 /**
+ * True when a Release is a Mesh dated aggregate that this publisher wrote for
+ * the given published-package marker (tag shape + marker at body start).
+ * @param {{ tag_name: string, body: string | null, draft?: boolean }} release
+ * @param {string} marker
+ */
+export function isPublisherAggregateRelease(release, marker) {
+  if (release.draft) return false;
+  if (!/^release-\d+$/.test(release.tag_name)) return false;
+  const body = release.body || '';
+  // Publisher always prefixes the body with the marker; require that position
+  // so an unrelated Release that merely quotes the marker does not count.
+  return body.trimStart().startsWith(marker);
+}
+
+/**
  * @param {string} owner
  * @param {string} repoName
  * @param {string} token
@@ -181,8 +213,7 @@ export async function findReleaseWithMarker(owner, repoName, token, marker) {
     const batch = await res.json();
     if (!Array.isArray(batch) || batch.length === 0) return null;
     for (const release of batch) {
-      if (release.draft) continue;
-      if ((release.body || '').includes(marker)) {
+      if (isPublisherAggregateRelease(release, marker)) {
         return { html_url: release.html_url, tag_name: release.tag_name };
       }
     }
