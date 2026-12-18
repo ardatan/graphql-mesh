@@ -37,7 +37,7 @@
   "dependencies": {
     "@graphql-codegen/core": "^7.0.0",
     "@graphql-codegen/plugin-helpers": "^8.0.0",
-    "@graphql-codegen/typescript": "^7.0.1",
+    "@graphql-codegen/typescript": "^7.0.2",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/fusion-runtime": "workspace:*",
     "@graphql-mesh/transport-common": "workspace:*",
