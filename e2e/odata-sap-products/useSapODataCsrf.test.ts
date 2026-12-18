@@ -245,7 +245,30 @@ describe('useSapODataCsrf', () => {
     await expect(bufferFetchBody({ method: 'POST', body: stream }, signal)).rejects.toMatchObject({
       name: 'AbortError',
     });
+    await Promise.resolve();
     expect(canceled).toBe(true);
+  });
+
+  it('raceAbort observes shared rejection when the signal is already aborted', async () => {
+    let unhandled = 0;
+    const onUnhandled = () => {
+      unhandled += 1;
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      let rejectShared!: (err: Error) => void;
+      const shared = new Promise<string>((_resolve, reject) => {
+        rejectShared = reject;
+      });
+      const signal = AbortSignal.abort();
+      await expect(raceAbort(shared, signal)).rejects.toMatchObject({ name: 'AbortError' });
+      rejectShared(new Error('token fetch failed'));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(unhandled).toBe(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   it('cancels the underlying stream when abort fires during buffering', async () => {

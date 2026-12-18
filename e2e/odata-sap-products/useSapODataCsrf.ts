@@ -33,6 +33,8 @@ export function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal | null): 
     return promise;
   }
   if (signal.aborted) {
+    // Observe shared work so a later acquisition failure is not unhandled.
+    promise.then(undefined, () => undefined);
     return Promise.reject(abortReason(signal));
   }
   return new Promise<T>((resolve, reject) => {
@@ -122,7 +124,8 @@ async function readStreamToArrayBuffer(
   let onAbort: (() => void) | undefined;
   try {
     if (signal?.aborted) {
-      await reader.cancel(signal.reason);
+      // Start cancel without awaiting cleanup so the caller is not blocked.
+      reader.cancel(signal.reason).catch(() => undefined);
       throw abortReason(signal);
     }
     if (signal) {
@@ -173,7 +176,8 @@ export async function bufferFetchBody<T extends { body?: BodyInit | null; header
 
   if (signal?.aborted) {
     if (typeof (body as ReadableStream).getReader === 'function') {
-      await (body as ReadableStream).cancel(signal.reason).catch(() => undefined);
+      // Start cancel without awaiting cleanup so the caller is not blocked.
+      (body as ReadableStream).cancel(signal.reason).catch(() => undefined);
     }
     throw abortReason(signal);
   }
