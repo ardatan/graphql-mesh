@@ -192,11 +192,12 @@ type Query {
 
 Runtime:
 
-1. Premium (not admin) → first rule matches → 100/min.
+1. Premium (not admin) → first rule matches → 100/min per user and query string.
 2. Admin (with or without premium) → matching rule’s `skipIf` → no limit.
-3. Everyone else → fallback → 10/min.
+3. Everyone else → fallback → 10/min per user and query string.
 
-At most one rule without `when` is allowed (the free-tier fallback).
+Budgets are scoped by `identifier` (here `userId` + `args.query`), so distinct search strings do not
+share one counter. At most one rule without `when` is allowed (the free-tier fallback).
 
 ### Programmatic equivalent
 
@@ -217,8 +218,8 @@ useMeshRateLimit({
       field: 'searchProducts',
       max: 100,
       ttl: 60_000,
-      whenFn: ctx => ctx.isPremium === true,
-      skipIfFn: ctx => ctx.isAdmin === true,
+      whenFn: ctx => (ctx as { isPremium?: boolean }).isPremium === true,
+      skipIfFn: ctx => (ctx as { isAdmin?: boolean }).isAdmin === true,
       identifier: '{context.userId}:{args.query}'
     },
     {
@@ -226,7 +227,7 @@ useMeshRateLimit({
       field: 'searchProducts',
       max: 10,
       ttl: 60_000,
-      skipIfFn: ctx => ctx.isAdmin === true,
+      skipIfFn: ctx => (ctx as { isAdmin?: boolean }).isAdmin === true,
       identifier: '{context.userId}:{args.query}',
       message: 'Too many searches for {args.query}'
     }

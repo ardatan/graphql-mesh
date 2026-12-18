@@ -97,6 +97,10 @@ export function resolveRuleMax(
     }
     return { max: assertFiniteNonNegativeMax(Number(resolved), 'maxFn') };
   }
+  // Directive SDL leaves `max` optional; omit → same default as the limiter (5).
+  if (rule.max == null) {
+    return { max: 5 };
+  }
   return { max: assertFiniteNonNegativeMax(Number(rule.max), 'max') };
 }
 
@@ -136,11 +140,14 @@ function predicateUsesParent(template: string | undefined): boolean {
 
 /** Templates that need the GraphQL parent object (`$this` / `this` / `root`). */
 export function ruleUsesParent(rule: RateLimitDirectiveArgs): boolean {
+  // Match evaluatePredicate precedence: Fn wins, so ignore the unused template.
+  const whenNeedsParent = rule.whenFn ? false : predicateUsesParent(rule.when);
+  const skipIfNeedsParent = rule.skipIfFn ? false : predicateUsesParent(rule.skipIf);
   return (
     templateUsesParent(rule.identifier) ||
     templateUsesParent(rule.message) ||
-    predicateUsesParent(rule.when) ||
-    predicateUsesParent(rule.skipIf)
+    whenNeedsParent ||
+    skipIfNeedsParent
   );
 }
 
@@ -164,13 +171,13 @@ export function decideNestedPreflight(
   interpolatorData: Record<string, unknown>,
 ): NestedPreflightDecision {
   for (const rule of rules) {
-    if (predicateUsesParent(rule.when)) {
+    if (!rule.whenFn && predicateUsesParent(rule.when)) {
       return { kind: 'defer' };
     }
     if (!ruleMatchesWhen(rule, context, fieldArgs, interpolatorData)) {
       continue;
     }
-    if (predicateUsesParent(rule.skipIf)) {
+    if (!rule.skipIfFn && predicateUsesParent(rule.skipIf)) {
       return { kind: 'defer' };
     }
     if (shouldSkipRateLimit(rule, context, fieldArgs, interpolatorData)) {
