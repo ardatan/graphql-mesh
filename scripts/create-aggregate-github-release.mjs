@@ -44,6 +44,18 @@ export function publishedPackagesMarker(published) {
 }
 
 /**
+ * True when a Markdown `##` line is a complete package version heading
+ * (e.g. `## 1.2.3`, `## 0.1.0-alpha.1`), not a numbered content heading
+ * such as `## 1. Upgrade steps`.
+ * @param {string} line
+ */
+export function isChangelogVersionHeading(line) {
+  const trimmed = line.trim();
+  // Semver-like: major.minor(.patch)? with optional prerelease / build.
+  return /^##\s+\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?\s*$/.test(trimmed);
+}
+
+/**
  * @param {string} changelog
  * @param {string} version
  * @returns {{ content: string } | null}
@@ -60,8 +72,15 @@ export function getChangelogEntry(changelog, version) {
   }
   if (start < 0) return null;
   let end = lines.length;
+  let inFence = false;
   for (let i = start; i < lines.length; i++) {
-    if (/^##\s+\d/.test(lines[i].trim())) {
+    const trimmed = lines[i].trim();
+    if (/^```/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (isChangelogVersionHeading(lines[i])) {
       end = i;
       break;
     }
@@ -133,8 +152,9 @@ export async function buildAggregateReleaseBody(published, workspace) {
  * @returns {Promise<{ html_url: string, tag_name: string } | null>}
  */
 export async function findReleaseWithMarker(owner, repoName, token, marker) {
-  // Recent publishes land on the first pages; scan enough to catch same-day reruns.
-  for (let page = 1; page <= 5; page++) {
+  // Paginate until exhausted so an old same-publish marker is still found
+  // after more than 500 newer Releases exist.
+  for (let page = 1; ; page++) {
     const url = `https://api.github.com/repos/${owner}/${repoName}/releases?per_page=100&page=${page}`;
     const res = await fetch(url, {
       headers: {
@@ -159,7 +179,6 @@ export async function findReleaseWithMarker(owner, repoName, token, marker) {
     }
     if (batch.length < 100) return null;
   }
-  return null;
 }
 
 export async function main() {

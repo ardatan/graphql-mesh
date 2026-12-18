@@ -32,6 +32,33 @@ test('getChangelogEntry extracts a version section', () => {
   assert.doesNotMatch(entry.content, /first/);
 });
 
+test('getChangelogEntry keeps numbered content headings and fenced version-like lines', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '## 1. Upgrade steps',
+    '',
+    '- do the thing',
+    '',
+    '```md',
+    '## 9.9.9',
+    '```',
+    '',
+    '## 1.0.0',
+    '',
+    '- older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /Upgrade steps/);
+  assert.match(entry.content, /do the thing/);
+  assert.match(entry.content, /## 9\.9\.9/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
 test('clipReleaseBody leaves short bodies alone', () => {
   const { body, clipped } = clipReleaseBody('hello');
   assert.equal(clipped, false);
@@ -50,7 +77,10 @@ test('clipReleaseBody truncates oversized bodies under the GitHub limit', () => 
   assert.ok(body.length <= GITHUB_RELEASE_BODY_LIMIT);
   assert.ok(body.length <= GITHUB_RELEASE_BODY_SOFT_LIMIT + 200);
   assert.match(body, /truncated/);
-  assert.match(body, new RegExp(RELEASE_BODY_TRUNCATION_NOTICE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(
+    body,
+    new RegExp(RELEASE_BODY_TRUNCATION_NOTICE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  );
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {
