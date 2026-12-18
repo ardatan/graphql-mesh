@@ -131,7 +131,7 @@ describe('ensureTypename', () => {
   });
 
   it('aliases when a sibling reserved the __typename response key', () => {
-    // Sibling occurrence selected title only; reservation still claims
+    // Sibling occurrence selected `__typename: id`; reservation claims
     // `__typename` so this inject must not emit a plain `__typename` field.
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
@@ -140,6 +140,18 @@ describe('ensureTypename', () => {
     const out = ensureTypename(input, new Set(['__typename']));
     expect(topLevelFieldKeys(out)).toEqual([STITCH_TYPENAME_RESPONSE_KEY, 'title']);
     expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
+  });
+
+  it('still injects plain __typename when reserved keys omit meta typename', () => {
+    // Partition skips canonical meta `__typename` from sibling reservation so
+    // common queries do not force private aliases (plan-time stamp blowup).
+    const input: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [field('title')],
+    };
+    const out = ensureTypename(input, new Set(['id', 'title']));
+    expect(topLevelFieldKeys(out)).toEqual(['__typename', 'title']);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(false);
   });
 
   it('avoids a later sibling client __stitch_typename whether reserved before or after', () => {

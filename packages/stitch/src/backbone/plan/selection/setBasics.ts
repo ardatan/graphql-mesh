@@ -191,8 +191,9 @@ export function ensureTypename(
   }
   // Client (or fragment) already owns the `__typename` response key via a
   // non-meta field — inject under a collision-free planner-marked alias.
-  // Also alias when a sibling occurrence already claimed `__typename` (reserved),
-  // so gated siblings do not emit conflicting plain `__typename` under one key.
+  // Also alias when a sibling reserved `__typename` (client-owned only;
+  // partition omits canonical meta `__typename` from the reserved set so
+  // common queries still get a plain inject and stay off the stamp path).
   if (
     selectionSetOwnsResponseKey(selectionSet, '__typename') ||
     reservedResponseKeys?.has('__typename')
