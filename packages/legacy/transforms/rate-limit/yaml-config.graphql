@@ -27,11 +27,11 @@ type RateLimitTransformConfig @md {
   """
   identifier: String!
   """
-  Mesh template: apply this rule only when the interpolated value is truthy (first match wins). Omit for an unconditional fallback (at most one per field).
+  Boolean predicate path (prefer `$context.isPremium`; braced `{$context.isPremium}` also works). Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
   """
   when: String
   """
-  Mesh template: after the rule matches, skip limiting entirely when truthy (e.g. admin bypass).
+  Boolean predicate path (prefer `$context.isAdmin`). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
   """
   skipIf: String
 }

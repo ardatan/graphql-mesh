@@ -32,7 +32,11 @@ export type {
   RateLimitPluginOptions,
   RateLimitPredicate,
 } from './options.js';
-export { isTruthyRateLimitValue, selectRateLimitRule } from './rules.js';
+export {
+  isRateLimitPredicateTrue,
+  normalizeRateLimitPredicateTemplate,
+  selectRateLimitRule,
+} from './rules.js';
 
 export default function useMeshRateLimit({
   config = [],

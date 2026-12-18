@@ -3,32 +3,27 @@ import { templateUsesParent } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPredicate } from './options.js';
 
 /**
- * Truthiness for Mesh template results and predicate returns.
- * Whole-template interpolations keep booleans/numbers; string forms treat
- * empty / false / 0 / no / null / undefined as falsy.
+ * Normalize `when` / `skipIf` for Mesh string interpolation.
+ * Prefer unbraced Connect-style paths (`$context.isAdmin`); braced
+ * `{$context.isAdmin}` still works. Bare paths without `$` wrap as `{path}`.
  */
-export function isTruthyRateLimitValue(value: unknown): boolean {
-  if (typeof value === 'boolean') {
-    return value;
+export function normalizeRateLimitPredicateTemplate(template: string): string {
+  const trimmed = template.trim();
+  if (!trimmed || trimmed.includes('{')) {
+    return trimmed;
   }
-  if (typeof value === 'number') {
-    return value !== 0 && !Number.isNaN(value);
+  if (trimmed.startsWith('$')) {
+    return `{${trimmed}}`;
   }
-  if (typeof value === 'bigint') {
-    return value !== 0n;
-  }
-  if (value == null) {
-    return false;
-  }
-  const normalized = String(value).trim().toLowerCase();
-  return !(
-    normalized === '' ||
-    normalized === 'false' ||
-    normalized === '0' ||
-    normalized === 'no' ||
-    normalized === 'null' ||
-    normalized === 'undefined'
-  );
+  return `{${trimmed}}`;
+}
+
+/**
+ * `when` / `skipIf` expect a boolean. Only `true` admits / skips; everything
+ * else (including truthy strings/numbers) is treated as false.
+ */
+export function isRateLimitPredicateTrue(value: unknown): boolean {
+  return value === true;
 }
 
 function evaluatePredicate(
@@ -39,15 +34,16 @@ function evaluatePredicate(
   interpolatorData: Record<string, unknown>,
 ): boolean | undefined {
   if (fn) {
-    return Boolean(fn(context, fieldArgs));
+    return fn(context, fieldArgs) === true;
   }
   if (template != null) {
-    return isTruthyRateLimitValue(stringInterpolator.parse(template, interpolatorData));
+    const normalized = normalizeRateLimitPredicateTemplate(template);
+    return isRateLimitPredicateTrue(stringInterpolator.parse(normalized, interpolatorData));
   }
   return undefined;
 }
 
-/** True when the rule has no `when` / `whenFn`, or the predicate is truthy. */
+/** True when the rule has no `when` / `whenFn`, or the predicate is `true`. */
 export function ruleMatchesWhen(
   rule: RateLimitDirectiveArgs,
   context: unknown,
@@ -102,7 +98,7 @@ export function resolveRuleMax(
 
 /**
  * First-match rule selection for a field.
- * Rules with `when` / `whenFn` apply only when truthy; rules without always match.
+ * Rules with `when` / `whenFn` apply only when true; rules without always match.
  * A matched rule with `skipIf` / `skipIfFn` or `maxFn → null` yields no limit.
  */
 export function selectRateLimitRule(
@@ -127,13 +123,20 @@ export function selectRateLimitRule(
   return undefined;
 }
 
+function predicateUsesParent(template: string | undefined): boolean {
+  if (!template) {
+    return false;
+  }
+  return templateUsesParent(normalizeRateLimitPredicateTemplate(template));
+}
+
 /** Templates that need the GraphQL parent object (`$this` / `this` / `root`). */
 export function ruleUsesParent(rule: RateLimitDirectiveArgs): boolean {
   return (
     templateUsesParent(rule.identifier) ||
     templateUsesParent(rule.message) ||
-    templateUsesParent(rule.when) ||
-    templateUsesParent(rule.skipIf)
+    predicateUsesParent(rule.when) ||
+    predicateUsesParent(rule.skipIf)
   );
 }
 

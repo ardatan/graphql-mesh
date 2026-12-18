@@ -4,24 +4,33 @@ import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
-import { isTruthyRateLimitValue } from '../src/rules.js';
+import {
+  isRateLimitPredicateTrue,
+  normalizeRateLimitPredicateTemplate,
+} from '../src/rules.js';
 import { directiveSDL, graphQLEnginePlugin } from './helpers.js';
 
 describe('Rate Limit Plugin (per-role / conditional)', () => {
-  describe('isTruthyRateLimitValue', () => {
+  describe('isRateLimitPredicateTrue', () => {
     it.each([
       [true, true],
       [false, false],
-      [1, true],
+      [1, false],
       [0, false],
-      ['admin', true],
-      ['false', false],
-      ['0', false],
-      ['', false],
+      ['admin', false],
+      ['true', false],
       [null, false],
       [undefined, false],
     ])('%j → %s', (value, expected) => {
-      expect(isTruthyRateLimitValue(value)).toBe(expected);
+      expect(isRateLimitPredicateTrue(value)).toBe(expected);
+    });
+  });
+
+  describe('normalizeRateLimitPredicateTemplate', () => {
+    it('wraps unbraced $paths and leaves braced templates alone', () => {
+      expect(normalizeRateLimitPredicateTemplate('$context.isAdmin')).toBe('{$context.isAdmin}');
+      expect(normalizeRateLimitPredicateTemplate('{$context.isAdmin}')).toBe('{$context.isAdmin}');
+      expect(normalizeRateLimitPredicateTemplate('context.isAdmin')).toBe('{context.isAdmin}');
     });
   });
 
@@ -69,34 +78,37 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     }
   });
 
-  it('skipIf template bypasses when the interpolated value is truthy', async () => {
-    using cache = new InMemoryLRUCache();
-    const schema = makeExecutableSchema({
-      typeDefs: `
+  it.each(['$context.isAdmin', '{$context.isAdmin}'])(
+    'skipIf %j bypasses when the value is boolean true',
+    async skipIf => {
+      using cache = new InMemoryLRUCache();
+      const schema = makeExecutableSchema({
+        typeDefs: `
         ${directiveSDL}
         type Query {
-          foo: String @rateLimit(max: 1, window: "1m", skipIf: "{$context.isAdmin}")
+          foo: String @rateLimit(max: 1, window: "1m", skipIf: ${JSON.stringify(skipIf)})
         }
       `,
-      resolvers: { Query: { foo: () => 'bar' } },
-    });
-    const getEnveloped = envelop({
-      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
-    });
-    const run = async (context: Record<string, unknown>) => {
-      const { schema: s, execute, contextFactory } = getEnveloped(context);
-      return execute({
-        schema: s,
-        document: parse('{ foo }'),
-        contextValue: await contextFactory(),
+        resolvers: { Query: { foo: () => 'bar' } },
       });
-    };
+      const getEnveloped = envelop({
+        plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+      });
+      const run = async (context: Record<string, unknown>) => {
+        const { schema: s, execute, contextFactory } = getEnveloped(context);
+        return execute({
+          schema: s,
+          document: parse('{ foo }'),
+          contextValue: await contextFactory(),
+        });
+      };
 
-    expect(await run({ isAdmin: false })).toEqual({ data: { foo: 'bar' } });
-    expect((await run({ isAdmin: false })).errors?.[0]?.message).toMatch(/exceeded/);
-    expect(await run({ isAdmin: true })).toEqual({ data: { foo: 'bar' } });
-    expect(await run({ isAdmin: true })).toEqual({ data: { foo: 'bar' } });
-  });
+      expect(await run({ isAdmin: false })).toEqual({ data: { foo: 'bar' } });
+      expect((await run({ isAdmin: false })).errors?.[0]?.message).toMatch(/exceeded/);
+      expect(await run({ isAdmin: true })).toEqual({ data: { foo: 'bar' } });
+      expect(await run({ isAdmin: true })).toEqual({ data: { foo: 'bar' } });
+    },
+  );
 
   it('first-match whenFn selects different max per role', async () => {
     using cache = new InMemoryLRUCache();
@@ -195,7 +207,7 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
         ${directiveSDL}
         type Query {
           foo: String
-            @rateLimit(max: 3, window: "1m", when: "{$context.isPremium}", identifier: "{$context.userId}")
+            @rateLimit(max: 3, window: "1m", when: "$context.isPremium", identifier: "{$context.userId}")
             @rateLimit(max: 1, window: "1m", identifier: "{$context.userId}")
         }
       `,

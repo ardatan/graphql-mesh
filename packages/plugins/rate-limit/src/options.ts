@@ -29,14 +29,17 @@ type RateLimitConfigBase = {
   /** Client-facing Mesh template. Select explicit safe fields, not secret headers. */
   message?: string;
   /**
-   * Mesh template: rule applies only when the interpolated value is truthy.
-   * First matching rule for the field wins. Omit for an unconditional fallback.
+   * Boolean predicate path or Mesh template. Prefer unbraced `$context.isAdmin`
+   * (boolean on context). Braced `{$context.isAdmin}` also works. Rule applies
+   * only when the value is exactly `true`. First matching rule wins; omit for
+   * an unconditional fallback.
    */
   when?: string;
   /** Programmatic `when` (takes precedence over `when` template when both are set). */
   whenFn?: RateLimitPredicate;
   /**
-   * Mesh template: after the rule matches, skip limiting entirely when truthy
+   * Boolean predicate path or Mesh template. Prefer unbraced `$context.isAdmin`.
+   * After the rule matches, skip limiting when the value is exactly `true`
    * (e.g. admin bypass). Does not fall through to later rules.
    */
   skipIf?: string;

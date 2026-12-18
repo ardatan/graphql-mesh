@@ -3,5 +3,6 @@
 ---
 
 Support per-role / conditional rate limits on the same field (`when` / `whenFn`, `skipIf` /
-`skipIfFn`, `maxFn`, repeatable `@rateLimit`). First matching rule wins; `skipIf` or `maxFn → null`
-bypasses limiting (e.g. admin unlimited). Fixes #7551.
+`skipIfFn`, `maxFn`, repeatable `@rateLimit`). Prefer unbraced boolean paths (`$context.isAdmin`;
+braced still works). First matching rule wins; `skipIf` or `maxFn → null` bypasses limiting.
+Fixes #7551.
