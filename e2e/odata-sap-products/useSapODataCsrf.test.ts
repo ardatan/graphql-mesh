@@ -2,6 +2,7 @@ import { wrapFetchWithHooks } from '@graphql-mesh/utils';
 import {
   bufferFetchBody,
   isSapODataCsrfChallenge,
+  raceAbort,
   setHeaderCaseInsensitive,
   useSapODataCsrf,
 } from './useSapODataCsrf';
@@ -231,15 +232,141 @@ describe('useSapODataCsrf', () => {
   });
 
   it('rejects buffering when the signal is already aborted', async () => {
+    let canceled = false;
     const stream = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode('chunk'));
+      },
+      cancel() {
+        canceled = true;
       },
     });
     const signal = AbortSignal.abort();
     await expect(bufferFetchBody({ method: 'POST', body: stream }, signal)).rejects.toMatchObject({
       name: 'AbortError',
     });
+    expect(canceled).toBe(true);
+  });
+
+  it('cancels the underlying stream when abort fires during buffering', async () => {
+    let canceled = false;
+    const stream = new ReadableStream({
+      start() {
+        // Never enqueue/close: stay pending until cancel.
+      },
+      cancel() {
+        canceled = true;
+      },
+    });
+    const ac = new AbortController();
+    const pending = bufferFetchBody({ method: 'POST', body: stream }, ac.signal);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    ac.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(canceled).toBe(true);
+  });
+
+  it('normalizes tuple HeadersInit before CSRF header writes', async () => {
+    const calls: Array<Record<string, string>> = [];
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      calls.push(Object.fromEntries(new Headers(init?.headers).entries()));
+      if ((init?.method || 'GET').toUpperCase() === 'GET') {
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+
+    await fetchFn(BATCH, {
+      method: 'POST',
+      body: 'x',
+      headers: [
+        ['Authorization', 'Bearer secret'],
+        ['Accept', 'application/json'],
+      ] as HeadersInit,
+    });
+    const mutating = calls.find(h => h['x-csrf-token'] === 'token-1');
+    expect(mutating).toMatchObject({
+      authorization: 'Bearer secret',
+      accept: 'application/json',
+      'x-csrf-token': 'token-1',
+    });
+    expect(mutating?.['0']).toBeUndefined();
+  });
+
+  it('raceAbort rejects the waiter without cancelling shared work', async () => {
+    let settled = false;
+    const shared = new Promise<string>(resolve => {
+      setTimeout(() => {
+        settled = true;
+        resolve('done');
+      }, 40);
+    });
+    const ac = new AbortController();
+    const waiter = raceAbort(shared, ac.signal);
+    ac.abort();
+    await expect(waiter).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(shared).resolves.toBe('done');
+    expect(settled).toBe(true);
+  });
+
+  it('reuses one pending refresh when two challenges race', async () => {
+    let fetchCount = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const upstream: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        fetchCount += 1;
+        await gate;
+        return new Response(null, {
+          status: 200,
+          headers: { 'x-csrf-token': `token-${fetchCount}` },
+        });
+      }
+      // First mutating response challenges; after gate, token is accepted.
+      if (fetchCount === 0) {
+        return new Response('csrf', {
+          status: 403,
+          headers: { 'x-csrf-token': 'Required' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    // Pre-seed cache with a stale token so both requests challenge without an
+    // initial Fetch, then race refresh.
+    const plugin = useSapODataCsrf();
+    const seed: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'stale' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+    const seedFetch = wrapFetchWithHooks([csrfFetchPlugin(seed).onFetch, plugin.onFetch as any]);
+    expect((await seedFetch(BATCH, { method: 'POST', body: 'seed' })).status).toBe(200);
+
+    const fetchFn = wrapFetchWithHooks([csrfFetchPlugin(upstream).onFetch, plugin.onFetch as any]);
+    const p1 = fetchFn(BATCH, { method: 'POST', body: '1' });
+    const p2 = fetchFn(BATCH, { method: 'POST', body: '2' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    release();
+    expect((await p1).status).toBe(200);
+    expect((await p2).status).toBe(200);
+    expect(fetchCount).toBe(1);
   });
 
   it('keeps separate in-flight token fetches per SAP root', async () => {

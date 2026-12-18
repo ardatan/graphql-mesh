@@ -1,5 +1,4 @@
 import type { GatewayPlugin } from '@graphql-hive/gateway';
-import { getHeadersObj } from '@graphql-mesh/utils';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MERGE']);
 
@@ -24,8 +23,37 @@ export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf
   return /^required$/i.test(value.trim());
 }
 
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError');
+}
+
+/** Reject when `signal` aborts without cancelling `promise` (shared work stays alive). */
+export function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    return Promise.reject(abortReason(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 function headerRecord(headers?: HeadersInit): Record<string, string> {
-  return getHeadersObj(headers || {});
+  // Normalize Headers / record / tuple forms the same way.
+  return Object.fromEntries(new Headers(headers || {}).entries());
 }
 
 /** Drop any header whose name matches `name` case-insensitively, then set `name`. */
@@ -66,6 +94,63 @@ function cancelResponseBody(response: Response): void {
   }
 }
 
+function concatChunks(chunks: Uint8Array[]): ArrayBuffer {
+  let total = 0;
+  for (const chunk of chunks) {
+    total += chunk.byteLength;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer;
+}
+
+/**
+ * Read a stream via its reader so abort can `cancel()` the reader (and the
+ * underlying source). `Response.body.cancel()` after `arrayBuffer()` is a no-op
+ * once the stream is locked.
+ */
+async function readStreamToArrayBuffer(
+  stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal | null,
+): Promise<ArrayBuffer> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let onAbort: (() => void) | undefined;
+  try {
+    if (signal?.aborted) {
+      await reader.cancel(signal.reason);
+      throw abortReason(signal);
+    }
+    if (signal) {
+      onAbort = () => {
+        reader.cancel(signal.reason).catch(() => undefined);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal?.aborted) {
+        throw abortReason(signal);
+      }
+      if (done) {
+        break;
+      }
+      if (value) {
+        chunks.push(value);
+      }
+    }
+    return concatChunks(chunks);
+  } finally {
+    if (onAbort && signal) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 /**
  * Buffer a fetch body so a CSRF retry can resend after the first attempt.
  * Honors `signal` (including already-aborted). When serializing FormData /
@@ -87,47 +172,29 @@ export async function bufferFetchBody<T extends { body?: BodyInit | null; header
   }
 
   if (signal?.aborted) {
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new DOMException('Aborted', 'AbortError');
+    if (typeof (body as ReadableStream).getReader === 'function') {
+      await (body as ReadableStream).cancel(signal.reason).catch(() => undefined);
+    }
+    throw abortReason(signal);
   }
 
   const serialized = new Response(body);
   const generatedType = serialized.headers.get('content-type');
-  const read = serialized.arrayBuffer();
+  const stream = serialized.body;
+  const ab = stream
+    ? await readStreamToArrayBuffer(stream, signal)
+    : await serialized.arrayBuffer();
 
-  let onAbort: (() => void) | undefined;
-  try {
-    const ab = await (signal
-      ? new Promise<ArrayBuffer>((resolve, reject) => {
-          onAbort = () => {
-            reject(
-              signal.reason instanceof Error
-                ? signal.reason
-                : new DOMException('Aborted', 'AbortError'),
-            );
-            serialized.body?.cancel().catch(() => undefined);
-          };
-          signal.addEventListener('abort', onAbort, { once: true });
-          read.then(resolve, reject);
-        })
-      : read);
-
-    const headers = headerRecord(options.headers);
-    const hasContentType = getHeaderCaseInsensitive(headers, 'content-type') != null;
-    if (!hasContentType && generatedType) {
-      return {
-        ...options,
-        body: ab,
-        headers: setHeaderCaseInsensitive(headers, 'content-type', generatedType),
-      };
-    }
-    return { ...options, body: ab };
-  } finally {
-    if (onAbort && signal) {
-      signal.removeEventListener('abort', onAbort);
-    }
+  const headers = headerRecord(options.headers);
+  const hasContentType = getHeaderCaseInsensitive(headers, 'content-type') != null;
+  if (!hasContentType && generatedType) {
+    return {
+      ...options,
+      body: ab,
+      headers: setHeaderCaseInsensitive(headers, 'content-type', generatedType),
+    };
   }
+  return { ...options, body: ab };
 }
 
 /**
@@ -189,12 +256,12 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       return cached;
     }
     if (force) {
+      // Drop the stale cached token but keep a suitable in-flight refresh.
       cached = undefined;
-      inflightByRoot.delete(root);
     }
     let inflight = inflightByRoot.get(root);
     if (!inflight) {
-      inflight = (async () => {
+      const pending = (async () => {
         // Token Fetch is not tied to a caller AbortSignal so one waiter's cancel
         // does not abort refresh for other waiters on the same root.
         const res = await fetchFn(root, {
@@ -218,9 +285,12 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         };
         return cached;
       })().finally(() => {
-        inflightByRoot.delete(root);
+        if (inflightByRoot.get(root) === pending) {
+          inflightByRoot.delete(root);
+        }
       });
-      inflightByRoot.set(root, inflight);
+      inflightByRoot.set(root, pending);
+      inflight = pending;
     }
     return inflight;
   }
@@ -242,7 +312,8 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       const innerFetch = fetchFn as HookFetch;
 
       setFetchFn(async (requestUrl, requestOptions, context, info) => {
-        const buffered = await bufferFetchBody(requestOptions || {}, requestOptions?.signal);
+        const signal = requestOptions?.signal;
+        const buffered = await bufferFetchBody(requestOptions || {}, signal);
         const headers = headerRecord(buffered.headers);
         const existing =
           getHeaderCaseInsensitive(headers, headerName) ||
@@ -250,7 +321,7 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         const entry =
           existing && !/^(fetch|required)$/i.test(String(existing))
             ? ({ token: String(existing), root } satisfies CsrfEntry)
-            : await ensureToken(innerFetch as typeof fetch, root, headers);
+            : await raceAbort(ensureToken(innerFetch as typeof fetch, root, headers), signal);
 
         const withToken = {
           ...buffered,
@@ -264,7 +335,10 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         cancelResponseBody(response);
 
         // Session / token expiry: drop cache, fetch a fresh token, retry once.
-        const fresh = await ensureToken(innerFetch as typeof fetch, root, headers, true);
+        const fresh = await raceAbort(
+          ensureToken(innerFetch as typeof fetch, root, headers, true),
+          signal,
+        );
         return innerFetch(
           String(requestUrl),
           {
