@@ -5141,7 +5141,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/hive-external-composition@workspace:e2e/hive-external-composition"
   dependencies:
-    "@graphql-hive/cli": "npm:0.69.1"
+    "@graphql-hive/cli": "npm:0.70.0"
     "@graphql-hive/gateway": "npm:3.1.0"
     "@graphql-mesh/transport-connect": "workspace:*"
     "@graphql-mesh/transport-http": "workspace:*"
@@ -6430,7 +6430,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/hive-example-my-graphql@workspace:examples/v1-next/hive-example/my-graphql"
   dependencies:
-    "@graphql-hive/cli": "npm:0.69.1"
+    "@graphql-hive/cli": "npm:0.70.0"
     graphql: "npm:17.1.0"
     graphql-yoga: "npm:^6.1.1"
   languageName: unknown
@@ -6440,7 +6440,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/hive-example-my-rest@workspace:examples/v1-next/hive-example/my-rest"
   dependencies:
-    "@graphql-hive/cli": "npm:0.69.1"
+    "@graphql-hive/cli": "npm:0.70.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/openapi": "workspace:*"
     fets: "npm:0.8.14"
@@ -6793,7 +6793,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hive-example-sources-authors@workspace:examples/hive-example/sources/authors"
   dependencies:
-    "@graphql-hive/cli": "npm:0.69.1"
+    "@graphql-hive/cli": "npm:0.70.0"
     "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@types/node": "npm:^26.6.12"
@@ -6808,7 +6808,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hive-example-sources-books@workspace:examples/hive-example/sources/books"
   dependencies:
-    "@graphql-hive/cli": "npm:0.69.1"
+    "@graphql-hive/cli": "npm:0.70.0"
     "@graphql-mesh/cli": "npm:0.104.4"
     "@graphql-mesh/openapi": "npm:0.113.1"
     "@types/node": "npm:^26.6.12"
@@ -8137,12 +8137,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-hive/cli@npm:0.69.1":
-  version: 0.69.1
-  resolution: "@graphql-hive/cli@npm:0.69.1"
+"@graphql-hive/cli@npm:0.70.0":
+  version: 0.70.0
+  resolution: "@graphql-hive/cli@npm:0.70.0"
   dependencies:
-    "@graphql-hive/core": "npm:0.25.1"
-    "@graphql-inspector/core": "npm:^8.1.5"
+    "@graphql-hive/core": "npm:0.26.0"
+    "@graphql-hive/federation-composition-wasm": "npm:0.1.7"
+    "@graphql-inspector/core": "npm:^9.1.0"
     "@graphql-tools/code-file-loader": "npm:^9.1.3"
     "@graphql-tools/graphql-file-loader": "npm:^9.1.3"
     "@graphql-tools/json-file-loader": "npm:^9.0.10"
@@ -8153,21 +8154,20 @@ __metadata:
     "@oclif/core": "npm:5.1.12"
     "@oclif/plugin-help": "npm:7.0.10"
     "@oclif/plugin-update": "npm:5.0.10"
-    "@theguild/federation-composition": "npm:0.27.3"
     cli-table3: "npm:0.6.5"
     colors: "npm:1.4.0"
     env-ci: "npm:7.3.0"
     graphql: "npm:^17.1.0"
-    graphql-tag: "npm:^2.12.7"
+    graphql-tag: "npm:^2.13.0"
     tslib: "npm:^2.8.1"
     zod: "npm:^4.6.6"
   bin:
     hive: bin/run
-  checksum: 10c0/204260a82e40cd9f3598b4760bdf4a0579fb8db23e4bc897bdb4f733eb0528fcf8638bb75d74471c610222e2db93678e079e6ab1738e591b1d1830bc9a344c4e
+  checksum: 10c0/43e7f01f430828b158740c9c91253e706bca259571b14728af7a9ec643b323ed9891e7a06c686d6ad99f2751a33a7d2b55a6fd0cd35e3b859473f582c384ad01
   languageName: node
   linkType: hard
 
-"@graphql-hive/core@npm:0.25.1, @graphql-hive/core@npm:^0.25.1":
+"@graphql-hive/core@npm:0.25.1":
   version: 0.25.1
   resolution: "@graphql-hive/core@npm:0.25.1"
   dependencies:
@@ -8184,6 +8184,26 @@ __metadata:
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   checksum: 10c0/9c4a1e2cb128d48a54bdf58b885c15721e68fd6e0a223caaa53454fcc69cfcadd5a5aeef40dced276b13a1a8c06e8b1fb22eba30ac8d9c9ba95eb292ec1e9583
+  languageName: node
+  linkType: hard
+
+"@graphql-hive/core@npm:0.26.0, @graphql-hive/core@npm:^0.26.0":
+  version: 0.26.0
+  resolution: "@graphql-hive/core@npm:0.26.0"
+  dependencies:
+    "@graphql-hive/logger": "npm:^1.1.1"
+    "@graphql-hive/signal": "npm:^3.0.0"
+    "@graphql-tools/utils": "npm:^13.2.3"
+    "@whatwg-node/fetch": "npm:^0.12.1"
+    async-retry: "npm:^1.3.3"
+    events: "npm:^3.3.0"
+    js-md5: "npm:0.8.3"
+    lodash.sortby: "npm:^4.7.0"
+    tiny-lru: "npm:^11.4.7"
+    tslib: "npm:^2.8.1"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
+  checksum: 10c0/5f66435a8780e1a84b459fd06b574572bba0413d3effa99dc4060e91181b4c67c965bb84cd2e81e9114f822225f7bcc588e51eaa6d92c6009944a53d55553f3e
   languageName: node
   linkType: hard
 
@@ -8204,6 +8224,13 @@ __metadata:
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   checksum: 10c0/8e18505a95bb22849414370c495345573f5371e3e31697f5d9ca4a70ba6a15fe1a2be18ee2f1de60e92d3e0c4708564cfdd995ef5115d83e364044ce95aa2958
+  languageName: node
+  linkType: hard
+
+"@graphql-hive/federation-composition-wasm@npm:0.1.7":
+  version: 0.1.7
+  resolution: "@graphql-hive/federation-composition-wasm@npm:0.1.7"
+  checksum: 10c0/122f9af62137b8c516f223cde8c4d044d15acfb009d5cef6fcdd71d522b42440c63838effed0dcb05bc63ecd360cc3d5ae6e679da5b793e7957a4df7143a9c5b
   languageName: node
   linkType: hard
 
@@ -8593,16 +8620,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-inspector/core@npm:^8.1.5":
-  version: 8.1.5
-  resolution: "@graphql-inspector/core@npm:8.1.5"
+"@graphql-hive/yoga@npm:^0.52.1":
+  version: 0.52.1
+  resolution: "@graphql-hive/yoga@npm:0.52.1"
   dependencies:
-    dependency-graph: "npm:^1.0.0"
-    object-inspect: "npm:^1.13.2"
-    tslib: "npm:~2.6.2"
+    "@graphql-hive/core": "npm:0.26.0"
+    "@graphql-hive/logger": "npm:^1.1.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-  checksum: 10c0/6cd830991ff98ae56aef277d7075a03c874ba081dfce9b96e07c75d4b2283457d53d42f761032f43cae6d9a80b2a3cae62c85a227adea617b885efbf34f73bdf
+    graphql-yoga: ^6.0.1
+  checksum: 10c0/ee2a44efaa511e1602073b8e1e5549c39ec6fea39d5ca0aaeef3a9fb824358804ae6c541dea33f136c92284bed2b1fa6436b796c31e87934a8708a5817f8ff90
   languageName: node
   linkType: hard
 
@@ -8616,6 +8643,19 @@ __metadata:
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   checksum: 10c0/bb83ec929ef97da9ee29442f4a1cd2d54a95682194916331ae8291b53a3162b5743ade5d5ac91e6aae2b5bdc608a321ec459e49ad978ada95a644213b86b6c6e
+  languageName: node
+  linkType: hard
+
+"@graphql-inspector/core@npm:^9.1.0":
+  version: 9.1.0
+  resolution: "@graphql-inspector/core@npm:9.1.0"
+  dependencies:
+    dependency-graph: "npm:^1.0.0"
+    object-inspect: "npm:^1.13.2"
+    tslib: "npm:~2.6.2"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
+  checksum: 10c0/ff1013db916ce0a8451da50a97fa498d680c6a87857356d88848a00aa1accda10600896e1dd64c32e214c9dbe7e72755571d928333ae8f6f82dc457daca98ad2
   languageName: node
   linkType: hard
 
@@ -9320,7 +9360,7 @@ __metadata:
   resolution: "@graphql-mesh/plugin-hive@workspace:packages/plugins/hive"
   dependencies:
     "@graphql-hive/pubsub": "npm:^3.0.0"
-    "@graphql-hive/yoga": "npm:^0.52.0"
+    "@graphql-hive/yoga": "npm:^0.52.1"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.3"
     "@graphql-mesh/types": "npm:^0.108.1"
@@ -9889,7 +9929,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/transform-hive@workspace:packages/legacy/transforms/hive"
   dependencies:
-    "@graphql-hive/core": "npm:^0.25.1"
+    "@graphql-hive/core": "npm:^0.26.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.3"
     "@graphql-mesh/types": "npm:^0.108.1"
@@ -18704,7 +18744,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@theguild/federation-composition@npm:0.27.3, @theguild/federation-composition@npm:^0.27.3":
+"@theguild/federation-composition@npm:^0.27.3":
   version: 0.27.3
   resolution: "@theguild/federation-composition@npm:0.27.3"
   dependencies:
