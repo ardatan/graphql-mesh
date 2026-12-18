@@ -2,4 +2,4 @@
 '@graphql-tools/stitch': patch
 ---
 
-When a client field already owns the `__typename` response key, inject planner-marked `__stitch_typename` for runtime type metadata, stamp it onto `RUNTIME_TYPENAME`, and keep entity matching / merge from clobbering the client value
+When a client field already owns the `__typename` response key, plan-compile marked `__stitch_typename` injects and promote them onto `RUNTIME_TYPENAME` at execute time without walking selection ASTs, so entity match/merge keeps the client value

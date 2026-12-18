@@ -1,14 +1,5 @@
-import {
-  isObjectType,
-  isTypeSubTypeOf,
-  Kind,
-  type DirectiveNode,
-  type FieldNode,
-  type GraphQLSchema,
-  type SelectionNode,
-  type SelectionSetNode,
-} from 'graphql';
-import type { VariableValues } from '@graphql-tools/utils';
+import { isObjectType, isTypeSubTypeOf, Kind, type FieldNode, type GraphQLSchema } from 'graphql';
+import type { StitchTypenameInject } from '../types.js';
 
 /**
  * Runtime concrete typename for event / projected records. Kept separate from
@@ -23,15 +14,15 @@ export const RUNTIME_TYPENAME = Symbol.for('graphql-tools.stitch.runtimeTypename
  */
 export const CLIENT_OWNED_TYPENAME_KEY = Symbol.for('graphql-tools.stitch.clientOwnedTypenameKey');
 
-/** Marks FieldNodes created by {@link createStitchTypenameField}. */
+/** Marks FieldNodes created by {@link createStitchTypenameField} (plan-time only). */
 export const PLANNER_STITCH_TYPENAME_INJECT = Symbol.for(
   'graphql-tools.stitch.plannerStitchTypenameInject',
 );
 
 /**
  * Preferred planner-injected alias when the client already owns the
- * `__typename` response key. Actual alias may be collision-suffixed; only
- * promote/delete when the matching FieldNode is planner-marked.
+ * `__typename` response key. Actual alias may be collision-suffixed; plan
+ * compiles marked fields into {@link StitchTypenameInject} for execute.
  */
 export const STITCH_TYPENAME_RESPONSE_KEY = '__stitch_typename';
 
@@ -106,8 +97,6 @@ function fragmentAppliesToValue(
   }
   const runtimeName = readRuntimeTypename(obj);
   if (typeof runtimeName !== 'string') {
-    // Typed fragment without a known runtime type must not consume sibling
-    // member selections (e.g. promote another member's client alias).
     return false;
   }
   if (runtimeName === typeCondition) {
@@ -126,83 +115,42 @@ function fragmentAppliesToValue(
   );
 }
 
-function hasSkipOrInclude(dirs: readonly DirectiveNode[] | undefined): boolean {
-  if (dirs == null || dirs.length === 0) {
-    return false;
-  }
-  for (const d of dirs) {
-    const n = d.name.value;
-    if (n === 'skip' || n === 'include') {
-      return true;
-    }
-  }
-  return false;
-}
-
 /**
- * Planner injects are unconditional top-level fields. Skip gated selections so
- * a non-applicable `@include`/`@skip` branch cannot promote or delete client
- * properties. (Avoids evaluating directives against coerced VariableValues.)
+ * Promote plan-compiled planner typename injects onto {@link RUNTIME_TYPENAME}
+ * and delete the private response keys. Does not walk GraphQL selection ASTs —
+ * only the compiled {@link StitchTypenameInject} tree from planning.
  */
-function selectionIsIncluded(selection: SelectionNode): boolean {
-  if (selection.kind !== Kind.FIELD && selection.kind !== Kind.INLINE_FRAGMENT) {
-    return true;
-  }
-  return !hasSkipOrInclude(selection.directives);
-}
-
-export type StampStitchTypenameOptions = {
-  schema?: GraphQLSchema;
-  /** Reserved for callers that already thread request variables; unused for gates. */
-  variableValues?: VariableValues | Record<string, unknown>;
-};
-
-/**
- * Promote planner-marked `__stitch_typename` aliases from `selectionSet` onto
- * {@link RUNTIME_TYPENAME}. Client fields that merely spell the same response
- * key are left alone. Typed / gated selections only apply when they match.
- */
-export function stampStitchTypenamesFromSelection(
+export function stampStitchTypenamesFromInjects(
   value: unknown,
-  selectionSet: SelectionSetNode | undefined,
-  options?: StampStitchTypenameOptions,
+  injects: readonly StitchTypenameInject[] | undefined,
+  schema?: GraphQLSchema,
 ): void {
-  if (value == null || typeof value !== 'object' || selectionSet == null) {
+  if (value == null || typeof value !== 'object' || injects == null) {
     return;
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      stampStitchTypenamesFromSelection(item, selectionSet, options);
+      stampStitchTypenamesFromInjects(item, injects, schema);
     }
     return;
   }
   const obj = value as Record<string, unknown>;
-  const schema = options?.schema;
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (!selectionIsIncluded(sel)) {
+  for (const node of injects) {
+    if (node.children && node.responseKey === '' && node.fieldName === '') {
+      if (!fragmentAppliesToValue(schema, node.typeCondition, obj)) {
         continue;
       }
-      const responseKey = sel.alias?.value ?? sel.name.value;
-      if (isMarkedPlannerStitchTypenameInject(sel)) {
-        const injected = obj[responseKey];
-        if (typeof injected === 'string') {
-          applyPromotedTypename(obj, injected, responseKey);
-        }
-      }
-      if (sel.selectionSet != null && obj[responseKey] != null) {
-        stampStitchTypenamesFromSelection(obj[responseKey], sel.selectionSet, options);
-      }
+      stampStitchTypenamesFromInjects(obj, node.children, schema);
       continue;
     }
-    if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet != null) {
-      if (!selectionIsIncluded(sel)) {
-        continue;
+    if (node.inject) {
+      const injected = obj[node.responseKey];
+      if (typeof injected === 'string') {
+        applyPromotedTypename(obj, injected, node.responseKey);
       }
-      if (!fragmentAppliesToValue(schema, sel.typeCondition?.name.value, obj)) {
-        continue;
-      }
-      stampStitchTypenamesFromSelection(obj, sel.selectionSet, options);
+    }
+    if (node.children != null && obj[node.responseKey] != null) {
+      stampStitchTypenamesFromInjects(obj[node.responseKey], node.children, schema);
     }
   }
 }

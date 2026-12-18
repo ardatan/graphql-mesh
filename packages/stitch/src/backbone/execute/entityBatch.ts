@@ -250,8 +250,8 @@ export function tryExecuteEntitiesBatch(
         ctx.schema,
         node.subschema,
         ctx,
-        node.selectionSet,
         node.stitchKeyInjects,
+        node.stitchTypenameInjects,
       );
       if (rememberEntities) {
         rememberEntityForReuse(ctx, node.subschema, node.entityTypeName!, parents[i]!);

@@ -82,7 +82,7 @@ import {
   copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
   mergeRuntimeTypenameFrom as mergeRuntimeTypenameFromImport,
   readRuntimeTypename as readRuntimeTypenameImport,
-  stampStitchTypenamesFromSelection as stampStitchTypenamesFromSelectionImport,
+  stampStitchTypenamesFromInjects as stampStitchTypenamesFromInjectsImport,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import {
@@ -118,7 +118,7 @@ const prefetchPlanFor = prefetchPlanForImport;
 const copyRuntimeTypenameMeta = copyRuntimeTypenameMetaImport;
 const mergeRuntimeTypenameFrom = mergeRuntimeTypenameFromImport;
 const readRuntimeTypename = readRuntimeTypenameImport;
-const stampStitchTypenamesFromSelection = stampStitchTypenamesFromSelectionImport;
+const stampStitchTypenamesFromInjects = stampStitchTypenamesFromInjectsImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const ensureUsedVariableValues = ensureUsedVariableValuesImport;
 const pickClientVariables = pickClientVariablesImport;
@@ -499,13 +499,11 @@ function runRootFetch(
         pushResultErrors(ctx, result.errors as GraphQLError[], node.rootField!);
       }
       if (result.data && typeof result.data === 'object') {
-        const rootSel = node.rootField?.selectionSet;
-        if (rootSel != null) {
-          stampStitchTypenamesFromSelection((result.data as any)[responseKey], rootSel, {
-            schema: ctx.schema,
-            variableValues: ctx.variableValues,
-          });
-        }
+        stampStitchTypenamesFromInjects(
+          (result.data as any)[responseKey],
+          node.stitchTypenameInjects,
+          ctx.schema,
+        );
         if (ctx.leanWire === true) {
           // Single root field hop: assign into the plain bag (no deepMerge walk).
           // Shared-root Parallel: do not replace an existing non-null with null —
@@ -946,10 +944,7 @@ function runEntityFetch(
           );
           continue;
         }
-        stampStitchTypenamesFromSelection(entity, node.selectionSet, {
-          schema: ctx.schema,
-          variableValues: ctx.variableValues,
-        });
+        stampStitchTypenamesFromInjects(entity, node.stitchTypenameInjects, ctx.schema);
         if (ctx.leanWire === true) {
           leanAssignEntityFields(parent, entity);
         } else {
@@ -1181,10 +1176,7 @@ function runBatchFetch(
             );
             continue;
           }
-          stampStitchTypenamesFromSelection(entity, prep.alias.selectionSet, {
-            schema: ctx.schema,
-            variableValues: ctx.variableValues,
-          });
+          stampStitchTypenamesFromInjects(entity, prep.alias.stitchTypenameInjects, ctx.schema);
           if (ctx.leanWire === true) {
             leanAssignEntityFields(parent, entity);
           } else {
