@@ -51,6 +51,12 @@ import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
  * Nested response keys under sibling occurrences of the same parent field key.
  * Walks inline fragments and named spreads so reservation crosses fragment
  * boundaries in the parent selection.
+ *
+ * Canonical meta `__typename` is omitted: it merges with a plain
+ * `ensureTypename` inject. Reserving it would force private aliases on common
+ * queries (clients select `__typename` everywhere) and blow plan time via
+ * `stampStitchTypenameInjects`. Client-owned `__typename` keys (e.g.
+ * `__typename: id`) are still reserved so gated siblings alias correctly.
  */
 function siblingOccurrenceNestedResponseKeys(
   available: readonly SelectionNode[],
@@ -64,7 +70,16 @@ function siblingOccurrenceNestedResponseKeys(
     }
     for (const sel of ss.selections) {
       if (sel.kind === Kind.FIELD) {
-        keys.add(sel.alias?.value ?? sel.name.value);
+        const key = sel.alias?.value ?? sel.name.value;
+        // Skip canonical meta `__typename` — see function doc.
+        if (
+          key === '__typename' &&
+          sel.name.value === '__typename' &&
+          (sel.alias == null || sel.alias.value === '__typename')
+        ) {
+          continue;
+        }
+        keys.add(key);
         continue;
       }
       if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -158,6 +173,17 @@ export function partitionSelectionsForSubschema(
   const stitchingInfo = planCtx.stitchingInfo;
   const gatewaySchema = planCtx.schema;
   const reservationScope = siblingReservationRoot ?? selectionSet.selections;
+  // Memoize sibling reservation walks — large operations call ensureTypename
+  // for many nested fields against the same parent scope.
+  const siblingReservedByKey = new Map<string, Set<string>>();
+  const reservedSiblingKeys = (responseKey: string): Set<string> => {
+    let keys = siblingReservedByKey.get(responseKey);
+    if (keys == null) {
+      keys = siblingOccurrenceNestedResponseKeys(reservationScope, responseKey, fragments);
+      siblingReservedByKey.set(responseKey, keys);
+    }
+    return keys;
+  };
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
   const candidates: readonly Subschema[] =
@@ -528,7 +554,7 @@ export function partitionSelectionsForSubschema(
                   selectionSet: ensureTypename(
                     selectionSetOf(nestedDep.available),
                     // Full parent selection (not only already-pushed available).
-                    siblingOccurrenceNestedResponseKeys(reservationScope, depKey, fragments),
+                    reservedSiblingKeys(depKey),
                   ),
                 };
                 // Isolate under __mesh_rss_* when args differ, or when merging
@@ -657,11 +683,7 @@ export function partitionSelectionsForSubschema(
           // the parent selection (including later gated ones), not only already
           // pushed `available` entries — otherwise an earlier inject can collide
           // with a later client `__stitch_typename` leaf.
-          const reserved = siblingOccurrenceNestedResponseKeys(
-            reservationScope,
-            responseKey,
-            fragments,
-          );
+          const reserved = reservedSiblingKeys(responseKey);
           const nestedSs =
             nestedReturn && (isObjectType(nestedReturn) || isAbstractType(nestedReturn))
               ? ensureTypename(selectionSetOf(nested.available), reserved)

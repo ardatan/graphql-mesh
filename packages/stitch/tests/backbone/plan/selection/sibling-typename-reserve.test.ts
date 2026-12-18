@@ -159,6 +159,33 @@ describe('partitionSelectionsForSubschema sibling typename reservation', () => {
     );
   });
 
+  it('does not force a private alias when a sibling only has meta __typename', () => {
+    // Common federation queries select `__typename` everywhere. Reserving that
+    // meta field would push every ensureTypename onto the private-alias path
+    // and regress sticky plan time.
+    const { available } = partitionViewer([
+      bookField({
+        kind: Kind.SELECTION_SET,
+        selections: [
+          { kind: Kind.FIELD, name: { kind: Kind.NAME, value: '__typename' } },
+          { kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'id' } },
+        ],
+      }),
+      bookField(
+        {
+          kind: Kind.SELECTION_SET,
+          selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'title' } }],
+        },
+        [includeIf('withTitle')],
+      ),
+    ]);
+    const printed = printedBookSets(available);
+    const titleOnly = printed.find(p => p.includes('title') && !p.includes('id'));
+    expect(titleOnly).toBeDefined();
+    expect(titleOnly).toContain('__typename');
+    expect(titleOnly).not.toContain(`${STITCH_TYPENAME_RESPONSE_KEY}:`);
+  });
+
   it('reserves client __stitch_typename across an inline fragment boundary', () => {
     const selectionSet: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
