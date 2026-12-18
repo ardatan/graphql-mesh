@@ -47,6 +47,48 @@ import { typePresentOnSubschema } from './availability.js';
 import { expandAbstractSelectionsForSubschema } from './expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
 
+/** Nested response keys under sibling occurrences of the same parent field key. */
+function siblingOccurrenceNestedResponseKeys(
+  available: readonly SelectionNode[],
+  responseKey: string,
+): Set<string> {
+  const keys = new Set<string>();
+  const collect = (ss: SelectionSetNode | undefined): void => {
+    if (ss == null) {
+      return;
+    }
+    for (const sel of ss.selections) {
+      if (sel.kind === Kind.FIELD) {
+        keys.add(sel.alias?.value ?? sel.name.value);
+        continue;
+      }
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        collect(sel.selectionSet);
+      }
+    }
+  };
+  for (const sel of available) {
+    if (sel.kind === Kind.FIELD) {
+      if ((sel.alias?.value ?? sel.name.value) === responseKey) {
+        collect(sel.selectionSet);
+      }
+      continue;
+    }
+    if (sel.kind !== Kind.INLINE_FRAGMENT) {
+      continue;
+    }
+    for (const nested of sel.selectionSet.selections) {
+      if (
+        nested.kind === Kind.FIELD &&
+        (nested.alias?.value ?? nested.name.value) === responseKey
+      ) {
+        collect(nested.selectionSet);
+      }
+    }
+  }
+  return keys;
+}
+
 function emitConcretePartitionFragments(
   available: SelectionNode[],
   unavailable: SelectionNode[],
@@ -166,7 +208,10 @@ export function partitionSelectionsForSubschema(
     }
     return {
       ...merged,
-      selectionSet: ensureTypename(selectionSetOf(nested.available)),
+      selectionSet: ensureTypename(
+        selectionSetOf(nested.available),
+        collectOccupiedResponseKeys(available, availableNames),
+      ),
     };
   };
   const refineMergedDepField = (merged: FieldNode): FieldNode => {
@@ -451,9 +496,13 @@ export function partitionSelectionsForSubschema(
                 [subschema],
               );
               if (nestedDep.available.length) {
+                const depKey = dep.alias?.value ?? dep.name.value;
                 const toPush: FieldNode = {
                   ...dep,
-                  selectionSet: ensureTypename(selectionSetOf(nestedDep.available)),
+                  selectionSet: ensureTypename(
+                    selectionSetOf(nestedDep.available),
+                    siblingOccurrenceNestedResponseKeys(available, depKey),
+                  ),
                 };
                 // Isolate under __mesh_rss_* when args differ, or when merging
                 // would expand a client exclusive typename stub (OnlyA { __typename }
@@ -576,9 +625,11 @@ export function partitionSelectionsForSubschema(
         if (nested.available.length) {
           // Nested entities need __typename so later Flatten/entity Fetches
           // can match parents (Hive: book{__typename upc}).
+          const responseKey = selection.alias?.value ?? selection.name.value;
+          const reserved = siblingOccurrenceNestedResponseKeys(available, responseKey);
           const nestedSs =
             nestedReturn && (isObjectType(nestedReturn) || isAbstractType(nestedReturn))
-              ? ensureTypename(selectionSetOf(nested.available))
+              ? ensureTypename(selectionSetOf(nested.available), reserved)
               : selectionSetOf(nested.available);
           pushAvailable({
             ...selection,

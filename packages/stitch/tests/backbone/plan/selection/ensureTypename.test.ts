@@ -117,6 +117,19 @@ describe('ensureTypename', () => {
     expect(isMarkedPlannerStitchTypenameInject(out.selections[1] as FieldNode)).toBe(false);
   });
 
+  it('skips sibling-reserved private aliases when allocating', () => {
+    const input: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [field('id', '__typename')],
+    };
+    const out = ensureTypename(
+      input,
+      new Set([STITCH_TYPENAME_RESPONSE_KEY, `${STITCH_TYPENAME_RESPONSE_KEY}_2`]),
+    );
+    expect(topLevelFieldKeys(out)).toEqual([`${STITCH_TYPENAME_RESPONSE_KEY}_3`, '__typename']);
+    expect(isMarkedPlannerStitchTypenameInject(out.selections[0] as FieldNode)).toBe(true);
+  });
+
   it('does not double-inject when a planner-marked private alias is already present', () => {
     const input: SelectionSetNode = {
       kind: Kind.SELECTION_SET,
