@@ -21,6 +21,7 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { isDangerousObjectKey } from '@graphql-tools/utils';
 import type { QueryPlan } from '../types.js';
 import { planCanCrossEntityReuse } from './entityReuse.js';
+import { mergeRuntimeTypenameFrom, readRuntimeTypename } from './runtimeTypename.js';
 
 /** Plan qualifies for lean wire execute (structural, not a perf flag). */
 export function planEnablesLeanWire(plan: QueryPlan): boolean {
@@ -54,6 +55,8 @@ export function leanMergeEntityIntoParent(
   subschema: Subschema,
   resolveTypename?: (prior: string | undefined, next: string | undefined) => string | undefined,
 ): void {
+  // Caller stamps planner-marked private aliases via selection before merge.
+  // Unmarked client `__stitch_typename` aliases are ordinary response keys.
   for (const key in entity) {
     if (key === '__typename' || isDangerousObjectKey(key)) {
       continue;
@@ -91,8 +94,8 @@ export function leanMergeEntityIntoParent(
         for (let i = 0; i < prior.length; i++) {
           const left = prior[i] as Record<string, any>;
           const right = next[i] as Record<string, any>;
-          const lt = left.__typename;
-          const rt = right.__typename;
+          const lt = readRuntimeTypename(left);
+          const rt = readRuntimeTypename(right);
           if (lt != null && rt != null && lt !== rt) {
             // First-writer wins (matches mergeShareableArrays).
             continue;
@@ -104,16 +107,12 @@ export function leanMergeEntityIntoParent(
     }
     parent[key] = next;
   }
-  const priorTypename = parent.__typename as string | undefined;
-  const resultTypename = entity.__typename as string | undefined;
-  if (resolveTypename) {
-    const resolved = resolveTypename(priorTypename, resultTypename);
-    if (resolved != null) {
-      parent.__typename = resolved;
-    }
-  } else if (typeof resultTypename === 'string') {
-    parent.__typename = resultTypename;
-  }
+  const priorTypename = readRuntimeTypename(parent);
+  const resultTypename = readRuntimeTypename(entity);
+  const resolved = resolveTypename
+    ? resolveTypename(priorTypename, resultTypename)
+    : resultTypename;
+  mergeRuntimeTypenameFrom(parent, entity, resolved);
   (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
 }
 

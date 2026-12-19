@@ -15,6 +15,7 @@ import {
 import { getStitchingInfo } from '../getStitchingInfo.js';
 import { resolveLocalFieldResult } from '../resolveLocalFieldResult.js';
 import { BackboneStatus, getBackboneStatus } from './backboneStatus.js';
+import { CLIENT_OWNED_TYPENAME_VALUE } from './execute/runtimeTypename.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
 const getSubschema = getSubschemaImport;
@@ -72,6 +73,13 @@ function readParentField(
     // Prefer alias key when delegated/plain data was stored under the response key.
     const responseKey = info.fieldNodes[0]?.alias?.value ?? info.fieldName;
     if (
+      responseKey === '__typename' &&
+      responseKey !== info.fieldName &&
+      CLIENT_OWNED_TYPENAME_VALUE in parent
+    ) {
+      return (parent as Record<PropertyKey, unknown>)[CLIENT_OWNED_TYPENAME_VALUE];
+    }
+    if (
       responseKey !== info.fieldName &&
       Object.prototype.hasOwnProperty.call(parent, responseKey)
     ) {
@@ -81,6 +89,14 @@ function readParentField(
   }
 
   const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
+
+  if (
+    responseKey === '__typename' &&
+    responseKey !== info.fieldName &&
+    CLIENT_OWNED_TYPENAME_VALUE in parent
+  ) {
+    return (parent as Record<PropertyKey, unknown>)[CLIENT_OWNED_TYPENAME_VALUE];
+  }
 
   if (Object.prototype.hasOwnProperty.call(parent, responseKey)) {
     return resolveExternalValue(
