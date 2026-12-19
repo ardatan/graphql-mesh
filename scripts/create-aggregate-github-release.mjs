@@ -94,9 +94,10 @@ export function releasedPackageKeys(releases) {
     }
     const state = { openFence: null, listIndent: null };
     for (const line of body.split(/\r?\n/)) {
-      const wasInFence = state.openFence != null;
       advanceChangelogScan(state, line);
-      if (wasInFence || state.openFence != null || leadingIndentColumns(line) > 3) continue;
+      // Use the post-scan fence state so a heading that exits an unclosed
+      // list-scoped fence is still recorded.
+      if (state.openFence != null || leadingIndentColumns(line) > 3) continue;
       const heading =
         /^## ((?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+)@(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*$/.exec(
           line,
@@ -155,6 +156,35 @@ export function pendingPackagesStillOpen(pendingPackages, releases) {
   return (pendingPackages || []).filter(
     pkg => pkg?.name && pkg?.version && !seen.has(`${pkg.name}@${pkg.version}`),
   );
+}
+
+/**
+ * Draft releases that record a batch still waiting for a dated aggregate.
+ * @param {{ tag_name: string, draft?: boolean, body?: string | null }[]} releases
+ */
+export function pendingAggregateDrafts(releases) {
+  return (releases || []).filter(
+    release => release.draft && release.tag_name === PENDING_AGGREGATE_TAG,
+  );
+}
+
+/**
+ * Union package versions recorded on every pending aggregate draft.
+ * @param {{ tag_name: string, draft?: boolean, body?: string | null }[]} releases
+ */
+export function pendingPackagesFromReleases(releases) {
+  return unionPublishedPackages(
+    ...pendingAggregateDrafts(releases).map(draft => parsePendingAggregateMarker(draft.body) || []),
+  );
+}
+
+/**
+ * Keep unavailable pending versions in the draft while publishing the rest.
+ * @param {{ name: string, version: string }[]} published
+ * @param {{ name: string, version: string }[]} skippedPending
+ */
+export function retainedPendingPackages(published, skippedPending) {
+  return unionPublishedPackages(published, skippedPending);
 }
 
 /**
@@ -711,11 +741,28 @@ export async function main() {
   const [owner, repoName] = repo.split('/');
   if (!owner || !repoName) throw new Error(`Invalid GITHUB_REPOSITORY: ${repo}`);
 
-  const releases = await listReleases(owner, repoName, token);
-  const pending = releases.find(
-    release => release.draft && release.tag_name === PENDING_AGGREGATE_TAG,
-  );
-  const pendingPackages = pending ? parsePendingAggregateMarker(pending.body) || [] : [];
+  /** @type {Awaited<ReturnType<typeof listReleases>>} */
+  let releases;
+  try {
+    releases = await listReleases(owner, repoName, token);
+  } catch (err) {
+    // The batch is already on npm. Persist it before failing so a later
+    // no-op master run can recover it without reconstructing workspace versions.
+    if (requested.length > 0) {
+      try {
+        await upsertPendingAggregate(owner, repoName, token, undefined, requested);
+        console.error(
+          'Recorded the published batch in a pending draft after the Releases lookup failed.',
+        );
+      } catch (persistErr) {
+        console.error(persistErr);
+      }
+    }
+    throw err;
+  }
+  const pendingDrafts = pendingAggregateDrafts(releases);
+  const pending = pendingDrafts[0];
+  const pendingPackages = pendingPackagesFromReleases(releases);
   const workspace = await getPackages(process.cwd());
   // Recover only the pending draft. Do not reconstruct withdrawn current
   // versions from the workspace changelog on a later no-op master run.
@@ -742,7 +789,7 @@ export async function main() {
   const published = unionPublishedPackages(requested, recoverablePending);
   if (published.length === 0) {
     console.log('No published packages; skipping aggregate GitHub Release.');
-    if (pending) await deleteRelease(owner, repoName, token, pending.id);
+    await syncPendingDrafts(owner, repoName, token, skippedPending);
     return;
   }
 
@@ -753,11 +800,20 @@ export async function main() {
     console.log(
       `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
     );
-    if (pending) await deleteRelease(owner, repoName, token, pending.id);
+    await syncPendingDrafts(owner, repoName, token, skippedPending);
     return;
   }
 
-  await upsertPendingAggregate(owner, repoName, token, pending, published);
+  await upsertPendingAggregate(
+    owner,
+    repoName,
+    token,
+    pending,
+    retainedPendingPackages(published, skippedPending),
+  );
+  for (const extra of pendingDrafts.slice(1)) {
+    await deleteRelease(owner, repoName, token, extra.id);
+  }
   const fullBody = await buildAggregateReleaseBody(published, workspace);
   const prefix = runMarker ? `${marker}\n${runMarker}\n\n` : `${marker}\n\n`;
   const { body: clippedNotes, clipped } = clipReleaseBody(
@@ -806,11 +862,27 @@ export async function main() {
   console.log(
     `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
   );
+  await syncPendingDrafts(owner, repoName, token, skippedPending);
+}
+
+/**
+ * Keep one pending draft for versions whose notes are still unavailable.
+ * Delete every pending draft when nothing remains to recover.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {{ name: string, version: string }[]} skippedPending
+ */
+async function syncPendingDrafts(owner, repoName, token, skippedPending) {
   const latest = await listReleases(owner, repoName, token);
-  const leftover = latest.find(
-    release => release.draft && release.tag_name === PENDING_AGGREGATE_TAG,
-  );
-  if (leftover) await deleteRelease(owner, repoName, token, leftover.id);
+  const drafts = pendingAggregateDrafts(latest);
+  if (skippedPending.length === 0) {
+    for (const draft of drafts) await deleteRelease(owner, repoName, token, draft.id);
+    return;
+  }
+  const [keep, ...extra] = drafts;
+  await upsertPendingAggregate(owner, repoName, token, keep, skippedPending);
+  for (const draft of extra) await deleteRelease(owner, repoName, token, draft.id);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

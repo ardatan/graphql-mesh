@@ -32,12 +32,26 @@ export function normalizeReleaseMarkdown(markdown) {
   const lines = String(markdown).split(/\r?\n/);
   const protectedLine = lines.map(() => false);
   const state = createFenceScan();
+  let previousBlank = true;
+  let previousIndentedCode = false;
   for (let i = 0; i < lines.length; i++) {
     const wasInFence = state.openFence != null;
+    const listIndentBefore = state.listIndent;
     advanceFenceScan(state, lines[i]);
+    const blank = lines[i].trim() === '';
+    // Indented code cannot interrupt a paragraph. A four-column line after
+    // paragraph text is a continuation, including inside a list item where
+    // code must reach the list content indent plus four columns.
+    const threshold = (listIndentBefore == null ? 0 : listIndentBefore) + 4;
+    const indentedCode =
+      !blank &&
+      leadingIndentColumns(lines[i]) >= threshold &&
+      (previousBlank || previousIndentedCode);
     // A line that ends a list-scoped fence is reprocessed outside the fence.
     protectedLine[i] =
-      (wasInFence && state.openFence != null) || leadingIndentColumns(lines[i]) >= 4;
+      (wasInFence && state.openFence != null) || indentedCode || (blank && previousIndentedCode);
+    previousIndentedCode = indentedCode || (blank && previousIndentedCode);
+    previousBlank = blank;
   }
   /** @type {number | null} */
   let openSpan = null;

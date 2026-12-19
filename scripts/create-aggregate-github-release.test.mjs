@@ -16,12 +16,15 @@ import {
   packagesMissingAggregateNotes,
   parseFenceLine,
   parsePendingAggregateMarker,
+  pendingAggregateDrafts,
   pendingAggregateMarker,
+  pendingPackagesFromReleases,
   pendingPackagesStillOpen,
   publishedPackagesMarker,
   RELEASE_BODY_TRUNCATION_NOTICE,
   releasedPackageKeys,
   resolveReleaseTag,
+  retainedPendingPackages,
   unionPublishedPackages,
 } from './create-aggregate-github-release.mjs';
 
@@ -625,6 +628,20 @@ test('releasedPackageKeys ignores quoted markers and fenced headings', () => {
     },
   ];
   assert.deepEqual([...releasedPackageKeys(releases)].sort(), ['@a/pkg@1.0.0', '@scope/d@4.0.0']);
+  const exitedFence = [
+    '- item',
+    '',
+    '  ```md',
+    '  still open',
+    '## @scope/pkg@1.0.0',
+    '',
+    'Historical note.',
+    '',
+  ].join('\n');
+  assert.deepEqual(
+    [...releasedPackageKeys([{ tag_name: 'release-3', draft: false, body: exitedFence }])],
+    ['@scope/pkg@1.0.0'],
+  );
 });
 
 test('pendingPackagesStillOpen drops versions already on a public aggregate', () => {
@@ -661,6 +678,40 @@ test('pendingPackagesStillOpen drops versions already on a public aggregate', ()
   );
   assert.equal(aggregateRunMarker('12', '3'), '<!-- mesh-aggregate-run:12:3 -->');
   assert.equal(aggregateRunMarker('', '1'), '');
+});
+
+test('pending drafts keep unavailable versions and union lookup-failure records', () => {
+  const releases = [
+    {
+      tag_name: 'mesh-pending-aggregate',
+      draft: true,
+      body: pendingAggregateMarker([
+        { name: '@a/pkg', version: '1.0.0' },
+        { name: '@b/pkg', version: '1.0.0' },
+      ]),
+    },
+    {
+      tag_name: 'mesh-pending-aggregate',
+      draft: true,
+      body: pendingAggregateMarker([{ name: '@c/pkg', version: '1.0.0' }]),
+    },
+  ];
+  assert.equal(pendingAggregateDrafts(releases).length, 2);
+  assert.deepEqual(pendingPackagesFromReleases(releases), [
+    { name: '@a/pkg', version: '1.0.0' },
+    { name: '@b/pkg', version: '1.0.0' },
+    { name: '@c/pkg', version: '1.0.0' },
+  ]);
+  assert.deepEqual(
+    retainedPendingPackages(
+      [{ name: '@c/pkg', version: '1.0.0' }],
+      [{ name: '@a/pkg', version: '1.0.0' }],
+    ),
+    [
+      { name: '@c/pkg', version: '1.0.0' },
+      { name: '@a/pkg', version: '1.0.0' },
+    ],
+  );
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {

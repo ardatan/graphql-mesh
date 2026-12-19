@@ -121,10 +121,17 @@ test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
   assert.equal(normalizeReleaseMarkdown('See \\[docs\\] and `/\\[/`.'), 'See [docs] and `/\\[/`.');
   const multiline = ['Use `', '/\\[/', '` now.'].join('\n');
   assert.equal(normalizeReleaseMarkdown(multiline), multiline);
+  const indentedContinuation = ['Use `/\\[/', '    more', '` now.'].join('\n');
+  assert.equal(normalizeReleaseMarkdown(indentedContinuation), indentedContinuation);
+  const paragraphContinuation = ['Use `x \\[y', '    z` end'].join('\n');
+  assert.equal(normalizeReleaseMarkdown(paragraphContinuation), paragraphContinuation);
+  const listContinuation = ['- Use `x \\[y', '', '    z` end'].join('\n');
+  assert.equal(normalizeReleaseMarkdown(listContinuation), listContinuation);
   assert.equal(
     normalizeReleaseMarkdown('    ## @scope/pkg@1.0.0\n\n    indented note.\n'),
     '    ## @scope/pkg@1.0.0\n\n    indented note.',
   );
+  assert.equal(normalizeReleaseMarkdown('para\n\n    code \\[x\\]\n'), 'para\n\n    code \\[x\\]');
 });
 
 test('packageCountFromReleaseBody counts remaining sections after the website filter', () => {
