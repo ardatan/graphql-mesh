@@ -2,6 +2,7 @@
   "name": "@examples/stitching-subservice-languages-javascript",
   "version": "0.0.0",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "main": "index.js",

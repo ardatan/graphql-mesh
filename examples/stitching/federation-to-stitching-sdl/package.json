@@ -1,6 +1,7 @@
 {
   "name": "@examples/stitching-federation-to-stitching-sdl",
   "version": "0.0.0",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "main": "index.js",

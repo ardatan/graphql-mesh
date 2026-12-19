@@ -1,6 +1,7 @@
 {
   "name": "@examples/odata-msgraph-programmatic",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

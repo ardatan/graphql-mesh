@@ -1,5 +1,6 @@
 {
   "name": "@examples/openapi-subscriptions",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "start": "concurrently \"yarn start:api\" \"yarn start:mesh\"",

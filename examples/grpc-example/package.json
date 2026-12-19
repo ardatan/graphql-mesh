@@ -1,6 +1,6 @@
 {
   "name": "@examples/grpc-example",
-  "author": "Simon Liang",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

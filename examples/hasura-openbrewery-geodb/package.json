@@ -1,5 +1,6 @@
 {
   "name": "@examples/hasura-openbrewery-geodb",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

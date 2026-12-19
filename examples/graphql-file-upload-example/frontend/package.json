@@ -1,5 +1,6 @@
 {
   "name": "@examples/graphql-file-upload-example-frontend",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "build": "react-scripts build",

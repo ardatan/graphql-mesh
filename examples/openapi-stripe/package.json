@@ -1,5 +1,6 @@
 {
   "name": "@examples/openapi-stripe",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

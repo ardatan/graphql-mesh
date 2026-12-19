@@ -1,5 +1,6 @@
 {
   "name": "@e2e/hive-external-composition",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@graphql-hive/cli": "0.70.0",

@@ -1,5 +1,6 @@
 {
   "name": "@examples/neo4j-example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

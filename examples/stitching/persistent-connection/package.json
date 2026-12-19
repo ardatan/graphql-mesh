@@ -1,6 +1,7 @@
 {
   "name": "@examples/stitching-persistent-connection",
   "version": "0.0.0",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "start": "concurrently \"yarn:start-*\"",

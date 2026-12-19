@@ -1,5 +1,6 @@
 {
   "name": "@examples-v1-next/hive-example-my-rest",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "compose": "yarn mesh-compose --subgraph myrest > typeDefs.graphql",

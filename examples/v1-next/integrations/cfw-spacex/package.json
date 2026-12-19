@@ -1,5 +1,6 @@
 {
   "name": "@examples-v1-next/cfw-spacex",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "start": "wrangler dev"

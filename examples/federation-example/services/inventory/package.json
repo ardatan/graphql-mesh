@@ -1,5 +1,6 @@
 {
   "name": "@examples/federation-example-services-inventory",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

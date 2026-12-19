@@ -2,6 +2,7 @@
   "name": "website",
   "version": "0.8.2",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "analyze": "cross-env ANALYZE=true next build",
