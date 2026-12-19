@@ -2427,11 +2427,11 @@ export interface RateLimitPluginRuleConfig {
    */
   message?: string;
   /**
-   * Boolean predicate path (prefer `$context.isPremium`; braced `{$context.isPremium}` also works). Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
+   * Boolean predicate path (prefer a boolean mapped from Generic Auth `context.currentUser`, such as `$context.currentUser.premium`; braced form also works). `currentUser.scope` is not a boolean and never matches. Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
    */
   when?: string;
   /**
-   * Boolean predicate path (prefer `$context.isAdmin`). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
+   * Boolean predicate path (prefer `$context.currentUser.admin` after mapping scopes from the same Generic Auth user `@requiresScopes` reads). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
    */
   skipIf?: string;
 }

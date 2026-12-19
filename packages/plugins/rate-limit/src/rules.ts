@@ -4,8 +4,8 @@ import type { RateLimitDirectiveArgs, RateLimitPredicate } from './options.js';
 
 /**
  * Normalize `when` / `skipIf` for Mesh string interpolation.
- * Prefer unbraced Connect-style paths (`$context.isAdmin`); braced
- * `{$context.isAdmin}` still works. Bare paths without `$` wrap as `{path}`.
+ * Prefer unbraced Connect-style paths (`$context.currentUser.admin`); braced
+ * `{$context.currentUser.admin}` still works. Bare paths without `$` wrap as `{path}`.
  */
 export function normalizeRateLimitPredicateTemplate(template: string): string {
   const trimmed = template.trim();

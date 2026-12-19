@@ -29,8 +29,10 @@ type RateLimitConfigBase = {
   /** Client-facing Mesh template. Select explicit safe fields, not secret headers. */
   message?: string;
   /**
-   * Boolean predicate path or Mesh template. Prefer unbraced `$context.isAdmin`
-   * (boolean on context). Braced `{$context.isAdmin}` also works. Rule applies
+   * Boolean predicate path or Mesh template. Prefer an unbraced boolean derived
+   * from the Generic Auth user `@requiresScopes` reads, such as
+   * `$context.currentUser.admin`. Braced `{$context.currentUser.admin}` also works.
+   * `$context.currentUser.scope` is a string or list and never matches. Rule applies
    * only when the value is exactly `true`. First matching rule wins; omit for
    * an unconditional fallback.
    */
@@ -38,9 +40,10 @@ type RateLimitConfigBase = {
   /** Programmatic `when` (takes precedence over `when` template when both are set). */
   whenFn?: RateLimitPredicate;
   /**
-   * Boolean predicate path or Mesh template. Prefer unbraced `$context.isAdmin`.
-   * After the rule matches, skip limiting when the value is exactly `true`
-   * (e.g. admin bypass). Does not fall through to later rules.
+   * Boolean predicate path or Mesh template. Prefer unbraced
+   * `$context.currentUser.admin` after mapping scopes from the same user
+   * `@requiresScopes` reads. After the rule matches, skip limiting when the value
+   * is exactly `true` (e.g. admin bypass). Does not fall through to later rules.
    */
   skipIf?: string;
   /** Programmatic `skipIf` (takes precedence over `skipIf` template when both are set). */

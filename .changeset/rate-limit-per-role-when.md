@@ -3,9 +3,13 @@
 ---
 
 Support per-role / conditional rate limits on the same field (`when` / `whenFn`, `skipIf` /
-`skipIfFn`, `maxFn`, repeatable `@rateLimit`). Prefer unbraced boolean paths (`$context.isAdmin`;
-braced still works). First matching rule wins. Limiting is bypassed only when
-`skipIf` is exactly `true`. `maxFn` returning `null` also bypasses limiting.
+`skipIfFn`, `maxFn`, repeatable `@rateLimit`). Predicates and identifiers use the Generic Auth user
+that `@requiresScopes` reads (`context.currentUser`, default scopes at `currentUser.scope`).
+`when` and `skipIf` match only boolean `true`, so map that scope to a boolean such as
+`$context.currentUser.admin`, or read the scope in `whenFn` / `skipIfFn`. Prefer unbraced boolean
+paths (braced still works). `@requiresScopes` still decides access. Rate-limit only chooses the
+budget. First matching rule wins. Limiting is bypassed only when `skipIf` is exactly `true`.
+`maxFn` returning `null` also bypasses limiting.
 
 Interface selections still consume the interface quota, including `... on User` fragments under an
 interface field and narrower interface fragments such as `... on Named`. A concrete implementation

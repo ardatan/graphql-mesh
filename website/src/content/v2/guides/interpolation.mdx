@@ -87,9 +87,12 @@ of the field being limited. `??` / `?!` and header peels `->first` / `->last` / 
 `$batch`, `$config`, `$status`, and `$response` are not in this data. Set `identifier` as the full
 bucket key. Guide: [Rate limiting](/v2/guides/rate-limit).
 
-`when` and `skipIf` are boolean predicates: prefer unbraced `$context.isAdmin` (must resolve to
-boolean `true`). Braced `{$context.isAdmin}` is also accepted. See
-[Per-role and conditional limits](/v2/guides/rate-limit#per-role-and-conditional-limits).
+`when` and `skipIf` are boolean predicates and match only boolean `true`. `@requiresScopes` reads
+scopes from Generic Auth `context.currentUser` (default property `scope`). That scope value is a
+string or list, so `$context.currentUser.scope` never matches. Map a boolean from that same user,
+such as unbraced `$context.currentUser.admin`, or use `whenFn` / `skipIfFn`. Braced
+`{$context.currentUser.admin}` is also accepted. Identifiers can use `{$context.currentUser.sub}`.
+See [Per-role and conditional limits](/v2/guides/rate-limit#per-role-and-conditional-limits).
 
 ```graphql
 search(q: String!): [Item!]!
