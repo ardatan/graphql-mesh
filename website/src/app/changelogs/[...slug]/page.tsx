@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { marked } from 'marked';
+import { filterReleaseMarkdownForSite } from '../../../../scripts/collect-changelogs.mjs';
 import { breadcrumbLd, JsonLd, techArticleLd } from '../../../components/json-ld';
 import manifest from '../../../generated/changelogs-manifest.json';
 import { sanitizeChangelogHtml } from '../sanitize-changelog-html.mjs';
@@ -50,7 +51,7 @@ export default async function ChangelogPage({ params }: { params: Promise<{ slug
   if (!entry) notFound();
 
   const raw = readFileSync(join(process.cwd(), entry.bodyPath), 'utf8');
-  const body = raw.trim();
+  const body = filterReleaseMarkdownForSite(raw);
   if (!body) notFound();
   const html = sanitizeChangelogHtml(await marked.parse(body, { gfm: true, breaks: false }));
   const path = `/changelogs/${entry.slug}`;
