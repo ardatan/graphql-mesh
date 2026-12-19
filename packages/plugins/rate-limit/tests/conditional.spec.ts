@@ -1022,4 +1022,305 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     expect(user).toHaveBeenCalledTimes(1);
     expect(secret).toHaveBeenCalledTimes(1);
   });
+
+  it('narrower interface fragments still consume that interface quota', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { id: ID!, secret: String }
+        interface Named { secret: String }
+        type Query { user: Node! }
+        type User implements Node & Named { id: ID!, secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Named: { __resolveType: () => 'User' },
+        Query: { user: () => ({ __typename: 'User', id: 'a' }) },
+        User: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Named',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'named limited',
+            },
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'concrete limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ user { ... on Named { secret } } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await run()).toEqual({ data: { user: { secret: 'secret-a' } } });
+    const limited = await run();
+    expect(limited.errors?.[0]?.message).toBe('named limited');
+  });
+
+  it('later exclusive interface fragments do not hide the executed interface quota', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        interface Other { secret: String }
+        union Root = A | B
+        type Query { root: Root! }
+        type A { item: Node }
+        type B { item: Other }
+        type User implements Node & Other { secret: String }
+      `,
+      resolvers: {
+        Root: { __resolveType: () => 'A' },
+        Node: { __resolveType: () => 'User' },
+        Other: { __resolveType: () => 'User' },
+        Query: { root: () => ({ __typename: 'A', item: { __typename: 'User' } }) },
+        User: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'node limited',
+            },
+            {
+              type: 'Other',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'other limited',
+            },
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'concrete limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ root { ... on A { item { secret } } ... on B { item { secret } } } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await run()).toEqual({ data: { root: { item: { secret: 'secret-a' } } } });
+    const limited = await run();
+    expect(limited.errors?.[0]?.message).toBe('node limited');
+  });
+
+  it('dotted arrayLengthField costs do not share a looser list admission', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        input Box { ids: [ID!] }
+        interface Node { secret(input: Box): String }
+        type Query { nodes: [Node!]! }
+        type A implements Node { secret(input: Box): String }
+        type B implements Node { secret(input: Box): String }
+      `,
+      resolvers: {
+        Node: { __resolveType: (parent: { __typename: string }) => parent.__typename },
+        Query: { nodes: () => [{ __typename: 'A' }, { __typename: 'B' }] },
+        A: { secret: () => 'a' },
+        B: { secret: () => 'b' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 2,
+              ttl: 60_000,
+              identifier: 'shared',
+              arrayLengthField: 'input.ids',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse(`{
+        nodes {
+          ... on A { secret(input: { ids: ["1"] }) }
+          ... on B { secret(input: { ids: ["1", "2", "3"] }) }
+        }
+      }`),
+      contextValue: await contextFactory(),
+    });
+    expect(result.data).toEqual({ nodes: [{ secret: 'a' }, { secret: null }] });
+    expect(result.errors?.[0]?.message).toMatch(/exceeded/);
+  });
+
+  it('inherited interface rules interpolate the owning interface type', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { id: ID!, secret: String }
+        type Query { user: Node! }
+        type User implements Node { id: ID!, secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: { user: () => ({ __typename: 'User', id: 'a' }) },
+        User: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{type.name}:{context.userId}',
+              message: 'limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ user { secret } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await run()).toEqual({ data: { user: { secret: 'secret-a' } } });
+    expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(1);
+    const limited = await run();
+    expect(limited.errors?.[0]?.message).toBe('limited');
+  });
+
+  it('defers abstract preflight when the rule depends on executed argument defaults', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret(tier: String = "free"): String }
+        type Query { user: Node! }
+        type User implements Node { secret(tier: String = "gold"): String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: { user: () => ({ __typename: 'User', id: 'a' }) },
+        User: { secret: (_parent: unknown, args: { tier?: string }) => `tier:${args.tier}` },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              maxFn: (_ctx, args) => ((args as { tier?: string }).tier === 'gold' ? null : 1),
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ user { secret } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await run()).toEqual({ data: { user: { secret: 'tier:gold' } } });
+    expect(await run()).toEqual({ data: { user: { secret: 'tier:gold' } } });
+  });
+
+  it('does not coerce arguments on an inactive type-conditioned fragment', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Pet { name: String! }
+        type Query { pet: Pet! }
+        type Dog implements Pet { name: String!, secret(id: ID! = "x"): String }
+        type Cat implements Pet { name: String! }
+      `,
+      resolvers: {
+        Pet: { __resolveType: () => 'Cat' },
+        Query: { pet: () => ({ __typename: 'Cat', name: 'c' }) },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [{ type: 'Dog', field: 'secret', max: 1, ttl: 60_000, identifier: 'x' }],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('query($id: ID) { pet { name ... on Dog { secret(id: $id) } } }'),
+      variableValues: { id: null },
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({ data: { pet: { name: 'c' } } });
+  });
 });

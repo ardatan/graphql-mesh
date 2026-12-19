@@ -77,7 +77,7 @@ function tokenizePath(path: string): string[] {
   return parts;
 }
 
-function getPath(obj: Record<string, unknown>, path: string): unknown {
+export function getPath(obj: Record<string, unknown>, path: string): unknown {
   let cur: unknown = obj;
   for (const part of tokenizePath(path)) {
     if (cur == null || typeof cur !== 'object') {
@@ -89,6 +89,18 @@ function getPath(obj: Record<string, unknown>, path: string): unknown {
 }
 
 /** Field identity segment (argument values when `identityArgs` is set). */
+/** Cost for `arrayLengthField`, including dotted paths such as `input.ids`. */
+export function rateLimitCallCost(
+  args: Record<string, unknown>,
+  arrayLengthField?: string,
+): number {
+  if (!arrayLengthField) {
+    return 1;
+  }
+  const value = getPath(args, arrayLengthField) as { length?: unknown } | null | undefined;
+  return (typeof value?.length === 'number' ? value.length : 0) || 1;
+}
+
 export function getFieldIdentity(
   fieldName: string,
   identityArgs: readonly string[],
@@ -191,11 +203,7 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
         `Rate limit max must be a finite non-negative number (got ${String(rawMax)})`,
       );
     }
-    const callCount =
-      (options.arrayLengthField &&
-        (getPath(params.args, options.arrayLengthField) as { length?: number } | undefined)
-          ?.length) ||
-      1;
+    const callCount = rateLimitCallCost(params.args, options.arrayLengthField);
     const timestamp = Date.now();
     const limitedMessage = options.message || `You are trying to access '${fieldName}' too often`;
 

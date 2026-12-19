@@ -17,6 +17,7 @@ export function defaultIdentify(context: any = {}): string {
 }
 
 const PARENT_KEY = /^(?:\$this|this|root)(?:[.[\->]|$)/;
+const ARGS_KEY = /^(?:\$args|args)(?:[.[\->]|$)/;
 
 function interpolationKeys(template: string): string[] {
   const keys: string[] = [];
@@ -38,6 +39,14 @@ export function templateUsesParent(template: string | undefined): boolean {
     return false;
   }
   return interpolationKeys(template).some(key => PARENT_KEY.test(key));
+}
+
+/** True when a Mesh template reads field arguments (`$args` or `args`). */
+export function templateUsesArgs(template: string | undefined): boolean {
+  if (!template) {
+    return false;
+  }
+  return interpolationKeys(template).some(key => ARGS_KEY.test(key));
 }
 
 export function buildInterpolatorData(

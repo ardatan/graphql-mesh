@@ -1,5 +1,5 @@
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import { templateUsesParent } from './interpolation.js';
+import { templateUsesArgs, templateUsesParent } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPredicate } from './options.js';
 
 /**
@@ -153,6 +153,26 @@ export function ruleUsesParent(rule: RateLimitDirectiveArgs): boolean {
 
 export function rulesUseParent(rules: readonly RateLimitDirectiveArgs[] | undefined): boolean {
   return Boolean(rules?.some(ruleUsesParent));
+}
+
+/** True when the matched policy can change with coerced field arguments. */
+export function ruleReadsArguments(rule: RateLimitDirectiveArgs): boolean {
+  const whenNeedsArgs = rule.whenFn ? true : templateUsesArgs(rule.when);
+  const skipIfNeedsArgs = rule.skipIfFn ? true : templateUsesArgs(rule.skipIf);
+  return Boolean(
+    rule.maxFn ||
+      rule.identifyFn ||
+      rule.arrayLengthField ||
+      (rule.identityArgs && rule.identityArgs.length > 0) ||
+      templateUsesArgs(rule.identifier) ||
+      templateUsesArgs(rule.message) ||
+      whenNeedsArgs ||
+      skipIfNeedsArgs,
+  );
+}
+
+export function rulesReadArguments(rules: readonly RateLimitDirectiveArgs[] | undefined): boolean {
+  return Boolean(rules?.some(ruleReadsArguments));
 }
 
 export type NestedPreflightDecision =
