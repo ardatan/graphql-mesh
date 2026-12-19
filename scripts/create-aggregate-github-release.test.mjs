@@ -171,6 +171,110 @@ test('resolveReleaseTag requires release-<digits> overrides', () => {
   assert.throws(() => resolveReleaseTag('custom'), /release-<digits>/);
 });
 
+test('getChangelogEntry ignores indented list-like lines inside indented code', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '    - not a list item',
+    '    ```ts',
+    '',
+    '## 1.0.0',
+    '',
+    '- older notes',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /not a list item/);
+  assert.doesNotMatch(entry.content, /older notes/);
+});
+
+test('getChangelogEntry ends an unclosed list fence when the list ends', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '- Example:',
+    '',
+    '  ```js',
+    '  const x = 1;',
+    '',
+    '## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /const x = 1/);
+  assert.doesNotMatch(entry.content, /Older notes/);
+  assert.doesNotMatch(entry.content, /## 1\.0\.0/);
+});
+
+test('getChangelogEntry does not let fence contents raise closer indent', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '```md',
+    '- fake list',
+    '    ```',
+    '## 1.0.1',
+    '',
+    'should stay in 2.0.0',
+    '```',
+    '',
+    'still in 2.0.0',
+    '',
+    '## 1.0.0',
+    '',
+    'older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /should stay in 2\.0\.0/);
+  assert.match(entry.content, /still in 2\.0\.0/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('getChangelogEntry does not treat indented code as a version heading', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '    ## 1.0.0',
+    '',
+    'Current instructions.',
+    '',
+    '## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /Current instructions/);
+  assert.match(entry.content, /## 1\.0\.0/);
+  assert.doesNotMatch(entry.content, /Older notes/);
+  const v1 = getChangelogEntry(md, '1.0.0');
+  assert.ok(v1);
+  assert.match(v1.content, /Older notes/);
+  const startScan = [
+    '    ## 1.0.0',
+    '',
+    'Code example only.',
+    '',
+    '## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+  ].join('\n');
+  const started = getChangelogEntry(startScan, '1.0.0');
+  assert.ok(started);
+  assert.match(started.content, /Older notes/);
+  assert.doesNotMatch(started.content, /Code example only/);
+});
+
 test('getChangelogEntry does not treat inline code spans as opening fences', () => {
   const md = [
     '# pkg',

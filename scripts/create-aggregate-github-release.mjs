@@ -46,10 +46,12 @@ export function publishedPackagesMarker(published) {
 /**
  * True when a Markdown `##` line is a complete package version heading
  * (e.g. `## 1.2.3`, `## 0.1.0-alpha.1`), not a numbered content heading
- * such as `## 1. Upgrade steps`.
+ * such as `## 1. Upgrade steps`. Indented code examples (indent >= 4) do
+ * not count.
  * @param {string} line
  */
 export function isChangelogVersionHeading(line) {
+  if (leadingIndentColumns(line) > 3) return false;
   const trimmed = line.trim();
   // Semver-like: major.minor(.patch)? with optional prerelease / build.
   return /^##\s+\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?\s*$/.test(trimmed);
@@ -103,37 +105,80 @@ export function parseFenceLine(line, maxIndent = 3) {
 
 /**
  * @param {string} line
+ * @param {number | null} [currentListIndent]
  * @returns {number | null} content indent of a list item, or null
  */
-export function listItemContentIndent(line) {
+export function listItemContentIndent(line, currentListIndent = null) {
   const m = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/.exec(line);
   if (!m) return null;
+  const markerIndent = indentColumns(m[1]);
+  // Top-level lists: marker indent 0-3. Nested/continuation: within the
+  // current list content indent + 3. Four-space indented code is not a list.
+  const maxMarkerIndent = currentListIndent == null ? 3 : currentListIndent + 3;
+  if (markerIndent > maxMarkerIndent) return null;
   return indentColumns(m[0]);
 }
 
 /**
  * Apply one changelog line to fence/list scan state.
- * @param {{ openFence: { char: string, len: number } | null, listIndent: number | null }} state
+ * @param {{
+ *   openFence: {
+ *     char: string,
+ *     len: number,
+ *     maxCloseIndent: number,
+ *     listIndent: number | null,
+ *   } | null,
+ *   listIndent: number | null,
+ * }} state
  * @param {string} line
  */
 export function advanceChangelogScan(state, line) {
-  const listIndent = listItemContentIndent(line);
-  if (listIndent != null) state.listIndent = listIndent;
-  else if (line.trim() !== '' && leadingIndentColumns(line) === 0) state.listIndent = null;
+  const blank = line.trim() === '';
+  const indent = leadingIndentColumns(line);
+
+  if (state.openFence) {
+    // List-scoped fences end when their containing list ends. Process the
+    // exiting line again as ordinary block context (e.g. a version heading).
+    if (
+      state.openFence.listIndent != null &&
+      !blank &&
+      indent < state.openFence.listIndent &&
+      listItemContentIndent(line, state.openFence.listIndent) == null
+    ) {
+      state.openFence = null;
+      state.listIndent = null;
+    } else {
+      // Closing indent is frozen at open time so fence contents cannot raise it.
+      const closer = parseFenceLine(line, state.openFence.maxCloseIndent);
+      if (
+        closer &&
+        closer.infoEmpty &&
+        closer.char === state.openFence.char &&
+        closer.len >= state.openFence.len
+      ) {
+        state.openFence = null;
+      }
+      return;
+    }
+  }
+
+  const itemIndent = listItemContentIndent(line, state.listIndent);
+  if (itemIndent != null) {
+    state.listIndent = itemIndent;
+  } else if (!blank && state.listIndent != null && indent < state.listIndent) {
+    state.listIndent = null;
+  }
 
   // Top-level fences: 0-3 spaces. List-item fences: up to content indent + 3.
   const maxIndent = state.listIndent == null ? 3 : state.listIndent + 3;
   const fence = parseFenceLine(line, maxIndent);
   if (!fence) return;
-  if (state.openFence == null) {
-    state.openFence = { char: fence.char, len: fence.len };
-  } else if (
-    fence.infoEmpty &&
-    fence.char === state.openFence.char &&
-    fence.len >= state.openFence.len
-  ) {
-    state.openFence = null;
-  }
+  state.openFence = {
+    char: fence.char,
+    len: fence.len,
+    maxCloseIndent: maxIndent,
+    listIndent: state.listIndent,
+  };
 }
 
 /**
@@ -162,14 +207,25 @@ export function resolveReleaseTag(override, now = Date.now()) {
 export function getChangelogEntry(changelog, version) {
   const heading = `## ${version}`;
   const lines = changelog.split(/\r?\n/);
-  /** @type {{ openFence: { char: string, len: number } | null, listIndent: number | null }} */
+  /** @type {{
+   *   openFence: {
+   *     char: string,
+   *     len: number,
+   *     maxCloseIndent: number,
+   *     listIndent: number | null,
+   *   } | null,
+   *   listIndent: number | null,
+   * }} */
   const state = { openFence: null, listIndent: null };
   let start = -1;
-  // Scan from line 0 so a fenced `## x.y.z` example is not treated as the heading.
+  // Scan from line 0 so a fenced or indented `## x.y.z` example is not the heading.
   for (let i = 0; i < lines.length; i++) {
-    const inFence = state.openFence != null;
     advanceChangelogScan(state, lines[i]);
-    if (!inFence && state.openFence == null && lines[i].trim() === heading) {
+    if (
+      state.openFence == null &&
+      leadingIndentColumns(lines[i]) <= 3 &&
+      lines[i].trim() === heading
+    ) {
       start = i + 1;
       break;
     }
@@ -177,9 +233,8 @@ export function getChangelogEntry(changelog, version) {
   if (start < 0) return null;
   let end = lines.length;
   for (let i = start; i < lines.length; i++) {
-    const inFence = state.openFence != null;
     advanceChangelogScan(state, lines[i]);
-    if (!inFence && state.openFence == null && isChangelogVersionHeading(lines[i])) {
+    if (state.openFence == null && isChangelogVersionHeading(lines[i])) {
       end = i;
       break;
     }
