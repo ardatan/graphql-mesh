@@ -2,7 +2,17 @@ import parseDuration from 'parse-duration';
 import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import type { KeyValueCache } from '@graphql-mesh/types';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { atomicConsume, isRedisCacheBackend } from './redis-atomic.js';
+import { atomicConsumeDetailed, isRedisCacheBackend, refundRedisCharge } from './redis-atomic.js';
+
+export type RateLimitChargeReceipt = {
+  cacheKey: string;
+  bucket: string;
+  windowMs: number;
+  timestamp: number;
+  cost: number;
+  members?: string[];
+  idempotencyKey?: string;
+};
 
 export type RateLimitCheckOptions = {
   message?: string;
@@ -12,6 +22,11 @@ export type RateLimitCheckOptions = {
   arrayLengthField?: string;
   readOnly?: boolean;
   uncountRejected?: boolean;
+  onCharge?: (receipt: RateLimitChargeReceipt) => void;
+};
+
+export type RateLimitLimiter = RateLimitCheckFn & {
+  refund: (receipt: RateLimitChargeReceipt) => Promise<void>;
 };
 
 export type RateLimitCheckFn = (
@@ -186,10 +201,25 @@ function consumeViaGetSet(
  * Mesh-owned limiter: RedisCache gets atomic Lua via the plugin adapter;
  * every other KeyValueCache uses get/set (+ pendingBuckets serialization).
  */
-export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
+export function createRateLimiter(cache: KeyValueCache): RateLimitLimiter {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
   // One duck-type: Redis needs Lua for cross-instance atomicity; get/set over-admits there.
   const useRedis = isRedisCacheBackend(cache);
+
+  function enqueue<T>(bucket: string, run: () => Promise<T>): Promise<T> {
+    const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
+    const current = previous.catch(() => undefined).then(run);
+    const settled = current.then(
+      () => undefined,
+      () => undefined,
+    );
+    pendingBuckets.set(bucket, settled);
+    return current.finally(() => {
+      if (pendingBuckets.get(bucket) === settled) {
+        pendingBuckets.delete(bucket);
+      }
+    });
+  }
 
   const runCheck: RateLimitCheckFn = (fieldName, params, options) => {
     const windowMs = parseWindowMs(options.window);
@@ -206,30 +236,69 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
     const callCount = rateLimitCallCost(params.args, options.arrayLengthField);
     const timestamp = Date.now();
     const limitedMessage = options.message || `You are trying to access '${fieldName}' too often`;
+    const bucket = getBucketKey(
+      fieldName,
+      params.context,
+      params.args,
+      options.identityArgs,
+      windowMs,
+    );
 
     const admit = (): MaybePromise<boolean> => {
       return handleMaybePromise(
         () => getBucketCacheKey(contextIdentity, fieldIdentity, windowMs),
         key => {
           if (useRedis) {
-            return atomicConsume(cache, {
-              key,
-              windowMs,
-              max: maxCalls,
-              cost: callCount,
-              uncountRejected: options.uncountRejected,
-              readOnly: options.readOnly,
-              timestamp,
-            });
+            return handleMaybePromise(
+              () =>
+                atomicConsumeDetailed(cache, {
+                  key,
+                  windowMs,
+                  max: maxCalls,
+                  cost: callCount,
+                  uncountRejected: options.uncountRejected,
+                  readOnly: options.readOnly,
+                  timestamp,
+                }),
+              result => {
+                if (result.admitted && !options.readOnly) {
+                  options.onCharge?.({
+                    cacheKey: key,
+                    bucket,
+                    windowMs,
+                    timestamp,
+                    cost: callCount,
+                    members: result.members,
+                    idempotencyKey: result.idempotencyKey,
+                  });
+                }
+                return result.admitted;
+              },
+            );
           }
-          return consumeViaGetSet(cache, key, {
-            windowMs,
-            max: maxCalls,
-            cost: callCount,
-            readOnly: options.readOnly,
-            uncountRejected: options.uncountRejected,
-            timestamp,
-          });
+          return handleMaybePromise(
+            () =>
+              consumeViaGetSet(cache, key, {
+                windowMs,
+                max: maxCalls,
+                cost: callCount,
+                readOnly: options.readOnly,
+                uncountRejected: options.uncountRejected,
+                timestamp,
+              }),
+            admitted => {
+              if (admitted && !options.readOnly) {
+                options.onCharge?.({
+                  cacheKey: key,
+                  bucket,
+                  windowMs,
+                  timestamp,
+                  cost: callCount,
+                });
+              }
+              return admitted;
+            },
+          );
         },
       );
     };
@@ -237,7 +306,7 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
     return handleMaybePromise(admit, admitted => (admitted ? undefined : limitedMessage));
   };
 
-  const checkRateLimit: RateLimitCheckFn = (fieldName, params, options) => {
+  const checkRateLimit = ((fieldName, params, options) => {
     // Queue on parsed ms (same as cache hash), not the raw window string, so
     // "1m" and "60000ms" serialize through one pending promise for get/set.
     const windowMs = parseWindowMs(options.window);
@@ -248,17 +317,34 @@ export function createRateLimiter(cache: KeyValueCache): RateLimitCheckFn {
       options.identityArgs,
       windowMs,
     );
-    const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
-    const current = previous
-      .catch(() => undefined)
-      .then(() => runCheck(fieldName, params, options));
-    pendingBuckets.set(bucket, current);
-    return current.finally(() => {
-      if (pendingBuckets.get(bucket) === current) {
-        pendingBuckets.delete(bucket);
+    return enqueue(bucket, () => Promise.resolve(runCheck(fieldName, params, options)));
+  }) as RateLimitLimiter;
+
+  checkRateLimit.refund = receipt =>
+    enqueue(receipt.bucket, async () => {
+      if (useRedis && receipt.members && receipt.idempotencyKey) {
+        await refundRedisCharge(cache, receipt.cacheKey, receipt.members, receipt.idempotencyKey);
+        return undefined;
       }
+      const stored = (await cache.get(receipt.cacheKey)) as number[] | undefined;
+      if (!stored?.length) {
+        return undefined;
+      }
+      let remaining = receipt.cost;
+      const next: number[] = [];
+      for (let index = stored.length - 1; index >= 0; index--) {
+        const stamp = stored[index]!;
+        if (remaining > 0 && stamp === receipt.timestamp) {
+          remaining -= 1;
+          continue;
+        }
+        next.push(stamp);
+      }
+      next.reverse();
+      await cache.set(receipt.cacheKey, next, { ttl: receipt.windowMs / 1000 });
+      return undefined;
     });
-  };
+
   return checkRateLimit;
 }
 

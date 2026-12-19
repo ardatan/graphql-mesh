@@ -12,7 +12,13 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import { getBucketKey, parseWindowMs, rateLimitCallCost, type RateLimitCheckFn } from './bucket.js';
+import {
+  getBucketKey,
+  parseWindowMs,
+  rateLimitCallCost,
+  type RateLimitChargeReceipt,
+  type RateLimitLimiter,
+} from './bucket.js';
 import {
   responsePathFromInfo,
   type ExecutionStateHelpers,
@@ -36,10 +42,11 @@ export function createNestedEnforcement(
   scope: RateLimitExecutionScope,
   state: ExecutionStateHelpers,
   selection: SelectionHelpers,
-  checkRateLimit: RateLimitCheckFn,
+  checkRateLimit: RateLimitLimiter,
   getRateLimitRules: RateLimitRuleGetter,
 ) {
   const als = scope.als;
+  const originalResolveTypes = scope.originalResolveTypes;
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
   const {
     contextOnlyShareKey,
@@ -47,7 +54,8 @@ export function createNestedEnforcement(
     recordExecutedReturnedInterface,
     shareContextOnlyCheck,
   } = state;
-  const { recordRuntimeObjectTypes, selectedInterfaceTypes } = selection;
+  const { materializeCompositeResult, recordRuntimeObjectTypes, selectedInterfaceTypes } =
+    selection;
   /**
    * Direct rules on every interface this object implements for `fieldName`.
    * Interface selections still consume these ceilings even when the concrete
@@ -119,6 +127,19 @@ export function createNestedEnforcement(
    * Nested enforcement is required whenever the field has a rate-limit rule.
    * Type-conditioned fragments defer preflight, so the wrapper must still run.
    */
+  /** True when a possible concrete type defines its own rule for this field. */
+  function hasConcreteFieldRule(
+    schema: GraphQLSchema,
+    type: RateLimitParentType,
+    fieldName: string,
+  ): boolean {
+    const objects = isObjectType(type) ? [type] : schema.getPossibleTypes(type);
+    return objects.some(object => {
+      const objectField = object.getFields()[fieldName];
+      return objectField != null && getRateLimitRules(schema, object, objectField) != null;
+    });
+  }
+
   function needsNestedEnforcement(
     schema: GraphQLSchema,
     type: GraphQLObjectType,
@@ -149,9 +170,14 @@ export function createNestedEnforcement(
     for (const type of Object.values(schema.getTypeMap())) {
       if ((isInterfaceType(type) || isUnionType(type)) && type.resolveType) {
         const originalResolveType = type.resolveType;
+        originalResolveTypes.set(type, originalResolveType);
         type.resolveType = (value, context, info, abstractType) =>
-          memoizeResolvedType(als.getStore(), value, abstractType.name, () =>
-            originalResolveType(value, context, info, abstractType),
+          memoizeResolvedType(
+            als.getStore(),
+            responsePathFromInfo(info.path),
+            abstractType.name,
+            value,
+            () => originalResolveType(value, context, info, abstractType),
           );
       }
       if (!isObjectType(type) || type.name.startsWith('__')) {
@@ -178,14 +204,19 @@ export function createNestedEnforcement(
           }
           const resolve = originalResolve ?? als.getStore()?.fieldResolver ?? defaultFieldResolver;
           const result = await resolve(parent, args, context, info);
+          // Iterable lists are single-pass. Materialize before recording so the
+          // executor still sees every item, including promised elements.
+          const prepared = returnsComposite
+            ? await materializeCompositeResult(field.type, result)
+            : result;
           const responsePath = responsePathFromInfo(info.path);
           if (returnsInterface) {
             recordExecutedReturnedInterface(field, responsePath);
           }
           if (returnsComposite) {
-            await recordRuntimeObjectTypes(schema, field, result, responsePath, context, info);
+            await recordRuntimeObjectTypes(schema, field, prepared, responsePath, context, info);
           }
-          return result;
+          return prepared;
         };
       }
     }
@@ -288,6 +319,7 @@ export function createNestedEnforcement(
       ceilingOptions: RateLimitDirectiveArgs,
       ceilingData: Record<string, unknown>,
       readOnly = false,
+      onCharge?: (receipt: RateLimitChargeReceipt) => void,
     ): Promise<GraphQLError | undefined> => {
       const ceilingIdentity = resolveBucketIdentity(
         ceilingOptions,
@@ -302,7 +334,10 @@ export function createNestedEnforcement(
           ceilingData,
         ),
       );
-      const runCheck = async (readOnly = false): Promise<GraphQLError | undefined> => {
+      const runCheck = async (
+        readOnly = false,
+        onCharge?: (receipt: RateLimitChargeReceipt) => void,
+      ): Promise<GraphQLError | undefined> => {
         const error = await checkRateLimit(
           ceilingFieldName,
           { args: fieldArgs, context: ceilingIdentity.identifier },
@@ -312,6 +347,7 @@ export function createNestedEnforcement(
             identityArgs: ceilingIdentity.identityArgs,
             message: ceilingMessage,
             readOnly,
+            onCharge,
           },
         );
         if (!error) {
@@ -359,7 +395,7 @@ export function createNestedEnforcement(
           }
           return runCheck(true);
         }
-        const shared = await shareContextOnlyCheck(shareKey, () => runCheck(false));
+        const shared = await shareContextOnlyCheck(shareKey, () => runCheck(false, onCharge));
         if (shared) {
           return new GraphQLError(shared.message, {
             nodes: info.fieldNodes,
@@ -369,7 +405,7 @@ export function createNestedEnforcement(
         }
         return undefined;
       }
-      return runCheck(readOnly);
+      return runCheck(readOnly, onCharge);
     };
 
     // Interface selections still consume the interface quota. A concrete rule
@@ -432,17 +468,50 @@ export function createNestedEnforcement(
     if (options) {
       pending.push({ fieldName, options, data });
     }
+    // One ceiling keeps the consuming check, including rejected-attempt writes.
+    if (pending.length === 1) {
+      const only = pending[0]!;
+      return enforceOne(only.fieldName, only.options, only.data, false);
+    }
     // Check every applicable ceiling before charging any of them. A later
     // refusal must not leave an earlier interface debit behind.
     for (const ceiling of pending) {
       const preview = await enforceOne(ceiling.fieldName, ceiling.options, ceiling.data, true);
       if (preview) {
+        // Record the rejection on the bucket that refused. Earlier ceilings
+        // stay uncharged. If capacity returned between preview and this write,
+        // undo that unexpected admit and keep the preview refusal.
+        let receipt: RateLimitChargeReceipt | undefined;
+        const consumed = await enforceOne(
+          ceiling.fieldName,
+          ceiling.options,
+          ceiling.data,
+          false,
+          charged => {
+            receipt = charged;
+          },
+        );
+        if (!consumed && receipt) {
+          await checkRateLimit.refund(receipt);
+        }
         return preview;
       }
     }
+    const receipts: RateLimitChargeReceipt[] = [];
     for (const ceiling of pending) {
-      const error = await enforceOne(ceiling.fieldName, ceiling.options, ceiling.data, false);
+      const error = await enforceOne(
+        ceiling.fieldName,
+        ceiling.options,
+        ceiling.data,
+        false,
+        receipt => {
+          receipts.push(receipt);
+        },
+      );
       if (error) {
+        for (const receipt of receipts) {
+          await checkRateLimit.refund(receipt);
+        }
         return error;
       }
     }
@@ -451,6 +520,7 @@ export function createNestedEnforcement(
 
   return {
     effectiveRateLimitRules,
+    hasConcreteFieldRule,
     wrapNestedRateLimitedFields,
   };
 }

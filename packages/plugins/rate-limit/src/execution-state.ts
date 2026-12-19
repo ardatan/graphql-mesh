@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   getNamedType,
   isInterfaceType,
+  type GraphQLAbstractType,
   type GraphQLError,
   type GraphQLField,
   type GraphQLFieldResolver,
@@ -30,21 +31,25 @@ export type ContextOnlyState = {
   // to a field that ran through a different selection.
   executedRuntimeTypes: Map<string, GraphQLObjectType>;
   // Execution fallbacks. Unconfigured fields must keep the caller's
-  // fieldResolver, and abstract values must reuse one type decision.
+  // fieldResolver, and abstract values must reuse one type decision per
+  // field occurrence. resolveType can return different types for the same
+  // object on different paths.
   fieldResolver?: GraphQLFieldResolver<unknown, unknown>;
   typeResolver?: GraphQLTypeResolver<unknown, unknown>;
-  resolvedTypes: WeakMap<object, Map<string, unknown>>;
+  resolvedTypes: Map<string, unknown>;
 };
 
 export type RateLimitExecutionScope = {
   als: AsyncLocalStorage<ContextOnlyState>;
-  executionStates: WeakMap<object, ContextOnlyState>;
+  // Schema resolveType wrappers key by the executor info path. Recording must
+  // call the original resolver and key by the list-item occurrence instead.
+  originalResolveTypes: WeakMap<GraphQLAbstractType, GraphQLTypeResolver<unknown, unknown>>;
 };
 
 export function createRateLimitExecutionScope(): RateLimitExecutionScope {
   return {
     als: new AsyncLocalStorage<ContextOnlyState>(),
-    executionStates: new WeakMap(),
+    originalResolveTypes: new WeakMap(),
   };
 }
 
@@ -58,45 +63,64 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
       returnedInterfaceTypes: new Map(),
       executedReturnedInterfaceTypes: new Map(),
       executedRuntimeTypes: new Map(),
-      resolvedTypes: new WeakMap(),
+      resolvedTypes: new Map(),
     };
   }
 
-  function rememberResolvedType(
-    state: ContextOnlyState,
-    value: object,
-    abstractName: string,
-    resolved: unknown,
-  ): void {
-    let byType = state.resolvedTypes.get(value);
-    if (!byType) {
-      byType = new Map();
-      state.resolvedTypes.set(value, byType);
+  const objectTokens = new WeakMap<object, number>();
+  let nextObjectToken = 1;
+
+  function objectToken(value: unknown): string {
+    if (value == null || (typeof value !== 'object' && typeof value !== 'function')) {
+      return `p:${String(value)}`;
     }
-    byType.set(abstractName, resolved);
+    const object = value as object;
+    let token = objectTokens.get(object);
+    if (token == null) {
+      token = nextObjectToken++;
+      objectTokens.set(object, token);
+    }
+    return `o:${token}`;
+  }
+
+  function resolvedTypeKey(
+    occurrence: ReadonlyArray<string | number> | undefined,
+    abstractName: string,
+    value: unknown,
+  ): string | undefined {
+    if (!occurrence) {
+      return undefined;
+    }
+    // Executor resolveType paths omit list indices. Field names still separate
+    // primary from secondary, and the object token separates list items.
+    const fields = occurrence.filter((part): part is string => typeof part === 'string');
+    return `${JSON.stringify(fields)}:${abstractName}:${objectToken(value)}`;
   }
 
   function memoizeResolvedType<T>(
     state: ContextOnlyState | undefined,
-    value: unknown,
+    occurrence: ReadonlyArray<string | number> | undefined,
     abstractName: string,
+    value: unknown,
     resolve: () => T,
   ): T {
-    if (!state || value == null || typeof value !== 'object') {
+    const key = resolvedTypeKey(occurrence, abstractName, value);
+    if (!state || !key) {
       return resolve();
     }
-    const cached = state.resolvedTypes.get(value)?.get(abstractName);
-    if (cached !== undefined || state.resolvedTypes.get(value)?.has(abstractName)) {
-      return cached as T;
+    if (state.resolvedTypes.has(key)) {
+      return state.resolvedTypes.get(key) as T;
     }
     const resolved = resolve();
     if (resolved != null && typeof (resolved as { then?: unknown }).then === 'function') {
-      return Promise.resolve(resolved).then(result => {
-        rememberResolvedType(state, value, abstractName, result);
+      const pending = Promise.resolve(resolved).then(result => {
+        state.resolvedTypes.set(key, result);
         return result;
-      }) as T;
+      });
+      state.resolvedTypes.set(key, pending);
+      return pending as T;
     }
-    rememberResolvedType(state, value, abstractName, resolved);
+    state.resolvedTypes.set(key, resolved);
     return resolved;
   }
 

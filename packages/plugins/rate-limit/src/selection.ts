@@ -113,7 +113,9 @@ export function declaredObjectTypesAlongPath(
           returns.set(named.name, named);
         }
       }
-      parents = returns.size > 0 ? [...returns.values()] : parents;
+      // An undeclared field does not keep the parent type. Empty means the
+      // return type is unknown, so preflight must defer.
+      parents = returns.size > 0 ? [...returns.values()] : [];
       types.push(parents);
     }
   }
@@ -166,13 +168,20 @@ export function createSelectionHelpers(
     value: unknown,
     context: unknown,
     info: GraphQLResolveInfo,
+    occurrence: ReadonlyArray<string | number>,
   ): Promise<GraphQLObjectType | undefined> {
     if (!isInterfaceType(named) && !isUnionType(named)) {
       return undefined;
     }
     const state = als.getStore();
-    const resolveType = named.resolveType ?? state?.typeResolver ?? defaultTypeResolver;
-    const resolved = await memoizeResolvedType(state, value, named.name, () =>
+    // Call the original resolver. The schema wrapper keys by info.path, which
+    // is the list field while recording items, not the item occurrence.
+    const resolveType =
+      scope.originalResolveTypes.get(named) ??
+      named.resolveType ??
+      state?.typeResolver ??
+      defaultTypeResolver;
+    const resolved = await memoizeResolvedType(state, occurrence, named.name, value, () =>
       resolveType(value as never, context, info, named),
     );
     const resolvedName =
@@ -181,6 +190,49 @@ export function createSelectionHelpers(
         : ((resolved as { name?: string } | null | undefined)?.name ?? undefined);
     const found = resolvedName ? schema.getType(resolvedName) : undefined;
     return isObjectType(found) ? found : undefined;
+  }
+
+  async function listItems(value: unknown): Promise<unknown[] | undefined> {
+    if (value == null || typeof value === 'string') {
+      return undefined;
+    }
+    if (Array.isArray(value)) {
+      return value;
+    }
+    if (typeof (value as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function') {
+      const items: unknown[] = [];
+      for await (const item of value as AsyncIterable<unknown>) {
+        items.push(item);
+      }
+      return items;
+    }
+    if (typeof (value as Iterable<unknown>)[Symbol.iterator] === 'function') {
+      return [...(value as Iterable<unknown>)];
+    }
+    return undefined;
+  }
+
+  async function materializeCompositeResult(
+    type: GraphQLOutputType,
+    value: unknown,
+  ): Promise<unknown> {
+    if (value == null) {
+      return value;
+    }
+    let current = type;
+    while (isNonNullType(current)) {
+      current = current.ofType;
+    }
+    if (!isListType(current)) {
+      return value;
+    }
+    const items = await listItems(value);
+    if (!items) {
+      return value;
+    }
+    return Promise.all(
+      items.map(async item => materializeCompositeResult(current.ofType, await item)),
+    );
   }
 
   async function recordRuntimeObjectTypes(
@@ -208,11 +260,20 @@ export function createSelectionHelpers(
         current = current.ofType;
       }
       if (isListType(current)) {
-        if (!Array.isArray(value)) {
+        const items = await listItems(value);
+        if (!items) {
           return;
         }
+        // One item's type error stays on that index. The executor reports it
+        // there and keeps successful siblings.
         await Promise.all(
-          value.map((item, index) => recordValue(item, [...path, index], current.ofType)),
+          items.map(async (item, index) => {
+            try {
+              await recordValue(await item, [...path, index], current.ofType);
+            } catch {
+              // Leave this index unrecorded.
+            }
+          }),
         );
         return;
       }
@@ -224,7 +285,7 @@ export function createSelectionHelpers(
       if (isObjectType(named)) {
         objectType = named;
       } else {
-        objectType = await resolveAbstractObjectType(schema, named, value, context, info);
+        objectType = await resolveAbstractObjectType(schema, named, value, context, info, path);
       }
       if (objectType) {
         store.set(indexedObjectPathKey(path), objectType);
@@ -364,7 +425,11 @@ export function createSelectionHelpers(
         if (typeof responsePath[index + 1] === 'number') {
           continue;
         }
-        currentType = store?.executedRuntimeTypes.get(indexedObjectPathKey(path));
+        // The field resolver already knows the current list item's type.
+        currentType =
+          index === responsePath.length - 2
+            ? runtimeType
+            : store?.executedRuntimeTypes.get(indexedObjectPathKey(path));
         continue;
       }
       if (!currentType) {
@@ -443,6 +508,7 @@ export function createSelectionHelpers(
   }
 
   return {
+    materializeCompositeResult,
     recordRuntimeObjectTypes,
     selectedInterfaceTypes,
   };

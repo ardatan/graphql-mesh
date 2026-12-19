@@ -103,8 +103,9 @@ Set `identifier` as the full bucket key, including viewer identity and any field
 [`@rateLimit.identifier`](https://specs.graphql-mesh.dev/rate-limit/v0.1#@rateLimit.identifier).
 Shared syntax: [Variables and methods](/v2/guides/interpolation). When `identifier` is omitted, Mesh
 buckets by the default viewer identity (authorization header, then client IP, forwarded-for, or
-host). Select explicit safe fields in `message`. Do not copy secret headers or the resolved bucket
-key into client-facing text.
+host). That default does not read `context.currentUser`. Set `identifier` when the bucket should use
+the Generic Auth user. Select explicit safe fields in `message`. Do not copy secret headers or the
+resolved bucket key into client-facing text.
 
 `when` and `skipIf` are **boolean** predicates (only `true` matches / bypasses). Prefer an unbraced
 Connect-style path to a boolean derived from the Generic Auth user, such as
@@ -326,7 +327,8 @@ useMeshRateLimit({
       ttl: 60_000,
       whenFn: context => userScopes(context as AuthContext).includes('premium'),
       skipIfFn: context => userScopes(context as AuthContext).includes('admin'),
-      identifier: '{context.currentUser.sub}:{args.query}'
+      identifier:
+        '{$context.currentUser.sub ?? $request.headers["x-forwarded-for"]->first}:{args.query}'
     },
     {
       type: 'Query',
@@ -334,7 +336,8 @@ useMeshRateLimit({
       max: 10,
       ttl: 60_000,
       skipIfFn: context => userScopes(context as AuthContext).includes('admin'),
-      identifier: '{context.currentUser.sub}:{args.query}',
+      identifier:
+        '{$context.currentUser.sub ?? $request.headers["x-forwarded-for"]->first}:{args.query}',
       message: 'Too many searches for {args.query}'
     }
   ]
