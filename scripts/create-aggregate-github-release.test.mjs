@@ -212,6 +212,34 @@ test('getChangelogEntry ends an unclosed list fence when the list ends', () => {
   assert.doesNotMatch(entry.content, /## 1\.0\.0/);
 });
 
+test('getChangelogEntry ends a list fence when a shallower sibling item starts', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '- Example:',
+    '',
+    '  ```js',
+    '  const x = 1;',
+    '',
+    '- Next',
+    '',
+    '  ## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+    '## 0.9.0',
+    '',
+    'Oldest.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /const x = 1/);
+  assert.match(entry.content, /Next/);
+  assert.doesNotMatch(entry.content, /Older notes/);
+  assert.doesNotMatch(entry.content, /## 1\.0\.0/);
+});
+
 test('getChangelogEntry does not let fence contents raise closer indent', () => {
   const md = [
     '## 2.0.0',

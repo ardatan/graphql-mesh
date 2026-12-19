@@ -102,6 +102,8 @@ test('datedReleasesForSite keeps only release-* and skips per-package + drafts',
   assert.equal(rows[0].title, 'January 2, 2026');
   assert.equal(rows[0].packageCount, 1);
   assert.match(rows[0].body, /@graphql-mesh\/foo@1\.0\.1/);
+  assert.equal(rows[1].packageCount, 1);
+  assert.match(rows[1].body, /#### First/);
 });
 
 test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
@@ -238,6 +240,46 @@ test('filterReleaseMarkdownForSite shows a fallback when every section is depend
   ].join('\n');
   assert.equal(filterReleaseMarkdownForSite(body), DEPENDENCY_ONLY_RELEASE_NOTE);
   assert.equal(packageCountFromReleaseBody(body).packageCount, 0);
+});
+
+test('filterReleaseMarkdownForSite keeps heading-only notes and code examples', () => {
+  const headingOnly = [
+    '## @graphql-mesh/foo@1.0.0',
+    '',
+    '### Minor Changes',
+    '',
+    '#### First',
+  ].join('\n');
+  const kept = filterReleaseMarkdownForSite(headingOnly);
+  assert.match(kept, /#### First/);
+  assert.equal(packageCountFromReleaseBody(headingOnly).packageCount, 1);
+
+  const indented = [
+    '## @scope/pkg@1.0.0',
+    '',
+    '    #### Updated dependencies',
+    '',
+    'Keep this release note.',
+  ].join('\n');
+  const indentedFiltered = filterReleaseMarkdownForSite(indented);
+  assert.match(indentedFiltered, /#### Updated dependencies/);
+  assert.match(indentedFiltered, /Keep this release note/);
+
+  const fenced = [
+    '## @scope/pkg@1.0.0',
+    '',
+    '```md',
+    '#### Updated dependencies',
+    '',
+    '- `@other/pkg@1.0.0`',
+    '```',
+    '',
+    'Keep this too.',
+  ].join('\n');
+  const fencedFiltered = filterReleaseMarkdownForSite(fenced);
+  assert.match(fencedFiltered, /#### Updated dependencies/);
+  assert.match(fencedFiltered, /Keep this too/);
+  assert.match(fencedFiltered, /```/);
 });
 
 test('datedReleasesForSite stores filtered bodies and matching package counts', () => {

@@ -139,12 +139,7 @@ export function advanceChangelogScan(state, line) {
   if (state.openFence) {
     // List-scoped fences end when their containing list ends. Process the
     // exiting line again as ordinary block context (e.g. a version heading).
-    if (
-      state.openFence.listIndent != null &&
-      !blank &&
-      indent < state.openFence.listIndent &&
-      listItemContentIndent(line, state.openFence.listIndent) == null
-    ) {
+    if (state.openFence.listIndent != null && !blank && indent < state.openFence.listIndent) {
       state.openFence = null;
       state.listIndent = null;
     } else {

@@ -152,37 +152,109 @@ export const DEPENDENCY_ONLY_RELEASE_NOTE = 'This release only contains dependen
 
 /**
  * @param {string} line
+ * @returns {number}
+ */
+function leadingIndentColumns(line) {
+  const m = /^[ \t]*/.exec(line);
+  let cols = 0;
+  for (const ch of m ? m[0] : '') {
+    if (ch === '\t') cols += 4 - (cols % 4);
+    else cols += 1;
+  }
+  return cols;
+}
+
+/**
+ * @param {string} line
+ * @param {number} [maxIndent]
+ * @returns {{ char: string, len: number, infoEmpty: boolean } | null}
+ */
+function parseFenceLine(line, maxIndent = 3) {
+  if (leadingIndentColumns(line) > maxIndent) return null;
+  const trimmed = line.replace(/^[ \t]*/, '');
+  const fence = /^(```+|~~~+)(.*)$/.exec(trimmed);
+  if (!fence) return null;
+  const char = fence[1][0];
+  const infoEmpty = /^\s*$/.test(fence[2]);
+  if (char === '`' && !infoEmpty && fence[2].includes('`')) return null;
+  return { char, len: fence[1].length, infoEmpty };
+}
+
+/**
+ * @param {string} line
  * @returns {boolean}
  */
 function isUpdatedDependenciesItem(line) {
-  return /^- Updated dependencies(?:\s|:|\[|$)/.test(line);
+  return leadingIndentColumns(line) <= 3 && /^- Updated dependencies(?:\s|:|\[|$)/.test(line);
 }
 
 /**
  * Future changelog-github-mesh dialect: `#### Updated dependencies`.
+ * Indented code (indent >= 4) is not a heading.
  * @param {string} line
  * @returns {number | null} heading level, or null
  */
 function updatedDependenciesHeadingLevel(line) {
+  if (leadingIndentColumns(line) > 3) return null;
   const m = /^(#{2,4})\s+Updated dependencies\s*$/.exec(line.trim());
   return m ? m[1].length : null;
 }
 
 /**
+ * @param {string} line
+ * @returns {boolean}
+ */
+function isStructuralChangesHeading(line) {
+  return /^###\s+(?:Major|Minor|Patch) Changes\s*$/.test(line.trim());
+}
+
+/**
  * Drop auto-generated "Updated dependencies" blocks. Keeps changeset prose,
- * Dependabot "dependencies updates", and Added/Removed dependency lines.
+ * Dependabot "dependencies updates", Added/Removed dependency lines, and
+ * fenced or indented code examples.
  * @param {string} markdown
  */
 export function stripUpdatedDependencies(markdown) {
   const lines = String(markdown).split(/\r?\n/);
   /** @type {string[]} */
   const out = [];
+  /** @type {{ char: string, len: number } | null} */
+  let openFence = null;
+  let removedDependencyBlock = false;
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
+    if (openFence) {
+      out.push(line);
+      const closer = parseFenceLine(line);
+      if (
+        closer &&
+        closer.infoEmpty &&
+        closer.char === openFence.char &&
+        closer.len >= openFence.len
+      ) {
+        openFence = null;
+      }
+      i += 1;
+      continue;
+    }
+    const fence = parseFenceLine(line);
+    if (fence) {
+      openFence = { char: fence.char, len: fence.len };
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    if (leadingIndentColumns(line) >= 4) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
     const headingLevel = updatedDependenciesHeadingLevel(line);
     if (headingLevel != null) {
+      removedDependencyBlock = true;
       i += 1;
       while (i < lines.length) {
+        if (parseFenceLine(lines[i]) || leadingIndentColumns(lines[i]) >= 4) break;
         const nextHeading = /^(#{1,6})\s+/.exec(lines[i]);
         if (nextHeading && nextHeading[1].length <= headingLevel) break;
         i += 1;
@@ -190,6 +262,7 @@ export function stripUpdatedDependencies(markdown) {
       continue;
     }
     if (isUpdatedDependenciesItem(line)) {
+      removedDependencyBlock = true;
       i += 1;
       while (i < lines.length && /^[ \t]/.test(lines[i]) && lines[i].trim() !== '') {
         i += 1;
@@ -199,27 +272,29 @@ export function stripUpdatedDependencies(markdown) {
     out.push(line);
     i += 1;
   }
-  return dropEmptyMarkdownHeadings(out.join('\n')).trim();
+  const stripped = out.join('\n');
+  const cleaned = removedDependencyBlock ? dropEmptyStructuralHeadings(stripped) : stripped;
+  return cleaned.replace(/^\n+/, '').replace(/\n+$/, '');
 }
 
 /**
+ * Drop `### Major/Minor/Patch Changes` headings left empty by dependency removal.
+ * Substantive note headings stay.
  * @param {string} markdown
  */
-function dropEmptyMarkdownHeadings(markdown) {
+function dropEmptyStructuralHeadings(markdown) {
   const lines = markdown.split(/\r?\n/);
   /** @type {string[]} */
   const kept = [];
   for (let i = 0; i < lines.length; i++) {
-    const heading = /^(#{1,6})\s+\S/.exec(lines[i]);
-    if (!heading) {
+    if (!isStructuralChangesHeading(lines[i])) {
       kept.push(lines[i]);
       continue;
     }
-    const level = heading[1].length;
     let j = i + 1;
     while (j < lines.length && lines[j].trim() === '') j += 1;
     const next = j < lines.length ? /^(#{1,6})\s+\S/.exec(lines[j]) : null;
-    if (j >= lines.length || (next && next[1].length <= level)) {
+    if (j >= lines.length || (next && next[1].length <= 3)) {
       continue;
     }
     kept.push(lines[i]);
@@ -235,7 +310,9 @@ export function sectionHasReleaseNotes(content) {
     .split(/\r?\n/)
     .some(line => {
       const trimmed = line.trim();
-      return trimmed !== '' && !/^#{1,6}\s+/.test(trimmed);
+      if (!trimmed) return false;
+      if (isStructuralChangesHeading(line)) return false;
+      return true;
     });
 }
 
