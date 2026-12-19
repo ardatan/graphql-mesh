@@ -16,11 +16,13 @@ import {
   packagesMissingAggregateNotes,
   parseFenceLine,
   parsePendingAggregateMarker,
+  parseRecoveryRecord,
   pendingAggregateDrafts,
   pendingAggregateMarker,
   pendingPackagesFromReleases,
   pendingPackagesStillOpen,
   publishedPackagesMarker,
+  recoveryRecordBody,
   RELEASE_BODY_TRUNCATION_NOTICE,
   releasedPackageKeys,
   resolveReleaseTag,
@@ -712,6 +714,15 @@ test('pending drafts keep unavailable versions and union lookup-failure records'
       { name: '@a/pkg', version: '1.0.0' },
     ],
   );
+  const recorded = recoveryRecordBody([
+    { name: '@b/pkg', version: '2.0.0' },
+    { name: '@a/pkg', version: '1.0.0' },
+  ]);
+  assert.deepEqual(parseRecoveryRecord(recorded), [
+    { name: '@b/pkg', version: '2.0.0' },
+    { name: '@a/pkg', version: '1.0.0' },
+  ]);
+  assert.deepEqual(parseRecoveryRecord('not json'), []);
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {

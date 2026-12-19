@@ -34,23 +34,27 @@ export function normalizeReleaseMarkdown(markdown) {
   const state = createFenceScan();
   let previousBlank = true;
   let previousIndentedCode = false;
+  let previousHeading = false;
   for (let i = 0; i < lines.length; i++) {
     const wasInFence = state.openFence != null;
     const listIndentBefore = state.listIndent;
     advanceFenceScan(state, lines[i]);
     const blank = lines[i].trim() === '';
-    // Indented code cannot interrupt a paragraph. A four-column line after
-    // paragraph text is a continuation, including inside a list item where
-    // code must reach the list content indent plus four columns.
+    // Indented code cannot interrupt a paragraph. A heading is not a
+    // paragraph, so a code block may follow it with or without a blank line.
+    // A four-column line after paragraph text is a continuation, including
+    // inside a list item where code must reach the list content indent plus
+    // four columns.
     const threshold = (listIndentBefore == null ? 0 : listIndentBefore) + 4;
     const indentedCode =
       !blank &&
       leadingIndentColumns(lines[i]) >= threshold &&
-      (previousBlank || previousIndentedCode);
+      (previousBlank || previousIndentedCode || previousHeading);
     // A line that ends a list-scoped fence is reprocessed outside the fence.
     protectedLine[i] =
       (wasInFence && state.openFence != null) || indentedCode || (blank && previousIndentedCode);
     previousIndentedCode = indentedCode || (blank && previousIndentedCode);
+    previousHeading = !blank && !indentedCode && isAtxHeadingLine(lines[i]);
     previousBlank = blank;
   }
   /** @type {number | null} */
@@ -364,6 +368,11 @@ export const DEPENDENCY_ONLY_RELEASE_NOTE = 'This release only contains dependen
  * @param {string} line
  * @returns {number}
  */
+function isAtxHeadingLine(line) {
+  if (leadingIndentColumns(line) > 3) return false;
+  return /^#{1,6}(?:[ \t]|$)/.test(line.replace(/^[ \t]*/, ''));
+}
+
 function leadingIndentColumns(line) {
   const m = /^[ \t]*/.exec(line);
   let cols = 0;

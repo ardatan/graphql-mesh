@@ -71,8 +71,8 @@ jobs:
     name: GitHub aggregate Release (dated, clipped)
     needs: [stable]
     # Run after every successful master publish, including a no-op publish, so a
-    # previous aggregate failure can be recovered from the pending draft. A
-    # Releases lookup failure records the just-published batch in that draft.
+    # previous aggregate failure can be recovered from the pending draft or from
+    # the mesh-aggregate-recovery ref written before the Releases lookup.
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:

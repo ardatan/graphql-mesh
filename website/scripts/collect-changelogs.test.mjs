@@ -132,6 +132,18 @@ test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
     '    ## @scope/pkg@1.0.0\n\n    indented note.',
   );
   assert.equal(normalizeReleaseMarkdown('para\n\n    code \\[x\\]\n'), 'para\n\n    code \\[x\\]');
+  assert.equal(
+    normalizeReleaseMarkdown('## @scope/pkg@1.0.0\n    const re = /\\[/;\n'),
+    '## @scope/pkg@1.0.0\n    const re = /\\[/;',
+  );
+  assert.equal(
+    normalizeReleaseMarkdown('## @scope/pkg@1.0.0\n\n    const re = /\\[/;\n'),
+    '## @scope/pkg@1.0.0\n\n    const re = /\\[/;',
+  );
+  assert.equal(
+    normalizeReleaseMarkdown('### Patch Changes\n    const re = /\\[/;\n'),
+    '### Patch Changes\n    const re = /\\[/;',
+  );
 });
 
 test('packageCountFromReleaseBody counts remaining sections after the website filter', () => {

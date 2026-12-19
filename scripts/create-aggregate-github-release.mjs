@@ -47,6 +47,12 @@ export function publishedPackagesMarker(published) {
 export const PENDING_AGGREGATE_TAG = 'mesh-pending-aggregate';
 
 /**
+ * Branch that records a published batch when the Releases API cannot.
+ * The release workflow does not run on branch pushes other than master.
+ */
+export const RECOVERY_REF = 'heads/mesh-aggregate-recovery';
+
+/**
  * @param {{ name: string, version: string }[]} published
  */
 export function pendingAggregateMarker(published) {
@@ -185,6 +191,29 @@ export function pendingPackagesFromReleases(releases) {
  */
 export function retainedPendingPackages(published, skippedPending) {
   return unionPublishedPackages(published, skippedPending);
+}
+
+/**
+ * @param {{ name: string, version: string }[]} packages
+ */
+export function recoveryRecordBody(packages) {
+  return `${JSON.stringify(unionPublishedPackages(packages), null, 2)}\n`;
+}
+
+/**
+ * @param {string | null | undefined} text
+ * @returns {{ name: string, version: string }[]}
+ */
+export function parseRecoveryRecord(text) {
+  if (!text) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return unionPublishedPackages(parsed);
 }
 
 /**
@@ -673,6 +702,110 @@ function githubHeaders(token, extra = {}) {
  * @param {string} owner
  * @param {string} repoName
  * @param {string} token
+ * @param {string} path
+ * @param {RequestInit} [init]
+ */
+async function githubJson(owner, repoName, token, path, init = {}) {
+  const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}${path}`, {
+    ...init,
+    headers: githubHeaders(token, {
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.headers || {}),
+    }),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`GitHub ${path} ${res.status}: ${text.slice(0, 200)}`);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+/**
+ * Read the batch recorded outside the Releases API.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ */
+export async function readRecoveryRecord(owner, repoName, token) {
+  const ref = await githubJson(owner, repoName, token, `/git/ref/${RECOVERY_REF}`);
+  const commitSha = ref?.object?.sha;
+  if (!commitSha) return [];
+  const commit = await githubJson(owner, repoName, token, `/git/commits/${commitSha}`);
+  const treeSha = commit?.tree?.sha;
+  if (!treeSha) return [];
+  const tree = await githubJson(owner, repoName, token, `/git/trees/${treeSha}`);
+  const entry = (tree?.tree || []).find(item => item.path === 'pending-aggregate.json');
+  if (!entry?.sha) return [];
+  const blob = await githubJson(owner, repoName, token, `/git/blobs/${entry.sha}`);
+  const text =
+    blob?.encoding === 'base64'
+      ? Buffer.from(blob.content || '', 'base64').toString('utf8')
+      : String(blob?.content || '');
+  return parseRecoveryRecord(text);
+}
+
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {{ name: string, version: string }[]} packages
+ */
+export async function writeRecoveryRecord(owner, repoName, token, packages) {
+  const blob = await githubJson(owner, repoName, token, '/git/blobs', {
+    method: 'POST',
+    body: JSON.stringify({ content: recoveryRecordBody(packages), encoding: 'utf-8' }),
+  });
+  const tree = await githubJson(owner, repoName, token, '/git/trees', {
+    method: 'POST',
+    body: JSON.stringify({
+      tree: [{ path: 'pending-aggregate.json', mode: '100644', type: 'blob', sha: blob.sha }],
+    }),
+  });
+  const commit = await githubJson(owner, repoName, token, '/git/commits', {
+    method: 'POST',
+    body: JSON.stringify({
+      message: 'Record pending Mesh aggregate batch',
+      tree: tree.sha,
+      parents: [],
+    }),
+  });
+  const existing = await githubJson(owner, repoName, token, `/git/ref/${RECOVERY_REF}`);
+  if (existing) {
+    await githubJson(owner, repoName, token, `/git/refs/${RECOVERY_REF}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: commit.sha, force: true }),
+    });
+    return;
+  }
+  await githubJson(owner, repoName, token, '/git/refs', {
+    method: 'POST',
+    body: JSON.stringify({ ref: `refs/${RECOVERY_REF}`, sha: commit.sha }),
+  });
+}
+
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {{ name: string, version: string }[]} packages
+ */
+async function syncRecoveryRecord(owner, repoName, token, packages) {
+  if (packages.length === 0) {
+    const existing = await githubJson(owner, repoName, token, `/git/ref/${RECOVERY_REF}`);
+    if (existing) {
+      await githubJson(owner, repoName, token, `/git/refs/${RECOVERY_REF}`, { method: 'DELETE' });
+    }
+    return;
+  }
+  await writeRecoveryRecord(owner, repoName, token, packages);
+}
+
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
  * @param {{ id: number, body: string | null, draft: boolean, tag_name: string } | undefined} pending
  * @param {{ name: string, version: string }[]} published
  */
@@ -741,6 +874,19 @@ export async function main() {
   const [owner, repoName] = repo.split('/');
   if (!owner || !repoName) throw new Error(`Invalid GITHUB_REPOSITORY: ${repo}`);
 
+  // Record the just-published batch before the Releases lookup. The git ref
+  // remains if both the lookup and pending-draft creation fail.
+  let recorded = [];
+  try {
+    recorded = await readRecoveryRecord(owner, repoName, token);
+  } catch (err) {
+    if (requested.length === 0) throw err;
+    console.error(err);
+  }
+  if (requested.length > 0) {
+    await writeRecoveryRecord(owner, repoName, token, unionPublishedPackages(requested, recorded));
+  }
+
   /** @type {Awaited<ReturnType<typeof listReleases>>} */
   let releases;
   try {
@@ -762,7 +908,7 @@ export async function main() {
   }
   const pendingDrafts = pendingAggregateDrafts(releases);
   const pending = pendingDrafts[0];
-  const pendingPackages = pendingPackagesFromReleases(releases);
+  const pendingPackages = unionPublishedPackages(pendingPackagesFromReleases(releases), recorded);
   const workspace = await getPackages(process.cwd());
   // Recover only the pending draft. Do not reconstruct withdrawn current
   // versions from the workspace changelog on a later no-op master run.
@@ -790,6 +936,7 @@ export async function main() {
   if (published.length === 0) {
     console.log('No published packages; skipping aggregate GitHub Release.');
     await syncPendingDrafts(owner, repoName, token, skippedPending);
+    await syncRecoveryRecord(owner, repoName, token, skippedPending);
     return;
   }
 
@@ -801,6 +948,7 @@ export async function main() {
       `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
     );
     await syncPendingDrafts(owner, repoName, token, skippedPending);
+    await syncRecoveryRecord(owner, repoName, token, skippedPending);
     return;
   }
 
@@ -863,6 +1011,7 @@ export async function main() {
     `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
   );
   await syncPendingDrafts(owner, repoName, token, skippedPending);
+  await syncRecoveryRecord(owner, repoName, token, skippedPending);
 }
 
 /**
