@@ -19,6 +19,9 @@ URL.
 
 Scope one plugin instance to one SAP service root and one credential context.
 
+Remote token and mutation traffic must use HTTPS. HTTP is allowed only for loopback hosts
+(`localhost`, `127.0.0.1`, `::1`). Token-bearing requests do not follow redirects.
+
 CSRF stays out of the OData loader and Connect transport.
 
 ## Installation

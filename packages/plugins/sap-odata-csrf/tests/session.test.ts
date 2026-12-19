@@ -2,7 +2,7 @@ import { wrapFetchWithHooks } from '@graphql-mesh/utils';
 import { mergeCookieHeader } from '../src/headers.js';
 import { useSapODataCsrf } from '../src/index.js';
 
-const ROOT = 'http://sap.example/sap/opu/odata4/sap/api_product/0001';
+const ROOT = 'https://sap.example/sap/opu/odata4/sap/api_product/0001';
 const BATCH = `${ROOT}/$batch`;
 
 function csrfFetchPlugin(upstream: typeof fetch) {
@@ -122,8 +122,8 @@ describe('useSapODataCsrf session and roots', () => {
   });
 
   it('keeps separate in-flight token fetches per SAP root', async () => {
-    const rootA = 'http://sap.example/a';
-    const rootB = 'http://sap.example/b';
+    const rootA = 'https://sap.example/a';
+    const rootB = 'https://sap.example/b';
     const fetchRoots: string[] = [];
     const upstream: typeof fetch = (async (input: any, init?: RequestInit) => {
       const url = String(input);

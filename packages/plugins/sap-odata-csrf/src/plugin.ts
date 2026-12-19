@@ -1,5 +1,5 @@
 import type { GatewayPlugin } from '@graphql-hive/gateway';
-import { raceAbort } from './abort.js';
+import { abortReason, raceAbort } from './abort.js';
 import { bufferFetchBody } from './buffer.js';
 import {
   cancelResponseBody,
@@ -12,6 +12,7 @@ import {
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MERGE']);
 const SLASH = 0x2f;
 const STANDARD_CSRF_HEADER = 'x-csrf-token';
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 /** Linear trailing-slash strip. `/\/+$/` is polynomial on long slash runs. */
 function stripTrailingSlashes(value: string): string {
@@ -50,6 +51,51 @@ function isRequestUnderRoot(requestUrl: string, root: string): boolean {
   }
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+}
+
+/** Remote SAP credential traffic must use HTTPS. Loopback HTTP stays allowed. */
+function assertSecureCredentialUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return;
+  }
+  if (parsed.protocol === 'https:') {
+    return;
+  }
+  if (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) {
+    return;
+  }
+  throw new Error(`SAP OData CSRF requires HTTPS for remote credential traffic: ${url}`);
+}
+
+function dropHopByHopBodyHeaders(headers: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'content-length' || lower === 'transfer-encoding') {
+      continue;
+    }
+    next[key] = value;
+  }
+  return next;
+}
+
+function headerEqualsRequired(response: Response, name: string): boolean {
+  const value = response.headers.get(name);
+  return value != null && /^required$/i.test(value.trim());
+}
+
+function usableCsrfToken(value: string | null): string | undefined {
+  if (!value || /^(fetch|required)$/i.test(value.trim())) {
+    return undefined;
+  }
+  return value;
+}
+
 export type SapODataCsrfOptions = {
   /**
    * SAP service root used for `X-CSRF-Token: Fetch` and as the traffic scope.
@@ -77,8 +123,9 @@ export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf
   if (response.status !== 403) {
     return false;
   }
-  const value = response.headers.get(headerName) || response.headers.get('X-CSRF-Token') || '';
-  return /^required$/i.test(value.trim());
+  return (
+    headerEqualsRequired(response, headerName) || headerEqualsRequired(response, 'X-CSRF-Token')
+  );
 }
 
 /**
@@ -94,8 +141,8 @@ export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf
  * changed during that attempt; otherwise fetches a fresh token and retries the
  * upstream request once (body is buffered so the retry can resend).
  *
- * The wrapped fetch re-checks the final URL and headers so a later hook that
- * rewrites them cannot skip CSRF or apply an earlier root.
+ * The wrapped fetch re-checks the final URL, method, and headers so a later
+ * hook that rewrites them cannot skip CSRF or apply an earlier root.
  *
  * Scope one plugin instance to one SAP service root and one credential context.
  */
@@ -115,8 +162,8 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
 
   function readCsrfHeader(headers: Record<string, string>): string | undefined {
     return (
-      getHeaderCaseInsensitive(headers, headerName) ||
-      getHeaderCaseInsensitive(headers, STANDARD_CSRF_HEADER)
+      usableCsrfToken(getHeaderCaseInsensitive(headers, headerName) || null) ||
+      usableCsrfToken(getHeaderCaseInsensitive(headers, STANDARD_CSRF_HEADER) || null)
     );
   }
 
@@ -158,6 +205,21 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     return next;
   }
 
+  function tokenFetchHeaders(
+    headers: Record<string, string>,
+    sessionCookie?: string,
+  ): Record<string, string> {
+    let next = dropHopByHopBodyHeaders(headers);
+    if (sessionCookie) {
+      const existingCookie = getHeaderCaseInsensitive(next, 'cookie');
+      const merged = mergeCookieHeader(existingCookie, sessionCookie);
+      if (merged) {
+        next = setHeaderCaseInsensitive(next, 'cookie', merged);
+      }
+    }
+    return setCsrfHeaders(next, 'Fetch');
+  }
+
   async function ensureToken(
     fetchFn: typeof fetch,
     root: string,
@@ -180,6 +242,9 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         // Cache was replaced during this attempt. Reuse that entry.
         return cached;
       }
+    }
+    const previousCookie = cached?.root === root ? cached.cookie : undefined;
+    if (force) {
       // Cache did not change, or still holds the challenged token. Refresh.
       cached = undefined;
     }
@@ -189,13 +254,25 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         // Token Fetch is not tied to a caller AbortSignal so one waiter's cancel
         // does not abort refresh for other waiters on the same root. Give the
         // shared work its own deadline so abandoned acquisitions clear.
-        const res = await fetchFn(root, {
-          method: 'GET',
-          headers: setCsrfHeaders(headers, 'Fetch'),
-          signal: AbortSignal.timeout(tokenFetchTimeoutMs),
-        });
-        const token = res.headers.get(headerName) || res.headers.get('X-CSRF-Token');
-        if (!token || /^(fetch|required)$/i.test(token)) {
+        assertSecureCredentialUrl(root);
+        const timeout = AbortSignal.timeout(tokenFetchTimeoutMs);
+        const res = await raceAbort(
+          fetchFn(root, {
+            method: 'GET',
+            headers: tokenFetchHeaders(headers, previousCookie),
+            signal: timeout,
+            redirect: 'manual',
+          }),
+          timeout,
+        );
+        if (timeout.aborted) {
+          cancelResponseBody(res);
+          throw abortReason(timeout);
+        }
+        const token =
+          usableCsrfToken(res.headers.get(headerName)) ||
+          usableCsrfToken(res.headers.get('X-CSRF-Token'));
+        if (!token) {
           cancelResponseBody(res);
           throw new Error(`SAP OData CSRF fetch did not return ${headerName} from ${root}`);
         }
@@ -209,7 +286,7 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         cancelResponseBody(res);
         cached = {
           token,
-          cookie: setCookie.length ? setCookie.join('; ') : undefined,
+          cookie: setCookie.length ? setCookie.join('; ') : previousCookie,
           root,
         };
         return cached;
@@ -225,11 +302,7 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
   }
 
   return {
-    onFetch({ options, fetchFn, setFetchFn }) {
-      const method = (options.method || 'GET').toUpperCase();
-      if (!MUTATING.has(method)) {
-        return;
-      }
+    onFetch({ fetchFn, setFetchFn }) {
       // Hive / Mesh fetch hooks pass context + info; DOM `fetch` typings do not.
       type HookFetch = (
         input: string,
@@ -239,11 +312,11 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       ) => ReturnType<typeof fetch>;
       const innerFetch = fetchFn as HookFetch;
 
-      // Wrap every mutating fetch. A later hook can rewrite URL or headers, so
-      // scope and root are decided from the final request, not the hook-time URL.
+      // Always wrap. A later hook can change method, URL, or headers, so CSRF
+      // decisions use the final request rather than the hook-time values.
       setFetchFn(async (hookRequestUrl, requestOptions, context, info) => {
         const finalUrl = String(hookRequestUrl);
-        const finalMethod = (requestOptions?.method || method || 'GET').toUpperCase();
+        const finalMethod = (requestOptions?.method || 'GET').toUpperCase();
         if (!MUTATING.has(finalMethod)) {
           return innerFetch(finalUrl, requestOptions, context, info);
         }
@@ -251,9 +324,17 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         if (!isRequestUnderRoot(finalUrl, root)) {
           return innerFetch(finalUrl, requestOptions, context, info);
         }
+        assertSecureCredentialUrl(finalUrl);
+        assertSecureCredentialUrl(root);
 
         const signal = requestOptions?.signal;
+        if (signal?.aborted) {
+          throw abortReason(signal);
+        }
         const buffered = await bufferFetchBody(requestOptions || {}, signal);
+        if (signal?.aborted) {
+          throw abortReason(signal);
+        }
         const headers = headerRecord(buffered.headers);
         const cacheBeforeAttempt = cached;
         const existing = readCsrfHeader(headers);
@@ -265,6 +346,7 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         const withToken = {
           ...buffered,
           headers: applyCsrfHeaders(headers, entry),
+          redirect: 'manual' as const,
         };
         const response = await innerFetch(finalUrl, withToken, context, info);
         if (!isSapODataCsrfChallenge(response, headerName)) {
@@ -273,6 +355,9 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
 
         cancelResponseBody(response);
 
+        if (signal?.aborted) {
+          throw abortReason(signal);
+        }
         // Reuse a different cached token only if the cache changed during this attempt.
         const fresh = await raceAbort(
           ensureToken(
@@ -290,6 +375,7 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
           {
             ...buffered,
             headers: applyCsrfHeaders(headers, fresh),
+            redirect: 'manual',
           },
           context,
           info,

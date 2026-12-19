@@ -2,7 +2,7 @@ import { wrapFetchWithHooks } from '@graphql-mesh/utils';
 import { useSapODataCsrf } from '../src/index.js';
 import { isSapODataCsrfChallenge } from '../src/plugin.js';
 
-const ROOT = 'http://sap.example/sap/opu/odata4/sap/api_product/0001';
+const ROOT = 'https://sap.example/sap/opu/odata4/sap/api_product/0001';
 const BATCH = `${ROOT}/$batch`;
 
 function csrfFetchPlugin(upstream: typeof fetch) {
@@ -35,6 +35,15 @@ describe('useSapODataCsrf', () => {
         new Response('no', { status: 401, headers: { 'x-csrf-token': 'Required' } }),
       ),
     ).toBe(false);
+    expect(
+      isSapODataCsrfChallenge(
+        new Response('no', {
+          status: 403,
+          headers: { 'x-custom-csrf': 'Fetch', 'x-csrf-token': 'Required' },
+        }),
+        'x-custom-csrf',
+      ),
+    ).toBe(true);
   });
 
   it('fetches a CSRF token once and attaches it to mutating requests', async () => {
@@ -196,8 +205,16 @@ describe('useSapODataCsrf', () => {
       });
     }) as typeof fetch;
 
+    let mutationCount = 0;
+    const countingUpstream: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method !== 'GET') {
+        mutationCount += 1;
+      }
+      return upstream(input, init);
+    }) as typeof fetch;
     const fetchFn = wrapFetchWithHooks([
-      csrfFetchPlugin(upstream).onFetch,
+      csrfFetchPlugin(countingUpstream).onFetch,
       useSapODataCsrf().onFetch as any,
     ]);
 
@@ -205,6 +222,7 @@ describe('useSapODataCsrf', () => {
     expect(res.status).toBe(403);
     // Initial Fetch + one refresh Fetch after 403 (no further loops)
     expect(fetchCount).toBe(2);
+    expect(mutationCount).toBe(2);
   });
   it('normalizes tuple HeadersInit before CSRF header writes', async () => {
     const calls: Array<Record<string, string>> = [];
@@ -351,6 +369,10 @@ describe('useSapODataCsrf', () => {
     const firstGate = new Promise<void>(resolve => {
       releaseFirst = resolve;
     });
+    let releaseFirstPost!: () => void;
+    const firstPost = new Promise<void>(resolve => {
+      releaseFirstPost = resolve;
+    });
 
     const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
@@ -365,6 +387,7 @@ describe('useSapODataCsrf', () => {
       }
       mutatingCount += 1;
       if (mutatingCount === 1) {
+        releaseFirstPost();
         await firstGate;
         return new Response('csrf', {
           status: 403,
@@ -387,15 +410,27 @@ describe('useSapODataCsrf', () => {
     ]);
 
     const first = fetchFn(BATCH, { method: 'POST', body: '1' });
-    while (mutatingCount < 1) {
-      await new Promise(resolve => setTimeout(resolve, 5));
+    try {
+      await Promise.race([
+        firstPost,
+        Promise.resolve(first).then(
+          () => {
+            throw new Error('first request settled before the POST gate');
+          },
+          err => {
+            throw err;
+          },
+        ),
+      ]);
+      valid.clear();
+      expect((await fetchFn(BATCH, { method: 'POST', body: '2' })).status).toBe(200);
+      expect(fetchCount).toBe(2);
+      releaseFirst();
+      expect((await first).status).toBe(200);
+      expect(fetchCount).toBe(2);
+    } finally {
+      releaseFirst();
     }
-    valid.clear();
-    expect((await fetchFn(BATCH, { method: 'POST', body: '2' })).status).toBe(200);
-    expect(fetchCount).toBe(2);
-    releaseFirst();
-    expect((await first).status).toBe(200);
-    expect(fetchCount).toBe(2);
   });
 
   it('writes a custom CSRF header and the standard X-CSRF-Token together', async () => {
@@ -437,7 +472,7 @@ describe('useSapODataCsrf', () => {
   });
 
   it('covers every path on the origin when the SAP root path is /', async () => {
-    const origin = 'http://sap.example';
+    const origin = 'https://sap.example';
     const originBatch = `${origin}/$batch`;
     const fetchRoots: string[] = [];
     const upstream: typeof fetch = (async (input: any, init?: RequestInit) => {
@@ -582,5 +617,321 @@ describe('useSapODataCsrf', () => {
     expect(
       calls.some(c => c.url === BATCH && c.token === 'token-1' && c.authorization === 'Bearer sap'),
     ).toBe(true);
+  });
+
+  it('retries when a custom header is not Required but X-CSRF-Token is Required', async () => {
+    let fetchCount = 0;
+    let mutatingCount = 0;
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        fetchCount += 1;
+        return new Response(null, {
+          status: 200,
+          headers: { 'x-csrf-token': `token-${fetchCount}` },
+        });
+      }
+      mutatingCount += 1;
+      if (headers.get('x-csrf-token') === 'token-2') {
+        return new Response('ok', { status: 200 });
+      }
+      return new Response('csrf', {
+        status: 403,
+        headers: { 'x-custom-csrf': 'Fetch', 'x-csrf-token': 'Required' },
+      });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ headerName: 'x-custom-csrf' }).onFetch as any,
+    ]);
+    const res = await fetchFn(BATCH, { method: 'POST', body: 'x' });
+    expect(res.status).toBe(200);
+    expect(fetchCount).toBe(2);
+    expect(mutatingCount).toBe(2);
+  });
+
+  it('acquires a token when a later hook changes GET to POST', async () => {
+    const calls: Array<{ method: string; token?: string | null }> = [];
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      calls.push({ method, token: headers.get('x-csrf-token') });
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const rewriteToPost = {
+      onFetch({
+        options,
+        setOptions,
+      }: {
+        options: RequestInit;
+        setOptions: (o: RequestInit) => void;
+      }) {
+        setOptions({ ...options, method: 'POST', body: 'x' });
+      },
+    };
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ endpoint: ROOT }).onFetch as any,
+      rewriteToPost.onFetch as any,
+    ]);
+    expect((await fetchFn(BATCH)).status).toBe(200);
+    expect(calls.some(c => c.method === 'GET' && c.token === 'Fetch')).toBe(true);
+    expect(calls.some(c => c.method === 'POST' && c.token === 'token-1')).toBe(true);
+  });
+
+  it('defaults an omitted final method to GET and skips CSRF', async () => {
+    const calls: Array<{ method: string; token?: string | null }> = [];
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        method: (init?.method || 'GET').toUpperCase(),
+        token: headers.get('x-csrf-token'),
+      });
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const dropMethod = {
+      onFetch({
+        options,
+        setOptions,
+      }: {
+        options: RequestInit;
+        setOptions: (o: RequestInit) => void;
+      }) {
+        const { method: _method, ...rest } = options;
+        setOptions(rest);
+      },
+    };
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ endpoint: ROOT }).onFetch as any,
+      dropMethod.onFetch as any,
+    ]);
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'x' })).status).toBe(200);
+    expect(calls).toEqual([{ method: 'GET', token: null }]);
+  });
+
+  it('does not follow redirects on token-bearing CSRF requests', async () => {
+    const redirects: Array<string | undefined> = [];
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      redirects.push(init?.redirect);
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      if (headers.get('x-csrf-token') === 'token-1') {
+        return new Response('csrf', {
+          status: 403,
+          headers: { 'x-csrf-token': 'Required' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    let fetchCount = 0;
+    const refreshing: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        fetchCount += 1;
+        redirects.push(init?.redirect);
+        return new Response(null, {
+          status: 200,
+          headers: { 'x-csrf-token': `token-${fetchCount}` },
+        });
+      }
+      return upstream(input, init);
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(refreshing).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'x' })).status).toBe(200);
+    expect(redirects.length).toBeGreaterThanOrEqual(3);
+    expect(redirects.every(value => value === 'manual')).toBe(true);
+  });
+
+  it('keeps the acquired session cookie when refresh does not reissue it', async () => {
+    const cookies: string[] = [];
+    let fetchCount = 0;
+    const refreshCookies: Array<string | null> = [];
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        fetchCount += 1;
+        refreshCookies.push(headers.get('cookie'));
+        if (fetchCount === 1) {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              'x-csrf-token': 'token-1',
+              'set-cookie': 'SAP_SESSIONID=sess; path=/',
+            },
+          });
+        }
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-2' } });
+      }
+      cookies.push(headers.get('cookie') || '');
+      if (headers.get('x-csrf-token') === 'token-2') {
+        return new Response('ok', { status: 200 });
+      }
+      return new Response('csrf', {
+        status: 403,
+        headers: { 'x-csrf-token': 'Required' },
+      });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'x' })).status).toBe(200);
+    expect(refreshCookies).toEqual([null, 'SAP_SESSIONID=sess']);
+    expect(cookies).toEqual(['SAP_SESSIONID=sess', 'SAP_SESSIONID=sess']);
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'y' })).status).toBe(200);
+    expect(cookies.at(-1)).toBe('SAP_SESSIONID=sess');
+  });
+
+  it('does not start token work for an already aborted request', async () => {
+    let fetchCount = 0;
+    const upstream: typeof fetch = (async () => {
+      fetchCount += 1;
+      return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+    }) as typeof fetch;
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      fetchFn(BATCH, { method: 'POST', body: 'x', signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchCount).toBe(0);
+  });
+
+  it('clears a hung shared token fetch after the acquisition deadline', async () => {
+    let fetchCount = 0;
+    const hanging: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        fetchCount += 1;
+        return new Promise(() => undefined);
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+    const plugin = useSapODataCsrf({ tokenFetchTimeoutMs: 30 });
+    const hangFetch = wrapFetchWithHooks([csrfFetchPlugin(hanging).onFetch, plugin.onFetch as any]);
+    await expect(hangFetch(BATCH, { method: 'POST', body: 'x' })).rejects.toBeTruthy();
+    expect(fetchCount).toBe(1);
+
+    const recovered: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        fetchCount += 1;
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+    const recoverFetch = wrapFetchWithHooks([
+      csrfFetchPlugin(recovered).onFetch,
+      plugin.onFetch as any,
+    ]);
+    expect((await recoverFetch(BATCH, { method: 'POST', body: 'y' })).status).toBe(200);
+    expect(fetchCount).toBe(2);
+  });
+
+  it('strips body framing headers from the token GET only', async () => {
+    const seen: Array<{
+      method: string;
+      contentLength?: string | null;
+      transferEncoding?: string | null;
+    }> = [];
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      seen.push({
+        method,
+        contentLength: headers.get('content-length'),
+        transferEncoding: headers.get('transfer-encoding'),
+      });
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    expect(
+      (
+        await fetchFn(BATCH, {
+          method: 'POST',
+          body: 'x',
+          headers: { 'content-length': '1', 'transfer-encoding': 'chunked' },
+        })
+      ).status,
+    ).toBe(200);
+    expect(seen[0]).toEqual({
+      method: 'GET',
+      contentLength: null,
+      transferEncoding: null,
+    });
+    expect(seen[1]).toMatchObject({
+      method: 'POST',
+      contentLength: '1',
+      transferEncoding: 'chunked',
+    });
+  });
+
+  it('rejects remote HTTP credential traffic and allows loopback HTTP', async () => {
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const remote = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    await expect(
+      remote('http://sap.example/sap/opu/odata4/sap/api_product/0001/$batch', {
+        method: 'POST',
+        body: 'x',
+      }),
+    ).rejects.toThrow(/HTTPS/);
+
+    const loopbackRoot = 'http://127.0.0.1:9/sap/opu/odata4/sap/api_product/0001';
+    const loopback = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ endpoint: loopbackRoot }).onFetch as any,
+    ]);
+    expect((await loopback(`${loopbackRoot}/$batch`, { method: 'POST', body: 'x' })).status).toBe(
+      200,
+    );
   });
 });
