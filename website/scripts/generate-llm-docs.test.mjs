@@ -495,6 +495,9 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
   );
   assert.match(websiteWorkflow, /workflow_run\.run_attempt/);
   assert.match(websiteWorkflow, /actions\/runs\/\$\{RUN_ID\}\/attempts\/\$\{RUN_ATTEMPT\}\/jobs/);
+  assert.match(websiteWorkflow, /workflow_run\.conclusion == 'cancelled'/);
+  assert.match(websiteWorkflow, /workflow_run\.created_at/);
+  assert.match(websiteWorkflow, /mesh-aggregate:/);
   const detailPage = fs.readFileSync(
     path.resolve(__dirname, '../src/app/changelogs/[...slug]/page.tsx'),
     'utf8',

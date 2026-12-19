@@ -7,14 +7,15 @@ import {
   buildPackageChangelogIndex,
   collectChangelogs,
   datedReleasesForSite,
-  listWorkspacePackages,
-  packageForChangelogSlug,
-  packageReleaseMarkdownForSite,
   DEPENDENCY_ONLY_RELEASE_NOTE,
   filterReleaseMarkdownForSite,
+  isDatedAggregateBody,
   isDatedReleaseTag,
+  listWorkspacePackages,
   normalizeReleaseMarkdown,
   packageCountFromReleaseBody,
+  packageForChangelogSlug,
+  packageReleaseMarkdownForSite,
   parsePackageTag,
   splitAggregateReleaseBody,
   stripUpdatedDependencies,
@@ -312,70 +313,70 @@ test('datedReleasesForSite stores filtered bodies and matching package counts', 
 test('collectChangelogs writes dated fixture output into a temporary directory', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-changelogs-'));
   try {
-  const outDir = path.join(root, 'generated');
-  const manifestPath = path.join(root, 'manifest.json');
+    const outDir = path.join(root, 'generated');
+    const manifestPath = path.join(root, 'manifest.json');
 
-  const fixture = path.join(root, 'releases.json');
-  fs.writeFileSync(
-    fixture,
-    JSON.stringify([
-      {
-        tag_name: 'release-1000',
-        name: 'January 1, 2026',
-        published_at: '2026-01-01T00:00:00Z',
-        html_url: 'https://example.test/r',
-        draft: false,
-        body: '## @graphql-mesh/compose-cli@1.0.0\n\n### Minor Changes\n\n#### Init\n\nThanks [@ardatan](https://github.com/ardatan)\n',
-      },
-      {
-        tag_name: '@graphql-mesh/compose-cli@1.0.0',
-        name: '@graphql-mesh/compose-cli@1.0.0',
-        published_at: '2026-01-01T00:00:00Z',
-        html_url: 'https://example.test/pkg',
-        draft: false,
-        body: '### Minor Changes\n\n#### Per-package should not appear\n',
-      },
-      {
-        tag_name: 'release-2000',
-        name: 'Draft only',
-        published_at: '2026-06-01T00:00:00Z',
-        html_url: 'https://example.test/draft',
-        draft: true,
-        body: '## @graphql-mesh/compose-cli@9.9.9\n\n### Major Changes\n\n#### Draft only\n',
-      },
-    ]),
-  );
+    const fixture = path.join(root, 'releases.json');
+    fs.writeFileSync(
+      fixture,
+      JSON.stringify([
+        {
+          tag_name: 'release-1000',
+          name: 'January 1, 2026',
+          published_at: '2026-01-01T00:00:00Z',
+          html_url: 'https://example.test/r',
+          draft: false,
+          body: '## @graphql-mesh/compose-cli@1.0.0\n\n### Minor Changes\n\n#### Init\n\nThanks [@ardatan](https://github.com/ardatan)\n',
+        },
+        {
+          tag_name: '@graphql-mesh/compose-cli@1.0.0',
+          name: '@graphql-mesh/compose-cli@1.0.0',
+          published_at: '2026-01-01T00:00:00Z',
+          html_url: 'https://example.test/pkg',
+          draft: false,
+          body: '### Minor Changes\n\n#### Per-package should not appear\n',
+        },
+        {
+          tag_name: 'release-2000',
+          name: 'Draft only',
+          published_at: '2026-06-01T00:00:00Z',
+          html_url: 'https://example.test/draft',
+          draft: true,
+          body: '## @graphql-mesh/compose-cli@9.9.9\n\n### Major Changes\n\n#### Draft only\n',
+        },
+      ]),
+    );
 
-  const prev = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
-  process.env.MESH_CHANGELOG_RELEASES_FIXTURE = fixture;
-  try {
-    const packagesRoot = path.join(root, 'packages');
-    fs.mkdirSync(packagesRoot);
-    const result = await collectChangelogs(packagesRoot, {
-      generatedDir: outDir,
-      manifestPath,
-      bodyPathBase: root,
-    });
-    assert.equal(result.count, 1);
-    const entry = result.entries[0];
-    assert.equal(entry.slug, 'release-1000');
-    assert.equal(entry.title, 'January 1, 2026');
-    assert.equal(entry.packageCount, 1);
-    const body = fs.readFileSync(path.join(root, entry.bodyPath), 'utf8');
-    assert.match(body, /#### Init/);
-    assert.doesNotMatch(body, /Per-package should not appear/);
-    assert.doesNotMatch(body, /Draft only/);
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.equal(manifest.source, 'github-releases-dated');
-    assert.equal(manifest.datedReleaseCount, 1);
-    assert.equal(manifest.packageCount, 1);
-    assert.equal(manifest.packages[0].name, '@graphql-mesh/compose-cli');
-    assert.equal(manifest.packages[0].slug, 'compose-cli');
-    assert.deepEqual(manifest.packages[0].releaseSlugs, ['release-1000']);
-  } finally {
-    if (prev === undefined) delete process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
-    else process.env.MESH_CHANGELOG_RELEASES_FIXTURE = prev;
-  }
+    const prev = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
+    process.env.MESH_CHANGELOG_RELEASES_FIXTURE = fixture;
+    try {
+      const packagesRoot = path.join(root, 'packages');
+      fs.mkdirSync(packagesRoot);
+      const result = await collectChangelogs(packagesRoot, {
+        generatedDir: outDir,
+        manifestPath,
+        bodyPathBase: root,
+      });
+      assert.equal(result.count, 1);
+      const entry = result.entries[0];
+      assert.equal(entry.slug, 'release-1000');
+      assert.equal(entry.title, 'January 1, 2026');
+      assert.equal(entry.packageCount, 1);
+      const body = fs.readFileSync(path.join(root, entry.bodyPath), 'utf8');
+      assert.match(body, /#### Init/);
+      assert.doesNotMatch(body, /Per-package should not appear/);
+      assert.doesNotMatch(body, /Draft only/);
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      assert.equal(manifest.source, 'github-releases-dated');
+      assert.equal(manifest.datedReleaseCount, 1);
+      assert.equal(manifest.packageCount, 1);
+      assert.equal(manifest.packages[0].name, '@graphql-mesh/compose-cli');
+      assert.equal(manifest.packages[0].slug, 'compose-cli');
+      assert.deepEqual(manifest.packages[0].releaseSlugs, ['release-1000']);
+    } finally {
+      if (prev === undefined) delete process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
+      else process.env.MESH_CHANGELOG_RELEASES_FIXTURE = prev;
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -384,30 +385,30 @@ test('collectChangelogs writes dated fixture output into a temporary directory',
 test('listWorkspacePackages reads directory paths and skips dist copies', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-packages-'));
   try {
-  const writePkg = (directory, name, extra = {}) => {
-    const dir = path.join(root, directory);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, ...extra }));
-  };
-  writePkg('stitch', '@graphql-tools/stitch');
-  writePkg('plugins/rate-limit', '@graphql-mesh/plugin-rate-limit');
-  writePkg('legacy/cli', '@graphql-mesh/cli');
-  writePkg('loaders/openapi', '@omnigraph/openapi');
-  writePkg('legacy/handlers/openapi', '@graphql-mesh/openapi');
-  writePkg('config-schema', '@graphql-mesh/config-schema', { private: true });
-  writePkg('stitch/dist', '@graphql-tools/stitch');
+    const writePkg = (directory, name, extra = {}) => {
+      const dir = path.join(root, directory);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, ...extra }));
+    };
+    writePkg('stitch', '@graphql-tools/stitch');
+    writePkg('plugins/rate-limit', '@graphql-mesh/plugin-rate-limit');
+    writePkg('legacy/cli', '@graphql-mesh/cli');
+    writePkg('loaders/openapi', '@omnigraph/openapi');
+    writePkg('legacy/handlers/openapi', '@graphql-mesh/openapi');
+    writePkg('config-schema', '@graphql-mesh/config-schema', { private: true });
+    writePkg('stitch/dist', '@graphql-tools/stitch');
 
-  const packages = listWorkspacePackages(root);
-  assert.deepEqual(
-    packages.map(pkg => `${pkg.directory}:${pkg.name}`),
-    [
-      'legacy/cli:@graphql-mesh/cli',
-      'legacy/handlers/openapi:@graphql-mesh/openapi',
-      'plugins/rate-limit:@graphql-mesh/plugin-rate-limit',
-      'stitch:@graphql-tools/stitch',
-      'loaders/openapi:@omnigraph/openapi',
-    ],
-  );
+    const packages = listWorkspacePackages(root);
+    assert.deepEqual(
+      packages.map(pkg => `${pkg.directory}:${pkg.name}`),
+      [
+        'legacy/cli:@graphql-mesh/cli',
+        'legacy/handlers/openapi:@graphql-mesh/openapi',
+        'plugins/rate-limit:@graphql-mesh/plugin-rate-limit',
+        'stitch:@graphql-tools/stitch',
+        'loaders/openapi:@omnigraph/openapi',
+      ],
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -514,7 +515,10 @@ test('package changelog index keeps directory URLs and drops colliding short nam
   assert.equal(packageForChangelogSlug(packages, 'legacy/cli')?.name, '@graphql-mesh/cli');
   assert.deepEqual(packageForChangelogSlug(packages, 'legacy/cli')?.releaseSlugs, []);
 
-  assert.equal(packageForChangelogSlug(packages, 'fusion/runtime')?.name, '@graphql-mesh/fusion-runtime');
+  assert.equal(
+    packageForChangelogSlug(packages, 'fusion/runtime')?.name,
+    '@graphql-mesh/fusion-runtime',
+  );
   assert.deepEqual(packageForChangelogSlug(packages, 'fusion/runtime')?.releaseSlugs, []);
 
   assert.equal(packageForChangelogSlug(packages, 'openapi'), undefined);
@@ -528,7 +532,10 @@ test('package changelog index keeps directory URLs and drops colliding short nam
 
   const batch = packageForChangelogSlug(packages, 'batch-delegate');
   assert.deepEqual(batch?.releaseSlugs, ['release-100']);
-  const batchNotes = packageReleaseMarkdownForSite(releases[1].body, '@graphql-tools/batch-delegate');
+  const batchNotes = packageReleaseMarkdownForSite(
+    releases[1].body,
+    '@graphql-tools/batch-delegate',
+  );
   assert.match(batchNotes, /batch-delegate@11\.0\.5/);
   assert.match(batchNotes, /Connect self-ref cycles/);
   assert.doesNotMatch(batchNotes, /batch-delegate@11\.0\.6/);
@@ -626,15 +633,9 @@ test('filterReleaseMarkdownForSite keeps authored Updated dependencies prose', (
 });
 
 test('packageCountFromReleaseBody counts distinct retained packages', () => {
-  const body = [
-    '## @scope/pkg@1.0.0',
-    '',
-    'First.',
-    '',
-    '## @scope/pkg@1.1.0',
-    '',
-    'Second.',
-  ].join('\n');
+  const body = ['## @scope/pkg@1.0.0', '', 'First.', '', '## @scope/pkg@1.1.0', '', 'Second.'].join(
+    '\n',
+  );
   assert.equal(packageCountFromReleaseBody(body).packageCount, 1);
   assert.equal(splitAggregateReleaseBody(filterReleaseMarkdownForSite(body)).length, 2);
 });
@@ -650,6 +651,14 @@ test('datedReleasesForSite skips a dated tag that is not an aggregate body', () 
       draft: false,
     },
     {
+      tag_name: 'release-44',
+      name: 'Quoted marker',
+      published_at: '2026-01-01T00:00:00Z',
+      html_url: 'https://example.test/quoted',
+      body: 'See <!-- mesh-aggregate:@graphql-mesh/cli@1.0.0 --> in the notes.',
+      draft: false,
+    },
+    {
       tag_name: 'release-43',
       name: 'Historical aggregate',
       published_at: '2026-01-02T00:00:00Z',
@@ -657,10 +666,20 @@ test('datedReleasesForSite skips a dated tag that is not an aggregate body', () 
       body: '## @graphql-mesh/cli@1.0.0\n\nHistorical note.\n',
       draft: false,
     },
+    {
+      tag_name: 'release-45',
+      name: 'Publisher aggregate',
+      published_at: '2026-01-03T00:00:00Z',
+      html_url: 'https://example.test/pub',
+      body: '<!-- mesh-aggregate:@graphql-mesh/cli@1.0.0 -->\n\n## @graphql-mesh/cli@1.0.0\n\nPublished note.\n',
+      draft: false,
+    },
   ]);
+  assert.equal(isDatedAggregateBody('See <!-- mesh-aggregate:@x@1.0.0 --> later.'), false);
+  assert.equal(isDatedAggregateBody('<!-- mesh-aggregate:@graphql-mesh/cli@1.0.0 -->\n'), true);
   assert.deepEqual(
     rows.map(row => row.slug),
-    ['release-43'],
+    ['release-45', 'release-43'],
   );
 });
 

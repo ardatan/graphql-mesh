@@ -40,12 +40,13 @@ jobs:
   deployment:
     runs-on: ubuntu-latest
     # PR: same-repo only, skip dependabot. Push: master. workflow_run: same-repo
-    # push-triggered release, including a failed run whose aggregate Release job
-    # still published notes (not fork / PR release runs).
+    # push-triggered release, including a failed or cancelled run whose aggregate
+    # Release job still published notes (not fork / PR release runs).
     if: |
       (github.event_name == 'workflow_run' &&
         (github.event.workflow_run.conclusion == 'success' ||
-          github.event.workflow_run.conclusion == 'failure') &&
+          github.event.workflow_run.conclusion == 'failure' ||
+          github.event.workflow_run.conclusion == 'cancelled') &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.event == 'push') ||
       (github.event_name == 'push') ||
@@ -62,12 +63,25 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
           published=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" --paginate \
             --jq '[.jobs[] | select(.name == "GitHub aggregate Release (dated, clipped)") | .conclusion] | index("success") != null')
+          if [ "$published" != "true" ]; then
+            # Job acknowledgment can be missing after a lost create response, and a
+            # cancelled run can stop before the job result is recorded. A dated
+            # aggregate created during this run is the persisted publication.
+            published=false
+            if gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate \
+              --jq --arg started "$RUN_CREATED" \
+              '.[] | select(.draft == false and (.tag_name | test("^release-[0-9]+$")) and ((.body // "") | test("^[[:space:]]*<!--[[:space:]]*mesh-aggregate:")) and (.created_at >= $started)) | .tag_name' \
+              | grep -q .; then
+              published=true
+            fi
+          fi
           echo "published=${published}" >> "$GITHUB_OUTPUT"
           if [ "$published" != "true" ]; then
-            echo "Release workflow failed before the aggregate Release job succeeded; skipping website refresh."
+            echo "Release workflow did not publish a dated aggregate Release; skipping website refresh."
           fi
 
       - name: checkout

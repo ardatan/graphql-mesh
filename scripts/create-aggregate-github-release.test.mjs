@@ -409,7 +409,9 @@ test('clipReleaseBody truncates oversized bodies under the GitHub limit', () => 
 });
 
 test('clipReleaseBody closes an open fence before the truncation notice', () => {
-  const body = ['Intro', '', '```js', 'const value = 1;'.repeat(40), '```', '', 'After.'].join('\n');
+  const body = ['Intro', '', '```js', 'const value = 1;'.repeat(40), '```', '', 'After.'].join(
+    '\n',
+  );
   const { body: clipped, clipped: wasClipped } = clipReleaseBody(body, 180);
   assert.equal(wasClipped, true);
   assert.ok(clipped.length <= 180);
@@ -418,6 +420,26 @@ test('clipReleaseBody closes an open fence before the truncation notice', () => 
   const beforeNotice = clipped.slice(0, noticeAt);
   assert.equal((beforeNotice.match(/```/g) || []).length % 2, 0);
   assert.match(clipped, /```\n\n---\n\n/);
+});
+
+test('clipReleaseBody closes a list-item fence at the opener indent', () => {
+  const body = [
+    '- Example',
+    '',
+    '  ```js',
+    `  ${'const value = 1;'.repeat(30)}`,
+    '  ```',
+    '',
+    'After.',
+  ].join('\n');
+  const { body: clipped, clipped: wasClipped } = clipReleaseBody(body, 180);
+  assert.equal(wasClipped, true);
+  assert.ok(clipped.length <= 180);
+  const noticeAt = clipped.indexOf(RELEASE_BODY_TRUNCATION_NOTICE);
+  assert.ok(noticeAt > 0);
+  const beforeNotice = clipped.slice(0, noticeAt);
+  assert.match(beforeNotice, /\n {2}```\n/);
+  assert.doesNotMatch(beforeNotice, /\n```\n/);
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {

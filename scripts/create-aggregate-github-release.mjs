@@ -127,6 +127,7 @@ export function listItemContentIndent(line, currentListIndent = null) {
  *     len: number,
  *     maxCloseIndent: number,
  *     listIndent: number | null,
+ *     indentText: string,
  *   } | null,
  *   listIndent: number | null,
  * }} state
@@ -173,6 +174,7 @@ export function advanceChangelogScan(state, line) {
     len: fence.len,
     maxCloseIndent: maxIndent,
     listIndent: state.listIndent,
+    indentText: /^[ \t]*/.exec(line)?.[0] ?? '',
   };
 }
 
@@ -208,6 +210,7 @@ export function getChangelogEntry(changelog, version) {
    *     len: number,
    *     maxCloseIndent: number,
    *     listIndent: number | null,
+   *     indentText: string,
    *   } | null,
    *   listIndent: number | null,
    * }} */
@@ -244,28 +247,32 @@ export function getChangelogEntry(changelog, version) {
 
 /**
  * @param {string} text
- * @returns {{ char: string, len: number } | null}
+ * @returns {{ char: string, len: number, indentText: string } | null}
  */
 function openFenceAtEnd(text) {
-  /** @type {{ char: string, len: number } | null} */
-  let openFence = null;
+  /** @type {{
+   *   openFence: {
+   *     char: string,
+   *     len: number,
+   *     maxCloseIndent: number,
+   *     listIndent: number | null,
+   *     indentText: string,
+   *   } | null,
+   *   listIndent: number | null,
+   * }} */
+  const state = { openFence: null, listIndent: null };
   for (const line of String(text).split(/\r?\n/)) {
-    if (openFence) {
-      const closer = parseFenceLine(line);
-      if (
-        closer &&
-        closer.infoEmpty &&
-        closer.char === openFence.char &&
-        closer.len >= openFence.len
-      ) {
-        openFence = null;
-      }
-      continue;
-    }
-    const fence = parseFenceLine(line);
-    if (fence) openFence = { char: fence.char, len: fence.len };
+    advanceChangelogScan(state, line);
   }
-  return openFence;
+  return state.openFence;
+}
+
+/**
+ * @param {{ char: string, len: number, indentText?: string } | null} openFence
+ */
+function fenceCloser(openFence) {
+  if (!openFence) return '';
+  return `\n${openFence.indentText || ''}${openFence.char.repeat(openFence.len)}`;
 }
 
 /**
@@ -288,8 +295,7 @@ export function clipReleaseBody(body, limit = GITHUB_RELEASE_BODY_SOFT_LIMIT) {
   }
   // Keep the truncation notice outside Markdown. An open fence would swallow it.
   for (let guard = 0; guard < 8; guard++) {
-    const openFence = openFenceAtEnd(clippedBody);
-    const closer = openFence ? `\n${openFence.char.repeat(openFence.len)}` : '';
+    const closer = fenceCloser(openFenceAtEnd(clippedBody));
     const next = `${clippedBody}${closer}${notice}`;
     if (next.length <= limit) {
       return { body: next, clipped: true };
@@ -297,8 +303,7 @@ export function clipReleaseBody(body, limit = GITHUB_RELEASE_BODY_SOFT_LIMIT) {
     const overflow = next.length - limit;
     clippedBody = clippedBody.slice(0, Math.max(0, clippedBody.length - overflow)).trimEnd();
   }
-  const openFence = openFenceAtEnd(clippedBody);
-  const closer = openFence ? `\n${openFence.char.repeat(openFence.len)}` : '';
+  const closer = fenceCloser(openFenceAtEnd(clippedBody));
   return { body: `${clippedBody}${closer}${notice}`.slice(0, limit), clipped: true };
 }
 

@@ -121,13 +121,14 @@ function findAggregateSectionHits(text) {
 }
 
 /**
- * True for a publisher marker or a historical body that already has package sections.
+ * True for a leading publisher marker or a historical body that already has
+ * package sections. A marker quoted later in the body does not count.
  * @param {string} body
  */
 export function isDatedAggregateBody(body) {
   const text = normalizeReleaseMarkdown(body);
   if (!text) return false;
-  if (/<!--\s*mesh-aggregate:/.test(text)) return true;
+  if (/^<!--\s*mesh-aggregate:/.test(text)) return true;
   return findAggregateSectionHits(text).length > 0;
 }
 
@@ -580,7 +581,9 @@ export function packageReleaseMarkdownForSite(body, packageName) {
   if (!filtered || filtered === DEPENDENCY_ONLY_RELEASE_NOTE) return '';
   return splitAggregateReleaseBody(filtered)
     .filter(section => section.name === packageName)
-    .map(section => `## ${section.name}@${section.version}\n\n${section.content}`.replace(/\n+$/, ''))
+    .map(section =>
+      `## ${section.name}@${section.version}\n\n${section.content}`.replace(/\n+$/, ''),
+    )
     .join('\n\n');
 }
 
