@@ -70,7 +70,9 @@ directive @rateLimit(
   message: String
   identifier: String
   arrayLengthField: String
-) on FIELD_DEFINITION
+  when: String
+  skipIf: String
+) repeatable on FIELD_DEFINITION
 
 type Query {
   searchProducts(query: String!): [Product!]!
@@ -104,8 +106,27 @@ buckets by the default viewer identity (authorization header, then client IP, fo
 host). Select explicit safe fields in `message`. Do not copy secret headers or the resolved bucket
 key into client-facing text.
 
+`when` and `skipIf` are **boolean** predicates (only `true` matches / bypasses). Prefer the unbraced
+Connect-style path `$context.isAdmin`. Braced `{$context.isAdmin}` is accepted for consistency with
+other Mesh templates. Do not use a raw role string path — non-booleans never match.
+
 `@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
 (`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`.
+
+### Interface and implementation quotas
+
+When a field is selected through an interface, Mesh still consumes the interface quota. That includes
+`... on User` fragments under an interface field. An implementation rule on the concrete field is an
+extra ceiling: it can tighten the limit, and it cannot loosen the interface cap.
+
+If a concrete field has no rule of its own, the interface rule is inherited. Inherited quotas use
+the interface coordinate (`Node.secret`), so every implementing type that shares the same identity
+draws from one bucket. That pooling is intentional and tighter than charging each implementation
+separately.
+
+Type-conditioned fragments (`... on Dog`) are not treated as a runtime match during preflight. Mesh
+waits until the concrete type is known, so a nonmatching fragment does not spend or refuse the
+inherited quota.
 
 | Arg                | Role                                                                                                                                                                                                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -114,15 +135,131 @@ key into client-facing text.
 | `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                                                                      |
 | `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                                                                             |
 | `arrayLengthField` | Count array length as N calls (bulk mutations). Bound request rate and array size at ingress; Redis Lua expands one member per item and keeps an idempotency key per attempt.                                                                                              |
+| `when`             | Optional boolean predicate. Prefer unbraced `$context.isPremium` (must be boolean `true`). Braced `{$context.isPremium}` also works. First matching `@rateLimit` wins; omit for one unconditional fallback. See [Per-role limits](#per-role-and-conditional-limits).       |
+| `skipIf`           | Optional boolean predicate. Prefer unbraced `$context.isAdmin`. After the rule matches, skip limiting when the value is `true` (admin bypass). Does not try later rules.                                                                                                   |
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
 (or edit after generate).
 
+## Per-role and conditional limits
+
+A single static `max` is not enough when free users, paid tiers, and operators share a field.
+`@rateLimit` is **repeatable**: stack rules with first-match semantics and at most one unconditional
+fallback.
+
+| Arg      | Role                                                                                                                    |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `when`   | **Which rule applies.** Only when the predicate is boolean `true`. First matching rule wins. Omit on the fallback rule. |
+| `skipIf` | **Exempt after a rule matches.** When `true`, do not charge a bucket (bypass). Does not fall through to later rules.    |
+
+Use different predicates for each: `when` selects a tier (`$context.isPremium`), `skipIf` exempts
+operators (`$context.isAdmin`). Do not set `when` and `skipIf` to the same path on one rule — that
+reads as “match admins, then skip admins” and is hard to follow.
+
+Prefer **boolean flags** on context from auth (`isPremium`, `isAdmin`). Write predicates unbraced
+(`$context.isAdmin`); braced `{$context.isAdmin}` still works. A path that resolves to a string (for
+example `$context.role`) never matches — only boolean `true` does.
+
+### Use case: catalog search by plan
+
+An e-commerce catalog exposes `Query.searchProducts`. Product wants:
+
+| Caller             | Budget               |
+| ------------------ | -------------------- |
+| Free / anonymous   | 10 searches / minute |
+| Premium subscriber | 100 / minute         |
+| Support admin      | Unlimited (bypass)   |
+
+Auth (JWT plugin, gateway middleware, or similar) validates the token and sets booleans on context
+before execution — the same place you already attach the viewer for
+[authentication](/v2/guides/auth):
+
+```ts
+// After JWT verify — sketch only
+context.isPremium = claims.plan === 'premium'
+context.isAdmin = claims.roles?.includes('admin') === true
+context.userId = claims.sub ?? 'anonymous'
+```
+
+Put `skipIf: "$context.isAdmin"` on **every** quota rule so admins stay unlimited even when they
+also match a tier `when` (for example premium + admin):
+
+```graphql
+type Query {
+  searchProducts(query: String!): [Product!]!
+    @rateLimit(
+      window: "1m"
+      max: 100
+      when: "$context.isPremium"
+      skipIf: "$context.isAdmin"
+      identifier: "{$context.userId}:{$args.query}"
+      message: "Premium search budget exceeded for {$args.query}"
+    )
+    @rateLimit(
+      window: "1m"
+      max: 10
+      skipIf: "$context.isAdmin"
+      identifier: "{$context.userId}:{$args.query}"
+      message: "Too many searches for {$args.query}. Upgrade for a higher limit."
+    )
+}
+```
+
+Runtime:
+
+1. Premium (not admin) → first rule matches → 100/min per user and query string.
+2. Admin (with or without premium) → matching rule’s `skipIf` → no limit.
+3. Everyone else → fallback → 10/min per user and query string.
+
+Budgets are scoped by `identifier` (here `userId` + `args.query`), so distinct search strings do not
+share one counter. At most one rule without `when` is allowed (the free-tier fallback).
+
+### Programmatic equivalent
+
+When ops owns budgets in code instead of SDL, configure `@graphql-mesh/plugin-rate-limit` with the
+same first-match model using JS predicates (`whenFn` / `skipIfFn`) or a single rule with `maxFn`:
+
+```ts
+import useMeshRateLimit from '@graphql-mesh/plugin-rate-limit'
+import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru'
+
+const cache = new InMemoryLRUCache()
+
+useMeshRateLimit({
+  cache,
+  config: [
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 100,
+      ttl: 60_000,
+      whenFn: ctx => (ctx as { isPremium?: boolean }).isPremium === true,
+      skipIfFn: ctx => (ctx as { isAdmin?: boolean }).isAdmin === true,
+      identifier: '{context.userId}:{args.query}'
+    },
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 10,
+      ttl: 60_000,
+      skipIfFn: ctx => (ctx as { isAdmin?: boolean }).isAdmin === true,
+      identifier: '{context.userId}:{args.query}',
+      message: 'Too many searches for {args.query}'
+    }
+  ]
+})
+```
+
+`whenFn` / `skipIfFn` take `(context, args)` and win over `when` / `skipIf` templates when both are
+set. `maxFn: (context, args) => number | null` overrides static `max`; return `null` for unlimited
+(handy for a one-rule “admin or 10” policy without a separate `skipIfFn`).
+
 <Callout type="info">
-  Programmatic `rateLimiting.config` fits when limits are ops-owned and should not live in subgraph
-  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field. Programmatic
-  rules today use Gateway built-in identity (`identifier` / `identifyFn` / `identityArgs`); after
-  cutover they share the Mesh plugin admit path.
+  Programmatic Mesh plugin config fits when limits are ops-owned and should not live in subgraph
+  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field. Today’s Hive
+  Gateway `rateLimiting.config` built-in only documents `identifier` / `identifyFn` / `identityArgs`
+  (plus `type` / `field` / `max` / `ttl`); after Gateway cuts over to this plugin, the same `whenFn`
+  / `skipIfFn` / `maxFn` shape applies there too.
 </Callout>
 
 ## Related

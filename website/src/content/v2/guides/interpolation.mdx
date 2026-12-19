@@ -79,14 +79,17 @@ Connect JSONSelection when the transport supplies `options.config`.
 
 <a id="rate-limit" />
 
-### `@rateLimit` identifier and message
+### `@rateLimit` identifier, message, when, and skipIf
 
-`@rateLimit(identifier:)` and `message` call `@graphql-mesh/string-interpolation`. Both strings use
-`$args`, `$context`, `$env`, `$request.headers`, and `$this`. `$this` is the parent object of the
-field being limited. On a root field that parent is the operation root value. `??` / `?!` and header
-peels `->first` / `->last` / `->size` work here. `$batch`, `$config`, `$status`, and `$response` are
-not in this data. Set `identifier` as the full bucket key, including viewer identity and any field
-arguments. Guide: [Rate limiting](/v2/guides/rate-limit).
+`@rateLimit(identifier:)` and `message` call `@graphql-mesh/string-interpolation` with braced
+templates. `$args`, `$context`, `$env`, `$request.headers`, and `$this` apply; `$this` is the parent
+of the field being limited. `??` / `?!` and header peels `->first` / `->last` / `->size` work here.
+`$batch`, `$config`, `$status`, and `$response` are not in this data. Set `identifier` as the full
+bucket key. Guide: [Rate limiting](/v2/guides/rate-limit).
+
+`when` and `skipIf` are boolean predicates: prefer unbraced `$context.isAdmin` (must resolve to
+boolean `true`). Braced `{$context.isAdmin}` is also accepted. See
+[Per-role and conditional limits](/v2/guides/rate-limit#per-role-and-conditional-limits).
 
 ```graphql
 search(q: String!): [Item!]!

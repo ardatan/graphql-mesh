@@ -22,7 +22,9 @@ export const directiveSDL = /* GraphQL */ `
     identifier: String
     identityArgs: [String]
     arrayLengthField: String
-  ) on FIELD_DEFINITION
+    when: String
+    skipIf: String
+  ) repeatable on FIELD_DEFINITION
 `;
 
 export function createQuery({
