@@ -48,7 +48,7 @@
   },
   "devDependencies": {
     "graphql": "17.1.0",
-    "mongoose": "^9.13.5"
+    "mongoose": "^9.13.6"
   },
   "publishConfig": {
     "access": "public",
