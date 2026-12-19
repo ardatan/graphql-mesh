@@ -1,7 +1,12 @@
 import { isAbstractType, isObjectType } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
-import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
+import {
+  copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
+  exposeRuntimeTypenameForAbstractCompletion as exposeRuntimeTypenameForAbstractCompletionImport,
+  readRuntimeTypename,
+  RUNTIME_TYPENAME,
+} from '../execute/runtimeTypename.js';
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionCollectedField } from '../plan/projection/types.js';
 import { isPlanResolvedField as isPlanResolvedFieldImport } from '../planResolvedFields.js';
@@ -25,6 +30,8 @@ const projectPlannedValue = projectPlannedValueImport;
 const collectProjectionFields = collectProjectionFieldsImport;
 const copyExternalObjectAnnotations = copyExternalObjectAnnotationsImport;
 const hasOwnAnnotation = hasOwnAnnotationImport;
+const copyRuntimeTypenameMeta = copyRuntimeTypenameMetaImport;
+const exposeRuntimeTypenameForAbstractCompletion = exposeRuntimeTypenameForAbstractCompletionImport;
 
 export function projectAbstractObject(
   ctx: ProjectionWalkCtx,
@@ -37,11 +44,14 @@ export function projectAbstractObject(
   // Plain `{}` (gateway #2816): V8 fast properties on the projected response.
   const projected: Record<string, any> = {};
 
+  // Prefer RUNTIME_TYPENAME — never treat a client-owned `__typename` scalar as
+  // the concrete arm for fragment selection.
+  const runtimeName = readRuntimeTypename(value);
   const abstractArmOk = (cond: string): boolean => {
-    if (value.__typename === cond) {
+    if (runtimeName === cond) {
       return true;
     }
-    if (!value.__typename && cond) {
+    if (runtimeName == null && cond) {
       const concrete = ctx.schema.getType(cond);
       if (
         isObjectType(concrete) &&
@@ -62,20 +72,13 @@ export function projectAbstractObject(
     abstractArmOk,
   );
 
-  const parentTypeName =
-    (typeof value.__typename === 'string' ? value.__typename : undefined) ??
-    plan.typeName ??
-    abstractType?.name ??
-    'Unknown';
+  const parentTypeName = runtimeName ?? plan.typeName ?? abstractType?.name ?? 'Unknown';
 
   for (const nested of fields) {
     const hasResponseKey = Object.hasOwn(value, nested.responseKey);
     const hasFieldName = Object.hasOwn(value, nested.fieldName);
     if (nested.fieldName === '__typename') {
-      projected[nested.responseKey] =
-        readRuntimeTypename(value) ??
-        (typeof value.__typename === 'string' ? value.__typename : undefined) ??
-        plan.typeName;
+      projected[nested.responseKey] = readRuntimeTypename(value) ?? plan.typeName;
       continue;
     }
     if (!hasResponseKey && !hasFieldName) {
@@ -136,6 +139,20 @@ export function projectAbstractObject(
   }
   if (!ctx.wireMode) {
     copyExternalObjectAnnotations(value, projected);
+  }
+  if (!ctx.wireMode && runtimeName != null) {
+    Object.defineProperty(projected, RUNTIME_TYPENAME, {
+      value: runtimeName,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!ctx.wireMode) {
+    copyRuntimeTypenameMeta(value as Record<string, unknown>, projected);
+    if (runtimeName != null) {
+      exposeRuntimeTypenameForAbstractCompletion(projected, runtimeName);
+    }
   }
   return projected;
 }
