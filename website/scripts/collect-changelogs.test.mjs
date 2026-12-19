@@ -117,6 +117,8 @@ test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
   assert.equal(normalizeReleaseMarkdown('-   Updated dependencies'), '- Updated dependencies');
   const fenced = ['```js', 'const re = /\\[/;', '-   literal', '```'].join('\n');
   assert.equal(normalizeReleaseMarkdown(fenced), fenced);
+  assert.equal(normalizeReleaseMarkdown('Use `/\\[/` in the note.'), 'Use `/\\[/` in the note.');
+  assert.equal(normalizeReleaseMarkdown('See \\[docs\\] and `/\\[/`.'), 'See [docs] and `/\\[/`.');
 });
 
 test('packageCountFromReleaseBody counts remaining sections after the website filter', () => {
@@ -634,6 +636,69 @@ test('splitAggregateReleaseBody reads a package heading after a list-fence conta
     ),
     ['- Example:', '', '    ```js', '    const x = 1;', '', '- Next item'].join('\n'),
   );
+});
+
+test('splitAggregateReleaseBody accepts prerelease and build metadata in one heading', () => {
+  const body = [
+    '## @scope/a@1.0.0',
+    '',
+    'A notes.',
+    '',
+    '## @scope/pkg@1.2.3-rc.1+build.1',
+    '',
+    'B notes.',
+  ].join('\n');
+  const sections = splitAggregateReleaseBody(body);
+  assert.deepEqual(
+    sections.map(section => `${section.name}@${section.version}`),
+    ['@scope/a@1.0.0', '@scope/pkg@1.2.3-rc.1+build.1'],
+  );
+  assert.match(sections[0].content, /A notes/);
+  assert.doesNotMatch(sections[0].content, /B notes/);
+  assert.match(sections[1].content, /B notes/);
+});
+
+test('stripUpdatedDependencies drops a dependency block after a closed fence', () => {
+  const markdown = [
+    '```js',
+    'const x = 1;',
+    '```',
+    '',
+    'Keep me.',
+    '',
+    '#### Updated dependencies',
+    '',
+    '- @other/pkg@1.0.0',
+  ].join('\n');
+  const stripped = stripUpdatedDependencies(markdown);
+  assert.match(stripped, /const x = 1/);
+  assert.match(stripped, /Keep me/);
+  assert.doesNotMatch(stripped, /Updated dependencies/);
+  assert.doesNotMatch(stripped, /@other\/pkg@1\.0\.0/);
+});
+
+test('splitAggregateReleaseBody keeps a fenced heading inside a sibling list item', () => {
+  const body = [
+    '## @scope/a@1.0.0',
+    '',
+    '- First',
+    '',
+    ' - Next',
+    '',
+    '  ```md',
+    '## @scope/hidden@9.9.9',
+    'hidden notes',
+    '  ```',
+    '',
+    'After.',
+  ].join('\n');
+  const sections = splitAggregateReleaseBody(body);
+  assert.deepEqual(
+    sections.map(section => `${section.name}@${section.version}`),
+    ['@scope/a@1.0.0'],
+  );
+  assert.match(sections[0].content, /## @scope\/hidden@9\.9\.9/);
+  assert.match(sections[0].content, /After/);
 });
 
 test('splitAggregateReleaseBody ignores package headings inside fences', () => {

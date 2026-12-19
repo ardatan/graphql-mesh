@@ -70,7 +70,10 @@ jobs:
   github-aggregate-release:
     name: GitHub aggregate Release (dated, clipped)
     needs: [stable]
-    if: github.ref == 'refs/heads/master' && needs.stable.outputs.published == 'true'
+    # Run after every successful master publish, including a no-op publish, so a
+    # previous aggregate failure can be recovered from the pending draft or from
+    # package versions that never reached a dated Release.
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: write

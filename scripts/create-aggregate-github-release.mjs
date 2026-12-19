@@ -43,6 +43,103 @@ export function publishedPackagesMarker(published) {
   return `<!-- mesh-aggregate:${key} -->`;
 }
 
+/** Draft tag that records a batch before the dated Release is created. */
+export const PENDING_AGGREGATE_TAG = 'mesh-pending-aggregate';
+
+/**
+ * @param {{ name: string, version: string }[]} published
+ */
+export function pendingAggregateMarker(published) {
+  return publishedPackagesMarker(published).replace('mesh-aggregate:', 'mesh-pending-aggregate:');
+}
+
+/**
+ * @param {string | null | undefined} body
+ * @returns {{ name: string, version: string }[] | null}
+ */
+export function parsePendingAggregateMarker(body) {
+  const match = /^<!--\s*mesh-pending-aggregate:([^>]*?)\s*-->/.exec(
+    String(body || '').trimStart(),
+  );
+  if (!match) return null;
+  return match[1]
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean)
+    .map(key => {
+      const at = key.lastIndexOf('@');
+      return { name: key.slice(0, at), version: key.slice(at + 1) };
+    })
+    .filter(pkg => pkg.name && pkg.version);
+}
+
+/**
+ * Package versions already recorded on dated aggregate Releases.
+ * @param {{ tag_name: string, body?: string | null, draft?: boolean }[]} releases
+ * @returns {Set<string>}
+ */
+export function releasedPackageKeys(releases) {
+  const seen = new Set();
+  for (const release of releases) {
+    if (release.draft) continue;
+    if (!/^release-\d+$/.test(release.tag_name)) continue;
+    const body = release.body || '';
+    const marker = /<!--\s*mesh-aggregate:([^>]*?)\s*-->/.exec(body);
+    if (marker) {
+      for (const item of marker[1].split(',')) {
+        const key = item.trim();
+        if (key) seen.add(key);
+      }
+    }
+    for (const line of body.split(/\r?\n/)) {
+      const heading =
+        /^## ((?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+)@(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*$/.exec(
+          line,
+        );
+      if (heading) seen.add(`${heading[1]}@${heading[2]}`);
+    }
+  }
+  return seen;
+}
+
+/**
+ * Current publishable versions that no dated aggregate has recorded yet.
+ * @param {{ dir: string, packageJson: { name?: string, version?: string, private?: boolean } }[]} packages
+ * @param {{ tag_name: string, body?: string | null, draft?: boolean }[]} releases
+ * @returns {{ name: string, version: string }[]}
+ */
+export function packagesMissingAggregateNotes(packages, releases) {
+  const seen = releasedPackageKeys(releases);
+  /** @type {{ name: string, version: string }[]} */
+  const missing = [];
+  for (const pkg of packages) {
+    const name = pkg.packageJson?.name;
+    const version = pkg.packageJson?.version;
+    if (!name || !version || pkg.packageJson.private) continue;
+    if (seen.has(`${name}@${version}`)) continue;
+    const changelogPath = join(pkg.dir, 'CHANGELOG.md');
+    if (!existsSync(changelogPath)) continue;
+    if (!getChangelogEntry(readFileSync(changelogPath, 'utf8'), version)) continue;
+    missing.push({ name, version });
+  }
+  return missing;
+}
+
+/**
+ * @param {{ name: string, version: string }[][]} groups
+ * @returns {{ name: string, version: string }[]}
+ */
+export function unionPublishedPackages(...groups) {
+  const byKey = new Map();
+  for (const group of groups) {
+    for (const pkg of group || []) {
+      if (!pkg?.name || !pkg?.version) continue;
+      byKey.set(`${pkg.name}@${pkg.version}`, { name: pkg.name, version: pkg.version });
+    }
+  }
+  return [...byKey.values()];
+}
+
 /**
  * True when a Markdown `##` line is a complete package version heading
  * (e.g. `## 1.2.3`, `## 0.1.0-alpha.1`), not a numbered content heading
@@ -189,11 +286,12 @@ export function advanceChangelogScan(state, line) {
 
   const item = listItemMarker(line, state.listIndent);
   if (item != null) {
-    // Wider sibling markers such as `9.` then `10.` share a marker indent and
-    // replace the previous item. A nested item has a deeper marker indent.
+    // Keep a parent only when the new marker reaches that parent's content
+    // indent. A marker between the parent marker and content indent, such as
+    // ` - Next` after `- First`, is a sibling.
     while (
       state.listStack.length &&
-      state.listStack[state.listStack.length - 1].markerIndent > item.markerIndent
+      item.markerIndent < state.listStack[state.listStack.length - 1].contentIndent
     ) {
       state.listStack.pop();
     }
@@ -430,31 +528,110 @@ export function isPublisherAggregateRelease(release, marker) {
  * @returns {Promise<{ html_url: string, tag_name: string } | null>}
  */
 export async function findReleaseWithMarker(owner, repoName, token, marker) {
+  const releases = await listReleases(owner, repoName, token);
+  for (const release of releases) {
+    if (isPublisherAggregateRelease(release, marker)) {
+      return { html_url: release.html_url, tag_name: release.tag_name };
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @returns {Promise<{ id: number, html_url: string, tag_name: string, body: string | null, draft: boolean }[]>}
+ */
+export async function listReleases(owner, repoName, token) {
+  /** @type {{ id: number, html_url: string, tag_name: string, body: string | null, draft: boolean }[]} */
+  const releases = [];
   // Paginate until exhausted so an old same-publish marker is still found
   // after more than 500 newer Releases exist.
   for (let page = 1; ; page++) {
     const url = `https://api.github.com/repos/${owner}/${repoName}/releases?per_page=100&page=${page}`;
     const res = await fetch(url, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${token}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'graphql-mesh-aggregate-release',
-      },
+      headers: githubHeaders(token),
     });
     if (!res.ok) {
       const text = await res.text();
       throw new Error(`GitHub list releases ${res.status}: ${text.slice(0, 200)}`);
     }
-    /** @type {{ html_url: string, tag_name: string, body: string | null, draft: boolean }[]} */
     const batch = await res.json();
-    if (!Array.isArray(batch) || batch.length === 0) return null;
-    for (const release of batch) {
-      if (isPublisherAggregateRelease(release, marker)) {
-        return { html_url: release.html_url, tag_name: release.tag_name };
-      }
+    if (!Array.isArray(batch) || batch.length === 0) return releases;
+    releases.push(...batch);
+    if (batch.length < 100) return releases;
+  }
+}
+
+/**
+ * @param {string} token
+ * @param {Record<string, string>} [extra]
+ */
+function githubHeaders(token, extra = {}) {
+  return {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'graphql-mesh-aggregate-release',
+    ...extra,
+  };
+}
+
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {{ id: number, body: string | null, draft: boolean, tag_name: string } | undefined} pending
+ * @param {{ name: string, version: string }[]} published
+ */
+async function upsertPendingAggregate(owner, repoName, token, pending, published) {
+  const body = `${pendingAggregateMarker(published)}\n`;
+  if (pending) {
+    const res = await fetch(
+      `https://api.github.com/repos/${owner}/${repoName}/releases/${pending.id}`,
+      {
+        method: 'PATCH',
+        headers: githubHeaders(token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ body, draft: true, tag_name: PENDING_AGGREGATE_TAG }),
+      },
+    );
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`GitHub update pending Release ${res.status}: ${text.slice(0, 200)}`);
     }
-    if (batch.length < 100) return null;
+    return;
+  }
+  const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases`, {
+    method: 'POST',
+    headers: githubHeaders(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      tag_name: PENDING_AGGREGATE_TAG,
+      name: 'Pending Mesh aggregate Release',
+      body,
+      draft: true,
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`GitHub create pending Release ${res.status}: ${text.slice(0, 200)}`);
+  }
+}
+
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {number} id
+ */
+async function deleteRelease(owner, repoName, token, id) {
+  const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases/${id}`, {
+    method: 'DELETE',
+    headers: githubHeaders(token),
+  });
+  if (!res.ok && res.status !== 404) {
+    const text = await res.text();
+    throw new Error(`GitHub delete pending Release ${res.status}: ${text.slice(0, 200)}`);
   }
 }
 
@@ -464,26 +641,45 @@ export async function main() {
 
   const raw = process.env.PUBLISHED_PACKAGES || '[]';
   /** @type {{ name: string, version: string }[]} */
-  const published = JSON.parse(raw);
-  if (!Array.isArray(published) || published.length === 0) {
-    console.log('No published packages; skipping aggregate GitHub Release.');
-    return;
+  const requested = JSON.parse(raw);
+  if (!Array.isArray(requested)) {
+    throw new Error('PUBLISHED_PACKAGES must be a JSON array');
   }
 
   const repo = process.env.GITHUB_REPOSITORY || 'ardatan/graphql-mesh';
   const [owner, repoName] = repo.split('/');
   if (!owner || !repoName) throw new Error(`Invalid GITHUB_REPOSITORY: ${repo}`);
 
+  const releases = await listReleases(owner, repoName, token);
+  const pending = releases.find(
+    release => release.draft && release.tag_name === PENDING_AGGREGATE_TAG,
+  );
+  const pendingPackages = pending ? parsePendingAggregateMarker(pending.body) || [] : [];
+  const workspace = await getPackages(process.cwd());
+  // A failed writer leaves the pending draft, and current package versions
+  // missing from dated aggregates can be reconstructed on a later master run.
+  const published = unionPublishedPackages(
+    requested,
+    pendingPackages,
+    packagesMissingAggregateNotes(workspace.packages, releases),
+  );
+  if (published.length === 0) {
+    console.log('No published packages; skipping aggregate GitHub Release.');
+    if (pending) await deleteRelease(owner, repoName, token, pending.id);
+    return;
+  }
+
   const marker = publishedPackagesMarker(published);
-  const existing = await findReleaseWithMarker(owner, repoName, token, marker);
+  const existing = releases.find(release => isPublisherAggregateRelease(release, marker));
   if (existing) {
     console.log(
       `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
     );
+    if (pending) await deleteRelease(owner, repoName, token, pending.id);
     return;
   }
 
-  const workspace = await getPackages(process.cwd());
+  await upsertPendingAggregate(owner, repoName, token, pending, published);
   const fullBody = await buildAggregateReleaseBody(published, workspace);
   const prefix = `${marker}\n\n`;
   const { body: clippedNotes, clipped } = clipReleaseBody(
@@ -532,6 +728,11 @@ export async function main() {
   console.log(
     `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
   );
+  const latest = await listReleases(owner, repoName, token);
+  const leftover = latest.find(
+    release => release.draft && release.tag_name === PENDING_AGGREGATE_TAG,
+  );
+  if (leftover) await deleteRelease(owner, repoName, token, leftover.id);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

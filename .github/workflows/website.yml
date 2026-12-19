@@ -46,44 +46,37 @@ jobs:
           RUN_UPDATED: ${{ github.event.workflow_run.updated_at }}
         run: |
           published=false
-          if jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" --paginate); then
-            if printf '%s\n' "$jobs" | jq -e '[.jobs[] | select(.name == "GitHub aggregate Release (dated, clipped)") | .conclusion] | index("success") != null' >/dev/null; then
-              published=true
-            fi
-          else
-            echo "Jobs API lookup failed; checking the persisted Release."
-          fi
-          if [ "$published" != "true" ]; then
-            started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}" --jq .run_started_at) || {
-              echo "Could not read the triggering attempt start."
+          # Job success is not publication: a rerun can succeed after skipping an
+          # existing marker. Require a dated aggregate published during this attempt.
+          started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}" --jq .run_started_at) || {
+            echo "Could not read the triggering attempt start."
+            exit 1
+          }
+          page=1
+          while :; do
+            if ! batch=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100&page=${page}"); then
+              echo "Releases lookup failed; refusing to treat publication as absent."
               exit 1
-            }
-            page=1
-            while :; do
-              if ! batch=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100&page=${page}"); then
-                echo "Releases lookup failed; refusing to treat publication as absent."
-                exit 1
-              fi
-              if printf '%s\n' "$batch" | jq -e --arg started "$started" --arg ended "$RUN_UPDATED" '
-                any(.[];
-                  .draft == false and
-                  (.tag_name | test("^release-[0-9]+$")) and
-                  (((.body // "") | test("^[[:space:]]*<!--[[:space:]]*mesh-aggregate:"))) and
-                  (.published_at != null) and
-                  (.published_at >= $started) and
-                  (.published_at <= $ended)
-                )
-              ' >/dev/null; then
-                published=true
-                break
-              fi
-              count=$(printf '%s\n' "$batch" | jq 'length')
-              if [ "$count" -lt 100 ]; then
-                break
-              fi
-              page=$((page + 1))
-            done
-          fi
+            fi
+            if printf '%s\n' "$batch" | jq -e --arg started "$started" --arg ended "$RUN_UPDATED" '
+              any(.[];
+                .draft == false and
+                (.tag_name | test("^release-[0-9]+$")) and
+                (((.body // "") | test("^[[:space:]]*<!--[[:space:]]*mesh-aggregate:"))) and
+                (.published_at != null) and
+                (.published_at >= $started) and
+                (.published_at <= $ended)
+              )
+            ' >/dev/null; then
+              published=true
+              break
+            fi
+            count=$(printf '%s\n' "$batch" | jq 'length')
+            if [ "$count" -lt 100 ]; then
+              break
+            fi
+            page=$((page + 1))
+          done
           echo "published=${published}" >> "$GITHUB_OUTPUT"
           if [ "$published" != "true" ]; then
             echo "Release workflow did not publish a dated aggregate Release; skipping website refresh."

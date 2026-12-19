@@ -36,9 +36,55 @@ export function normalizeReleaseMarkdown(markdown) {
     advanceFenceScan(state, line);
     // A line that ends a list-scoped fence is reprocessed outside the fence.
     if ((wasInFence && state.openFence != null) || leadingIndentColumns(line) >= 4) return line;
-    return line.replace(/\\+([\[\]])/g, '$1').replace(/^- {2,}/, '- ');
+    return replaceOutsideInlineCode(line, text =>
+      text.replace(/\\+([\[\]])/g, '$1').replace(/^- {2,}/, '- '),
+    );
   });
   return cleaned.join('\n').trim();
+}
+
+/**
+ * Apply a historical cleanup outside Markdown inline code spans.
+ * @param {string} line
+ * @param {(text: string) => string} replacer
+ */
+function replaceOutsideInlineCode(line, replacer) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      let j = i + 1;
+      while (j < line.length && line[j] !== '`') j += 1;
+      out += replacer(line.slice(i, j));
+      i = j;
+      continue;
+    }
+    let n = 1;
+    while (line[i + n] === '`') n += 1;
+    const ticks = '`'.repeat(n);
+    let j = i + n;
+    let closed = -1;
+    while (j < line.length) {
+      if (line[j] !== '`') {
+        j += 1;
+        continue;
+      }
+      let m = 1;
+      while (line[j + m] === '`') m += 1;
+      if (m === n) {
+        closed = j;
+        break;
+      }
+      j += m;
+    }
+    if (closed < 0) {
+      out += replacer(line.slice(i));
+      break;
+    }
+    out += line.slice(i, closed + n);
+    i = closed + n;
+  }
+  return out;
 }
 
 /**
@@ -120,7 +166,7 @@ function findAggregateSectionHits(text) {
 function parsePackageSectionHeading(line) {
   if (leadingIndentColumns(line) > 3) return null;
   const match =
-    /^## ((?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+)@(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)\s*$/.exec(
+    /^## ((?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+)@(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*$/.exec(
       line,
     );
   if (!match) return null;
@@ -346,9 +392,11 @@ function advanceFenceScan(state, line) {
 
   const item = listItemMarker(line, state.listIndent);
   if (item != null) {
+    // Keep a parent only when the new marker reaches that parent's content
+    // indent. A marker between those indents is a sibling, not a nested item.
     while (
       state.listStack.length &&
-      state.listStack[state.listStack.length - 1].markerIndent > item.markerIndent
+      item.markerIndent < state.listStack[state.listStack.length - 1].contentIndent
     ) {
       state.listStack.pop();
     }
@@ -448,9 +496,16 @@ export function stripUpdatedDependencies(markdown) {
     const line = lines[i];
     let advanced = false;
     if (state.openFence) {
+      const open = state.openFence;
       advanceFenceScan(state, line);
       advanced = true;
       if (state.openFence) {
+        out.push(line);
+        i += 1;
+        continue;
+      }
+      const closer = parseFenceLine(line, open.maxCloseIndent);
+      if (closer && closer.infoEmpty && closer.char === open.char && closer.len >= open.len) {
         out.push(line);
         i += 1;
         continue;

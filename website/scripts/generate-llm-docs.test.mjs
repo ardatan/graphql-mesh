@@ -496,7 +496,8 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
     'utf8',
   );
   assert.match(websiteWorkflow, /workflow_run\.run_attempt/);
-  assert.match(websiteWorkflow, /actions\/runs\/\$\{RUN_ID\}\/attempts\/\$\{RUN_ATTEMPT\}\/jobs/);
+  assert.match(websiteWorkflow, /run_started_at/);
+  assert.doesNotMatch(websiteWorkflow, /index\("success"\)/);
   assert.match(websiteWorkflow, /workflow_run\.conclusion == 'cancelled'/);
   assert.match(websiteWorkflow, /published_at/);
   assert.match(websiteWorkflow, /run_started_at/);

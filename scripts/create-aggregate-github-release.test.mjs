@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   clipReleaseBody,
@@ -7,10 +10,15 @@ import {
   GITHUB_RELEASE_BODY_LIMIT,
   GITHUB_RELEASE_BODY_SOFT_LIMIT,
   isPublisherAggregateRelease,
+  packagesMissingAggregateNotes,
   parseFenceLine,
+  parsePendingAggregateMarker,
+  pendingAggregateMarker,
   publishedPackagesMarker,
   RELEASE_BODY_TRUNCATION_NOTICE,
+  releasedPackageKeys,
   resolveReleaseTag,
+  unionPublishedPackages,
 } from './create-aggregate-github-release.mjs';
 
 test('getChangelogEntry extracts a version section', () => {
@@ -245,6 +253,18 @@ test('getChangelogEntry ends a list fence when a shallower sibling item starts',
 
 test('getChangelogEntry treats a wider sibling marker as the same list', () => {
   const md = ['## 2.0.0', '', '9. First', '', '10. Next', '', '   ## 1.0.0', '', 'Older.', ''].join(
+    '\n',
+  );
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /First/);
+  assert.match(entry.content, /Next/);
+  assert.doesNotMatch(entry.content, /Older/);
+  assert.doesNotMatch(entry.content, /## 1\.0\.0/);
+});
+
+test('getChangelogEntry treats a marker before the parent content indent as a sibling', () => {
+  const md = ['## 2.0.0', '', '- First', '', ' - Next', '', '  ## 1.0.0', '', 'Older.', ''].join(
     '\n',
   );
   const entry = getChangelogEntry(md, '2.0.0');
@@ -497,6 +517,50 @@ test('closeOpenFence closes a fence left open at the end of a changelog entry', 
   assert.equal(
     closeOpenFence('note\n\n```js\nconst x = 1;\n```'),
     'note\n\n```js\nconst x = 1;\n```',
+  );
+});
+
+test('packagesMissingAggregateNotes recovers current versions absent from dated Releases', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mesh-aggregate-'));
+  writeFileSync(join(dir, 'CHANGELOG.md'), '## 2.0.0\n\nNew notes.\n\n## 1.0.0\n\nOld notes.\n');
+  const releases = [
+    {
+      tag_name: 'release-1',
+      draft: false,
+      body: '<!-- mesh-aggregate:@a/pkg@1.0.0 -->\n\n## @a/pkg@1.0.0\n\nNote.\n',
+    },
+    {
+      tag_name: 'release-2',
+      draft: true,
+      body: '<!-- mesh-aggregate:@a/pkg@2.0.0 -->\n',
+    },
+  ];
+  assert.deepEqual([...releasedPackageKeys(releases)], ['@a/pkg@1.0.0']);
+  assert.deepEqual(
+    packagesMissingAggregateNotes(
+      [{ dir, packageJson: { name: '@a/pkg', version: '2.0.0' } }],
+      releases,
+    ),
+    [{ name: '@a/pkg', version: '2.0.0' }],
+  );
+  assert.deepEqual(
+    parsePendingAggregateMarker(
+      pendingAggregateMarker([{ name: '@b/pkg', version: '1.2.3-rc.1+build.1' }]),
+    ),
+    [{ name: '@b/pkg', version: '1.2.3-rc.1+build.1' }],
+  );
+  assert.deepEqual(
+    unionPublishedPackages(
+      [{ name: '@a/pkg', version: '1.0.0' }],
+      [
+        { name: '@a/pkg', version: '1.0.0' },
+        { name: '@b/pkg', version: '2.0.0' },
+      ],
+    ),
+    [
+      { name: '@a/pkg', version: '1.0.0' },
+      { name: '@b/pkg', version: '2.0.0' },
+    ],
   );
 });
 
