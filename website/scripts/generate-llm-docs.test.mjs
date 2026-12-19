@@ -502,6 +502,12 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
   assert.match(websiteWorkflow, /published_at/);
   assert.match(websiteWorkflow, /run_started_at/);
   assert.match(websiteWorkflow, /mesh-aggregate:/);
+  assert.match(websiteWorkflow, /mesh-aggregate-run:/);
+  assert.doesNotMatch(websiteWorkflow, /the-guild-org\/shared-config\/setup@v1/);
+  assert.match(
+    websiteWorkflow,
+    /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/,
+  );
   assert.match(
     websiteWorkflow,
     /github\.event_name == 'pull_request' && github\.sha \|\| 'master'/,

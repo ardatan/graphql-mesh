@@ -52,17 +52,19 @@ jobs:
             echo "Could not read the triggering attempt start."
             exit 1
           }
+          run_marker="<!-- mesh-aggregate-run:${RUN_ID}:${RUN_ATTEMPT} -->"
           page=1
           while :; do
             if ! batch=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100&page=${page}"); then
               echo "Releases lookup failed; refusing to treat publication as absent."
               exit 1
             fi
-            if printf '%s\n' "$batch" | jq -e --arg started "$started" --arg ended "$RUN_UPDATED" '
+            if printf '%s\n' "$batch" | jq -e --arg started "$started" --arg ended "$RUN_UPDATED" --arg run "$run_marker" '
               any(.[];
                 .draft == false and
                 (.tag_name | test("^release-[0-9]+$")) and
                 (((.body // "") | test("^[[:space:]]*<!--[[:space:]]*mesh-aggregate:"))) and
+                (((.body // "") | contains($run))) and
                 (.published_at != null) and
                 (.published_at >= $started) and
                 (.published_at <= $ended)
@@ -115,12 +117,19 @@ jobs:
           # come from live GitHub Releases at build time.
           ref: ${{ github.event_name == 'pull_request' && github.sha || 'master' }}
 
-      - uses: the-guild-org/shared-config/setup@v1
-        name: set up env
+      # shared-config/setup cancels earlier runs of this workflow. Production
+      # deploys queue, so install without that cancellation step.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        name: set up node
         with:
-          # node-version-file: .node-version
-          # Website build fails on Node.js 22.7.0, use `node-version-file` later
+          # Website build fails on Node.js 22.7.0, use `.node-version` later
           node-version: 22.6.0
+
+      - name: install dependencies
+        run: |
+          npm i -g --force corepack
+          corepack enable
+          yarn install --immutable
 
       - name: install browsers
         run: npx playwright install

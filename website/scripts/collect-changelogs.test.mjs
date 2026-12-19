@@ -119,6 +119,12 @@ test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
   assert.equal(normalizeReleaseMarkdown(fenced), fenced);
   assert.equal(normalizeReleaseMarkdown('Use `/\\[/` in the note.'), 'Use `/\\[/` in the note.');
   assert.equal(normalizeReleaseMarkdown('See \\[docs\\] and `/\\[/`.'), 'See [docs] and `/\\[/`.');
+  const multiline = ['Use `', '/\\[/', '` now.'].join('\n');
+  assert.equal(normalizeReleaseMarkdown(multiline), multiline);
+  assert.equal(
+    normalizeReleaseMarkdown('    ## @scope/pkg@1.0.0\n\n    indented note.\n'),
+    '    ## @scope/pkg@1.0.0\n\n    indented note.',
+  );
 });
 
 test('packageCountFromReleaseBody counts remaining sections after the website filter', () => {
@@ -882,6 +888,8 @@ test('datedReleasesForSite skips a dated tag that is not an aggregate body', () 
   ]);
   assert.equal(isDatedAggregateBody('See <!-- mesh-aggregate:@x@1.0.0 --> later.'), false);
   assert.equal(isDatedAggregateBody('<!-- mesh-aggregate:@graphql-mesh/cli@1.0.0 -->\n'), true);
+  assert.equal(isDatedAggregateBody('<!-- mesh-aggregate:unfinished'), false);
+  assert.equal(isDatedAggregateBody('    ## @scope/pkg@1.0.0\n\n    indented note.\n'), false);
   assert.deepEqual(
     rows.map(row => row.slug),
     ['release-45', 'release-43'],
@@ -907,4 +915,58 @@ test('historical package slug does not reuse a taken workspace directory', () =>
   assert.ok(historical);
   assert.notEqual(historical.slug, 'legacy/cli');
   assert.equal(packageForChangelogSlug(packages, historical.slug)?.name, '@legacy/cli');
+});
+
+test('stripUpdatedDependencies keeps authored legacy bullets and indented category examples', () => {
+  const prose = [
+    '### Patch Changes',
+    '',
+    '- Updated dependencies to support the new API.',
+    '  Keep this continuation.',
+    '',
+    '- real note',
+  ].join('\n');
+  const kept = stripUpdatedDependencies(prose);
+  assert.match(kept, /Updated dependencies to support the new API/);
+  assert.match(kept, /Keep this continuation/);
+  assert.match(kept, /real note/);
+
+  const indented = [
+    '### Patch Changes',
+    '',
+    '- real note',
+    '',
+    '    ### Patch Changes',
+    '    example only',
+    '',
+    '- Updated dependencies []:',
+    '  - @graphql-mesh/bar@1.0.0',
+  ].join('\n');
+  const stripped = stripUpdatedDependencies(indented);
+  assert.match(stripped, /real note/);
+  assert.match(stripped, /    ### Patch Changes/);
+  assert.match(stripped, /example only/);
+  assert.doesNotMatch(stripped, /Updated dependencies \[\]/);
+});
+
+test('unscoped historical slug does not reuse an ambiguous short name', () => {
+  const releases = [
+    {
+      tag_name: 'release-1',
+      body: '## cli@1.0.0\n\nUnscoped note.\n\n## @other/cli@1.0.0\n\nScoped note.\n',
+      draft: false,
+      published_at: '2026-01-01T00:00:00Z',
+      html_url: 'https://example.test/hist',
+    },
+  ];
+  const dated = datedReleasesForSite(releases);
+  const packages = buildPackageChangelogIndex(releases, dated, []);
+  assert.equal(packageForChangelogSlug(packages, 'cli'), undefined);
+  const unscoped = packages.find(pkg => pkg.name === 'cli');
+  const scoped = packages.find(pkg => pkg.name === '@other/cli');
+  assert.ok(unscoped);
+  assert.ok(scoped);
+  assert.notEqual(unscoped.slug, 'cli');
+  assert.equal(packageForChangelogSlug(packages, unscoped.slug)?.name, 'cli');
+  assert.equal(packageForChangelogSlug(packages, scoped.slug)?.name, '@other/cli');
 });

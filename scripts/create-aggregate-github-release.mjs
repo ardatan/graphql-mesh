@@ -84,14 +84,19 @@ export function releasedPackageKeys(releases) {
     if (release.draft) continue;
     if (!/^release-\d+$/.test(release.tag_name)) continue;
     const body = release.body || '';
-    const marker = /<!--\s*mesh-aggregate:([^>]*?)\s*-->/.exec(body);
-    if (marker) {
-      for (const item of marker[1].split(',')) {
+    const leading = /^<!--\s*mesh-aggregate:([^>]*?)\s*-->/.exec(body.trimStart());
+    if (leading) {
+      for (const item of leading[1].split(',')) {
         const key = item.trim();
         if (key) seen.add(key);
       }
+      continue;
     }
+    const state = { openFence: null, listIndent: null };
     for (const line of body.split(/\r?\n/)) {
+      const wasInFence = state.openFence != null;
+      advanceChangelogScan(state, line);
+      if (wasInFence || state.openFence != null || leadingIndentColumns(line) > 3) continue;
       const heading =
         /^## ((?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+)@(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*$/.exec(
           line,
@@ -141,6 +146,46 @@ export function unionPublishedPackages(...groups) {
 }
 
 /**
+ * Pending versions that are not already recorded on a public dated aggregate.
+ * @param {{ name: string, version: string }[]} pendingPackages
+ * @param {{ tag_name: string, body?: string | null, draft?: boolean }[]} releases
+ */
+export function pendingPackagesStillOpen(pendingPackages, releases) {
+  const seen = releasedPackageKeys(releases);
+  return (pendingPackages || []).filter(
+    pkg => pkg?.name && pkg?.version && !seen.has(`${pkg.name}@${pkg.version}`),
+  );
+}
+
+/**
+ * True when the workspace still has this package and changelog heading.
+ * @param {{ name: string, version: string }} pkg
+ * @param {{ dir: string, packageJson: { name?: string } }[]} packages
+ */
+export function packageCanSupplyNotes(pkg, packages) {
+  const found = packages.find(item => item.packageJson?.name === pkg.name);
+  if (!found) return false;
+  const changelogPath = join(found.dir, 'CHANGELOG.md');
+  if (!existsSync(changelogPath)) return false;
+  return Boolean(getChangelogEntry(readFileSync(changelogPath, 'utf8'), pkg.version));
+}
+
+/**
+ * Stamp the workflow run that created the aggregate so the website can match it.
+ * @param {string} [runId]
+ * @param {string} [runAttempt]
+ */
+export function aggregateRunMarker(
+  runId = process.env.GITHUB_RUN_ID,
+  runAttempt = process.env.GITHUB_RUN_ATTEMPT,
+) {
+  const id = String(runId || '').trim();
+  const attempt = String(runAttempt || '').trim();
+  if (!/^\d+$/.test(id) || !/^\d+$/.test(attempt)) return '';
+  return `<!-- mesh-aggregate-run:${id}:${attempt} -->`;
+}
+
+/**
  * True when a Markdown `##` line is a complete package version heading
  * (e.g. `## 1.2.3`, `## 0.1.0-alpha.1`), not a numbered content heading
  * such as `## 1. Upgrade steps`. Indented code examples (indent >= 4) do
@@ -151,7 +196,7 @@ export function isChangelogVersionHeading(line) {
   if (leadingIndentColumns(line) > 3) return false;
   const trimmed = line.trim();
   // Semver-like: major.minor(.patch)? with optional prerelease / build.
-  return /^##\s+\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?\s*$/.test(trimmed);
+  return /^##\s+\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\s*$/.test(trimmed);
 }
 
 /**
@@ -400,6 +445,25 @@ function trimBlankEdges(content) {
  * @param {string} text
  * @returns {{ char: string, len: number, indentText: string } | null}
  */
+/**
+ * Last `\n## ` boundary whose heading is outside a fence.
+ * @param {string} text
+ */
+function lastUnfencedSectionBoundary(text) {
+  const state = { openFence: null, listIndent: null };
+  let last = -1;
+  let offset = 0;
+  const lines = String(text).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const inFence = state.openFence != null;
+    if (i > 0 && !inFence && line.startsWith('## ')) last = offset - 1;
+    advanceChangelogScan(state, line.replace(/\r$/, ''));
+    offset += line.length + (i + 1 < lines.length ? 1 : 0);
+  }
+  return last;
+}
+
 function openFenceAtEnd(text) {
   /** @type {{
    *   openFence: {
@@ -439,10 +503,7 @@ export function clipReleaseBody(body, limit = GITHUB_RELEASE_BODY_SOFT_LIMIT) {
   let clippedBody = body.slice(0, budget);
   // Prefer cutting on a section boundary when possible. A `## ` line inside
   // an open fence is not a section boundary.
-  let lastSection = clippedBody.lastIndexOf('\n## ');
-  while (lastSection > 0 && openFenceAtEnd(clippedBody.slice(0, lastSection)) != null) {
-    lastSection = clippedBody.lastIndexOf('\n## ', lastSection - 1);
-  }
+  const lastSection = lastUnfencedSectionBoundary(clippedBody);
   if (lastSection > budget * 0.5) {
     clippedBody = clippedBody.slice(0, lastSection).trimEnd();
   } else {
@@ -656,13 +717,29 @@ export async function main() {
   );
   const pendingPackages = pending ? parsePendingAggregateMarker(pending.body) || [] : [];
   const workspace = await getPackages(process.cwd());
-  // A failed writer leaves the pending draft, and current package versions
-  // missing from dated aggregates can be reconstructed on a later master run.
-  const published = unionPublishedPackages(
-    requested,
-    pendingPackages,
-    packagesMissingAggregateNotes(workspace.packages, releases),
+  // Recover only the pending draft. Do not reconstruct withdrawn current
+  // versions from the workspace changelog on a later no-op master run.
+  const openPending = pendingPackagesStillOpen(pendingPackages, releases);
+  const missingRequested = requested.filter(pkg => !packageCanSupplyNotes(pkg, workspace.packages));
+  if (missingRequested.length > 0) {
+    throw new Error(
+      `Published package notes missing for ${missingRequested
+        .map(pkg => `${pkg.name}@${pkg.version}`)
+        .join(', ')}`,
+    );
+  }
+  const recoverablePending = openPending.filter(pkg =>
+    packageCanSupplyNotes(pkg, workspace.packages),
   );
+  const skippedPending = openPending.filter(pkg => !packageCanSupplyNotes(pkg, workspace.packages));
+  if (skippedPending.length > 0) {
+    console.log(
+      `Skipping pending packages whose notes are unavailable: ${skippedPending
+        .map(pkg => `${pkg.name}@${pkg.version}`)
+        .join(', ')}`,
+    );
+  }
+  const published = unionPublishedPackages(requested, recoverablePending);
   if (published.length === 0) {
     console.log('No published packages; skipping aggregate GitHub Release.');
     if (pending) await deleteRelease(owner, repoName, token, pending.id);
@@ -670,6 +747,7 @@ export async function main() {
   }
 
   const marker = publishedPackagesMarker(published);
+  const runMarker = aggregateRunMarker();
   const existing = releases.find(release => isPublisherAggregateRelease(release, marker));
   if (existing) {
     console.log(
@@ -681,7 +759,7 @@ export async function main() {
 
   await upsertPendingAggregate(owner, repoName, token, pending, published);
   const fullBody = await buildAggregateReleaseBody(published, workspace);
-  const prefix = `${marker}\n\n`;
+  const prefix = runMarker ? `${marker}\n${runMarker}\n\n` : `${marker}\n\n`;
   const { body: clippedNotes, clipped } = clipReleaseBody(
     fullBody,
     Math.max(0, GITHUB_RELEASE_BODY_SOFT_LIMIT - prefix.length),

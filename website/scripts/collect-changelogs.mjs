@@ -30,27 +30,61 @@ const API = `https://api.github.com/repos/${REPO}/releases`;
  */
 export function normalizeReleaseMarkdown(markdown) {
   const lines = String(markdown).split(/\r?\n/);
+  const protectedLine = lines.map(() => false);
   const state = createFenceScan();
-  const cleaned = lines.map(line => {
+  for (let i = 0; i < lines.length; i++) {
     const wasInFence = state.openFence != null;
-    advanceFenceScan(state, line);
+    advanceFenceScan(state, lines[i]);
     // A line that ends a list-scoped fence is reprocessed outside the fence.
-    if ((wasInFence && state.openFence != null) || leadingIndentColumns(line) >= 4) return line;
-    return replaceOutsideInlineCode(line, text =>
-      text.replace(/\\+([\[\]])/g, '$1').replace(/^- {2,}/, '- '),
+    protectedLine[i] =
+      (wasInFence && state.openFence != null) || leadingIndentColumns(lines[i]) >= 4;
+  }
+  /** @type {number | null} */
+  let openSpan = null;
+  const cleaned = lines.map((line, lineIndex) => {
+    if (protectedLine[lineIndex]) return line;
+    if (openSpan != null) {
+      const closed = findInlineCodeCloser(lines, protectedLine, lineIndex, 0, openSpan);
+      if (!closed || closed.line !== lineIndex) return line;
+      const n = openSpan;
+      openSpan = null;
+      const rest = replaceOutsideInlineCode(
+        lines,
+        protectedLine,
+        lineIndex,
+        text => text.replace(/\\+([\[\]])/g, '$1'),
+        closed.col + n,
+      );
+      openSpan = rest.openSpan;
+      return line.slice(0, closed.col + n) + rest.text;
+    }
+    const replaced = replaceOutsideInlineCode(lines, protectedLine, lineIndex, text =>
+      text.replace(/\\+([\[\]])/g, '$1'),
     );
+    openSpan = replaced.openSpan;
+    return replaced.text.replace(/^- {2,}/, '- ');
   });
-  return cleaned.join('\n').trim();
+  // Drop surrounding blank lines without stripping the first line's indent.
+  return cleaned
+    .join('\n')
+    .replace(/^(?:[ \t]*\r?\n)+/, '')
+    .replace(/(?:\r?\n[ \t]*)+$/, '');
 }
 
 /**
  * Apply a historical cleanup outside Markdown inline code spans.
- * @param {string} line
+ * A span may close on a later line. An unclosed span stays literal text.
+ * @param {string[]} lines
+ * @param {boolean[]} protectedLine
+ * @param {number} lineIndex
  * @param {(text: string) => string} replacer
  */
-function replaceOutsideInlineCode(line, replacer) {
+function replaceOutsideInlineCode(lines, protectedLine, lineIndex, replacer, start = 0) {
+  const line = lines[lineIndex];
   let out = '';
-  let i = 0;
+  let i = start;
+  /** @type {number | null} */
+  let openSpan = null;
   while (i < line.length) {
     if (line[i] !== '`') {
       let j = i + 1;
@@ -61,9 +95,37 @@ function replaceOutsideInlineCode(line, replacer) {
     }
     let n = 1;
     while (line[i + n] === '`') n += 1;
-    const ticks = '`'.repeat(n);
-    let j = i + n;
-    let closed = -1;
+    const closed = findInlineCodeCloser(lines, protectedLine, lineIndex, i + n, n);
+    if (!closed) {
+      out += replacer(line.slice(i));
+      break;
+    }
+    if (closed.line === lineIndex) {
+      out += line.slice(i, closed.col + n);
+      i = closed.col + n;
+      continue;
+    }
+    // The closer is on a later line. Leave this line's span text unchanged.
+    out += line.slice(i);
+    openSpan = n;
+    break;
+  }
+  return { text: out, openSpan };
+}
+
+/**
+ * @param {string[]} lines
+ * @param {boolean[]} protectedLine
+ * @param {number} startLine
+ * @param {number} startCol
+ * @param {number} n
+ * @returns {{ line: number, col: number } | null}
+ */
+function findInlineCodeCloser(lines, protectedLine, startLine, startCol, n) {
+  for (let lineIndex = startLine; lineIndex < lines.length; lineIndex++) {
+    if (lineIndex !== startLine && protectedLine[lineIndex]) return null;
+    const line = lines[lineIndex];
+    let j = lineIndex === startLine ? startCol : 0;
     while (j < line.length) {
       if (line[j] !== '`') {
         j += 1;
@@ -71,20 +133,11 @@ function replaceOutsideInlineCode(line, replacer) {
       }
       let m = 1;
       while (line[j + m] === '`') m += 1;
-      if (m === n) {
-        closed = j;
-        break;
-      }
+      if (m === n) return { line: lineIndex, col: j };
       j += m;
     }
-    if (closed < 0) {
-      out += replacer(line.slice(i));
-      break;
-    }
-    out += line.slice(i, closed + n);
-    i = closed + n;
   }
-  return out;
+  return null;
 }
 
 /**
@@ -181,7 +234,7 @@ function parsePackageSectionHeading(line) {
 export function isDatedAggregateBody(body) {
   const text = normalizeReleaseMarkdown(body);
   if (!text) return false;
-  if (/^<!--\s*mesh-aggregate:/.test(text)) return true;
+  if (/^<!--\s*mesh-aggregate:[^>\n]*-->/.test(text)) return true;
   return findAggregateSectionHits(text).length > 0;
 }
 
@@ -477,7 +530,9 @@ function isGeneratedDependencyBlock(lines) {
  * @returns {boolean}
  */
 function isStructuralChangesHeading(line) {
-  return /^###\s+(?:Major|Minor|Patch) Changes\s*$/.test(line.trim());
+  return (
+    leadingIndentColumns(line) <= 3 && /^###\s+(?:Major|Minor|Patch) Changes\s*$/.test(line.trim())
+  );
 }
 
 /**
@@ -549,12 +604,17 @@ export function stripUpdatedDependencies(markdown) {
       }
     }
     if (isUpdatedDependenciesItem(line)) {
-      removedDependencyBlock = true;
-      i += 1;
-      while (i < lines.length && /^[ \t]/.test(lines[i]) && lines[i].trim() !== '') {
-        i += 1;
+      let end = i + 1;
+      while (end < lines.length && /^[ \t]/.test(lines[end]) && lines[end].trim() !== '') {
+        end += 1;
       }
-      continue;
+      // Authored bullets such as "- Updated dependencies to support the new API."
+      // stay unless a generated version list follows.
+      if (isGeneratedDependencyBlock(lines.slice(i + 1, end))) {
+        removedDependencyBlock = true;
+        i = end;
+        continue;
+      }
     }
     out.push(line);
     i += 1;
@@ -868,6 +928,9 @@ export function buildPackageChangelogIndex(releases, dated, workspacePackages) {
     let slug = scoped;
     if (uniqueOwner(short) === name && !taken.has(short) && !/^release-\d+$/.test(short)) {
       slug = short;
+    } else if (!name.startsWith('@') && slug === short) {
+      // An unscoped fallback equals the short name. Do not claim an ambiguous short name.
+      slug = `${short}-unscoped`;
     }
     if (taken.has(slug) || /^release-\d+$/.test(slug) || slug === '__none__') {
       slug = scoped;

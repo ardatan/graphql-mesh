@@ -4,16 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  aggregateRunMarker,
   clipReleaseBody,
   closeOpenFence,
   getChangelogEntry,
   GITHUB_RELEASE_BODY_LIMIT,
   GITHUB_RELEASE_BODY_SOFT_LIMIT,
+  isChangelogVersionHeading,
   isPublisherAggregateRelease,
+  packageCanSupplyNotes,
   packagesMissingAggregateNotes,
   parseFenceLine,
   parsePendingAggregateMarker,
   pendingAggregateMarker,
+  pendingPackagesStillOpen,
   publishedPackagesMarker,
   RELEASE_BODY_TRUNCATION_NOTICE,
   releasedPackageKeys,
@@ -483,12 +487,24 @@ test('clipReleaseBody closes an open fence before the truncation notice', () => 
 });
 
 test('clipReleaseBody does not cut at a version heading inside a fence', () => {
-  const visible = `## @scope/keep@1.0.0\n\n${'visible note. '.repeat(12)}`;
-  const fenced = ['```md', '## @scope/example@9.9.9', 'hidden'.repeat(20), '```'].join('\n');
-  const body = `${visible}\n\n${fenced}\n\n## @scope/later@1.0.0\n\nLater note.\n`;
-  const { body: clipped, clipped: wasClipped } = clipReleaseBody(body, visible.length + 40);
+  const notice = `\n\n---\n\n${RELEASE_BODY_TRUNCATION_NOTICE}\n`;
+  const visible = `## @scope/keep@1.0.0\n\n${'keep note. '.repeat(16)}\n\n`;
+  const fenced = [
+    '```md',
+    '## @scope/example@9.9.9',
+    'text after the fenced heading stays.',
+    '```',
+  ].join('\n');
+  const later = `\n\n## @scope/later@1.0.0\n\n${'Later note. '.repeat(20)}\n`;
+  const body = `${visible}${fenced}${later}`;
+  const budget = visible.length + fenced.length + 4;
+  const limit = budget + notice.length;
+  assert.ok(body.indexOf('## @scope/example@9.9.9') > budget * 0.5);
+  assert.ok(visible.length + fenced.length <= budget);
+  assert.ok(body.length > limit);
+  const { body: clipped, clipped: wasClipped } = clipReleaseBody(body, limit);
   assert.equal(wasClipped, true);
-  assert.match(clipped, /visible note/);
+  assert.match(clipped, /text after the fenced heading stays/);
   assert.doesNotMatch(clipped, /Later note/);
 });
 
@@ -562,6 +578,89 @@ test('packagesMissingAggregateNotes recovers current versions absent from dated 
       { name: '@b/pkg', version: '2.0.0' },
     ],
   );
+});
+
+test('getChangelogEntry stops at a prerelease heading with build metadata', () => {
+  const md = ['## 2.0.0', '', 'New notes.', '', '## 1.2.3-rc.1+build.1', '', 'Old notes.', ''].join(
+    '\n',
+  );
+  assert.equal(isChangelogVersionHeading('## 1.2.3-rc.1+build.1'), true);
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /New notes/);
+  assert.doesNotMatch(entry.content, /Old notes/);
+});
+
+test('releasedPackageKeys ignores quoted markers and fenced headings', () => {
+  const releases = [
+    {
+      tag_name: 'release-1',
+      draft: false,
+      body: [
+        '<!-- mesh-aggregate:@a/pkg@1.0.0 -->',
+        '',
+        '## @a/pkg@1.0.0',
+        '',
+        'See <!-- mesh-aggregate:@scope/b@2.0.0 --> later.',
+        '',
+        '```md',
+        '## @scope/b@2.0.0',
+        '```',
+        '',
+      ].join('\n'),
+    },
+    {
+      tag_name: 'release-2',
+      draft: false,
+      body: [
+        '```md',
+        '## @scope/c@3.0.0',
+        '```',
+        '',
+        '## @scope/d@4.0.0',
+        '',
+        'Historical.',
+        '',
+      ].join('\n'),
+    },
+  ];
+  assert.deepEqual([...releasedPackageKeys(releases)].sort(), ['@a/pkg@1.0.0', '@scope/d@4.0.0']);
+});
+
+test('pendingPackagesStillOpen drops versions already on a public aggregate', () => {
+  const releases = [
+    {
+      tag_name: 'release-1',
+      draft: false,
+      body: '<!-- mesh-aggregate:@a/pkg@1.0.0 -->\n\n## @a/pkg@1.0.0\n\nNote.\n',
+    },
+  ];
+  assert.deepEqual(
+    pendingPackagesStillOpen(
+      [
+        { name: '@a/pkg', version: '1.0.0' },
+        { name: '@b/pkg', version: '2.0.0' },
+      ],
+      releases,
+    ),
+    [{ name: '@b/pkg', version: '2.0.0' }],
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'mesh-aggregate-notes-'));
+  writeFileSync(join(dir, 'CHANGELOG.md'), '## 2.0.0\n\nNotes.\n');
+  assert.equal(
+    packageCanSupplyNotes({ name: '@b/pkg', version: '2.0.0' }, [
+      { dir, packageJson: { name: '@b/pkg' } },
+    ]),
+    true,
+  );
+  assert.equal(
+    packageCanSupplyNotes({ name: '@missing/pkg', version: '1.0.0' }, [
+      { dir, packageJson: { name: '@b/pkg' } },
+    ]),
+    false,
+  );
+  assert.equal(aggregateRunMarker('12', '3'), '<!-- mesh-aggregate-run:12:3 -->');
+  assert.equal(aggregateRunMarker('', '1'), '');
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {
