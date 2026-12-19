@@ -548,10 +548,11 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
               max: 1,
               ttl: 60_000,
               identifier: 'shared',
+              when: '$context.short',
             },
             {
               type: 'Query',
-              field: 'bar',
+              field: 'foo',
               max: 1,
               ttl: 1_000,
               identifier: 'shared',
@@ -560,20 +561,20 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
         }),
       ],
     });
-    const run = async (query: string) => {
-      const { schema: s, execute, contextFactory } = getEnveloped({});
+    const run = async (context: Record<string, unknown>) => {
+      const { schema: s, execute, contextFactory } = getEnveloped(context);
       return execute({
         schema: s,
-        document: parse(query),
+        document: parse('{ foo }'),
         contextValue: await contextFactory(),
       });
     };
 
-    expect(await run('{ foo }')).toEqual({ data: { foo: 'foo' } });
-    expect((await run('{ foo }')).errors?.[0]?.message).toMatch(/exceeded/);
-    // Different window → separate history; bar still has its own admit slot.
-    expect(await run('{ bar }')).toEqual({ data: { bar: 'bar' } });
-    expect((await run('{ bar }')).errors?.[0]?.message).toMatch(/exceeded/);
+    expect(await run({ short: true })).toEqual({ data: { foo: 'foo' } });
+    expect((await run({ short: true })).errors?.[0]?.message).toMatch(/exceeded/);
+    // Different window on the same field and identity still has its own admit slot.
+    expect(await run({ short: false })).toEqual({ data: { foo: 'foo' } });
+    expect((await run({ short: false })).errors?.[0]?.message).toMatch(/exceeded/);
   });
 
   it('overlapping executes that reuse one context keep separate admissions', async () => {
@@ -581,6 +582,11 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     let releaseUsers!: () => void;
     const usersGate = new Promise<void>(resolve => {
       releaseUsers = resolve;
+    });
+    let enteredUsers = 0;
+    let releaseEnteredUsers!: () => void;
+    const bothUsersEntered = new Promise<void>(resolve => {
+      releaseEnteredUsers = resolve;
     });
     const secret = jest.fn(() => 'secret');
     const schema = makeExecutableSchema({
@@ -596,11 +602,20 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
           id: ID!
           secret: String
         }
+        type Bot implements Node {
+          id: ID!
+          secret: String
+        }
       `,
       resolvers: {
         Node: { __resolveType: () => 'User' },
         Query: {
           users: async () => {
+            enteredUsers += 1;
+            if (enteredUsers === 2) {
+              releaseEnteredUsers();
+            }
+            await bothUsersEntered;
             await usersGate;
             return [{ __typename: 'User', id: 'a' }];
           },
@@ -616,14 +631,13 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     const run = () =>
       execute({
         schema: s,
-        document: parse('{ users { secret } }'),
+        document: parse('{ users { ... on User { secret } } }'),
         contextValue: shared,
       });
 
     const first = run();
-    // Let A park inside the root resolver before B starts.
-    await new Promise(resolve => setImmediate(resolve));
     const second = run();
+    await bothUsersEntered;
     releaseUsers();
     const results = await Promise.all([first, second]);
     const ok = results.filter(result => result.errors == null);
@@ -1563,5 +1577,366 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
       items: [{ item: { secret: null } }, { item: { secret: 'secret' } }],
     });
     expect(result.errors?.[0]?.message).toBe('node denied');
+  });
+
+  it('composite fields under an active Named fragment still consume that quota', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { id: ID! }
+        interface Named { profile: Profile }
+        type Profile { label: String }
+        type Query { user: Node! }
+        type User implements Node & Named { id: ID!, profile: Profile }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Named: { __resolveType: () => 'User' },
+        Query: { user: () => ({ __typename: 'User', id: 'a' }) },
+        User: { profile: () => ({ label: 'a' }) },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Named',
+              field: 'profile',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'named limited',
+            },
+            {
+              type: 'User',
+              field: 'profile',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'concrete limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ user { ... on Named { profile { label } } } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await run()).toEqual({ data: { user: { profile: { label: 'a' } } } });
+    expect((await run()).errors?.[0]?.message).toBe('named limited');
+  });
+
+  it('a parent Named fragment does not apply Named quota to a child field', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { child: Node }
+        interface Named { secret: String }
+        type Query { user: Node! }
+        type User implements Node & Named { child: Node, secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Named: { __resolveType: () => 'User' },
+        Query: { user: () => ({ __typename: 'User' }) },
+        User: {
+          child: () => ({ __typename: 'User' }),
+          secret: () => 'secret-a',
+        },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Named',
+              field: 'secret',
+              max: 0,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'named denied',
+            },
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'concrete limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const result = await execute({
+      schema: s,
+      document: parse('{ user { ... on Named { child { secret } } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({ data: { user: { child: { secret: 'secret-a' } } } });
+  });
+
+  it('an inactive named fragment occurrence does not apply its interface quota', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        interface Named { secret: String }
+        type Query { user: Node! }
+        type User implements Node & Named { secret: String }
+        type Cat implements Node & Named { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Named: { __resolveType: () => 'User' },
+        Query: { user: () => ({ __typename: 'User' }) },
+        User: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Named',
+              field: 'secret',
+              max: 0,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'named denied',
+            },
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'concrete limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const result = await execute({
+      schema: s,
+      document: parse(`
+        query {
+          user {
+            ... on Cat { ...Secret }
+            ...Fields
+          }
+        }
+        fragment Fields on Node { secret }
+        fragment Secret on Named { secret }
+      `),
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({ data: { user: { secret: 'secret-a' } } });
+  });
+
+  it('interface list results keep the executed interface for each element', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        interface Other { secret: String }
+        union Root = A | B
+        type Query { items: [Root!]! }
+        type A { entries: [Node!] }
+        type B { entries: [Other!] }
+        type User implements Node & Other { id: ID!, secret: String }
+      `,
+      resolvers: {
+        Root: { __resolveType: (parent: { __typename: string }) => parent.__typename },
+        Node: { __resolveType: () => 'User' },
+        Other: { __resolveType: () => 'User' },
+        Query: { items: () => [{ __typename: 'A' }, { __typename: 'B' }] },
+        A: { entries: () => [{ __typename: 'User', id: 'a' }] },
+        B: { entries: () => [{ __typename: 'User', id: 'b' }] },
+        User: { secret: () => 'secret' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 0,
+              ttl: 60_000,
+              identifier: '{$this.id}',
+              message: 'node denied',
+            },
+            {
+              type: 'Other',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{$this.id}',
+              message: 'other limited',
+            },
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{$this.id}',
+              message: 'concrete limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse(
+        '{ items { ... on A { entries { secret } } ... on B { entries { secret } } } }',
+      ),
+      contextValue: await contextFactory(),
+    });
+    expect(result.data).toEqual({
+      items: [{ entries: [{ secret: null }] }, { entries: [{ secret: 'secret' }] }],
+    });
+    expect(result.errors?.[0]?.message).toBe('node denied');
+  });
+
+  it('overlapping executes that reuse one args object keep the first admission', async () => {
+    using cache = new InMemoryLRUCache();
+    let releaseUser!: () => void;
+    const userGate = new Promise<void>(resolve => {
+      releaseUser = resolve;
+    });
+    let releaseEntered!: () => void;
+    const firstEntered = new Promise<void>(resolve => {
+      releaseEntered = resolve;
+    });
+    const secret = jest.fn(() => 'secret-a');
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        type Query { user: User! }
+        type User { secret: String }
+      `,
+      resolvers: {
+        Query: {
+          user: async () => {
+            releaseEntered();
+            await userGate;
+            return { secret: 'pending' };
+          },
+        },
+        User: { secret },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'User',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'user limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const args = {
+      schema: s,
+      document: parse('{ user { secret } }'),
+      contextValue: await contextFactory(),
+    };
+    const first = execute(args);
+    await firstEntered;
+    const second = execute(args);
+    const secondResult = await second;
+    releaseUser();
+    const firstResult = await first;
+    expect(secondResult.errors?.[0]?.message).toBe('user limited');
+    expect(firstResult).toEqual({ data: { user: { secret: 'secret-a' } } });
+    expect(secret).toHaveBeenCalledTimes(1);
+  });
+
+  it('a Node fragment still stops an exhausted nested quota before the parent resolver', async () => {
+    using cache = new InMemoryLRUCache();
+    const user = jest.fn(() => ({ __typename: 'User', id: 'a' }));
+    const secret = jest.fn(() => 'secret-a');
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node {
+          id: ID!
+          secret: String
+        }
+        type Query { user: Node! }
+        type User implements Node { id: ID!, secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: { user },
+        User: { secret },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const run = async () => {
+      const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+      return execute({
+        schema: s,
+        document: parse('{ user { ... on Node { secret } } }'),
+        contextValue: await contextFactory(),
+      });
+    };
+    expect(await run()).toEqual({ data: { user: { secret: 'secret-a' } } });
+    expect(user).toHaveBeenCalledTimes(1);
+    const limited = await run();
+    expect(limited.errors?.[0]?.message).toBe('limited');
+    expect(user).toHaveBeenCalledTimes(1);
+    expect(secret).toHaveBeenCalledTimes(1);
   });
 });

@@ -50,6 +50,8 @@ type RateLimitConfigBase = {
    * When set, overrides static `max`.
    */
   maxFn?: RateLimitMaxFn;
+  /** Count a list argument as that many calls. Dotted paths such as `input.ids` work. */
+  arrayLengthField?: string;
 };
 
 /**

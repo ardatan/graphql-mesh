@@ -5,22 +5,32 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   defaultFieldResolver,
   getArgumentValues,
+  getDirectiveValues,
   getNamedType,
   getOperationAST,
   getVariableValues,
   GraphQLError,
+  GraphQLIncludeDirective,
+  GraphQLSkipDirective,
   isInterfaceType,
+  isListType,
+  isNonNullType,
   isObjectType,
+  isUnionType,
+  Kind,
   TypeInfo,
   versionInfo,
   visit,
   visitWithTypeInfo,
-  type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLField,
   type GraphQLInterfaceType,
+  type GraphQLNamedType,
   type GraphQLObjectType,
+  type GraphQLOutputType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
+  type SelectionSetNode,
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshPlugin } from '@graphql-mesh/types';
@@ -82,15 +92,12 @@ export default function useMeshRateLimit({
     // each other.
     returnedInterfaceTypes: Map<string, Map<string, GraphQLInterfaceType>>;
     executedReturnedInterfaceTypes: Map<string, Map<string, GraphQLInterfaceType>>;
-    // Interface type conditions stay on the field selection that named them.
-    // Merging them onto the parent object path would let an inactive fragment
-    // charge a sibling field that did not select that interface.
-    conditionInterfaceTypes: WeakMap<FieldNode, Map<string, GraphQLInterfaceType>>;
+    // Runtime object type at each executed response path. Fragment matching
+    // uses this so an inactive occurrence cannot lend its interface condition
+    // to a field that ran through a different selection.
+    executedRuntimeTypes: Map<string, GraphQLObjectType>;
   };
   const contextOnlyAls = new AsyncLocalStorage<ContextOnlyState>();
-  // Coordinate preflight (this plugin's onExecute) with a trailing onExecute that
-  // wraps the final executor after later plugins (e.g. useJIT) call setExecuteFn.
-  const contextOnlyStateByArgs = new WeakMap<object, ContextOnlyState>();
 
   function createContextOnlyState(): ContextOnlyState {
     return {
@@ -99,27 +106,8 @@ export default function useMeshRateLimit({
       inflight: new Map(),
       returnedInterfaceTypes: new Map(),
       executedReturnedInterfaceTypes: new Map(),
-      conditionInterfaceTypes: new WeakMap(),
+      executedRuntimeTypes: new Map(),
     };
-  }
-
-  function beginContextOnlyState(args: object): ContextOnlyState {
-    const state = createContextOnlyState();
-    contextOnlyStateByArgs.set(args, state);
-    return state;
-  }
-
-  function stateForExecuteArgs(args: object): ContextOnlyState {
-    let state = contextOnlyStateByArgs.get(args);
-    if (!state) {
-      state = createContextOnlyState();
-      contextOnlyStateByArgs.set(args, state);
-    }
-    return state;
-  }
-
-  function releaseContextOnlyState(args: object): void {
-    contextOnlyStateByArgs.delete(args);
   }
 
   function markContextOnlyAdmitted(key: string): void {
@@ -205,39 +193,303 @@ export default function useMeshRateLimit({
     store.set(indexedObjectPathKey(responsePath), new Map([[named.name, named]]));
   }
 
-  function recordConditionInterfaces(
+  function selectionIncluded(
+    selection: { directives?: ReadonlyArray<unknown> },
+    variableValues: GraphQLResolveInfo['variableValues'],
+  ): boolean {
+    const node = selection as Parameters<typeof getDirectiveValues>[1];
+    if (getDirectiveValues(GraphQLSkipDirective, node, variableValues)?.if === true) {
+      return false;
+    }
+    if (getDirectiveValues(GraphQLIncludeDirective, node, variableValues)?.if === false) {
+      return false;
+    }
+    return true;
+  }
+
+  function objectMatchesTypeCondition(
     schema: GraphQLSchema,
-    ancestors: ReadonlyArray<unknown>,
-    fieldNode: FieldNode,
-  ): void {
-    const store = contextOnlyAls.getStore()?.conditionInterfaceTypes;
-    if (!store) {
+    runtimeType: GraphQLObjectType,
+    typeName: string,
+  ): boolean {
+    if (runtimeType.name === typeName) {
+      return true;
+    }
+    const named = schema.getType(typeName);
+    if (isInterfaceType(named)) {
+      return runtimeType.getInterfaces().some(iface => iface.name === typeName);
+    }
+    if (isUnionType(named)) {
+      return named.getTypes().some(member => member.name === runtimeType.name);
+    }
+    return false;
+  }
+
+  function possibleObjectTypes(
+    schema: GraphQLSchema,
+    type: GraphQLNamedType | null | undefined,
+  ): GraphQLObjectType[] {
+    if (!type) {
+      return [];
+    }
+    if (isObjectType(type)) {
+      return [type];
+    }
+    if (isInterfaceType(type) || isUnionType(type)) {
+      return [...schema.getPossibleTypes(type)];
+    }
+    return [];
+  }
+
+  function outputIsList(type: GraphQLOutputType): boolean {
+    let current = type;
+    while (isNonNullType(current)) {
+      current = current.ofType;
+    }
+    return isListType(current);
+  }
+
+  async function recordRuntimeObjectTypes(
+    schema: GraphQLSchema,
+    field: GraphQLField<unknown, unknown>,
+    result: unknown,
+    responsePath: ReadonlyArray<string | number>,
+    context: unknown,
+    info: GraphQLResolveInfo,
+  ): Promise<void> {
+    const store = contextOnlyAls.getStore()?.executedRuntimeTypes;
+    if (!store || result == null) {
       return;
     }
-    let current = store.get(fieldNode);
-    for (const ancestor of ancestors) {
-      if (
-        ancestor == null ||
-        Array.isArray(ancestor) ||
-        (ancestor as { kind?: string }).kind !== 'InlineFragment'
-      ) {
-        continue;
+    const named = getNamedType(field.type);
+    const recordOne = async (value: unknown, path: ReadonlyArray<string | number>) => {
+      if (value == null || typeof value !== 'object') {
+        return;
       }
-      const typeName = (ancestor as { typeCondition?: { name?: { value?: string } } }).typeCondition
-        ?.name?.value;
-      if (!typeName) {
-        continue;
+      let objectType: GraphQLObjectType | undefined;
+      if (isObjectType(named)) {
+        objectType = named;
+      } else {
+        const typename = (value as { __typename?: unknown }).__typename;
+        if (typeof typename === 'string') {
+          const found = schema.getType(typename);
+          if (isObjectType(found)) {
+            objectType = found;
+          }
+        }
+        if (!objectType && (isInterfaceType(named) || isUnionType(named)) && named.resolveType) {
+          const resolved = await named.resolveType(value, context, info, named);
+          const resolvedName =
+            typeof resolved === 'string'
+              ? resolved
+              : ((resolved as { name?: string } | null | undefined)?.name ?? undefined);
+          const found = resolvedName ? schema.getType(resolvedName) : undefined;
+          if (isObjectType(found)) {
+            objectType = found;
+          }
+        }
       }
-      const named = schema.getType(typeName);
-      if (!isInterfaceType(named)) {
-        continue;
+      if (objectType) {
+        store.set(indexedObjectPathKey(path), objectType);
       }
-      if (!current) {
-        current = new Map();
-        store.set(fieldNode, current);
-      }
-      current.set(named.name, named);
+    };
+    if (outputIsList(field.type) && Array.isArray(result)) {
+      await Promise.all(result.map((item, index) => recordOne(item, [...responsePath, index])));
+      return;
     }
+    await recordOne(result, responsePath);
+  }
+
+  function activeInterfaceConditions(
+    info: GraphQLResolveInfo,
+    runtimeType: GraphQLObjectType,
+  ): GraphQLInterfaceType[] {
+    const store = contextOnlyAls.getStore();
+    const responsePath = responsePathFromInfo(info.path);
+    const parentKeys = responsePath.filter((part): part is string => typeof part === 'string');
+    const fieldKey = parentKeys.pop();
+    if (!fieldKey) {
+      return [];
+    }
+    const rootType = info.schema.getRootType(info.operation.operation);
+    if (!rootType) {
+      return [];
+    }
+    const selected = new Map<string, GraphQLInterfaceType>();
+    const fragments = info.fragments;
+
+    const runtimeTypeAt = (
+      path: ReadonlyArray<string | number>,
+      fallback: GraphQLObjectType,
+    ): GraphQLObjectType | undefined => {
+      if (path.length === 0) {
+        return rootType;
+      }
+      return store?.executedRuntimeTypes.get(indexedObjectPathKey(path)) ?? fallback;
+    };
+
+    const collect = (
+      selectionSet: SelectionSetNode | undefined,
+      path: Array<string | number>,
+      currentType: GraphQLObjectType,
+      enclosing: GraphQLInterfaceType[],
+      depth: number,
+    ): void => {
+      if (!selectionSet) {
+        return;
+      }
+      for (const selection of selectionSet.selections) {
+        if (!selectionIncluded(selection, info.variableValues)) {
+          continue;
+        }
+        if (selection.kind === Kind.FIELD) {
+          const responseKey = selection.alias?.value ?? selection.name.value;
+          if (depth < parentKeys.length) {
+            if (responseKey !== parentKeys[depth]) {
+              continue;
+            }
+            const nextPath = [...path, responseKey];
+            // Lists add indices at runtime. Descend through the recorded
+            // element type when the next path part is a list index.
+            const childType =
+              runtimeTypeAt(nextPath, currentType) ?? runtimeTypeAt([...nextPath, 0], currentType);
+            if (!childType || !selection.selectionSet) {
+              continue;
+            }
+            collect(selection.selectionSet, nextPath, childType, [], depth + 1);
+            continue;
+          }
+          if (responseKey !== fieldKey) {
+            continue;
+          }
+          for (const iface of enclosing) {
+            selected.set(iface.name, iface);
+          }
+          continue;
+        }
+        if (selection.kind === Kind.INLINE_FRAGMENT) {
+          const typeName = selection.typeCondition?.name.value;
+          if (typeName && !objectMatchesTypeCondition(info.schema, currentType, typeName)) {
+            continue;
+          }
+          const named = typeName ? info.schema.getType(typeName) : undefined;
+          const nextEnclosing = named && isInterfaceType(named) ? [...enclosing, named] : enclosing;
+          collect(selection.selectionSet, path, currentType, nextEnclosing, depth);
+          continue;
+        }
+        if (selection.kind === Kind.FRAGMENT_SPREAD) {
+          const fragment = fragments[selection.name.value] as FragmentDefinitionNode | undefined;
+          if (!fragment) {
+            continue;
+          }
+          const typeName = fragment.typeCondition.name.value;
+          if (!objectMatchesTypeCondition(info.schema, currentType, typeName)) {
+            continue;
+          }
+          const named = info.schema.getType(typeName);
+          const nextEnclosing = named && isInterfaceType(named) ? [...enclosing, named] : enclosing;
+          collect(fragment.selectionSet, path, currentType, nextEnclosing, depth);
+        }
+      }
+    };
+
+    // Root fields have no parent object. Nested fields start from the recorded
+    // runtime type of each ancestor, then the immediate parent runtime type.
+    let selectionSet: SelectionSetNode | undefined = info.operation.selectionSet;
+    let path: Array<string | number> = [];
+    let currentType: GraphQLObjectType | undefined = rootType;
+    for (let depth = 0; depth < parentKeys.length; depth++) {
+      if (!selectionSet || !currentType) {
+        return [...selected.values()];
+      }
+      const nextKey = parentKeys[depth];
+      let nextSet: SelectionSetNode | undefined;
+      const findField = (set: SelectionSetNode, type: GraphQLObjectType): void => {
+        for (const selection of set.selections) {
+          if (!selectionIncluded(selection, info.variableValues)) {
+            continue;
+          }
+          if (selection.kind === Kind.FIELD) {
+            const responseKey = selection.alias?.value ?? selection.name.value;
+            if (responseKey === nextKey) {
+              nextSet = selection.selectionSet;
+            }
+            continue;
+          }
+          if (selection.kind === Kind.INLINE_FRAGMENT) {
+            const typeName = selection.typeCondition?.name.value;
+            if (typeName && !objectMatchesTypeCondition(info.schema, type, typeName)) {
+              continue;
+            }
+            findField(selection.selectionSet, type);
+            continue;
+          }
+          if (selection.kind === Kind.FRAGMENT_SPREAD) {
+            const fragment = fragments[selection.name.value];
+            if (
+              fragment &&
+              objectMatchesTypeCondition(info.schema, type, fragment.typeCondition.name.value)
+            ) {
+              findField(fragment.selectionSet, type);
+            }
+          }
+        }
+      };
+      findField(selectionSet, currentType);
+      path = [...path, nextKey];
+      const indexed = responsePathIndexForKey(responsePath, depth);
+      currentType =
+        depth === parentKeys.length - 1 ? runtimeType : runtimeTypeAt(indexed, currentType);
+      selectionSet = nextSet;
+    }
+    if (selectionSet && currentType) {
+      collect(selectionSet, path, runtimeType, [], parentKeys.length);
+    }
+    return [...selected.values()];
+  }
+
+  function responsePathIndexForKey(
+    responsePath: ReadonlyArray<string | number>,
+    keyDepth: number,
+  ): Array<string | number> {
+    const indexed: Array<string | number> = [];
+    let seen = -1;
+    for (const part of responsePath) {
+      indexed.push(part);
+      if (typeof part === 'string') {
+        seen += 1;
+        if (seen === keyDepth) {
+          // Keep a following list index so `items.0` stays distinct.
+          const next = responsePath[indexed.length];
+          if (typeof next === 'number') {
+            indexed.push(next);
+          }
+          return indexed;
+        }
+      }
+    }
+    return indexed;
+  }
+
+  function executedReturnedInterfaces(
+    parentPath: ReadonlyArray<string | number>,
+  ): Map<string, GraphQLInterfaceType> | undefined {
+    const store = contextOnlyAls.getStore();
+    if (!store) {
+      return undefined;
+    }
+    const path = [...parentPath];
+    for (;;) {
+      const executed = store.executedReturnedInterfaceTypes.get(indexedObjectPathKey(path));
+      if (executed) {
+        return executed;
+      }
+      if (path.length === 0 || typeof path[path.length - 1] !== 'number') {
+        break;
+      }
+      path.pop();
+    }
+    return store.returnedInterfaceTypes.get(objectPathKey(parentPath));
   }
 
   function selectedInterfaceTypes(
@@ -252,30 +504,84 @@ export default function useMeshRateLimit({
       selected.set(parentInterface.name, parentInterface);
     }
     const parentPath = responsePathFromInfo(info.path).slice(0, -1);
-    const store = contextOnlyAls.getStore();
-    const executed = store?.executedReturnedInterfaceTypes.get(indexedObjectPathKey(parentPath));
-    const returned = executed ?? store?.returnedInterfaceTypes.get(objectPathKey(parentPath));
-    for (const iface of returned?.values() ?? []) {
+    for (const iface of executedReturnedInterfaces(parentPath)?.values() ?? []) {
       selected.set(iface.name, iface);
     }
-    for (const fieldNode of info.fieldNodes) {
-      for (const iface of store?.conditionInterfaceTypes.get(fieldNode)?.values() ?? []) {
-        selected.set(iface.name, iface);
-      }
+    for (const iface of activeInterfaceConditions(info, runtimeType)) {
+      selected.set(iface.name, iface);
     }
     return [...selected.values()].filter(iface =>
       runtimeType.getInterfaces().some(implemented => implemented.name === iface.name),
     );
   }
 
-  function ancestorsHaveTypeCondition(ancestors: ReadonlyArray<unknown>): boolean {
-    return ancestors.some(
-      ancestor =>
-        ancestor != null &&
-        !Array.isArray(ancestor) &&
-        (ancestor as { kind?: string; typeCondition?: unknown }).kind === 'InlineFragment' &&
-        (ancestor as { typeCondition?: unknown }).typeCondition != null,
-    );
+  function declaredObjectTypesAlongPath(
+    schema: GraphQLSchema,
+    document: ReturnType<typeof getExecutionDocument>,
+    path: readonly (string | number)[],
+    operationName: string | undefined,
+  ): Array<GraphQLNamedType | undefined> {
+    const types: Array<GraphQLNamedType | undefined> = [];
+    let node: any = document;
+    const operation = getOperationAST(document, operationName);
+    let type: GraphQLNamedType | null | undefined = operation
+      ? schema.getRootType(operation.operation)
+      : undefined;
+    types.push(type ?? undefined);
+    for (const part of path) {
+      node = node?.[part];
+      if (node?.kind === 'Field') {
+        const fieldName = node.name.value as string;
+        let field: GraphQLField<unknown, unknown> | undefined;
+        if (type && (isObjectType(type) || isInterfaceType(type))) {
+          field = type.getFields()[fieldName];
+        } else if (type && isUnionType(type)) {
+          for (const member of type.getTypes()) {
+            field = member.getFields()[fieldName];
+            if (field) {
+              break;
+            }
+          }
+        }
+        type = field ? getNamedType(field.type) : type;
+        types.push(type ?? undefined);
+      }
+    }
+    return types;
+  }
+
+  function fragmentConditionsCanExclude(
+    schema: GraphQLSchema,
+    objectTypes: ReadonlyArray<GraphQLNamedType | undefined>,
+    ancestors: ReadonlyArray<unknown>,
+  ): boolean {
+    let depth = 0;
+    for (const ancestor of ancestors) {
+      if (ancestor == null || Array.isArray(ancestor)) {
+        continue;
+      }
+      const kind = (ancestor as { kind?: string }).kind;
+      if (kind === 'Field') {
+        depth += 1;
+        continue;
+      }
+      if (kind !== 'InlineFragment') {
+        continue;
+      }
+      const typeName = (ancestor as { typeCondition?: { name?: { value?: string } } }).typeCondition
+        ?.name?.value;
+      if (!typeName) {
+        continue;
+      }
+      const possible = possibleObjectTypes(schema, objectTypes[depth]);
+      if (
+        possible.length === 0 ||
+        possible.some(objectType => !objectMatchesTypeCondition(schema, objectType, typeName))
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -421,8 +727,11 @@ export default function useMeshRateLimit({
       }
       for (const field of Object.values(type.getFields())) {
         const enforce = needsNestedEnforcement(schema, type, field);
-        const returnsInterface = isInterfaceType(getNamedType(field.type));
-        if (!enforce && !returnsInterface) {
+        const namedReturn = getNamedType(field.type);
+        const returnsInterface = isInterfaceType(namedReturn);
+        const returnsComposite =
+          returnsInterface || isObjectType(namedReturn) || isUnionType(namedReturn);
+        if (!enforce && !returnsComposite) {
           continue;
         }
         const resolve = field.resolve ?? defaultFieldResolver;
@@ -436,8 +745,12 @@ export default function useMeshRateLimit({
             }
           }
           const result = await resolve(parent, args, context, info);
+          const responsePath = responsePathFromInfo(info.path);
           if (returnsInterface) {
-            recordExecutedReturnedInterface(field, responsePathFromInfo(info.path));
+            recordExecutedReturnedInterface(field, responsePath);
+          }
+          if (returnsComposite) {
+            await recordRuntimeObjectTypes(schema, field, result, responsePath, context, info);
           }
           return result;
         };
@@ -676,17 +989,9 @@ export default function useMeshRateLimit({
       // the init loop reaches them). This onExecute runs last and re-wraps
       // whatever executor won setExecuteFn, including useJIT replacements.
       plugins.push({
-        onExecute({ args, setExecuteFn, executeFn }) {
-          const state = stateForExecuteArgs(args);
-          setExecuteFn(execArgs =>
-            contextOnlyAls.run(state, async () => {
-              try {
-                return await executeFn(execArgs);
-              } finally {
-                releaseContextOnlyState(args);
-              }
-            }),
-          );
+        onExecute({ setExecuteFn, executeFn }) {
+          const state = contextOnlyAls.getStore() ?? createContextOnlyState();
+          setExecuteFn(execArgs => contextOnlyAls.run(state, () => executeFn(execArgs)));
         },
       });
     },
@@ -695,7 +1000,10 @@ export default function useMeshRateLimit({
     },
     async onExecute({ args, setResultAndStopExecution }) {
       const { schema, document, contextValue: context, variableValues } = args;
-      const contextOnlyState = beginContextOnlyState(args);
+      const contextOnlyState = createContextOnlyState();
+      // Keep this invocation's state on the current async chain so a later
+      // hook still sees it when the caller reuses the same arguments object.
+      contextOnlyAls.enterWith(contextOnlyState);
       wrapNestedRateLimitedFields(schema);
       return contextOnlyAls.run(contextOnlyState, async () => {
         const operation = getOperationAST(document, args.operationName);
@@ -746,7 +1054,6 @@ export default function useMeshRateLimit({
               // Record before the rules check: the interface-returning parent
               // field often has no quota of its own.
               recordReturnedInterface(field, responsePath);
-              recordConditionInterfaces(schema, ancestors, node);
               const rateLimitParent =
                 isObjectType(type) || isInterfaceType(type)
                   ? (type as RateLimitParentType)
@@ -767,10 +1074,19 @@ export default function useMeshRateLimit({
                   !Array.isArray(ancestor) &&
                   (ancestor as { kind?: string }).kind === 'Field',
               );
-              // Type conditions (`... on Dog`) are not runtime matches. Defer
-              // before argument coercion so an inactive fragment cannot fail
-              // the operation.
-              if (nested && ancestorsHaveTypeCondition(ancestors)) {
+              // Defer only when a local fragment condition can exclude this
+              // parent. A guaranteed match such as `... on Node` under a Node
+              // field still stops an exhausted static quota before parent work.
+              // Keep the guard before argument coercion for fragments that may
+              // be inactive.
+              if (
+                nested &&
+                fragmentConditionsCanExclude(
+                  schema,
+                  declaredObjectTypesAlongPath(schema, executionDocument, path, args.operationName),
+                  ancestors,
+                )
+              ) {
                 return;
               }
               // Interface argument defaults can differ from the executed
