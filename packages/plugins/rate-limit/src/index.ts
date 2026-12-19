@@ -5,10 +5,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   defaultFieldResolver,
   getArgumentValues,
+  getNamedType,
   getOperationAST,
   getVariableValues,
   GraphQLError,
-  isAbstractType,
   isInterfaceType,
   isObjectType,
   TypeInfo,
@@ -31,12 +31,7 @@ import { resolveBucketIdentity } from './identity.js';
 import { buildInterpolatorData, defaultIdentify } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.js';
 import { getResponsePath } from './response-path.js';
-import {
-  decideNestedPreflight,
-  rulesUseParent,
-  ruleUsesParent,
-  selectRateLimitRule,
-} from './rules.js';
+import { decideNestedPreflight, ruleUsesParent, selectRateLimitRule } from './rules.js';
 
 type RateLimitParentType = GraphQLObjectType | GraphQLInterfaceType;
 
@@ -72,6 +67,10 @@ export default function useMeshRateLimit({
     admitted: Set<string>;
     denied: Map<string, GraphQLError>;
     inflight: Map<string, Promise<GraphQLError | undefined>>;
+    // Response paths of objects selected through an interface. GraphQL.js
+    // resolves nested fields with the runtime object parentType, so the
+    // wrapper cannot rely on info.parentType to see the interface selection.
+    interfaceObjectTypes: Map<string, GraphQLInterfaceType>;
   };
   const contextOnlyAls = new AsyncLocalStorage<ContextOnlyState>();
   // Coordinate preflight (this plugin's onExecute) with a trailing onExecute that
@@ -83,6 +82,7 @@ export default function useMeshRateLimit({
       admitted: new Set(),
       denied: new Map(),
       inflight: new Map(),
+      interfaceObjectTypes: new Map(),
     };
   }
 
@@ -115,13 +115,71 @@ export default function useMeshRateLimit({
     bucketKey: string,
     cost: unknown,
     responsePath: ReadonlyArray<string | number>,
+    max: unknown,
   ): string {
+    // Include resolved max so a looser admit cannot cover a stricter sibling
+    // (arg-dependent maxFn / when on the same inherited bucket).
     return JSON.stringify([
       fieldName,
       bucketKey,
       String(cost ?? 1),
       normalizeResponseAncestry(responsePath),
+      String(max ?? ''),
     ]);
+  }
+
+  function objectPathKey(path: ReadonlyArray<string | number>): string {
+    return JSON.stringify(normalizeResponseAncestry(path));
+  }
+
+  function recordInterfaceObject(field: GraphQLField<unknown, unknown>, responsePath: string[]): void {
+    const named = getNamedType(field.type);
+    if (isInterfaceType(named)) {
+      contextOnlyAls.getStore()?.interfaceObjectTypes.set(objectPathKey(responsePath), named);
+    }
+  }
+
+  function selectedInterfaceType(info: GraphQLResolveInfo): GraphQLInterfaceType | undefined {
+    if (isInterfaceType(info.parentType)) {
+      return info.parentType;
+    }
+    const path = responsePathFromInfo(info.path);
+    return contextOnlyAls.getStore()?.interfaceObjectTypes.get(objectPathKey(path.slice(0, -1)));
+  }
+
+  function ancestorsHaveTypeCondition(ancestors: ReadonlyArray<unknown>): boolean {
+    return ancestors.some(
+      ancestor =>
+        ancestor != null &&
+        !Array.isArray(ancestor) &&
+        (ancestor as { kind?: string; typeCondition?: unknown }).kind === 'InlineFragment' &&
+        (ancestor as { typeCondition?: unknown }).typeCondition != null,
+    );
+  }
+
+  /**
+   * Direct rules on every interface this object implements for `fieldName`.
+   * Interface selections still consume these ceilings even when the concrete
+   * field defines its own (possibly looser) rule.
+   */
+  function interfaceCeilingsForField(
+    schema: GraphQLSchema,
+    type: GraphQLObjectType,
+    fieldName: string,
+  ): Array<{ rules: RateLimitDirectiveArgs[]; bucketType: GraphQLInterfaceType }> {
+    const ceilings: Array<{ rules: RateLimitDirectiveArgs[]; bucketType: GraphQLInterfaceType }> =
+      [];
+    for (const iface of type.getInterfaces()) {
+      const ifaceField = iface.getFields()[fieldName];
+      if (!ifaceField) {
+        continue;
+      }
+      const rules = getRateLimitRules(schema, iface, ifaceField);
+      if (rules) {
+        ceilings.push({ rules, bucketType: iface });
+      }
+    }
+    return ceilings;
   }
 
   /**
@@ -164,14 +222,16 @@ export default function useMeshRateLimit({
   }
 
   /**
-   * One ruleset per field: concrete (or current type) wins; inherit from an
-   * interface only when the concrete field has no rate-limit rules. Preflight
-   * and the nested wrapper must share this precedence so a field is never
-   * charged against two policies.
+   * Primary ruleset for a field: concrete (or current type) wins; inherit from
+   * an interface only when the concrete field has no rate-limit rules.
    *
    * `bucketType` is the type coordinate used in bucket keys: the concrete type
-   * when rules are direct, or the interface when rules are inherited. That keeps
-   * an interface quota shared across implementing types (base behavior).
+   * when rules are direct, or the interface when rules are inherited. Inherited
+   * rules pool one quota across implementing types.
+   *
+   * When a concrete field has its own rules, interface rules are an extra
+   * ceiling on interface selections (see `interfaceCeilingsForField`), not a
+   * replacement that can loosen the interface cap.
    */
   function effectiveRateLimitRules(
     schema: GraphQLSchema,
@@ -204,16 +264,15 @@ export default function useMeshRateLimit({
   }
 
   /**
-   * Nested enforcement is required when effective rules need `$this`, or when
-   * the field can be selected under an interface (preflight defers abstracts).
+   * Nested enforcement is required whenever the field has a rate-limit rule.
+   * Type-conditioned fragments defer preflight, so the wrapper must still run.
    */
   function needsNestedEnforcement(
     schema: GraphQLSchema,
     type: GraphQLObjectType,
     field: GraphQLField<unknown, unknown>,
   ): boolean {
-    const effective = effectiveRateLimitRules(schema, type, field);
-    if (rulesUseParent(effective?.rules)) {
+    if (effectiveRateLimitRules(schema, type, field)) {
       return true;
     }
     for (const iface of type.getInterfaces()) {
@@ -221,8 +280,7 @@ export default function useMeshRateLimit({
       if (!ifaceField) {
         continue;
       }
-      const ifaceRules = getRateLimitRules(schema, iface, ifaceField);
-      if (effective || ifaceRules) {
+      if (getRateLimitRules(schema, iface, ifaceField)) {
         return true;
       }
     }
@@ -332,77 +390,154 @@ export default function useMeshRateLimit({
       field: resolved.field,
     });
     const preflight = decideNestedPreflight(resolved.rules, context, fieldArgs, withoutParent);
-    if (preflight.kind === 'none') {
-      return undefined;
-    }
     const data = buildInterpolatorData(context, fieldArgs, {
       root: parent,
       type: resolved.type,
       field: resolved.field,
     });
-    // Concrete-over-interface: always select against the runtime parent type.
+    // Select against the runtime parent type. Concrete skip/none must not drop
+    // an interface ceiling on the same selection.
     const options =
-      preflight.kind === 'defer'
-        ? selectRateLimitRule(resolved.rules, context, fieldArgs, data)
-        : preflight.rule;
+      preflight.kind === 'none'
+        ? undefined
+        : preflight.kind === 'defer'
+          ? selectRateLimitRule(resolved.rules, context, fieldArgs, data)
+          : preflight.rule;
+    // Bucket coordinate: interface name when rules are inherited, else runtime type.
+    const fieldName = `${resolved.bucketType.name}.${info.fieldName}`;
+    const responsePath = responsePathFromInfo(info.path);
+    const enforceOne = async (
+      ceilingFieldName: string,
+      ceilingOptions: RateLimitDirectiveArgs,
+      ceilingData: Record<string, unknown>,
+    ): Promise<GraphQLError | undefined> => {
+      const ceilingIdentity = resolveBucketIdentity(
+        ceilingOptions,
+        context,
+        fieldArgs,
+        ceilingData,
+      );
+      const ceilingCost =
+        (ceilingOptions.arrayLengthField &&
+          (fieldArgs[ceilingOptions.arrayLengthField] as { length?: unknown } | null | undefined)
+            ?.length) ||
+        1;
+      const ceilingMessage = String(
+        stringInterpolator.parse(
+          ceilingOptions.message ?? `Rate limit of "${ceilingFieldName}" exceeded`,
+          ceilingData,
+        ),
+      );
+      const runCheck = async (): Promise<GraphQLError | undefined> => {
+        const error = await checkRateLimit(
+          ceilingFieldName,
+          { args: fieldArgs, context: ceilingIdentity.identifier },
+          {
+            ...ceilingOptions,
+            max: Number(ceilingOptions.max),
+            identityArgs: ceilingIdentity.identityArgs,
+            message: ceilingMessage,
+          },
+        );
+        if (!error) {
+          return undefined;
+        }
+        return new GraphQLError(error, {
+          nodes: info.fieldNodes,
+          path: responsePath,
+          extensions: {
+            http: {
+              status: 429,
+              ...(ceilingOptions.window
+                ? { headers: { 'Retry-After': ceilingOptions.window } }
+                : {}),
+            },
+          },
+        });
+      };
+      if (!ruleUsesParent(ceilingOptions)) {
+        const shareKey = contextOnlyShareKey(
+          ceilingFieldName,
+          getBucketKey(
+            ceilingFieldName,
+            ceilingIdentity.identifier,
+            fieldArgs,
+            ceilingIdentity.identityArgs,
+            parseWindowMs(ceilingOptions.window),
+          ),
+          ceilingCost,
+          responsePath,
+          ceilingOptions.max,
+        );
+        const shared = await shareContextOnlyCheck(shareKey, runCheck);
+        if (shared) {
+          return new GraphQLError(shared.message, {
+            nodes: info.fieldNodes,
+            path: responsePath,
+            extensions: shared.extensions,
+          });
+        }
+        return undefined;
+      }
+      return runCheck();
+    };
+
+    // Interface selections still consume the interface quota. A concrete rule
+    // is an extra ceiling, not a way to loosen that cap. Detect the interface
+    // from the declared selection path: runtime parentType is the object type.
+    const selectedInterface = selectedInterfaceType(info);
+    if (selectedInterface && isObjectType(resolved.type)) {
+      for (const ceiling of interfaceCeilingsForField(info.schema, resolved.type, info.fieldName)) {
+        if (ceiling.bucketType.name !== selectedInterface.name) {
+          continue;
+        }
+        if (ceiling.bucketType.name === resolved.bucketType.name) {
+          continue;
+        }
+        const ifaceField = ceiling.bucketType.getFields()[info.fieldName];
+        if (!ifaceField) {
+          continue;
+        }
+        const ifaceWithoutParent = buildInterpolatorData(context, fieldArgs, {
+          type: ceiling.bucketType,
+          field: ifaceField,
+        });
+        const ifacePreflight = decideNestedPreflight(
+          ceiling.rules,
+          context,
+          fieldArgs,
+          ifaceWithoutParent,
+        );
+        if (ifacePreflight.kind === 'none') {
+          continue;
+        }
+        const ifaceData = buildInterpolatorData(context, fieldArgs, {
+          root: parent,
+          type: ceiling.bucketType,
+          field: ifaceField,
+        });
+        const ifaceOptions =
+          ifacePreflight.kind === 'defer'
+            ? selectRateLimitRule(ceiling.rules, context, fieldArgs, ifaceData)
+            : ifacePreflight.rule;
+        if (!ifaceOptions) {
+          continue;
+        }
+        const ifaceError = await enforceOne(
+          `${ceiling.bucketType.name}.${info.fieldName}`,
+          ifaceOptions,
+          ifaceData,
+        );
+        if (ifaceError) {
+          return ifaceError;
+        }
+      }
+    }
+
     if (!options) {
       return undefined;
     }
-    const { identifier, identityArgs } = resolveBucketIdentity(options, context, fieldArgs, data);
-    // Bucket coordinate: interface name when rules are inherited, else runtime type.
-    const fieldName = `${resolved.bucketType.name}.${info.fieldName}`;
-    const cost =
-      (options.arrayLengthField &&
-        (fieldArgs[options.arrayLengthField] as { length?: unknown } | null | undefined)?.length) ||
-      1;
-    const responsePath = responsePathFromInfo(info.path);
-    const contextOnlyKey = contextOnlyShareKey(
-      fieldName,
-      getBucketKey(fieldName, identifier, fieldArgs, identityArgs, parseWindowMs(options.window)),
-      cost,
-      responsePath,
-    );
-    const message = String(
-      stringInterpolator.parse(options.message ?? `Rate limit of "${fieldName}" exceeded`, data),
-    );
-    const runCheck = async (): Promise<GraphQLError | undefined> => {
-      const error = await checkRateLimit(
-        fieldName,
-        { args: fieldArgs, context: identifier },
-        {
-          ...options,
-          max: Number(options.max),
-          identityArgs,
-          message,
-        },
-      );
-      if (!error) {
-        return undefined;
-      }
-      return new GraphQLError(error, {
-        nodes: info.fieldNodes,
-        path: responsePath,
-        extensions: {
-          http: {
-            status: 429,
-            ...(options.window ? { headers: { 'Retry-After': options.window } } : {}),
-          },
-        },
-      });
-    };
-    // Context-only: one admit/deny per execution key (shared with preflight).
-    if (!ruleUsesParent(options)) {
-      const shared = await shareContextOnlyCheck(contextOnlyKey, runCheck);
-      if (shared) {
-        return new GraphQLError(shared.message, {
-          nodes: info.fieldNodes,
-          path: responsePath,
-          extensions: shared.extensions,
-        });
-      }
-      return undefined;
-    }
-    return runCheck();
+    return enforceOne(fieldName, options, data);
   }
 
   return {
@@ -464,6 +599,15 @@ export default function useMeshRateLimit({
               if (!type || !field) {
                 return;
               }
+              const responsePath = getResponsePath(
+                schema,
+                executionDocument,
+                path,
+                args.operationName,
+              );
+              // Record before the rules check: the interface-returning parent
+              // field often has no quota of its own.
+              recordInterfaceObject(field, responsePath);
               const effective =
                 isObjectType(type) || isInterfaceType(type)
                   ? effectiveRateLimitRules(schema, type, field)
@@ -479,12 +623,6 @@ export default function useMeshRateLimit({
                   !Array.isArray(ancestor) &&
                   (ancestor as { kind?: string }).kind === 'Field',
               );
-              const responsePath = getResponsePath(
-                schema,
-                executionDocument,
-                path,
-                args.operationName,
-              );
               const fieldArgs = getArgumentValues(field, node, argumentVariables);
               const data = buildInterpolatorData(context, fieldArgs, {
                 root: args.rootValue,
@@ -493,13 +631,14 @@ export default function useMeshRateLimit({
               });
               let options: RateLimitDirectiveArgs | undefined;
               if (nested) {
-                // Abstract parents resolve to concrete types at runtime. Defer so
-                // the wrapper applies concrete-over-interface precedence once.
-                if (isAbstractType(type)) {
+                // Type conditions (`... on Dog`) are not runtime matches. Defer
+                // so a nonmatching fragment cannot charge or refuse early.
+                if (ancestorsHaveTypeCondition(ancestors)) {
                   return;
                 }
                 // Nested parents do not exist yet. Charge context-only rules once
-                // here; defer only when selection needs `$this`.
+                // here (including static interface quotas) so an exhausted nested
+                // cap can stop the operation before parent resolvers run.
                 const decision = decideNestedPreflight(rules, context, fieldArgs, data);
                 if (decision.kind === 'defer' || decision.kind === 'none') {
                   return;
@@ -550,6 +689,7 @@ export default function useMeshRateLimit({
                 ),
                 cost,
                 responsePath,
+                options.max,
               );
               const message = String(
                 stringInterpolator.parse(
