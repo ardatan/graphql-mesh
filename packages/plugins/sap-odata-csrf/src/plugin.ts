@@ -10,6 +10,16 @@ import {
 } from './headers.js';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MERGE']);
+const SLASH = 0x2f;
+
+/** Linear trailing-slash strip. `/\/+$/` is polynomial on long slash runs. */
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === SLASH) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
 
 export type SapODataCsrfOptions = {
   /** Service root for `X-CSRF-Token: Fetch`. Omitting derives it (strips `/$batch`). */
@@ -50,7 +60,7 @@ export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf
  */
 export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
   const headerName = opts.headerName || 'x-csrf-token';
-  const configuredEndpoint = opts.endpoint?.replace(/\/+$/, '');
+  const configuredEndpoint = opts.endpoint ? stripTrailingSlashes(opts.endpoint) : undefined;
   const tokenFetchTimeoutMs = opts.tokenFetchTimeoutMs ?? 30_000;
   let cached: CsrfEntry | undefined;
   const inflightByRoot = new Map<string, Promise<CsrfEntry>>();
@@ -64,11 +74,9 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       u.pathname = u.pathname.replace(/\/\$batch\/?$/i, '');
       u.search = '';
       u.hash = '';
-      return u.toString().replace(/\/+$/, '');
+      return stripTrailingSlashes(u.toString());
     } catch {
-      return String(requestUrl)
-        .replace(/\/\$batch\/?$/i, '')
-        .replace(/\/+$/, '');
+      return stripTrailingSlashes(String(requestUrl).replace(/\/\$batch\/?$/i, ''));
     }
   }
 

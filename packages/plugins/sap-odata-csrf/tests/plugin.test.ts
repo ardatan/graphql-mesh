@@ -237,4 +237,61 @@ describe('useSapODataCsrf', () => {
     });
     expect(mutating?.['0']).toBeUndefined();
   });
+
+  it('strips trailing slashes on the configured endpoint and request URL', async () => {
+    const fetchRoots: string[] = [];
+    const upstream: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        fetchRoots.push(String(input));
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const configured = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ endpoint: `${ROOT}///` }).onFetch as any,
+    ]);
+    expect((await configured(BATCH, { method: 'POST', body: 'x' })).status).toBe(200);
+    expect(fetchRoots).toEqual([ROOT]);
+
+    fetchRoots.length = 0;
+    const derived = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    expect((await derived(`${ROOT}///$batch`, { method: 'POST', body: 'x' })).status).toBe(200);
+    expect(fetchRoots).toEqual([ROOT]);
+  });
+
+  it('strips trailing slashes on a non-URL request string in linear time', async () => {
+    const fetchRoots: string[] = [];
+    const upstream: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        fetchRoots.push(String(input));
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-1' } });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    const slashes = '/'.repeat(20_000);
+    const started = Date.now();
+    expect((await fetchFn(`not-a-url${slashes}$batch`, { method: 'POST', body: 'x' })).status).toBe(
+      200,
+    );
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(fetchRoots).toEqual(['not-a-url']);
+  });
 });
