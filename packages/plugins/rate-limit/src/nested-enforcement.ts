@@ -49,8 +49,11 @@ export function createNestedEnforcement(
   const originalResolveTypes = scope.originalResolveTypes;
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
   const {
+    beginShareUse,
     contextOnlyShareKey,
+    finishShareUse,
     memoizeResolvedType,
+    noteShareReceipt,
     recordExecutedReturnedInterface,
     shareContextOnlyCheck,
   } = state;
@@ -395,7 +398,13 @@ export function createNestedEnforcement(
           }
           return runCheck(true);
         }
-        const shared = await shareContextOnlyCheck(shareKey, () => runCheck(false, onCharge));
+        beginShareUse(shareKey);
+        const shared = await shareContextOnlyCheck(shareKey, () =>
+          runCheck(false, receipt => {
+            noteShareReceipt(shareKey, receipt);
+            onCharge?.(receipt);
+          }),
+        );
         if (shared) {
           return new GraphQLError(shared.message, {
             nodes: info.fieldNodes,
@@ -498,23 +507,53 @@ export function createNestedEnforcement(
       }
     }
     const receipts: RateLimitChargeReceipt[] = [];
+    const sharedKeys = pending
+      .filter(ceiling => !ruleUsesParent(ceiling.options))
+      .map(ceiling => {
+        const identity = resolveBucketIdentity(ceiling.options, context, fieldArgs, ceiling.data);
+        return contextOnlyShareKey(
+          ceiling.fieldName,
+          getBucketKey(
+            ceiling.fieldName,
+            identity.identifier,
+            fieldArgs,
+            identity.identityArgs,
+            parseWindowMs(ceiling.options.window),
+          ),
+          rateLimitCallCost(fieldArgs, ceiling.options.arrayLengthField),
+          responsePath,
+          ceiling.options.max,
+        );
+      });
+    const settleShared = async (succeeded: boolean) => {
+      for (const key of sharedKeys) {
+        const receipt = finishShareUse(key, succeeded) as RateLimitChargeReceipt | undefined;
+        if (receipt) {
+          await checkRateLimit.refund(receipt);
+        }
+      }
+    };
     for (const ceiling of pending) {
       const error = await enforceOne(
         ceiling.fieldName,
         ceiling.options,
         ceiling.data,
         false,
-        receipt => {
-          receipts.push(receipt);
-        },
+        ruleUsesParent(ceiling.options)
+          ? receipt => {
+              receipts.push(receipt);
+            }
+          : undefined,
       );
       if (error) {
         for (const receipt of receipts) {
           await checkRateLimit.refund(receipt);
         }
+        await settleShared(false);
         return error;
       }
     }
+    await settleShared(true);
     return undefined;
   }
 

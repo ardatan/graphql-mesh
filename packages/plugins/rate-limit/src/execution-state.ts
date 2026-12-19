@@ -37,6 +37,9 @@ export type ContextOnlyState = {
   fieldResolver?: GraphQLFieldResolver<unknown, unknown>;
   typeResolver?: GraphQLTypeResolver<unknown, unknown>;
   resolvedTypes: Map<string, unknown>;
+  // Shared context-only charges. One list item must not refund a charge that
+  // another item in the same execution still needs.
+  shareUses: Map<string, { inflight: number; successes: number; receipt?: unknown }>;
 };
 
 export type RateLimitExecutionScope = {
@@ -64,6 +67,7 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
       executedReturnedInterfaceTypes: new Map(),
       executedRuntimeTypes: new Map(),
       resolvedTypes: new Map(),
+      shareUses: new Map(),
     };
   }
 
@@ -83,18 +87,34 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     return `o:${token}`;
   }
 
-  function resolvedTypeKey(
+  function resolvedTypeKeys(
     occurrence: ReadonlyArray<string | number> | undefined,
     abstractName: string,
     value: unknown,
-  ): string | undefined {
+  ): string[] {
     if (!occurrence) {
-      return undefined;
+      return [];
     }
-    // Executor resolveType paths omit list indices. Field names still separate
-    // primary from secondary, and the object token separates list items.
-    const fields = occurrence.filter((part): part is string => typeof part === 'string');
-    return `${JSON.stringify(fields)}:${abstractName}:${objectToken(value)}`;
+    // Keep parent list indices so rows[0].node and rows[1].node stay distinct.
+    // GraphQL 17 calls resolveType for a list item with the list field path and
+    // no item index, so also key that parent path by object.
+    const cleaned = occurrence.filter(part => part !== '@');
+    const token = objectToken(value);
+    const keys = [`${JSON.stringify(cleaned)}:${abstractName}:${token}`];
+    if (typeof cleaned[cleaned.length - 1] === 'number') {
+      keys.push(`${JSON.stringify(cleaned.slice(0, -1))}:${abstractName}:${token}`);
+    }
+    return keys;
+  }
+
+  function storeResolvedType(
+    state: ContextOnlyState,
+    keys: readonly string[],
+    value: unknown,
+  ): void {
+    for (const key of keys) {
+      state.resolvedTypes.set(key, value);
+    }
   }
 
   function memoizeResolvedType<T>(
@@ -104,24 +124,82 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     value: unknown,
     resolve: () => T,
   ): T {
-    const key = resolvedTypeKey(occurrence, abstractName, value);
-    if (!state || !key) {
+    const keys = resolvedTypeKeys(occurrence, abstractName, value);
+    if (!state || keys.length === 0) {
       return resolve();
     }
-    if (state.resolvedTypes.has(key)) {
-      return state.resolvedTypes.get(key) as T;
+    for (const key of keys) {
+      if (state.resolvedTypes.has(key)) {
+        return state.resolvedTypes.get(key) as T;
+      }
     }
-    const resolved = resolve();
+    let resolved: T;
+    try {
+      resolved = resolve();
+    } catch (error) {
+      // Cache the first failure. A later executor call must replay it instead
+      // of resolving the value again and dropping the original error.
+      const pending = Promise.reject(error);
+      pending.catch(() => undefined);
+      storeResolvedType(state, keys, pending);
+      throw error;
+    }
     if (resolved != null && typeof (resolved as { then?: unknown }).then === 'function') {
-      const pending = Promise.resolve(resolved).then(result => {
-        state.resolvedTypes.set(key, result);
-        return result;
-      });
-      state.resolvedTypes.set(key, pending);
+      const pending = Promise.resolve(resolved).then(
+        result => {
+          storeResolvedType(state, keys, result);
+          return result;
+        },
+        error => {
+          const failed = Promise.reject(error);
+          failed.catch(() => undefined);
+          storeResolvedType(state, keys, failed);
+          throw error;
+        },
+      );
+      storeResolvedType(state, keys, pending);
       return pending as T;
     }
-    state.resolvedTypes.set(key, resolved);
+    storeResolvedType(state, keys, resolved);
     return resolved;
+  }
+
+  function beginShareUse(key: string): void {
+    const state = als.getStore();
+    if (!state) {
+      return;
+    }
+    const current = state.shareUses.get(key) ?? { inflight: 0, successes: 0 };
+    current.inflight += 1;
+    state.shareUses.set(key, current);
+  }
+
+  function noteShareReceipt(key: string, receipt: unknown): void {
+    const state = als.getStore();
+    const current = state?.shareUses.get(key);
+    if (current && current.receipt == null) {
+      current.receipt = receipt;
+    }
+  }
+
+  /** Finish one consumer. Returns the receipt when no consumer succeeded. */
+  function finishShareUse(key: string, succeeded: boolean): unknown {
+    const state = als.getStore();
+    const current = state?.shareUses.get(key);
+    if (!state || !current) {
+      return undefined;
+    }
+    current.inflight -= 1;
+    if (succeeded) {
+      current.successes += 1;
+    }
+    if (current.inflight > 0 || current.successes > 0 || current.receipt == null) {
+      return undefined;
+    }
+    const receipt = current.receipt;
+    current.receipt = undefined;
+    state.admitted.delete(key);
+    return receipt;
   }
 
   function markContextOnlyAdmitted(key: string): void {
@@ -246,6 +324,9 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
   return {
     createContextOnlyState,
     memoizeResolvedType,
+    beginShareUse,
+    noteShareReceipt,
+    finishShareUse,
     markContextOnlyAdmitted,
     contextOnlyShareKey,
     indexedObjectPathKey,

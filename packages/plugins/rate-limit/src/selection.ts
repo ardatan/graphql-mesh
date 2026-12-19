@@ -92,15 +92,35 @@ export function declaredObjectTypesAlongPath(
     parents = [root];
   }
   types.push(parents);
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of document.definitions ?? []) {
+    if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments.set(definition.name.value, definition);
+    }
+  }
   for (const part of path) {
     node = node?.[part];
+    if (node?.kind === 'InlineFragment' || node?.kind === 'FragmentSpread') {
+      const typeName =
+        node.kind === 'InlineFragment'
+          ? node.typeCondition?.name?.value
+          : fragments.get(node.name.value)?.typeCondition.name.value;
+      if (typeName) {
+        // Resolve the next field in the fragment's selection scope. Looking it
+        // up on the outer interface misses fields declared only on that scope.
+        parents = parents
+          .flatMap(type => possibleObjectTypes(schema, type))
+          .filter(type => objectMatchesTypeCondition(schema, type, typeName));
+      }
+      continue;
+    }
     if (node?.kind === 'Field') {
       const fieldName = node.name.value as string;
       const returns = new Map<string, GraphQLNamedType>();
       for (const parent of parents) {
         const owners =
           isObjectType(parent) || isInterfaceType(parent)
-            ? [parent]
+            ? [parent, ...possibleObjectTypes(schema, parent)]
             : isUnionType(parent)
               ? [...parent.getTypes()]
               : [];
@@ -230,9 +250,20 @@ export function createSelectionHelpers(
     if (!items) {
       return value;
     }
-    return Promise.all(
-      items.map(async item => materializeCompositeResult(current.ofType, await item)),
+    // Keep a rejected item as a rejected promise. Promise.all would fail the
+    // whole list and hide successful siblings.
+    const settled = await Promise.all(
+      items.map(async item => {
+        try {
+          return {
+            value: await materializeCompositeResult(current.ofType, await item),
+          };
+        } catch (error) {
+          return { error };
+        }
+      }),
     );
+    return settled.map(entry => ('error' in entry ? Promise.reject(entry.error) : entry.value));
   }
 
   async function recordRuntimeObjectTypes(

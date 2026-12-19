@@ -2636,4 +2636,256 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     expect(result).toEqual({ data: { node: { child: {} } } });
     expect(secret).not.toHaveBeenCalled();
   });
+
+  it('keeps separate type decisions for the same object under two list parents', async () => {
+    using cache = new InMemoryLRUCache();
+    const shared = { id: 'same' };
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { rows: [Row!]! }
+        type Row { node: Node }
+        type User implements Node { secret: String }
+        type Admin implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: {
+          __resolveType: (
+            _value: unknown,
+            _context: unknown,
+            info: { path: { key: string | number; prev?: unknown } },
+          ) => {
+            let current: { key: string | number; prev?: unknown } | undefined = info.path;
+            let index: number | undefined;
+            while (current) {
+              if (typeof current.key === 'number') {
+                index = current.key;
+              }
+              current = current.prev as typeof current;
+            }
+            return index === 1 ? 'Admin' : 'User';
+          },
+        },
+        Query: { rows: () => [{ node: shared }, { node: shared }] },
+        User: { secret: () => 'user-secret' },
+        Admin: { secret: () => 'admin-secret' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ rows { node { ... on User { secret } ... on Admin { secret } } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({
+      data: {
+        rows: [{ node: { secret: 'user-secret' } }, { node: { secret: 'admin-secret' } }],
+      },
+    });
+  });
+
+  it('stops early when every HasChild child matches Base', async () => {
+    using cache = new InMemoryLRUCache();
+    const node = jest.fn(() => ({ __typename: 'A' }));
+    const secret = jest.fn(() => 'secret-a');
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Base { secret: String }
+        interface HasChild { child: Base }
+        type Query { node: Base! }
+        type A implements Base & HasChild { secret: String, child: Base }
+      `,
+      resolvers: {
+        Base: { __resolveType: () => 'A' },
+        HasChild: { __resolveType: () => 'A' },
+        Query: { node },
+        A: {
+          secret,
+          child: () => ({ __typename: 'A' }),
+        },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Base',
+              field: 'secret',
+              max: 0,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'base denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const document = parse('{ node { ... on HasChild { child { secret } } } }');
+    expect(validate(s, document)).toEqual([]);
+    const result = await execute({
+      schema: s,
+      document,
+      contextValue: await contextFactory(),
+    });
+    expect(result.errors?.[0]?.message).toBe('base denied');
+    expect(result.data).toBeUndefined();
+    expect(node).not.toHaveBeenCalled();
+    expect(secret).not.toHaveBeenCalled();
+  });
+
+  it('replays the first synchronous type error instead of resolving again', async () => {
+    using cache = new InMemoryLRUCache();
+    let calls = 0;
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { nodes: [Node]! }
+        type User implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: {
+          __resolveType: (parent: { __typename?: string }) => {
+            if (!parent.__typename) {
+              calls += 1;
+              if (calls === 1) {
+                throw new Error('first type failure');
+              }
+              return 'User';
+            }
+            return parent.__typename;
+          },
+        },
+        Query: { nodes: () => [{}, { __typename: 'User' }] },
+        User: { secret: () => 'secret-b' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const result = await execute({
+      schema: s,
+      document: parse('{ nodes { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result.data).toEqual({ nodes: [null, { secret: 'secret-b' }] });
+    expect(result.errors?.[0]?.message).toBe('first type failure');
+    expect(calls).toBe(1);
+  });
+
+  it('a rejected list item promise leaves successful siblings', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { nodes: [Node]! }
+        type User implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: {
+          nodes: () => [
+            Promise.reject(new Error('bad item')),
+            Promise.resolve({ __typename: 'User' }),
+          ],
+        },
+        User: { secret: () => 'secret-b' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ nodes { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result.data).toEqual({ nodes: [null, { secret: 'secret-b' }] });
+    expect(result.errors?.[0]?.path).toEqual(['nodes', 0]);
+  });
+
+  it('a concrete refusal does not refund a shared interface charge another item used', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { nodes: [Node!]! }
+        type A implements Node { secret: String }
+        type B implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: (parent: { __typename: string }) => parent.__typename },
+        Query: {
+          nodes: () => [{ __typename: 'A' }, { __typename: 'B' }],
+        },
+        A: { secret: () => 'secret-a' },
+        B: { secret: () => 'secret-b' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'node denied',
+            },
+            {
+              type: 'A',
+              field: 'secret',
+              max: 0,
+              ttl: 60_000,
+              identifier: '{context.userId}',
+              message: 'concrete denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const first = await execute({
+      schema: s,
+      document: parse('{ nodes { ... on A { secret } ... on B { secret } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(first.data).toEqual({ nodes: [{ secret: null }, { secret: 'secret-b' }] });
+    expect(first.errors?.[0]?.message).toBe('concrete denied');
+    const later = await execute({
+      schema: s,
+      document: parse('{ nodes { ... on B { secret } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(later.errors?.[0]?.message).toBe('node denied');
+  });
 });
