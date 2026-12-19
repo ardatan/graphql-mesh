@@ -14,7 +14,7 @@
     "typescript": "^7.0.2"
   },
   "devDependencies": {
-    "@graphql-hive/cli": "0.70.0",
+    "@graphql-hive/cli": "0.70.1",
     "@graphql-mesh/cli": "0.104.4",
     "@graphql-mesh/openapi": "0.113.1",
     "@types/node": "^26.6.12",
