@@ -1,5 +1,13 @@
 # @graphql-tools/federation
 
+## 6.0.16
+
+### Patch Changes
+
+- Updated dependencies
+  [[`4e7148f`](https://github.com/ardatan/graphql-mesh/commit/4e7148f29e4e094ffe2dfbdf2ac89d2529fde913)]:
+  - @graphql-tools/stitch@12.0.15
+
 ## 6.0.15
 
 ### Patch Changes

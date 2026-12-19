@@ -1,5 +1,14 @@
 # @graphql-tools/stitch
 
+## 12.0.15
+
+### Patch Changes
+
+- [#10249](https://github.com/ardatan/graphql-mesh/pull/10249)
+  [`4e7148f`](https://github.com/ardatan/graphql-mesh/commit/4e7148f29e4e094ffe2dfbdf2ac89d2529fde913)
+  Thanks [@mario-jerkovic](https://github.com/mario-jerkovic)! - Fetch entity fields from another
+  subgraph when the parent selection only has an aliased `__typename`
+
 ## 12.0.14
 
 ### Patch Changes
