@@ -64,7 +64,8 @@ and session cookies on writes).
 A naive forever-cache of the token fails after SAP session expiry: mutating calls keep getting `403`
 with `X-CSRF-Token: Required` until process restart. The maintained helper clears the cache on that
 challenge, fetches a fresh token, and retries the upstream request **once** (request body buffered
-so the retry can resend).
+so the retry can resend). Scope one helper instance to one SAP service root and one credential
+context. Do not share an instance across SAP sessions on a multi-tenant Gateway.
 
 Copy the helper from the Mesh repo rather than pasting a stale snippet here:
 

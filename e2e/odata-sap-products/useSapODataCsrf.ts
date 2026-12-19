@@ -149,13 +149,29 @@ function concatChunks(chunks: Uint8Array[]): ArrayBuffer {
   return out.buffer;
 }
 
+function chunkToUint8Array(value: unknown): Uint8Array {
+  if (typeof value === 'string') {
+    return new TextEncoder().encode(value);
+  }
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (value instanceof ArrayBuffer) {
+    return new Uint8Array(value);
+  }
+  throw new TypeError('Unsupported fetch body chunk type');
+}
+
 /**
  * Read a stream via its reader so abort can `cancel()` the reader (and the
  * underlying source). `Response.body.cancel()` after `arrayBuffer()` is a no-op
  * once the stream is locked.
  */
 async function readStreamToArrayBuffer(
-  stream: ReadableStream<Uint8Array>,
+  stream: ReadableStream<Uint8Array | string>,
   signal?: AbortSignal | null,
 ): Promise<ArrayBuffer> {
   const reader = stream.getReader();
@@ -174,7 +190,12 @@ async function readStreamToArrayBuffer(
       signal.addEventListener('abort', onAbort, { once: true });
     }
     for (;;) {
-      const { done, value } = await reader.read();
+      const read = reader.read();
+      if (signal) {
+        // Observe the pending read so a later stream error after abort is not unhandled.
+        read.then(undefined, () => undefined);
+      }
+      const { done, value } = signal ? await raceAbort(read, signal) : await read;
       if (signal?.aborted) {
         throw abortReason(signal);
       }
@@ -182,7 +203,7 @@ async function readStreamToArrayBuffer(
         break;
       }
       if (value) {
-        chunks.push(value);
+        chunks.push(chunkToUint8Array(value));
       }
     }
     return concatChunks(chunks);
@@ -221,14 +242,22 @@ export async function bufferFetchBody<T extends { body?: BodyInit | null; header
     throw abortReason(signal);
   }
 
-  // Use the same fetch stack Response as Hive Gateway. A mismatched FormData
-  // ponyfill passed to the wrong Response ctor can serialize as text/plain.
-  const serialized = new FetchResponse(body);
-  const generatedType = serialized.headers.get('content-type');
-  const stream = serialized.body;
-  const ab = stream
-    ? await readStreamToArrayBuffer(stream, signal)
-    : await serialized.arrayBuffer();
+  let generatedType: string | undefined;
+  let ab: ArrayBuffer;
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    // Native Blob/File: @whatwg-node/fetch Response cannot wrap a native Blob stream.
+    generatedType = body.type || undefined;
+    ab = await raceAbort(body.arrayBuffer(), signal);
+  } else {
+    // Use the same fetch stack Response as Hive Gateway. A mismatched FormData
+    // ponyfill passed to the wrong Response ctor can serialize as text/plain.
+    const serialized = new FetchResponse(body);
+    generatedType = serialized.headers.get('content-type') || undefined;
+    const stream = serialized.body;
+    ab = stream
+      ? await readStreamToArrayBuffer(stream, signal)
+      : await raceAbort(serialized.arrayBuffer(), signal);
+  }
 
   const headers = headerRecord(options.headers);
   const hasContentType = getHeaderCaseInsensitive(headers, 'content-type') != null;

@@ -245,6 +245,24 @@ describe('useSapODataCsrf', () => {
     expect((buffered.body as unknown as ArrayBuffer).byteLength).toBeGreaterThan(20);
   });
 
+  it('buffers a native Blob body and preserves its type', async () => {
+    const blob = new Blob(['hello'], { type: 'text/plain' });
+    const buffered = await bufferFetchBody({ method: 'POST', body: blob, headers: {} });
+    const headers = new Headers(buffered.headers);
+    expect(headers.get('content-type')).toBe('text/plain');
+    expect(buffered.body).toBeInstanceOf(ArrayBuffer);
+    expect(Buffer.from(buffered.body as unknown as ArrayBuffer).toString()).toBe('hello');
+  });
+
+  it('encodes URLSearchParams string chunks before concatenation', async () => {
+    const params = new URLSearchParams({ a: '1', b: 'x y' });
+    const buffered = await bufferFetchBody({ method: 'POST', body: params, headers: {} });
+    const headers = new Headers(buffered.headers);
+    expect(headers.get('content-type')).toMatch(/^application\/x-www-form-urlencoded/i);
+    expect(buffered.body).toBeInstanceOf(ArrayBuffer);
+    expect(Buffer.from(buffered.body as unknown as ArrayBuffer).toString()).toBe('a=1&b=x+y');
+  });
+
   it('replaces same-named cookies instead of appending duplicates', () => {
     expect(mergeCookieHeader('SAP_SESSIONID=old; other=1', 'SAP_SESSIONID=fresh')).toBe(
       'SAP_SESSIONID=fresh; other=1',
@@ -353,6 +371,32 @@ describe('useSapODataCsrf', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     ac.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(canceled).toBe(true);
+  });
+
+  it('rejects abort without waiting for pending adapted-stream cleanup', async () => {
+    let canceled = false;
+    const stream = new ReadableStream({
+      start() {
+        // Never enqueue/close: stay pending until cancel.
+      },
+      cancel() {
+        canceled = true;
+        return new Promise(() => {
+          // Pending cleanup must not block abort rejection.
+        });
+      },
+    });
+    const ac = new AbortController();
+    const pending = bufferFetchBody({ method: 'POST', body: stream }, ac.signal);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    ac.abort();
+    await expect(
+      Promise.race([
+        pending,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('abort hung')), 100)),
+      ]),
+    ).rejects.toMatchObject({ name: 'AbortError' });
     expect(canceled).toBe(true);
   });
 
