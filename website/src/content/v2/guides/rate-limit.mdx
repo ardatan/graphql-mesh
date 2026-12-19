@@ -113,6 +113,21 @@ other Mesh templates. Do not use a raw role string path — non-booleans never m
 `@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
 (`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`.
 
+### Interface and implementation quotas
+
+When a field is selected through an interface, Mesh still consumes the interface quota. That includes
+`... on User` fragments under an interface field. An implementation rule on the concrete field is an
+extra ceiling: it can tighten the limit, and it cannot loosen the interface cap.
+
+If a concrete field has no rule of its own, the interface rule is inherited. Inherited quotas use
+the interface coordinate (`Node.secret`), so every implementing type that shares the same identity
+draws from one bucket. That pooling is intentional and tighter than charging each implementation
+separately.
+
+Type-conditioned fragments (`... on Dog`) are not treated as a runtime match during preflight. Mesh
+waits until the concrete type is known, so a nonmatching fragment does not spend or refuse the
+inherited quota.
+
 | Arg                | Role                                                                                                                                                                                                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `window`           | Human duration. Mesh plugin (and post-cutover Gateway): simple units, compounds, clock, ISO periods (`"1m"`, `"1h 30m"`, `"P1D"`). Current Gateway built-in programmatic/`ms` path is narrower until cutover. Prefer simple units unless a compound window is intentional. |
