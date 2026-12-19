@@ -109,6 +109,15 @@ export function parseFenceLine(line, maxIndent = 3) {
  * @returns {number | null} content indent of a list item, or null
  */
 export function listItemContentIndent(line, currentListIndent = null) {
+  return listItemMarker(line, currentListIndent)?.contentIndent ?? null;
+}
+
+/**
+ * @param {string} line
+ * @param {number | null} [currentListIndent]
+ * @returns {{ markerIndent: number, contentIndent: number } | null}
+ */
+export function listItemMarker(line, currentListIndent = null) {
   const m = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/.exec(line);
   if (!m) return null;
   const markerIndent = indentColumns(m[1]);
@@ -116,7 +125,7 @@ export function listItemContentIndent(line, currentListIndent = null) {
   // current list content indent + 3. Four-space indented code is not a list.
   const maxMarkerIndent = currentListIndent == null ? 3 : currentListIndent + 3;
   if (markerIndent > maxMarkerIndent) return null;
-  return indentColumns(m[0]);
+  return { markerIndent, contentIndent: indentColumns(m[0]) };
 }
 
 /**
@@ -130,20 +139,28 @@ export function listItemContentIndent(line, currentListIndent = null) {
  *     indentText: string,
  *   } | null,
  *   listIndent: number | null,
- *   listStack?: number[],
+ *   listStack?: { markerIndent: number, contentIndent: number }[],
  * }} state
  * @param {string} line
  */
 export function advanceChangelogScan(state, line) {
   const blank = line.trim() === '';
   const indent = leadingIndentColumns(line);
-  if (!state.listStack) state.listStack = state.listIndent == null ? [] : [state.listIndent];
+  if (!state.listStack) {
+    state.listStack =
+      state.listIndent == null ? [] : [{ markerIndent: 0, contentIndent: state.listIndent }];
+  }
 
   const syncListIndent = () => {
-    state.listIndent = state.listStack.length ? state.listStack[state.listStack.length - 1] : null;
+    state.listIndent = state.listStack.length
+      ? state.listStack[state.listStack.length - 1].contentIndent
+      : null;
   };
   const popListsBelow = contentIndent => {
-    while (state.listStack.length && contentIndent < state.listStack[state.listStack.length - 1]) {
+    while (
+      state.listStack.length &&
+      contentIndent < state.listStack[state.listStack.length - 1].contentIndent
+    ) {
       state.listStack.pop();
     }
     syncListIndent();
@@ -170,13 +187,21 @@ export function advanceChangelogScan(state, line) {
     }
   }
 
-  const itemIndent = listItemContentIndent(line, state.listIndent);
-  if (itemIndent != null) {
-    while (state.listStack.length && state.listStack[state.listStack.length - 1] > itemIndent) {
+  const item = listItemMarker(line, state.listIndent);
+  if (item != null) {
+    // Wider sibling markers such as `9.` then `10.` share a marker indent and
+    // replace the previous item. A nested item has a deeper marker indent.
+    while (
+      state.listStack.length &&
+      state.listStack[state.listStack.length - 1].markerIndent > item.markerIndent
+    ) {
       state.listStack.pop();
     }
-    if (!state.listStack.length || state.listStack[state.listStack.length - 1] < itemIndent) {
-      state.listStack.push(itemIndent);
+    const top = state.listStack[state.listStack.length - 1];
+    if (top && top.markerIndent === item.markerIndent) {
+      state.listStack[state.listStack.length - 1] = item;
+    } else {
+      state.listStack.push(item);
     }
     syncListIndent();
   } else if (!blank) {

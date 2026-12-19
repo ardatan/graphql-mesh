@@ -9,6 +9,7 @@ import {
   datedReleasesForSite,
   DEPENDENCY_ONLY_RELEASE_NOTE,
   filterReleaseMarkdownForSite,
+  hasReleaseTruncationFooter,
   isDatedAggregateBody,
   isDatedReleaseTag,
   listWorkspacePackages,
@@ -17,6 +18,7 @@ import {
   packageForChangelogSlug,
   packageReleaseMarkdownForSite,
   parsePackageTag,
+  RELEASE_BODY_TRUNCATION_FOOTER,
   splitAggregateReleaseBody,
   stripUpdatedDependencies,
 } from './collect-changelogs.mjs';
@@ -582,6 +584,58 @@ test('historical package without a workspace directory uses a unique short name'
   assert.deepEqual(packageForChangelogSlug(packages, 'legacy/handlers/grpc')?.releaseSlugs, []);
 });
 
+test('splitAggregateReleaseBody reads a package heading after a list-fence container exit', () => {
+  const body = [
+    '## @scope/a@1.0.0',
+    '',
+    '- Example:',
+    '',
+    '    ```js',
+    '    const x = 1;',
+    '',
+    '## @scope/b@1.0.0',
+    '',
+    'B notes.',
+  ].join('\n');
+  const sections = splitAggregateReleaseBody(body);
+  assert.deepEqual(
+    sections.map(section => `${section.name}@${section.version}`),
+    ['@scope/a@1.0.0', '@scope/b@1.0.0'],
+  );
+  assert.match(sections[0].content, /const x = 1/);
+  assert.doesNotMatch(sections[0].content, /B notes/);
+  assert.match(sections[1].content, /B notes/);
+  const filtered = filterReleaseMarkdownForSite(
+    [
+      '## @scope/a@1.0.0',
+      '',
+      '- Example:',
+      '',
+      '    ```js',
+      '    const x = 1;',
+      '',
+      '#### Updated dependencies',
+      '',
+      '- @other/pkg@1.0.0',
+      '',
+      '## @scope/b@1.0.0',
+      '',
+      'B notes.',
+    ].join('\n'),
+  );
+  assert.match(filtered, /## @scope\/a@1\.0\.0/);
+  assert.match(filtered, /## @scope\/b@1\.0\.0/);
+  assert.match(filtered, /B notes/);
+  assert.doesNotMatch(filtered, /Updated dependencies/);
+  assert.doesNotMatch(filtered, /@other\/pkg@1\.0\.0/);
+  assert.equal(
+    normalizeReleaseMarkdown(
+      ['- Example:', '', '    ```js', '    const x = 1;', '', '-   Next item'].join('\n'),
+    ),
+    ['- Example:', '', '    ```js', '    const x = 1;', '', '- Next item'].join('\n'),
+  );
+});
+
 test('splitAggregateReleaseBody ignores package headings inside fences', () => {
   const body = [
     '## @graphql-mesh/cli@1.0.0',
@@ -691,6 +745,39 @@ test('filterReleaseMarkdownForSite keeps a quoted truncation marker and fenced c
   assert.match(filtered, /## Example/);
   assert.match(filtered, /Still here/);
   assert.equal(packageCountFromReleaseBody(body).packageCountClipped, false);
+});
+
+test('hasReleaseTruncationFooter requires the producer footer to start at column zero', () => {
+  const producer = [
+    '## @graphql-mesh/cli@1.0.0',
+    '',
+    'Kept.',
+    '',
+    '---',
+    '',
+    RELEASE_BODY_TRUNCATION_FOOTER,
+  ].join('\n');
+  assert.equal(hasReleaseTruncationFooter(producer), true);
+  assert.equal(packageCountFromReleaseBody(producer).packageCountClipped, true);
+
+  const indented = [
+    '## @graphql-mesh/cli@1.0.0',
+    '',
+    'Kept.',
+    '',
+    `    ${RELEASE_BODY_TRUNCATION_FOOTER}`,
+  ].join('\n');
+  assert.equal(hasReleaseTruncationFooter(indented), false);
+  assert.equal(packageCountFromReleaseBody(indented).packageCountClipped, false);
+  const filtered = filterReleaseMarkdownForSite(indented);
+  assert.match(filtered, /Kept/);
+  assert.match(
+    filtered,
+    new RegExp(
+      `^ {4}${RELEASE_BODY_TRUNCATION_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      'm',
+    ),
+  );
 });
 
 test('datedReleasesForSite skips a dated tag that is not an aggregate body', () => {

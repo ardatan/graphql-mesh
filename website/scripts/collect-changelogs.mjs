@@ -32,9 +32,10 @@ export function normalizeReleaseMarkdown(markdown) {
   const lines = String(markdown).split(/\r?\n/);
   const state = createFenceScan();
   const cleaned = lines.map(line => {
-    const inFence = state.openFence != null;
+    const wasInFence = state.openFence != null;
     advanceFenceScan(state, line);
-    if (inFence || state.openFence != null || leadingIndentColumns(line) >= 4) return line;
+    // A line that ends a list-scoped fence is reprocessed outside the fence.
+    if ((wasInFence && state.openFence != null) || leadingIndentColumns(line) >= 4) return line;
     return line.replace(/\\+([\[\]])/g, '$1').replace(/^- {2,}/, '- ');
   });
   return cleaned.join('\n').trim();
@@ -91,9 +92,8 @@ function findAggregateSectionHits(text) {
     const newline = text.indexOf('\n', index);
     const lineEnd = newline === -1 ? text.length : newline;
     const line = text.slice(index, lineEnd).replace(/\r$/, '');
-    const inFence = state.openFence != null;
     advanceFenceScan(state, line);
-    if (!inFence && state.openFence == null) {
+    if (state.openFence == null) {
       const heading = parsePackageSectionHeading(line);
       if (heading) {
         hits.push({
@@ -228,6 +228,8 @@ export function hasReleaseTruncationFooter(body) {
   const text = String(body).replace(/\s+$/, '');
   if (!text.endsWith(RELEASE_BODY_TRUNCATION_FOOTER)) return false;
   const footerAt = text.length - RELEASE_BODY_TRUNCATION_FOOTER.length;
+  const lineStart = text.lastIndexOf('\n', footerAt - 1) + 1;
+  if (lineStart !== footerAt) return false;
   const state = createFenceScan();
   let index = 0;
   while (index < footerAt) {
@@ -279,7 +281,7 @@ function parseFenceLine(line, maxIndent = 3) {
  * @returns {{
  *   openFence: { char: string, len: number, maxCloseIndent: number, listIndent: number | null } | null,
  *   listIndent: number | null,
- *   listStack: number[],
+ *   listStack: { markerIndent: number, contentIndent: number }[],
  * }}
  */
 function createFenceScan() {
@@ -290,7 +292,7 @@ function createFenceScan() {
  * @param {string} line
  * @param {number | null} currentListIndent
  */
-function listItemContentIndent(line, currentListIndent = null) {
+function listItemMarker(line, currentListIndent = null) {
   const match = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/.exec(line);
   if (!match) return null;
   let markerIndent = 0;
@@ -301,7 +303,7 @@ function listItemContentIndent(line, currentListIndent = null) {
   for (const ch of match[0].slice(match[1].length)) {
     contentIndent += ch === '\t' ? 4 - (contentIndent % 4) : 1;
   }
-  return contentIndent;
+  return { markerIndent, contentIndent };
 }
 
 /**
@@ -313,10 +315,15 @@ function advanceFenceScan(state, line) {
   const blank = line.trim() === '';
   const indent = leadingIndentColumns(line);
   const popListsBelow = contentIndent => {
-    while (state.listStack.length && contentIndent < state.listStack[state.listStack.length - 1]) {
+    while (
+      state.listStack.length &&
+      contentIndent < state.listStack[state.listStack.length - 1].contentIndent
+    ) {
       state.listStack.pop();
     }
-    state.listIndent = state.listStack.length ? state.listStack[state.listStack.length - 1] : null;
+    state.listIndent = state.listStack.length
+      ? state.listStack[state.listStack.length - 1].contentIndent
+      : null;
   };
 
   if (state.openFence) {
@@ -337,15 +344,21 @@ function advanceFenceScan(state, line) {
     }
   }
 
-  const itemIndent = listItemContentIndent(line, state.listIndent);
-  if (itemIndent != null) {
-    while (state.listStack.length && state.listStack[state.listStack.length - 1] > itemIndent) {
+  const item = listItemMarker(line, state.listIndent);
+  if (item != null) {
+    while (
+      state.listStack.length &&
+      state.listStack[state.listStack.length - 1].markerIndent > item.markerIndent
+    ) {
       state.listStack.pop();
     }
-    if (!state.listStack.length || state.listStack[state.listStack.length - 1] < itemIndent) {
-      state.listStack.push(itemIndent);
+    const top = state.listStack[state.listStack.length - 1];
+    if (top && top.markerIndent === item.markerIndent) {
+      state.listStack[state.listStack.length - 1] = item;
+    } else {
+      state.listStack.push(item);
     }
-    state.listIndent = state.listStack[state.listStack.length - 1];
+    state.listIndent = item.contentIndent;
   } else if (!blank) {
     popListsBelow(indent);
   }
@@ -433,15 +446,19 @@ export function stripUpdatedDependencies(markdown) {
   let removedDependencyBlock = false;
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
+    let advanced = false;
     if (state.openFence) {
-      out.push(line);
       advanceFenceScan(state, line);
-      i += 1;
-      continue;
+      advanced = true;
+      if (state.openFence) {
+        out.push(line);
+        i += 1;
+        continue;
+      }
     }
     const fenceState = createFenceScan();
     fenceState.listIndent = state.listIndent;
-    fenceState.listStack = [...state.listStack];
+    fenceState.listStack = state.listStack.map(item => ({ ...item }));
     advanceFenceScan(fenceState, line);
     if (fenceState.openFence) {
       state.listIndent = fenceState.listIndent;
@@ -451,7 +468,7 @@ export function stripUpdatedDependencies(markdown) {
       i += 1;
       continue;
     }
-    advanceFenceScan(state, line);
+    if (!advanced) advanceFenceScan(state, line);
     if (leadingIndentColumns(line) >= 4) {
       out.push(line);
       i += 1;
@@ -463,7 +480,7 @@ export function stripUpdatedDependencies(markdown) {
       while (end < lines.length) {
         const probe = createFenceScan();
         probe.listIndent = state.listIndent;
-        probe.listStack = [...state.listStack];
+        probe.listStack = state.listStack.map(item => ({ ...item }));
         advanceFenceScan(probe, lines[end]);
         if (probe.openFence || leadingIndentColumns(lines[end]) >= 4) break;
         const nextHeading = /^(#{1,6})\s+/.exec(lines[end]);
@@ -503,9 +520,9 @@ function dropEmptyStructuralHeadings(markdown) {
   const kept = [];
   const state = createFenceScan();
   for (let i = 0; i < lines.length; i++) {
-    const inFence = state.openFence != null;
+    const wasInFence = state.openFence != null;
     advanceFenceScan(state, lines[i]);
-    if (inFence || !isStructuralChangesHeading(lines[i])) {
+    if ((wasInFence && state.openFence != null) || !isStructuralChangesHeading(lines[i])) {
       kept.push(lines[i]);
       continue;
     }

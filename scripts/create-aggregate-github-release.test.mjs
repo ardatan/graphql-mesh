@@ -243,6 +243,18 @@ test('getChangelogEntry ends a list fence when a shallower sibling item starts',
   assert.doesNotMatch(entry.content, /## 0\.9\.0/);
 });
 
+test('getChangelogEntry treats a wider sibling marker as the same list', () => {
+  const md = ['## 2.0.0', '', '9. First', '', '10. Next', '', '   ## 1.0.0', '', 'Older.', ''].join(
+    '\n',
+  );
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /First/);
+  assert.match(entry.content, /Next/);
+  assert.doesNotMatch(entry.content, /Older/);
+  assert.doesNotMatch(entry.content, /## 1\.0\.0/);
+});
+
 test('getChangelogEntry keeps a parent-list version heading after a nested item', () => {
   const md = [
     '## 2.0.0',

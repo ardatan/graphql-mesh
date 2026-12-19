@@ -18,45 +18,27 @@ env:
   # Read the same repository the release workflow writes.
   MESH_CHANGELOG_GITHUB_REPO: ${{ github.repository }}
 
-concurrency:
-  # Push and eligible release-refresh share one production group so an earlier
-  # push cannot upload an older changelog snapshot after the refresh deploys.
-  # Ineligible workflow_run completions (fork or non-push) get a unique group
-  # so they cannot cancel an in-progress production deploy. PR previews stay
-  # isolated by ref.
-  group:
-    ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) ||
-    (github.event_name == 'workflow_run' && (github.event.workflow_run.head_repository.full_name !=
-    github.repository || github.event.workflow_run.event != 'push') && format('{0}-ineligible-{1}',
-    github.workflow, github.run_id)) || format('{0}-production', github.workflow) }}
-  # PR previews cancel superseded runs. Production queues pending runs so a
-  # release refresh cannot replace a push deploy that has not started yet.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-  queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
-
 permissions: write-all
 
 jobs:
-  deployment:
-    runs-on: ubuntu-latest
-    # PR: same-repo only, skip dependabot. Push: master. workflow_run: same-repo
-    # push-triggered release, including a failed or cancelled run whose aggregate
-    # Release job still published notes (not fork / PR release runs).
+  publication:
+    # Evidence lookup stays outside the production deploy slot so a release
+    # that published nothing cannot delay a master push.
     if: |
-      (github.event_name == 'workflow_run' &&
-        (github.event.workflow_run.conclusion == 'success' ||
-          github.event.workflow_run.conclusion == 'failure' ||
-          github.event.workflow_run.conclusion == 'cancelled') &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.event == 'push') ||
-      (github.event_name == 'push') ||
-      (github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.actor != 'dependabot[bot]')
+      github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.conclusion == 'success' ||
+        github.event.workflow_run.conclusion == 'failure' ||
+        github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-publication-${{ github.run_id }}
+    outputs:
+      published: ${{ steps.refresh.outputs.published }}
     steps:
       - name: refresh only after aggregate notes publish
         id: refresh
-        if: ${{ github.event_name == 'workflow_run' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}
@@ -107,8 +89,31 @@ jobs:
             echo "Release workflow did not publish a dated aggregate Release; skipping website refresh."
           fi
 
+  deployment:
+    needs: [publication]
+    runs-on: ubuntu-latest
+    # PR: same-repo only, skip dependabot. Push: master. workflow_run: only
+    # after publication confirms this attempt wrote a dated aggregate.
+    if: |
+      always() && !cancelled() && (
+        (github.event_name == 'workflow_run' &&
+          needs.publication.result == 'success' &&
+          needs.publication.outputs.published == 'true') ||
+        (github.event_name == 'push') ||
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]')
+      )
+    concurrency:
+      # Push and eligible release-refresh share one production group so an earlier
+      # push cannot upload an older changelog snapshot after the refresh deploys.
+      group:
+        ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) ||
+        format('{0}-production', github.workflow) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
+    steps:
       - name: checkout
-        if: ${{ github.event_name != 'workflow_run' || steps.refresh.outputs.published == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
@@ -119,14 +124,12 @@ jobs:
 
       - uses: the-guild-org/shared-config/setup@v1
         name: set up env
-        if: ${{ github.event_name != 'workflow_run' || steps.refresh.outputs.published == 'true' }}
         with:
           # node-version-file: .node-version
           # Website build fails on Node.js 22.7.0, use `node-version-file` later
           node-version: 22.6.0
 
       - name: install browsers
-        if: ${{ github.event_name != 'workflow_run' || steps.refresh.outputs.published == 'true' }}
         run: npx playwright install
 
       - name: run website e2e tests before deploy for PRs
@@ -135,7 +138,6 @@ jobs:
 
       - uses: the-guild-org/shared-config/website-cf@v1
         name: build and deploy website
-        if: ${{ github.event_name != 'workflow_run' || steps.refresh.outputs.published == 'true' }}
         env:
           NEXT_BASE_PATH: ''
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -162,17 +164,13 @@ jobs:
 
       - name: run website e2e tests on master against prod
         run: npm run test:website
-        if:
-          ${{ (github.event_name == 'push' || github.event_name == 'workflow_run') &&
-          (github.event_name != 'workflow_run' || steps.refresh.outputs.published == 'true') }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_run' }}
         env:
           AGAINST_PROD: '1'
 
       - name: upload playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v5
-        if:
-          ${{ !cancelled() && (github.event_name != 'workflow_run' ||
-          steps.refresh.outputs.published == 'true') }}
+        if: ${{ !cancelled() }}
         with:
           name: playwright-report
           path: website/playwright/report/

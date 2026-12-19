@@ -505,6 +505,14 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
     websiteWorkflow,
     /github\.event_name == 'pull_request' && github\.sha \|\| 'master'/,
   );
+  assert.match(websiteWorkflow, /publication-\$\{\{ github\.run_id \}\}/);
+  assert.match(websiteWorkflow, /needs\.publication\.outputs\.published == 'true'/);
+  assert.match(websiteWorkflow, /format\('\{0\}-production', github\.workflow\)/);
+  const publicationAt = websiteWorkflow.indexOf('publication:');
+  const deploymentAt = websiteWorkflow.indexOf('deployment:');
+  const productionAt = websiteWorkflow.indexOf("format('{0}-production', github.workflow)");
+  assert.ok(publicationAt >= 0 && deploymentAt > publicationAt);
+  assert.ok(productionAt > deploymentAt);
   const detailPage = fs.readFileSync(
     path.resolve(__dirname, '../src/app/changelogs/[...slug]/page.tsx'),
     'utf8',
