@@ -17,6 +17,11 @@ composite fields and separate occurrences of one named fragment. Each list item,
 including elements of an interface list, keeps the interface quota of the branch
 that produced it. Unbraced `$args` predicates defer abstract preflight the same
 way braced predicates do. Overlapping executes keep separate admissions even when
-they reuse one arguments object.
+they reuse one arguments object. Nested list elements keep their own runtime
+types, merged field selections keep every active interface ceiling, and a
+concrete refusal does not debit an interface ceiling that was only previewed.
+Unconfigured composite fields keep the execution `fieldResolver`. Abstract type
+resolution is shared with the executor. Runtime fragment walks reuse spreads and
+stay within the preflight selection bound.
 
 Fixes #7551.
