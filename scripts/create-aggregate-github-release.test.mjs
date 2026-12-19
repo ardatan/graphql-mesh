@@ -236,8 +236,31 @@ test('getChangelogEntry ends a list fence when a shallower sibling item starts',
   assert.ok(entry);
   assert.match(entry.content, /const x = 1/);
   assert.match(entry.content, /Next/);
-  assert.doesNotMatch(entry.content, /Older notes/);
-  assert.doesNotMatch(entry.content, /## 1\.0\.0/);
+  assert.match(entry.content, /## 1\.0\.0/);
+  assert.match(entry.content, /Older notes/);
+  assert.doesNotMatch(entry.content, /Oldest/);
+  assert.doesNotMatch(entry.content, /## 0\.9\.0/);
+});
+
+test('getChangelogEntry keeps a list-item version heading inside the current release', () => {
+  const md = [
+    '## 1.0.0',
+    '',
+    '- Example',
+    '  ## 1.0.0',
+    '',
+    'Real note.',
+    '',
+    '## 0.9.0',
+    '',
+    'Older.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '1.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /## 1\.0\.0/);
+  assert.match(entry.content, /Real note/);
+  assert.doesNotMatch(entry.content, /Older/);
 });
 
 test('getChangelogEntry does not let fence contents raise closer indent', () => {
@@ -383,6 +406,18 @@ test('clipReleaseBody truncates oversized bodies under the GitHub limit', () => 
     body,
     new RegExp(RELEASE_BODY_TRUNCATION_NOTICE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
   );
+});
+
+test('clipReleaseBody closes an open fence before the truncation notice', () => {
+  const body = ['Intro', '', '```js', 'const value = 1;'.repeat(40), '```', '', 'After.'].join('\n');
+  const { body: clipped, clipped: wasClipped } = clipReleaseBody(body, 180);
+  assert.equal(wasClipped, true);
+  assert.ok(clipped.length <= 180);
+  const noticeAt = clipped.indexOf(RELEASE_BODY_TRUNCATION_NOTICE);
+  assert.ok(noticeAt > 0);
+  const beforeNotice = clipped.slice(0, noticeAt);
+  assert.equal((beforeNotice.match(/```/g) || []).length % 2, 0);
+  assert.match(clipped, /```\n\n---\n\n/);
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {

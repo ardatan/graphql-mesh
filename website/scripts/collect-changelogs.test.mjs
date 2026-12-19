@@ -311,6 +311,7 @@ test('datedReleasesForSite stores filtered bodies and matching package counts', 
 
 test('collectChangelogs writes dated fixture output into a temporary directory', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-changelogs-'));
+  try {
   const outDir = path.join(root, 'generated');
   const manifestPath = path.join(root, 'manifest.json');
 
@@ -375,10 +376,14 @@ test('collectChangelogs writes dated fixture output into a temporary directory',
     if (prev === undefined) delete process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
     else process.env.MESH_CHANGELOG_RELEASES_FIXTURE = prev;
   }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('listWorkspacePackages reads directory paths and skips dist copies', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-packages-'));
+  try {
   const writePkg = (directory, name, extra = {}) => {
     const dir = path.join(root, directory);
     fs.mkdirSync(dir, { recursive: true });
@@ -403,6 +408,9 @@ test('listWorkspacePackages reads directory paths and skips dist copies', () => 
       'loaders/openapi:@omnigraph/openapi',
     ],
   );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('package changelog index keeps directory URLs and drops colliding short names', () => {
@@ -563,4 +571,116 @@ test('historical package without a workspace directory uses a unique short name'
     '@graphql-mesh/grpc',
   );
   assert.deepEqual(packageForChangelogSlug(packages, 'legacy/handlers/grpc')?.releaseSlugs, []);
+});
+
+test('splitAggregateReleaseBody ignores package headings inside fences', () => {
+  const body = [
+    '## @graphql-mesh/cli@1.0.0',
+    '',
+    'Example:',
+    '',
+    '```md',
+    '## @scope/example@1.0.0',
+    'inside fence',
+    '```',
+    '',
+    'After fence.',
+  ].join('\n');
+  const sections = splitAggregateReleaseBody(body);
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].name, '@graphql-mesh/cli');
+  assert.match(sections[0].content, /## @scope\/example@1\.0\.0/);
+  assert.match(sections[0].content, /After fence/);
+  const filtered = filterReleaseMarkdownForSite(body);
+  assert.match(filtered, /After fence/);
+  assert.doesNotMatch(filtered, /## @scope\/example@1\.0\.0[\s\S]*## @graphql-mesh/);
+});
+
+test('packageReleaseMarkdownForSite keeps leading code indentation', () => {
+  const body = [
+    '## @graphql-mesh/cli@1.0.0',
+    '',
+    '    #### Updated dependencies',
+    '',
+    'Keep this release note.',
+  ].join('\n');
+  const markdown = packageReleaseMarkdownForSite(body, '@graphql-mesh/cli');
+  assert.match(markdown, /^## @graphql-mesh\/cli@1\.0\.0\n\n    #### Updated dependencies/m);
+  assert.match(markdown, /Keep this release note/);
+});
+
+test('filterReleaseMarkdownForSite keeps authored Updated dependencies prose', () => {
+  const body = [
+    '## @graphql-mesh/cli@1.0.0',
+    '',
+    '### Patch Changes',
+    '',
+    '#### Updated dependencies',
+    '',
+    'Run the migration before upgrading.',
+  ].join('\n');
+  const filtered = filterReleaseMarkdownForSite(body);
+  assert.match(filtered, /#### Updated dependencies/);
+  assert.match(filtered, /Run the migration before upgrading/);
+  assert.notEqual(filtered, DEPENDENCY_ONLY_RELEASE_NOTE);
+});
+
+test('packageCountFromReleaseBody counts distinct retained packages', () => {
+  const body = [
+    '## @scope/pkg@1.0.0',
+    '',
+    'First.',
+    '',
+    '## @scope/pkg@1.1.0',
+    '',
+    'Second.',
+  ].join('\n');
+  assert.equal(packageCountFromReleaseBody(body).packageCount, 1);
+  assert.equal(splitAggregateReleaseBody(filterReleaseMarkdownForSite(body)).length, 2);
+});
+
+test('datedReleasesForSite skips a dated tag that is not an aggregate body', () => {
+  const rows = datedReleasesForSite([
+    {
+      tag_name: 'release-42',
+      name: 'Maintenance',
+      published_at: '2026-01-01T00:00:00Z',
+      html_url: 'https://example.test/maintenance',
+      body: 'Maintenance notice',
+      draft: false,
+    },
+    {
+      tag_name: 'release-43',
+      name: 'Historical aggregate',
+      published_at: '2026-01-02T00:00:00Z',
+      html_url: 'https://example.test/hist',
+      body: '## @graphql-mesh/cli@1.0.0\n\nHistorical note.\n',
+      draft: false,
+    },
+  ]);
+  assert.deepEqual(
+    rows.map(row => row.slug),
+    ['release-43'],
+  );
+});
+
+test('historical package slug does not reuse a taken workspace directory', () => {
+  const releases = [
+    {
+      tag_name: 'release-1',
+      body: '## @legacy/cli@1.0.0\n\nHistorical note.\n',
+      draft: false,
+      published_at: '2026-01-01T00:00:00Z',
+      html_url: 'https://example.test/hist',
+    },
+  ];
+  const dated = datedReleasesForSite(releases);
+  const packages = buildPackageChangelogIndex(releases, dated, [
+    { name: '@graphql-mesh/cli', directory: 'legacy/cli' },
+  ]);
+  assert.equal(packageForChangelogSlug(packages, 'legacy/cli')?.name, '@graphql-mesh/cli');
+  const historical = packages.find(pkg => pkg.name === '@legacy/cli');
+  assert.ok(historical);
+  assert.notEqual(historical.slug, 'legacy/cli');
+  assert.equal(packageForChangelogSlug(packages, historical.slug)?.name, '@legacy/cli');
 });

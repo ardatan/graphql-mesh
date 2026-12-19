@@ -62,26 +62,84 @@ export function parsePackageTag(tag) {
  * @param {string} body
  * @returns {{ name: string, version: string, content: string }[]}
  */
+/**
+ * Strip blank lines around a section without removing code indentation.
+ * @param {string} content
+ */
+function trimSectionEdges(content) {
+  return String(content)
+    .replace(/^(?:[ \t]*\r?\n)+/, '')
+    .replace(/(?:\r?\n[ \t]*)+$/, '');
+}
+
+/**
+ * Package headings that are not inside fenced code.
+ * @param {string} text
+ * @returns {{ name: string, version: string, heading: string, start: number, headingEnd: number }[]}
+ */
+function findAggregateSectionHits(text) {
+  /** @type {{ name: string, version: string, heading: string, start: number, headingEnd: number }[]} */
+  const hits = [];
+  /** @type {{ char: string, len: number } | null} */
+  let openFence = null;
+  let index = 0;
+  while (index <= text.length) {
+    const newline = text.indexOf('\n', index);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const line = text.slice(index, lineEnd).replace(/\r$/, '');
+    if (openFence) {
+      const closer = parseFenceLine(line);
+      if (
+        closer &&
+        closer.infoEmpty &&
+        closer.char === openFence.char &&
+        closer.len >= openFence.len
+      ) {
+        openFence = null;
+      }
+    } else {
+      const fence = parseFenceLine(line);
+      if (fence) {
+        openFence = { char: fence.char, len: fence.len };
+      } else {
+        const match = /^## (.+)@([^@\s]+)\s*$/.exec(line);
+        if (match) {
+          hits.push({
+            name: match[1],
+            version: match[2],
+            heading: line.trim(),
+            start: index,
+            headingEnd: index + line.length,
+          });
+        }
+      }
+    }
+    if (newline === -1) break;
+    index = newline + 1;
+  }
+  return hits;
+}
+
+/**
+ * True for a publisher marker or a historical body that already has package sections.
+ * @param {string} body
+ */
+export function isDatedAggregateBody(body) {
+  const text = normalizeReleaseMarkdown(body);
+  if (!text) return false;
+  if (/<!--\s*mesh-aggregate:/.test(text)) return true;
+  return findAggregateSectionHits(text).length > 0;
+}
+
 export function splitAggregateReleaseBody(body) {
   const text = normalizeReleaseMarkdown(body);
-  const heading = /^## (.+)@([^@\s]+)\s*$/gm;
-  /** @type {{ name: string, version: string, start: number, headingEnd: number }[]} */
-  const hits = [];
-  let m;
-  while ((m = heading.exec(text))) {
-    hits.push({
-      name: m[1],
-      version: m[2],
-      start: m.index,
-      headingEnd: m.index + m[0].length,
-    });
-  }
+  const hits = findAggregateSectionHits(text);
   return hits.map((hit, i) => {
     const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
     return {
       name: hit.name,
       version: hit.version,
-      content: text.slice(hit.headingEnd, end).trim(),
+      content: trimSectionEdges(text.slice(hit.headingEnd, end)),
     };
   });
 }
@@ -203,6 +261,36 @@ function updatedDependenciesHeadingLevel(line) {
 }
 
 /**
+ * Generated blocks are an optional commit/PR meta line plus dependency bullets.
+ * Authored prose under the same heading stays.
+ * @param {string[]} lines
+ */
+function isGeneratedDependencyBlock(lines) {
+  let i = 0;
+  while (i < lines.length && lines[i].trim() === '') i += 1;
+  if (i >= lines.length) return false;
+  const meta = lines[i].trim();
+  const looksLikeMeta =
+    !meta.startsWith('- ') &&
+    (/\[(?:\\?`)?[^\]]+\]\([^)]+\)/.test(meta) || /`[0-9a-f]{7,}`/.test(meta));
+  if (looksLikeMeta) {
+    i += 1;
+    while (i < lines.length && lines[i].trim() === '') i += 1;
+  }
+  let bullets = 0;
+  for (; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    if (/^- `[^`]+@[^`]+`$/.test(trimmed) || /^- \S+@\S+$/.test(trimmed)) {
+      bullets += 1;
+      continue;
+    }
+    return false;
+  }
+  return bullets > 0;
+}
+
+/**
  * @param {string} line
  * @returns {boolean}
  */
@@ -253,15 +341,18 @@ export function stripUpdatedDependencies(markdown) {
     }
     const headingLevel = updatedDependenciesHeadingLevel(line);
     if (headingLevel != null) {
-      removedDependencyBlock = true;
-      i += 1;
-      while (i < lines.length) {
-        if (parseFenceLine(lines[i]) || leadingIndentColumns(lines[i]) >= 4) break;
-        const nextHeading = /^(#{1,6})\s+/.exec(lines[i]);
+      let end = i + 1;
+      while (end < lines.length) {
+        if (parseFenceLine(lines[end]) || leadingIndentColumns(lines[end]) >= 4) break;
+        const nextHeading = /^(#{1,6})\s+/.exec(lines[end]);
         if (nextHeading && nextHeading[1].length <= headingLevel) break;
-        i += 1;
+        end += 1;
       }
-      continue;
+      if (isGeneratedDependencyBlock(lines.slice(i + 1, end))) {
+        removedDependencyBlock = true;
+        i = end;
+        continue;
+      }
     }
     if (isUpdatedDependenciesItem(line)) {
       removedDependencyBlock = true;
@@ -326,17 +417,7 @@ export function sectionHasReleaseNotes(content) {
 export function filterReleaseMarkdownForSite(body) {
   const text = normalizeReleaseMarkdown(body);
   if (!text) return '';
-  const heading = /^## (.+)@([^@\s]+)\s*$/gm;
-  /** @type {{ heading: string, start: number, headingEnd: number }[]} */
-  const hits = [];
-  let m;
-  while ((m = heading.exec(text))) {
-    hits.push({
-      heading: m[0].trim(),
-      start: m.index,
-      headingEnd: m.index + m[0].length,
-    });
-  }
+  const hits = findAggregateSectionHits(text);
   if (hits.length === 0) {
     const stripped = stripUpdatedDependencies(text);
     return sectionHasReleaseNotes(stripped) ? stripped : DEPENDENCY_ONLY_RELEASE_NOTE;
@@ -355,7 +436,7 @@ export function filterReleaseMarkdownForSite(body) {
       truncation = (cut >= 0 ? content.slice(cut) : content.slice(truncationAt)).trim();
       content = cut >= 0 ? content.slice(0, cut) : content.slice(0, truncationAt);
     }
-    const filtered = stripUpdatedDependencies(content);
+    const filtered = trimSectionEdges(stripUpdatedDependencies(content));
     if (sectionHasReleaseNotes(filtered)) {
       kept.push(`${hits[i].heading}\n\n${filtered}`);
     }
@@ -384,7 +465,9 @@ export function packageCountFromReleaseBody(body) {
   const original = splitAggregateReleaseBody(text);
   const filtered = filterReleaseMarkdownForSite(text);
   const remaining =
-    filtered === DEPENDENCY_ONLY_RELEASE_NOTE ? 0 : splitAggregateReleaseBody(filtered).length;
+    filtered === DEPENDENCY_ONLY_RELEASE_NOTE
+      ? 0
+      : new Set(splitAggregateReleaseBody(filtered).map(section => section.name)).size;
   const marker = text.match(/<!--\s*mesh-aggregate:([^>]*?)\s*-->/);
   let listed = 0;
   if (marker) {
@@ -414,7 +497,7 @@ export function datedReleasesForSite(releases) {
     const tag = release.tag_name;
     if (!isDatedReleaseTag(tag)) continue;
     const rawBody = normalizeReleaseMarkdown(release.body || '');
-    if (!rawBody) continue;
+    if (!rawBody || !isDatedAggregateBody(rawBody)) continue;
     const body = filterReleaseMarkdownForSite(rawBody);
     const { packageCount, packageCountClipped } = packageCountFromReleaseBody(rawBody);
     rows.push({
@@ -497,7 +580,7 @@ export function packageReleaseMarkdownForSite(body, packageName) {
   if (!filtered || filtered === DEPENDENCY_ONLY_RELEASE_NOTE) return '';
   return splitAggregateReleaseBody(filtered)
     .filter(section => section.name === packageName)
-    .map(section => `## ${section.name}@${section.version}\n\n${section.content}`.trim())
+    .map(section => `## ${section.name}@${section.version}\n\n${section.content}`.replace(/\n+$/, ''))
     .join('\n\n');
 }
 
@@ -520,7 +603,7 @@ export function buildPackageChangelogIndex(releases, dated, workspacePackages) {
     if (release.draft) continue;
     if (!isDatedReleaseTag(release.tag_name)) continue;
     const raw = normalizeReleaseMarkdown(release.body || '');
-    if (!raw) continue;
+    if (!raw || !isDatedAggregateBody(raw)) continue;
     for (const section of splitAggregateReleaseBody(raw)) known.add(section.name);
   }
 
@@ -587,7 +670,14 @@ export function buildPackageChangelogIndex(releases, dated, workspacePackages) {
     if (uniqueOwner(short) === name && !taken.has(short) && !/^release-\d+$/.test(short)) {
       slug = short;
     }
-    if (taken.has(slug) || /^release-\d+$/.test(slug) || slug === '__none__') slug = scoped;
+    if (taken.has(slug) || /^release-\d+$/.test(slug) || slug === '__none__') {
+      slug = scoped;
+      let suffix = 2;
+      while (taken.has(slug) || /^release-\d+$/.test(slug) || slug === '__none__') {
+        slug = `${scoped}-${suffix}`;
+        suffix += 1;
+      }
+    }
     taken.add(slug);
     packages.push({
       name,

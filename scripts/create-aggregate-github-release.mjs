@@ -218,6 +218,7 @@ export function getChangelogEntry(changelog, version) {
     advanceChangelogScan(state, lines[i]);
     if (
       state.openFence == null &&
+      state.listIndent == null &&
       leadingIndentColumns(lines[i]) <= 3 &&
       lines[i].trim() === heading
     ) {
@@ -229,12 +230,42 @@ export function getChangelogEntry(changelog, version) {
   let end = lines.length;
   for (let i = start; i < lines.length; i++) {
     advanceChangelogScan(state, lines[i]);
-    if (state.openFence == null && isChangelogVersionHeading(lines[i])) {
+    if (
+      state.openFence == null &&
+      state.listIndent == null &&
+      isChangelogVersionHeading(lines[i])
+    ) {
       end = i;
       break;
     }
   }
   return { content: lines.slice(start, end).join('\n').trim() };
+}
+
+/**
+ * @param {string} text
+ * @returns {{ char: string, len: number } | null}
+ */
+function openFenceAtEnd(text) {
+  /** @type {{ char: string, len: number } | null} */
+  let openFence = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    if (openFence) {
+      const closer = parseFenceLine(line);
+      if (
+        closer &&
+        closer.infoEmpty &&
+        closer.char === openFence.char &&
+        closer.len >= openFence.len
+      ) {
+        openFence = null;
+      }
+      continue;
+    }
+    const fence = parseFenceLine(line);
+    if (fence) openFence = { char: fence.char, len: fence.len };
+  }
+  return openFence;
 }
 
 /**
@@ -255,7 +286,20 @@ export function clipReleaseBody(body, limit = GITHUB_RELEASE_BODY_SOFT_LIMIT) {
   } else {
     clippedBody = clippedBody.trimEnd();
   }
-  return { body: clippedBody + notice, clipped: true };
+  // Keep the truncation notice outside Markdown. An open fence would swallow it.
+  for (let guard = 0; guard < 8; guard++) {
+    const openFence = openFenceAtEnd(clippedBody);
+    const closer = openFence ? `\n${openFence.char.repeat(openFence.len)}` : '';
+    const next = `${clippedBody}${closer}${notice}`;
+    if (next.length <= limit) {
+      return { body: next, clipped: true };
+    }
+    const overflow = next.length - limit;
+    clippedBody = clippedBody.slice(0, Math.max(0, clippedBody.length - overflow)).trimEnd();
+  }
+  const openFence = openFenceAtEnd(clippedBody);
+  const closer = openFence ? `\n${openFence.char.repeat(openFence.len)}` : '';
+  return { body: `${clippedBody}${closer}${notice}`.slice(0, limit), clipped: true };
 }
 
 export function defaultReleaseName(now = new Date()) {
