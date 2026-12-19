@@ -144,6 +144,22 @@ describe('mergeRootValues typename restore', () => {
     expect(target.__typename).toBeUndefined();
   });
 
+  it('keeps a nested client-owned __typename when the other side has the canonical name', () => {
+    const leftNested = stampClientOwned(stampRuntime({ a: 'A' }, 'User'), 'u1');
+    const rightNested = stampRuntime({ b: 'B', __typename: 'User' }, 'User');
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      nested: leftNested,
+    });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Book'), {
+      nested: rightNested,
+    });
+    mergeRuntimeTypenameFrom(parent, entity, 'Book');
+    const nested = (parent.__typename as { nested: Record<string, unknown> }).nested;
+    expect(nested).toEqual({ a: 'A', b: 'B', __typename: 'u1' });
+    expect(readRuntimeTypename(nested)).toBe('User');
+    expect((nested as Record<PropertyKey, unknown>)[CLIENT_OWNED_TYPENAME_KEY]).toBe(true);
+  });
+
   it('keeps the first list element when client-owned nested runtime types disagree', () => {
     const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Node'), {
       items: [stampRuntime({ a: 'A', __typename: 'User' }, 'User')],

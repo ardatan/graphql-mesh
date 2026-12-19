@@ -3,6 +3,7 @@ import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@grap
 import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
 import {
   copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
+  exposeRuntimeTypenameForAbstractCompletion as exposeRuntimeTypenameForAbstractCompletionImport,
   readRuntimeTypename,
   RUNTIME_TYPENAME,
 } from '../execute/runtimeTypename.js';
@@ -30,6 +31,7 @@ const collectProjectionFields = collectProjectionFieldsImport;
 const copyExternalObjectAnnotations = copyExternalObjectAnnotationsImport;
 const hasOwnAnnotation = hasOwnAnnotationImport;
 const copyRuntimeTypenameMeta = copyRuntimeTypenameMetaImport;
+const exposeRuntimeTypenameForAbstractCompletion = exposeRuntimeTypenameForAbstractCompletionImport;
 
 export function projectAbstractObject(
   ctx: ProjectionWalkCtx,
@@ -148,6 +150,9 @@ export function projectAbstractObject(
   }
   if (!ctx.wireMode) {
     copyRuntimeTypenameMeta(value as Record<string, unknown>, projected);
+    if (runtimeName != null) {
+      exposeRuntimeTypenameForAbstractCompletion(projected, runtimeName);
+    }
   }
   return projected;
 }

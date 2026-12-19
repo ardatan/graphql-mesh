@@ -41,7 +41,7 @@ import {
   isSkipOrIncludeDirective,
 } from '../selection/mergeFieldsOccupancy.js';
 import { wrapFieldWithSkipIncludeGates } from '../selection/mergeKeyInject.js';
-import { ensureTypename, selectionSetOf, TYPENAME_FIELD } from '../selection/setBasics.js';
+import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { expandsTypenameOnlyArms, skipIncludeDirectives } from '../selection/wrapSkipInclude.js';
 import { typePresentOnSubschema } from './availability.js';
 import { expandAbstractSelectionsForSubschema } from './expand.js';
@@ -233,6 +233,53 @@ export function partitionSelectionsForSubschema(
     }
     return keys;
   };
+  // Fragment stubs have no response key of their own. Reserve keys on this
+  // selection set, including sibling occurrences, so a stub `__typename`
+  // does not collide with a client-owned `__typename` alias.
+  const reservedKeysAtCurrentScope = (): Set<string> => {
+    const keys = new Set<string>();
+    const collect = (selections: readonly SelectionNode[]): void => {
+      for (const sel of selections) {
+        if (sel.kind === Kind.FIELD) {
+          const key = sel.alias?.value ?? sel.name.value;
+          if (
+            key === '__typename' &&
+            sel.name.value === '__typename' &&
+            (sel.alias == null || sel.alias.value === '__typename')
+          ) {
+            continue;
+          }
+          keys.add(key);
+          continue;
+        }
+        if (sel.kind === Kind.INLINE_FRAGMENT) {
+          collect(sel.selectionSet.selections);
+          continue;
+        }
+        if (sel.kind === Kind.FRAGMENT_SPREAD) {
+          const frag = fragments[sel.name.value];
+          if (frag) {
+            collect(frag.selectionSet.selections);
+          }
+        }
+      }
+    };
+    collect(selectionSet.selections);
+    if (reservationPath.length) {
+      for (const key of siblingOccurrenceNestedResponseKeys(
+        reservationScope,
+        reservationPath,
+        fragments,
+      )) {
+        keys.add(key);
+      }
+    } else if (siblingReservationRoot != null) {
+      collect(siblingReservationRoot);
+    }
+    return keys;
+  };
+  const stubTypenameSelectionSet = (reserved: ReadonlySet<string>): SelectionSetNode =>
+    ensureTypename(selectionSetOf([]), reserved);
   const available: SelectionNode[] = [];
   const unavailable: SelectionNode[] = [];
   const candidates: readonly Subschema[] =
@@ -756,7 +803,7 @@ export function partitionSelectionsForSubschema(
           // still appears as {} in the response.
           pushAvailable({
             ...selection,
-            selectionSet: selectionSetOf([TYPENAME_FIELD]),
+            selectionSet: stubTypenameSelectionSet(reservedSiblingKeys(responseKey)),
           });
         } else if (
           nestedCandidates.length > 1 &&
@@ -768,7 +815,7 @@ export function partitionSelectionsForSubschema(
           // is not projected away as null.
           pushAvailable({
             ...selection,
-            selectionSet: selectionSetOf([TYPENAME_FIELD]),
+            selectionSet: stubTypenameSelectionSet(reservedSiblingKeys(responseKey)),
           });
         }
         // Always surface unavailable nested selections for later entity nodes —
@@ -819,7 +866,7 @@ export function partitionSelectionsForSubschema(
                     name: { kind: Kind.NAME, value: concrete.name },
                   },
                   directives: selection.directives,
-                  selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
                 });
               }
               continue;
@@ -926,7 +973,7 @@ export function partitionSelectionsForSubschema(
                       name: { kind: Kind.NAME, value: concrete.name },
                     },
                     directives: selection.directives,
-                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                    selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
                   });
                 }
                 continue;
@@ -987,7 +1034,7 @@ export function partitionSelectionsForSubschema(
                       name: { kind: Kind.NAME, value: concrete.name },
                     },
                     directives: selection.directives,
-                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                    selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
                   });
                 }
                 continue;
@@ -1029,7 +1076,7 @@ export function partitionSelectionsForSubschema(
             if (memberPresentUnderParentOnSubschema(subschema, typeName, typeCondition)) {
               available.push({
                 ...selection,
-                selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
               });
             }
             continue;
@@ -1104,7 +1151,7 @@ export function partitionSelectionsForSubschema(
                     name: { kind: Kind.NAME, value: concrete.name },
                   },
                   directives: spreadDirsGw,
-                  selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                  selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
                 });
               }
               continue;
@@ -1200,7 +1247,7 @@ export function partitionSelectionsForSubschema(
                       name: { kind: Kind.NAME, value: concrete.name },
                     },
                     directives: spreadDirs,
-                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                    selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
                   });
                 }
                 continue;
@@ -1268,7 +1315,7 @@ export function partitionSelectionsForSubschema(
                       name: { kind: Kind.NAME, value: concrete.name },
                     },
                     directives: spreadDirs,
-                    selectionSet: selectionSetOf([TYPENAME_FIELD]),
+                    selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
                   });
                 }
                 continue;
@@ -1311,7 +1358,7 @@ export function partitionSelectionsForSubschema(
             kind: Kind.INLINE_FRAGMENT,
             typeCondition: fragment.typeCondition,
             directives: spreadDirs,
-            selectionSet: selectionSetOf([TYPENAME_FIELD]),
+            selectionSet: stubTypenameSelectionSet(reservedKeysAtCurrentScope()),
           });
           continue;
         }

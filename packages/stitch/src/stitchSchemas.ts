@@ -1,6 +1,5 @@
 import {
   concatAST,
-  defaultTypeResolver,
   extendSchema,
   getNamedType,
   GraphQLSchema,
@@ -42,8 +41,8 @@ import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js';
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
 import {
-  enumerableTypenameIsClientResponse as enumerableTypenameIsClientResponseImport,
-  readRuntimeTypename as readRuntimeTypenameImport,
+  CLIENT_OWNED_TYPENAME_VALUE as CLIENT_OWNED_TYPENAME_VALUE_IMPORT,
+  readStoredRuntimeTypename as readStoredRuntimeTypenameImport,
 } from './backbone/execute/runtimeTypename.js';
 import { isPlanResolvedField } from './backbone/planResolvedFields.js';
 import { installRootProxyingResolvers } from './backbone/rootProxyingResolvers.js';
@@ -401,9 +400,17 @@ function wrapAbstractTypeResolversForClientOwnedTypename(schema: GraphQLSchema):
       continue;
     }
     const previous = type.resolveType;
+    // Types with no schema resolveType must stay unset. GraphQL uses
+    // `resolveType ?? typeResolver`, so installing a wrapper here would mask
+    // the execution-level resolver for unstamped values.
+    if (typeof previous !== 'function') {
+      continue;
+    }
     const wrapped: GraphQLTypeResolver<any, any> = (value, context, info, abstractType) => {
       if (value != null && typeof value === 'object' && !Array.isArray(value)) {
-        const stamped = readRuntimeTypenameImport(value as Record<string, unknown>);
+        // Only the stored runtime stamp outranks a configured resolver.
+        // An ordinary enumerable `__typename` stays an input to that resolver.
+        const stamped = readStoredRuntimeTypenameImport(value as Record<string, unknown>);
         if (typeof stamped === 'string') {
           const concrete = schema.getType(stamped);
           if (isObjectType(concrete) && schema.isSubType(abstractType, concrete)) {
@@ -411,26 +418,7 @@ function wrapAbstractTypeResolversForClientOwnedTypename(schema: GraphQLSchema):
           }
         }
       }
-      const ownsClientTypename =
-        value != null &&
-        typeof value === 'object' &&
-        !Array.isArray(value) &&
-        enumerableTypenameIsClientResponseImport(value as Record<string, unknown>);
-      if (typeof previous === 'function' && previous !== defaultTypeResolver) {
-        return previous(value, context, info, abstractType);
-      }
-      if (ownsClientTypename) {
-        for (const possible of schema.getPossibleTypes(type)) {
-          if (typeof possible.isTypeOf === 'function' && possible.isTypeOf(value, context, info)) {
-            return possible.name;
-          }
-        }
-        return undefined as any;
-      }
-      if (typeof previous === 'function') {
-        return previous(value, context, info, abstractType);
-      }
-      return defaultTypeResolver(value, context, info, abstractType);
+      return previous(value, context, info, abstractType);
     };
     try {
       type.resolveType = wrapped;
@@ -508,6 +496,13 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           // those as missing so classic DMR can refetch / wait on the receiver.
           const hasUsableKey = (key: string) =>
             Object.prototype.hasOwnProperty.call(parent, key) && parent[key] !== undefined;
+          if (
+            responseKey === '__typename' &&
+            responseKey !== info.fieldName &&
+            CLIENT_OWNED_TYPENAME_VALUE_IMPORT in parent
+          ) {
+            return parent[CLIENT_OWNED_TYPENAME_VALUE_IMPORT];
+          }
           if (hasUsableKey(responseKey)) {
             return resolveExternalValue(
               parent[responseKey],

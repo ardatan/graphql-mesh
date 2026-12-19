@@ -15,6 +15,14 @@ export const RUNTIME_TYPENAME = Symbol.for('graphql-tools.stitch.runtimeTypename
  */
 export const CLIENT_OWNED_TYPENAME_KEY = Symbol.for('graphql-tools.stitch.clientOwnedTypenameKey');
 
+/**
+ * Client alias value stashed while enumerable `__typename` is rewritten to the
+ * runtime type for GraphQL.js default completion on the root-proxy path.
+ */
+export const CLIENT_OWNED_TYPENAME_VALUE = Symbol.for(
+  'graphql-tools.stitch.clientOwnedTypenameValue',
+);
+
 /** Marks FieldNodes created by {@link createStitchTypenameField} (plan-time only). */
 export const PLANNER_STITCH_TYPENAME_INJECT = Symbol.for(
   'graphql-tools.stitch.plannerStitchTypenameInject',
@@ -201,6 +209,38 @@ export function enumerableTypenameIsClientOwned(value: Record<string, unknown>):
 }
 
 /**
+ * Root-proxy results are completed by GraphQL.js. When the client owns
+ * `__typename`, default type resolution would read that alias. Rewrite the
+ * enumerable key to the runtime type and stash the client value for the
+ * field resolver. Wire projection returns the object to the client, so
+ * callers must not use this on wire results.
+ */
+
+export function exposeRuntimeTypenameForAbstractCompletion(
+  projected: Record<string, unknown>,
+  runtimeName: string,
+): void {
+  if (!Object.prototype.hasOwnProperty.call(projected, '__typename')) {
+    return;
+  }
+  if (!enumerableTypenameIsClientResponse(projected)) {
+    return;
+  }
+  Object.defineProperty(projected, CLIENT_OWNED_TYPENAME_VALUE, {
+    value: projected.__typename,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(projected, '__typename', {
+    value: runtimeName,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+/**
  * True when enumerable `__typename` must be preserved as a client response
  * value (marked client-owned, or a non-string scalar under that key).
  */
@@ -322,6 +362,14 @@ function mergeClientOwnedTypenameValues(target: unknown, source: unknown): unkno
         typeof right[key] === 'object'
       ) {
         out[key] = mergeClientOwnedTypenameValues(out[key], right[key]);
+      } else if (
+        key === '__typename' &&
+        enumerableTypenameIsClientResponse(left) &&
+        !enumerableTypenameIsClientResponse(right)
+      ) {
+        // Nested client alias must survive a canonical `__typename` from the
+        // other side. Symbols restored after the merge do not put the value back.
+        continue;
       } else {
         out[key] = right[key];
       }

@@ -5,7 +5,13 @@ import {
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
-import { copyRuntimeTypenameMeta, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
+import {
+  copyRuntimeTypenameMeta,
+  enumerableTypenameIsClientResponse,
+  exposeRuntimeTypenameForAbstractCompletion,
+  readStoredRuntimeTypename,
+  RUNTIME_TYPENAME,
+} from '../execute/runtimeTypename.js';
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type {
   ProjectionCollectedField,
@@ -196,7 +202,18 @@ function projectKnownComposite(
   ) {
     return undefined;
   }
-  const typeName = (raw as { __typename?: unknown }).__typename;
+  const record = raw as Record<string, unknown>;
+  const stored = readStoredRuntimeTypename(record);
+  // Client-owned `__typename` is the alias value, not the union member.
+  // Prefer the stored runtime stamp; fall back to an unmarked enumerable
+  // typename only when the key is not a client response.
+  const typeName =
+    stored ??
+    (enumerableTypenameIsClientResponse(record)
+      ? undefined
+      : typeof record.__typename === 'string'
+        ? record.__typename
+        : undefined);
   if (typeof typeName !== 'string') {
     return undefined;
   }
@@ -483,6 +500,9 @@ export function projectObjectWithPlan(
       configurable: true,
       writable: true,
     });
+    if (!ctx.wireMode) {
+      exposeRuntimeTypenameForAbstractCompletion(projected, runtimeName);
+    }
   }
 
   if (!ctx.wireMode && !hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL)) {

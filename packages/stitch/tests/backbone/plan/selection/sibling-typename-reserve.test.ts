@@ -10,6 +10,8 @@ import {
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { STITCH_TYPENAME_RESPONSE_KEY } from '../../../../src/backbone/execute/runtimeTypename.js';
 import { partitionSelectionsForSubschema } from '../../../../src/backbone/plan/abstract/partition.js';
+import { getStitchingInfo } from '../../../../src/getStitchingInfo.js';
+import { stitchSchemas } from '../../../../src/stitchSchemas.js';
 
 function includeIf(variable: string): DirectiveNode {
   return {
@@ -406,5 +408,63 @@ describe('partitionSelectionsForSubschema sibling typename reservation', () => {
     expect(printed).toContain('__typename: id');
     expect(printed).toContain(`${STITCH_TYPENAME_RESPONSE_KEY}: __typename`);
     expect(printed).not.toMatch(/child \{\s*__typename\s+x/);
+  });
+
+  it('aliases a gated stub typename when a sibling owns __typename', () => {
+    const thinSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          viewer: Viewer
+        }
+        type Viewer {
+          book: Book
+        }
+        type Book {
+          id: ID!
+        }
+      `,
+    });
+    const gateway = stitchSchemas({
+      subschemas: [{ schema: thinSchema, name: 'thin' }],
+    });
+    const stitchingInfo = getStitchingInfo(gateway)!;
+    const thin = [...stitchingInfo.subschemaMap.values()][0]!;
+    const { available } = partitionSelectionsForSubschema(
+      thin,
+      'Viewer',
+      {
+        kind: Kind.SELECTION_SET,
+        selections: [
+          bookField(
+            {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'id' },
+                  alias: { kind: Kind.NAME, value: '__typename' },
+                },
+              ],
+            },
+            [includeIf('a')],
+          ),
+          bookField(
+            {
+              kind: Kind.SELECTION_SET,
+              selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'title' } }],
+            },
+            [includeIf('b')],
+          ),
+        ],
+      },
+      { ...planCtx, schema: gateway, stitchingInfo },
+    );
+    const printed = print({ kind: Kind.SELECTION_SET, selections: available } as any).replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(printed).toContain('__typename: id');
+    expect(printed).toContain(`${STITCH_TYPENAME_RESPONSE_KEY}: __typename`);
+    expect(printed).not.toMatch(/book \{ __typename \}/);
   });
 });
