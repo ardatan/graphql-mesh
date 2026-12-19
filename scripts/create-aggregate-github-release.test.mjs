@@ -12,6 +12,7 @@ import {
   GITHUB_RELEASE_BODY_SOFT_LIMIT,
   isChangelogVersionHeading,
   isPublisherAggregateRelease,
+  listReleases,
   packageCanSupplyNotes,
   packagesMissingAggregateNotes,
   parseFenceLine,
@@ -22,12 +23,14 @@ import {
   pendingPackagesFromReleases,
   pendingPackagesStillOpen,
   publishedPackagesMarker,
+  readRecoveryRecord,
   recoveryRecordBody,
   RELEASE_BODY_TRUNCATION_NOTICE,
   releasedPackageKeys,
   resolveReleaseTag,
   retainedPendingPackages,
   unionPublishedPackages,
+  writeRecoveryRecord,
 } from './create-aggregate-github-release.mjs';
 
 test('getChangelogEntry extracts a version section', () => {
@@ -723,6 +726,92 @@ test('pending drafts keep unavailable versions and union lookup-failure records'
     { name: '@a/pkg', version: '1.0.0' },
   ]);
   assert.deepEqual(parseRecoveryRecord('not json'), []);
+});
+
+test('recovery ref keeps a published batch when Releases lookup and draft creation fail', async () => {
+  const originalFetch = globalThis.fetch;
+  /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, ref: string | null }} */
+  const store = { blobs: new Map(), trees: new Map(), commits: new Map(), ref: null };
+  let nextId = 1;
+  const json = (status, body) =>
+    new Response(body == null ? '' : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  globalThis.fetch = async (url, init = {}) => {
+    const path = String(url);
+    const method = init.method || 'GET';
+    if (path.includes('/releases')) {
+      return new Response('releases unavailable', { status: 503 });
+    }
+    if (method === 'POST' && path.endsWith('/git/blobs')) {
+      const payload = JSON.parse(String(init.body));
+      const sha = `blob-${nextId++}`;
+      store.blobs.set(sha, payload.content);
+      return json(201, { sha });
+    }
+    if (method === 'POST' && path.endsWith('/git/trees')) {
+      const payload = JSON.parse(String(init.body));
+      const sha = `tree-${nextId++}`;
+      store.trees.set(
+        sha,
+        payload.tree.map(entry => ({ path: entry.path, sha: entry.sha })),
+      );
+      return json(201, { sha });
+    }
+    if (method === 'POST' && path.endsWith('/git/commits')) {
+      const payload = JSON.parse(String(init.body));
+      const sha = `commit-${nextId++}`;
+      store.commits.set(sha, payload.tree);
+      return json(201, { sha });
+    }
+    if (method === 'GET' && path.includes('/git/ref/heads/mesh-aggregate-recovery')) {
+      if (!store.ref) return json(404, { message: 'Not Found' });
+      return json(200, { object: { sha: store.ref } });
+    }
+    if (method === 'POST' && path.endsWith('/git/refs')) {
+      const payload = JSON.parse(String(init.body));
+      store.ref = payload.sha;
+      return json(201, { ref: payload.ref });
+    }
+    const commitMatch = /\/git\/commits\/([^/?]+)$/.exec(path);
+    if (method === 'GET' && commitMatch) {
+      const tree = store.commits.get(commitMatch[1]);
+      if (!tree) return json(404, { message: 'Not Found' });
+      return json(200, { tree: { sha: tree } });
+    }
+    const treeMatch = /\/git\/trees\/([^/?]+)$/.exec(path);
+    if (method === 'GET' && treeMatch) {
+      const tree = store.trees.get(treeMatch[1]);
+      if (!tree) return json(404, { message: 'Not Found' });
+      return json(200, { tree });
+    }
+    const blobMatch = /\/git\/blobs\/([^/?]+)$/.exec(path);
+    if (method === 'GET' && blobMatch) {
+      const content = store.blobs.get(blobMatch[1]);
+      if (content == null) return json(404, { message: 'Not Found' });
+      return json(200, { encoding: 'utf-8', content });
+    }
+    return json(500, { message: `unexpected ${method} ${path}` });
+  };
+
+  try {
+    const batch = [{ name: '@a/pkg', version: '1.0.0' }];
+    await writeRecoveryRecord('ardatan', 'graphql-mesh', 'token', batch);
+    await assert.rejects(
+      () => listReleases('ardatan', 'graphql-mesh', 'token'),
+      /GitHub list releases 503/,
+    );
+    const draft = await fetch('https://api.github.com/repos/ardatan/graphql-mesh/releases', {
+      method: 'POST',
+      body: JSON.stringify({ tag_name: 'mesh-pending-aggregate', draft: true }),
+    });
+    assert.equal(draft.status, 503);
+    assert.deepEqual(await readRecoveryRecord('ardatan', 'graphql-mesh', 'token'), batch);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {
