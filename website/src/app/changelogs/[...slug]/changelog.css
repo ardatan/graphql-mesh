@@ -1,0 +1,186 @@
+/* Standalone changelog pages sit outside Nextra MDX, so they need their own
+   readable Markdown styles (headings, lists, code, links). */
+
+.changelog-page {
+  --changelog-fg: theme('colors.green.1000');
+  --changelog-muted: theme('colors.neutral.600');
+  --changelog-border: theme('colors.beige.400');
+  --changelog-code-bg: theme('colors.neutral.100');
+  --changelog-pre-bg: theme('colors.neutral.950');
+  --changelog-link: theme('colors.blue.700');
+  color: var(--changelog-fg);
+}
+
+.dark .changelog-page {
+  --changelog-fg: theme('colors.neutral.100');
+  --changelog-muted: theme('colors.neutral.400');
+  --changelog-border: theme('colors.neutral.700');
+  --changelog-code-bg: theme('colors.neutral.800');
+  --changelog-pre-bg: theme('colors.neutral.950');
+  --changelog-link: theme('colors.blue.300');
+}
+
+.changelog-body {
+  font-size: 1rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.changelog-body > :first-child {
+  margin-top: 0;
+}
+
+.changelog-body > :last-child {
+  margin-bottom: 0;
+}
+
+.changelog-body h2 {
+  margin: 2.5rem 0 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--changelog-border);
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  scroll-margin-top: 6rem;
+}
+
+.changelog-body h3 {
+  margin: 1.75rem 0 0.75rem;
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.4;
+  scroll-margin-top: 6rem;
+}
+
+.changelog-body h4 {
+  margin: 1.75rem 0 0.35rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.4;
+  scroll-margin-top: 6rem;
+}
+
+.changelog-body h5 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--changelog-muted);
+}
+
+/* PR · commit · Thanks line under each entry title */
+.changelog-body h4 + p {
+  margin-top: 0.25rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--changelog-muted);
+}
+
+.changelog-body p {
+  margin: 0.75rem 0;
+}
+
+.changelog-body ul,
+.changelog-body ol {
+  margin: 0.75rem 0;
+  padding-left: 1.5rem;
+}
+
+.changelog-body ul {
+  list-style: disc;
+}
+
+.changelog-body ol {
+  list-style: decimal;
+}
+
+.changelog-body li {
+  margin: 0.35rem 0;
+  padding-left: 0.25rem;
+}
+
+.changelog-body li > ul,
+.changelog-body li > ol {
+  margin: 0.35rem 0;
+}
+
+.changelog-body li > p {
+  margin: 0.35rem 0;
+}
+
+.changelog-body a {
+  color: var(--changelog-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.changelog-body a:hover {
+  text-decoration: none;
+}
+
+.changelog-body strong {
+  font-weight: 600;
+}
+
+.changelog-body hr {
+  margin: 2rem 0;
+  border: 0;
+  border-top: 1px solid var(--changelog-border);
+}
+
+.changelog-body blockquote {
+  margin: 1rem 0;
+  padding: 0.25rem 0 0.25rem 1rem;
+  border-left: 3px solid var(--changelog-border);
+  color: var(--changelog-muted);
+}
+
+.changelog-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875em;
+  padding: 0.15em 0.35em;
+  border-radius: 0.25rem;
+  background: var(--changelog-code-bg);
+}
+
+.changelog-body pre {
+  margin: 1rem 0;
+  padding: 1rem 1.125rem;
+  overflow-x: auto;
+  border-radius: 0.75rem;
+  background: var(--changelog-pre-bg);
+  color: theme('colors.neutral.100');
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.changelog-body pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  border-radius: 0;
+}
+
+.changelog-body table {
+  display: block;
+  width: 100%;
+  margin: 1rem 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.changelog-body th,
+.changelog-body td {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--changelog-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.changelog-body th {
+  font-weight: 600;
+  background: var(--changelog-code-bg);
+}

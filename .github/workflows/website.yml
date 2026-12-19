@@ -5,29 +5,57 @@ on:
     branches:
       - master
   pull_request:
+  # Re-collect changelogs after stable Releases publish (push can race ahead).
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [master]
 
 env:
   YARN_ENABLE_HARDENED_MODE: 0
+  # collect-changelogs fetches GitHub Releases for /changelogs pages
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Push and eligible release-refresh share one production group so an earlier
+  # push cannot upload an older changelog snapshot after the refresh deploys.
+  # Ineligible workflow_run completions (failed/cancelled, fork, or non-push)
+  # get a unique group so they cannot cancel an in-progress production deploy.
+  # PR previews stay isolated by ref.
+  group:
+    ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) ||
+    (github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion != 'success' ||
+    github.event.workflow_run.head_repository.full_name != github.repository ||
+    github.event.workflow_run.event != 'push') && format('{0}-ineligible-{1}', github.workflow,
+    github.run_id)) || format('{0}-production', github.workflow) }}
+  # PR previews cancel superseded runs. Production (push + release refresh)
+  # queues so a refresh cannot kill an in-flight master deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: write-all
 
 jobs:
   deployment:
     runs-on: ubuntu-latest
-    # Skip for forks, dependabot PRs and the release PR
-    if:
-      github.event.pull_request.head.repo.full_name == github.repository || github.event_name ==
-      'push' && github.event.pull_request.head.repo.fork != true && github.actor !=
-      'dependabot[bot]'
+    # PR: same-repo only, skip dependabot. Push: master. workflow_run: only a
+    # successful same-repo push-triggered release (not fork / PR release runs).
+    if: |
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event == 'push') ||
+      (github.event_name == 'push') ||
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor != 'dependabot[bot]')
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
+          # workflow_run always takes current master so a delayed older release
+          # completion cannot redeploy stale site code. Changelog bodies still
+          # come from live GitHub Releases at build time.
+          ref: ${{ github.event_name == 'workflow_run' && 'master' || github.sha }}
 
       - uses: the-guild-org/shared-config/setup@v1
         name: set up env
@@ -41,25 +69,29 @@ jobs:
 
       - name: run website e2e tests before deploy for PRs
         run: npm run test:website -- --fail-on-flaky-tests
-        if: ${{ github.ref != 'refs/heads/master' }}
+        if: ${{ github.event_name == 'pull_request' }}
 
       - uses: the-guild-org/shared-config/website-cf@v1
         name: build and deploy website
         env:
           NEXT_BASE_PATH: ''
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Canonical origin for sitemap/metadata. Master assumes graphql-mesh.dev is a
           # live custom domain on CF Pages project `graphql-mesh`. The temporary old-host
           # browser redirect (website/src/components/old-host-redirect.tsx) is
           # hostname-gated; set NEXT_PUBLIC_MESH_OLD_HOST_REDIRECT=0 to disable it at
           # build time.
           SITE_URL:
-            ${{ github.ref == 'refs/heads/master' && 'https://graphql-mesh.dev' ||
-            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number) }}
+            ${{ (github.event_name == 'pull_request' &&
+            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number))
+            || 'https://graphql-mesh.dev' }}
         with:
           cloudflareAccountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           projectName: graphql-mesh
+          # Detached SHA checkout reports HEAD; pin CF Pages production branch.
+          mainBranch: master
           prId: ${{ github.event.pull_request.number }}
           websiteDirectory: ./
           buildScript: yarn build:website
@@ -67,7 +99,7 @@ jobs:
 
       - name: run website e2e tests on master against prod
         run: npm run test:website
-        if: ${{ github.ref == 'refs/heads/master' }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_run' }}
         env:
           AGAINST_PROD: '1'
 

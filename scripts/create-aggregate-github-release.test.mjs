@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  clipReleaseBody,
+  getChangelogEntry,
+  GITHUB_RELEASE_BODY_LIMIT,
+  GITHUB_RELEASE_BODY_SOFT_LIMIT,
+  isPublisherAggregateRelease,
+  parseFenceLine,
+  publishedPackagesMarker,
+  RELEASE_BODY_TRUNCATION_NOTICE,
+  resolveReleaseTag,
+} from './create-aggregate-github-release.mjs';
+
+test('getChangelogEntry extracts a version section', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '### Major Changes',
+    '',
+    '- breaking',
+    '',
+    '## 1.0.0',
+    '',
+    '### Minor Changes',
+    '',
+    '- first',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /breaking/);
+  assert.doesNotMatch(entry.content, /first/);
+});
+
+test('getChangelogEntry keeps numbered content headings and fenced version-like lines', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '## 1. Upgrade steps',
+    '',
+    '- do the thing',
+    '',
+    '```md',
+    '## 9.9.9',
+    '```',
+    '',
+    '~~~md',
+    '## 8.8.8',
+    '~~~',
+    '',
+    '## 1.0.0',
+    '',
+    '- older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /Upgrade steps/);
+  assert.match(entry.content, /do the thing/);
+  assert.match(entry.content, /## 9\.9\.9/);
+  assert.match(entry.content, /## 8\.8\.8/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('parseFenceLine rejects inline code spans that look like fences', () => {
+  assert.equal(parseFenceLine('```example```'), null);
+  assert.deepEqual(parseFenceLine('```md'), { char: '`', len: 3, infoEmpty: false, indent: 0 });
+  assert.deepEqual(parseFenceLine('```'), { char: '`', len: 3, infoEmpty: true, indent: 0 });
+  assert.deepEqual(parseFenceLine('~~~~'), { char: '~', len: 4, infoEmpty: true, indent: 0 });
+});
+
+test('parseFenceLine ignores indented-code-block fence lookalikes', () => {
+  assert.equal(parseFenceLine('    ```ts'), null);
+  assert.equal(parseFenceLine('\t```ts'), null);
+  assert.deepEqual(parseFenceLine('   ```ts'), {
+    char: '`',
+    len: 3,
+    infoEmpty: false,
+    indent: 3,
+  });
+  assert.deepEqual(parseFenceLine('    ```ts', 7), {
+    char: '`',
+    len: 3,
+    infoEmpty: false,
+    indent: 4,
+  });
+});
+
+test('getChangelogEntry ignores unbalanced indented fence lookalikes', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '    ```ts',
+    '    const x = 1',
+    '',
+    '## 1.0.0',
+    '',
+    '- older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /const x = 1/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('getChangelogEntry keeps list-item fences', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '- example:',
+    '',
+    '    ```md',
+    '    ## 9.9.9',
+    '    ```',
+    '',
+    '## 1.0.0',
+    '',
+    '- older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /## 9\.9\.9/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('getChangelogEntry finds the heading outside fenced examples', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '```md',
+    '## 1.0.0',
+    '```',
+    '',
+    '- newer notes',
+    '',
+    '## 1.0.0',
+    '',
+    '- older notes',
+    '',
+    '## 0.9.0',
+    '',
+    '- oldest',
+    '',
+  ].join('\n');
+  const v1 = getChangelogEntry(md, '1.0.0');
+  assert.ok(v1);
+  assert.match(v1.content, /older notes/);
+  assert.doesNotMatch(v1.content, /oldest/);
+  const v2 = getChangelogEntry(md, '2.0.0');
+  assert.ok(v2);
+  assert.match(v2.content, /newer notes/);
+  assert.doesNotMatch(v2.content, /older notes/);
+});
+
+test('resolveReleaseTag requires release-<digits> overrides', () => {
+  assert.equal(resolveReleaseTag(undefined, 42), 'release-42');
+  assert.equal(resolveReleaseTag('release-99'), 'release-99');
+  assert.throws(() => resolveReleaseTag('custom'), /release-<digits>/);
+});
+
+test('getChangelogEntry ignores indented list-like lines inside indented code', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '    - not a list item',
+    '    ```ts',
+    '',
+    '## 1.0.0',
+    '',
+    '- older notes',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /not a list item/);
+  assert.doesNotMatch(entry.content, /older notes/);
+});
+
+test('getChangelogEntry ends an unclosed list fence when the list ends', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '- Example:',
+    '',
+    '  ```js',
+    '  const x = 1;',
+    '',
+    '## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /const x = 1/);
+  assert.doesNotMatch(entry.content, /Older notes/);
+  assert.doesNotMatch(entry.content, /## 1\.0\.0/);
+});
+
+test('getChangelogEntry does not let fence contents raise closer indent', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '```md',
+    '- fake list',
+    '    ```',
+    '## 1.0.1',
+    '',
+    'should stay in 2.0.0',
+    '```',
+    '',
+    'still in 2.0.0',
+    '',
+    '## 1.0.0',
+    '',
+    'older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /should stay in 2\.0\.0/);
+  assert.match(entry.content, /still in 2\.0\.0/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('getChangelogEntry does not treat indented code as a version heading', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '    ## 1.0.0',
+    '',
+    'Current instructions.',
+    '',
+    '## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /Current instructions/);
+  assert.match(entry.content, /## 1\.0\.0/);
+  assert.doesNotMatch(entry.content, /Older notes/);
+  const v1 = getChangelogEntry(md, '1.0.0');
+  assert.ok(v1);
+  assert.match(v1.content, /Older notes/);
+  const startScan = [
+    '    ## 1.0.0',
+    '',
+    'Code example only.',
+    '',
+    '## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+  ].join('\n');
+  const started = getChangelogEntry(startScan, '1.0.0');
+  assert.ok(started);
+  assert.match(started.content, /Older notes/);
+  assert.doesNotMatch(started.content, /Code example only/);
+});
+
+test('getChangelogEntry does not treat inline code spans as opening fences', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '- see ```example```',
+    '',
+    '```example```',
+    '',
+    '## 1.0.0',
+    '',
+    '- older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /see ```example```/);
+  assert.match(entry.content, /^```example```$/m);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('isPublisherAggregateRelease requires dated tag and leading marker', () => {
+  const marker = publishedPackagesMarker([{ name: '@a/pkg', version: '1.0.0' }]);
+  assert.equal(
+    isPublisherAggregateRelease(
+      { tag_name: 'release-1', body: `${marker}\n\n## @a/pkg@1.0.0\n`, draft: false },
+      marker,
+    ),
+    true,
+  );
+  assert.equal(
+    isPublisherAggregateRelease(
+      { tag_name: '@a/pkg@1.0.0', body: `${marker}\n\nnotes`, draft: false },
+      marker,
+    ),
+    false,
+  );
+  assert.equal(
+    isPublisherAggregateRelease(
+      {
+        tag_name: 'release-2',
+        body: `## @other@1.0.0\n\nquoted ${marker} in prose\n`,
+        draft: false,
+      },
+      marker,
+    ),
+    false,
+  );
+  assert.equal(
+    isPublisherAggregateRelease(
+      { tag_name: 'release-3', body: `${marker}\n`, draft: true },
+      marker,
+    ),
+    false,
+  );
+});
+
+test('clipReleaseBody leaves short bodies alone', () => {
+  const { body, clipped } = clipReleaseBody('hello');
+  assert.equal(clipped, false);
+  assert.equal(body, 'hello');
+});
+
+test('clipReleaseBody truncates oversized bodies under the GitHub limit', () => {
+  const sections = [];
+  for (let i = 0; i < 200; i++) {
+    sections.push(`## @scope/pkg-${i}@1.0.0\n\n${'x'.repeat(800)}`);
+  }
+  const full = sections.join('\n\n');
+  assert.ok(full.length > GITHUB_RELEASE_BODY_LIMIT);
+  const { body, clipped } = clipReleaseBody(full);
+  assert.equal(clipped, true);
+  assert.ok(body.length <= GITHUB_RELEASE_BODY_LIMIT);
+  assert.ok(body.length <= GITHUB_RELEASE_BODY_SOFT_LIMIT + 200);
+  assert.match(body, /truncated/);
+  assert.match(
+    body,
+    new RegExp(RELEASE_BODY_TRUNCATION_NOTICE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  );
+});
+
+test('publishedPackagesMarker is stable regardless of input order', () => {
+  assert.equal(
+    publishedPackagesMarker([
+      { name: '@b/pkg', version: '2.0.0' },
+      { name: '@a/pkg', version: '1.0.0' },
+    ]),
+    publishedPackagesMarker([
+      { name: '@a/pkg', version: '1.0.0' },
+      { name: '@b/pkg', version: '2.0.0' },
+    ]),
+  );
+  assert.match(
+    publishedPackagesMarker([{ name: '@a/pkg', version: '1.0.0' }]),
+    /<!-- mesh-aggregate:@a\/pkg@1\.0\.0 -->/,
+  );
+});

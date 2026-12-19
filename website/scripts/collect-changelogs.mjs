@@ -1,0 +1,435 @@
+/**
+ * Build /changelogs from dated GitHub Releases (`release-*` tags).
+ *
+ * Release tooling publishes aggregate Releases (createGithubReleases:
+ * aggregate, or Mesh's clipped creator). Bodies are package sections under
+ * `## name@version`. Per-package `@name@version` Releases are ignored for
+ * the site — only dated aggregates appear on /changelogs.
+ *
+ * Requires network + GITHUB_TOKEN/GH_TOKEN (GitHub caps unauthenticated
+ * list results at 1000). Tests may set MESH_CHANGELOG_RELEASES_FIXTURE to a
+ * JSON file of { tag_name, name?, body, published_at, html_url, draft? }[].
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const websiteRoot = join(__dirname, '..');
+const defaultGeneratedDir = join(websiteRoot, 'src/generated/changelogs');
+const defaultManifestPath = join(websiteRoot, 'src/generated/changelogs-manifest.json');
+const REPO = process.env.MESH_CHANGELOG_GITHUB_REPO || 'ardatan/graphql-mesh';
+const API = `https://api.github.com/repos/${REPO}/releases`;
+
+/**
+ * Light cleanup of historical Release bodies (escaped brackets from older
+ * aggregate generators). New Releases from changelog-github-mesh need none.
+ * @param {string} markdown
+ */
+export function normalizeReleaseMarkdown(markdown) {
+  return String(markdown)
+    .replace(/\\+([\[\]])/g, '$1')
+    .replace(/^- {2,}/gm, '- ')
+    .trim();
+}
+
+/**
+ * @param {string} tag
+ * @returns {boolean}
+ */
+export function isDatedReleaseTag(tag) {
+  return typeof tag === 'string' && /^release-\d+$/.test(tag);
+}
+
+/**
+ * @param {string} tag
+ * @returns {{ name: string, version: string } | null}
+ */
+export function parsePackageTag(tag) {
+  const at = tag.lastIndexOf('@');
+  if (at <= 0) return null;
+  const name = tag.slice(0, at);
+  const version = tag.slice(at + 1);
+  if (!name || !version || version.includes('/')) return null;
+  if (name.startsWith('@') && !name.includes('/')) return null;
+  return { name, version };
+}
+
+/**
+ * Split an aggregate Release body into package version sections.
+ * @param {string} body
+ * @returns {{ name: string, version: string, content: string }[]}
+ */
+export function splitAggregateReleaseBody(body) {
+  const text = normalizeReleaseMarkdown(body);
+  const heading = /^## (.+)@([^@\s]+)\s*$/gm;
+  /** @type {{ name: string, version: string, start: number, headingEnd: number }[]} */
+  const hits = [];
+  let m;
+  while ((m = heading.exec(text))) {
+    hits.push({
+      name: m[1],
+      version: m[2],
+      start: m.index,
+      headingEnd: m.index + m[0].length,
+    });
+  }
+  return hits.map((hit, i) => {
+    const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
+    return {
+      name: hit.name,
+      version: hit.version,
+      content: text.slice(hit.headingEnd, end).trim(),
+    };
+  });
+}
+
+/**
+ * @returns {Promise<{ tag_name: string, name: string | null, body: string | null, published_at: string, html_url: string, draft: boolean }[]>}
+ */
+export async function fetchGithubReleases() {
+  const fixture = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
+  if (fixture) {
+    return JSON.parse(readFileSync(fixture, 'utf8')).map(r => ({
+      ...r,
+      name: r.name ?? null,
+      draft: Boolean(r.draft),
+    }));
+  }
+
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
+  if (!token) {
+    throw new Error(
+      'collect-changelogs requires GITHUB_TOKEN or GH_TOKEN (GitHub returns HTTP 422 after 1000 unauthenticated list results). ' +
+        'Set a token, or MESH_CHANGELOG_RELEASES_FIXTURE for offline/tests.',
+    );
+  }
+
+  /** @type {{ tag_name: string, name: string | null, body: string | null, published_at: string, html_url: string, draft: boolean }[]} */
+  const all = [];
+  let page = 1;
+  const perPage = 100;
+
+  for (;;) {
+    const url = `${API}?per_page=${perPage}&page=${page}`;
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'graphql-mesh-website-changelogs',
+        'X-GitHub-Api-Version': '2022-11-28',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`GitHub Releases ${res.status} for ${url}: ${text.slice(0, 200)}`);
+    }
+    const batch = await res.json();
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    for (const r of batch) {
+      all.push({
+        tag_name: r.tag_name,
+        name: r.name ?? null,
+        body: r.body,
+        published_at: r.published_at,
+        html_url: r.html_url,
+        draft: Boolean(r.draft),
+      });
+    }
+    if (batch.length < perPage) break;
+    page += 1;
+    if (page > 500) throw new Error('GitHub Releases pagination exceeded 500 pages');
+  }
+  return all;
+}
+
+/** Matches scripts/create-aggregate-github-release.mjs truncation notice. */
+export const RELEASE_BODY_TRUNCATION_MARKER =
+  'Release notes truncated to fit GitHub’s 125000-character limit';
+
+/** Shown when every package section is an auto "Updated dependencies" republish. */
+export const DEPENDENCY_ONLY_RELEASE_NOTE = 'This release only contains dependency bumps.';
+
+/**
+ * @param {string} line
+ * @returns {boolean}
+ */
+function isUpdatedDependenciesItem(line) {
+  return /^- Updated dependencies(?:\s|:|\[|$)/.test(line);
+}
+
+/**
+ * Future changelog-github-mesh dialect: `#### Updated dependencies`.
+ * @param {string} line
+ * @returns {number | null} heading level, or null
+ */
+function updatedDependenciesHeadingLevel(line) {
+  const m = /^(#{2,4})\s+Updated dependencies\s*$/.exec(line.trim());
+  return m ? m[1].length : null;
+}
+
+/**
+ * Drop auto-generated "Updated dependencies" blocks. Keeps changeset prose,
+ * Dependabot "dependencies updates", and Added/Removed dependency lines.
+ * @param {string} markdown
+ */
+export function stripUpdatedDependencies(markdown) {
+  const lines = String(markdown).split(/\r?\n/);
+  /** @type {string[]} */
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    const headingLevel = updatedDependenciesHeadingLevel(line);
+    if (headingLevel != null) {
+      i += 1;
+      while (i < lines.length) {
+        const nextHeading = /^(#{1,6})\s+/.exec(lines[i]);
+        if (nextHeading && nextHeading[1].length <= headingLevel) break;
+        i += 1;
+      }
+      continue;
+    }
+    if (isUpdatedDependenciesItem(line)) {
+      i += 1;
+      while (i < lines.length && /^[ \t]/.test(lines[i]) && lines[i].trim() !== '') {
+        i += 1;
+      }
+      continue;
+    }
+    out.push(line);
+    i += 1;
+  }
+  return dropEmptyMarkdownHeadings(out.join('\n')).trim();
+}
+
+/**
+ * @param {string} markdown
+ */
+function dropEmptyMarkdownHeadings(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  /** @type {string[]} */
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    const heading = /^(#{1,6})\s+\S/.exec(lines[i]);
+    if (!heading) {
+      kept.push(lines[i]);
+      continue;
+    }
+    const level = heading[1].length;
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() === '') j += 1;
+    const next = j < lines.length ? /^(#{1,6})\s+\S/.exec(lines[j]) : null;
+    if (j >= lines.length || (next && next[1].length <= level)) {
+      continue;
+    }
+    kept.push(lines[i]);
+  }
+  return kept.join('\n');
+}
+
+/**
+ * @param {string} content
+ */
+export function sectionHasReleaseNotes(content) {
+  return String(content)
+    .split(/\r?\n/)
+    .some(line => {
+      const trimmed = line.trim();
+      return trimmed !== '' && !/^#{1,6}\s+/.test(trimmed);
+    });
+}
+
+/**
+ * Website-only presentation filter. GitHub Release bodies stay complete.
+ * @param {string} body
+ * @returns {string}
+ */
+export function filterReleaseMarkdownForSite(body) {
+  const text = normalizeReleaseMarkdown(body);
+  if (!text) return '';
+  const heading = /^## (.+)@([^@\s]+)\s*$/gm;
+  /** @type {{ heading: string, start: number, headingEnd: number }[]} */
+  const hits = [];
+  let m;
+  while ((m = heading.exec(text))) {
+    hits.push({
+      heading: m[0].trim(),
+      start: m.index,
+      headingEnd: m.index + m[0].length,
+    });
+  }
+  if (hits.length === 0) {
+    const stripped = stripUpdatedDependencies(text);
+    return sectionHasReleaseNotes(stripped) ? stripped : DEPENDENCY_ONLY_RELEASE_NOTE;
+  }
+
+  const preamble = text.slice(0, hits[0].start).trim();
+  /** @type {string[]} */
+  const kept = [];
+  let truncation = '';
+  for (let i = 0; i < hits.length; i++) {
+    const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
+    let content = text.slice(hits[i].headingEnd, end);
+    const truncationAt = content.indexOf(RELEASE_BODY_TRUNCATION_MARKER);
+    if (truncationAt >= 0) {
+      const cut = content.lastIndexOf('\n---', truncationAt);
+      truncation = (cut >= 0 ? content.slice(cut) : content.slice(truncationAt)).trim();
+      content = cut >= 0 ? content.slice(0, cut) : content.slice(0, truncationAt);
+    }
+    const filtered = stripUpdatedDependencies(content);
+    if (sectionHasReleaseNotes(filtered)) {
+      kept.push(`${hits[i].heading}\n\n${filtered}`);
+    }
+  }
+
+  const parts = [];
+  if (preamble) parts.push(preamble);
+  if (kept.length === 0) {
+    parts.push(DEPENDENCY_ONLY_RELEASE_NOTE);
+  } else {
+    parts.push(...kept);
+  }
+  if (truncation) parts.push(truncation);
+  return parts.join('\n\n').trim();
+}
+
+/**
+ * Count package sections that remain after the website filter.
+ * Clipped releases still set packageCountClipped from the producer marker
+ * or truncation notice.
+ * @param {string} body
+ * @returns {{ packageCount: number, packageCountClipped: boolean }}
+ */
+export function packageCountFromReleaseBody(body) {
+  const text = normalizeReleaseMarkdown(body);
+  const original = splitAggregateReleaseBody(text);
+  const filtered = filterReleaseMarkdownForSite(text);
+  const remaining =
+    filtered === DEPENDENCY_ONLY_RELEASE_NOTE ? 0 : splitAggregateReleaseBody(filtered).length;
+  const marker = text.match(/<!--\s*mesh-aggregate:([^>]*?)\s*-->/);
+  let listed = 0;
+  if (marker) {
+    listed = marker[1]
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean).length;
+  }
+  const clipped =
+    text.includes(RELEASE_BODY_TRUNCATION_MARKER) || (listed > 0 && original.length < listed);
+  if (original.length === 0 && remaining === 0) {
+    return { packageCount: 1, packageCountClipped: clipped };
+  }
+  return { packageCount: remaining, packageCountClipped: clipped };
+}
+
+/**
+ * Keep only dated aggregate Releases for the website timeline.
+ * @param {{ tag_name: string, name?: string | null, body: string | null, published_at: string, html_url: string, draft?: boolean }[]} releases
+ * @returns {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number, packageCountClipped: boolean }[]}
+ */
+export function datedReleasesForSite(releases) {
+  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, body: string, packageCount: number, packageCountClipped: boolean }[]} */
+  const rows = [];
+  for (const release of releases) {
+    if (release.draft) continue;
+    const tag = release.tag_name;
+    if (!isDatedReleaseTag(tag)) continue;
+    const rawBody = normalizeReleaseMarkdown(release.body || '');
+    if (!rawBody) continue;
+    const body = filterReleaseMarkdownForSite(rawBody);
+    const { packageCount, packageCountClipped } = packageCountFromReleaseBody(rawBody);
+    rows.push({
+      slug: tag,
+      tag,
+      title: (release.name && String(release.name).trim()) || tag,
+      publishedAt: release.published_at,
+      htmlUrl: release.html_url,
+      body,
+      packageCount,
+      packageCountClipped,
+    });
+  }
+
+  rows.sort((a, b) => {
+    // Prefer release-<ms> (day / chunk order) over published_at so backfilled
+    // historical buckets sort by their day, not by when the Release was created.
+    const am = Number(a.tag.slice('release-'.length));
+    const bm = Number(b.tag.slice('release-'.length));
+    if (Number.isFinite(am) && Number.isFinite(bm) && am !== bm) return bm - am;
+    return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+  });
+  return rows;
+}
+
+/**
+ * @param {string} [_packagesRoot] unused; kept so callers/tests can pass packagesDir
+ * @param {{ generatedDir?: string, manifestPath?: string, bodyPathBase?: string }} [paths]
+ */
+export async function collectChangelogs(_packagesRoot, paths = {}) {
+  const outDir = paths.generatedDir ?? defaultGeneratedDir;
+  const outManifest = paths.manifestPath ?? defaultManifestPath;
+  const bodyPathBase = paths.bodyPathBase ?? websiteRoot;
+
+  const releases = await fetchGithubReleases();
+  const dated = datedReleasesForSite(releases);
+
+  /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, bodyPath: string, packageCount: number, packageCountClipped: boolean }[]} */
+  const entries = [];
+
+  if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+
+  for (const row of dated) {
+    const bodyPath = join(outDir, `${row.slug}.md`);
+    writeFileSync(bodyPath, `${row.body}\n`);
+    entries.push({
+      slug: row.slug,
+      tag: row.tag,
+      title: row.title,
+      publishedAt: row.publishedAt,
+      htmlUrl: row.htmlUrl,
+      bodyPath: relative(bodyPathBase, bodyPath).replace(/\\/g, '/'),
+      packageCount: row.packageCount,
+      packageCountClipped: row.packageCountClipped,
+    });
+  }
+
+  mkdirSync(dirname(outManifest), { recursive: true });
+  writeFileSync(
+    outManifest,
+    `${JSON.stringify(
+      {
+        source: 'github-releases-dated',
+        repo: REPO,
+        releaseCount: releases.length,
+        datedReleaseCount: entries.length,
+        entries,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
+  return {
+    count: entries.length,
+    entries,
+    releaseCount: releases.length,
+    generatedDir: outDir,
+    manifestPath: outManifest,
+  };
+}
+
+async function main() {
+  const { count, releaseCount } = await collectChangelogs();
+  console.log(
+    `Wrote ${count} dated changelog pages from ${releaseCount} GitHub Releases → src/generated/changelogs/`,
+  );
+}
+
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isDirectRun) {
+  main().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

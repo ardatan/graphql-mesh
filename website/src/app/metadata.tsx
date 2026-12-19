@@ -86,6 +86,8 @@ export const rootMetadata = getDefaultMetadata({
     ],
   },
   twitter: {
+    site: '@ardatanrikulu',
+    creator: '@ardatanrikulu',
     card: 'summary_large_image',
     images: [ogImageUrl],
   },

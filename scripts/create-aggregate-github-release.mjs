@@ -1,0 +1,433 @@
+/**
+ * Create a dated aggregate GitHub Release after changeset publish.
+ *
+ * changesets-action's createGithubReleases: "aggregate" builds the same
+ * shape but does not clip bodies. GitHub rejects Release bodies over
+ * 125000 characters, which historically failed the Mesh release job after
+ * npm publish. This script matches the aggregate tag/name style and clips
+ * with a short notice when needed.
+ *
+ * Env:
+ *   GITHUB_TOKEN / GH_TOKEN (required)
+ *   PUBLISHED_PACKAGES — JSON [{ name, version }, ...] from changesets-action
+ *   GITHUB_REPOSITORY — owner/repo (default ardatan/graphql-mesh)
+ *   GITHUB_RELEASE_NAME — optional title (default: today's UTC "Month D, YYYY")
+ *   GITHUB_RELEASE_TAG — optional tag; must match release-<digits> (default: release-<ms>)
+ *   GITHUB_SHA — optional; set as target_commitish so the tag matches the
+ *     commit that produced the notes (workflow run SHA)
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getPackages } from '@manypkg/get-packages';
+
+/** GitHub Release body hard limit. */
+export const GITHUB_RELEASE_BODY_LIMIT = 125_000;
+/** Leave room for the truncation notice. */
+export const GITHUB_RELEASE_BODY_SOFT_LIMIT = 124_500;
+
+/** Visible in clipped bodies; collect-changelogs uses this to mark partial counts. */
+export const RELEASE_BODY_TRUNCATION_NOTICE =
+  '_Release notes truncated to fit GitHub’s 125000-character limit. See package CHANGELOG.md files for the full text._';
+
+/**
+ * Stable marker so reruns with the same published set can skip creating a
+ * duplicate dated Release.
+ * @param {{ name: string, version: string }[]} published
+ */
+export function publishedPackagesMarker(published) {
+  const key = [...published]
+    .map(p => `${p.name}@${p.version}`)
+    .sort()
+    .join(',');
+  return `<!-- mesh-aggregate:${key} -->`;
+}
+
+/**
+ * True when a Markdown `##` line is a complete package version heading
+ * (e.g. `## 1.2.3`, `## 0.1.0-alpha.1`), not a numbered content heading
+ * such as `## 1. Upgrade steps`. Indented code examples (indent >= 4) do
+ * not count.
+ * @param {string} line
+ */
+export function isChangelogVersionHeading(line) {
+  if (leadingIndentColumns(line) > 3) return false;
+  const trimmed = line.trim();
+  // Semver-like: major.minor(.patch)? with optional prerelease / build.
+  return /^##\s+\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?\s*$/.test(trimmed);
+}
+
+/**
+ * Column width of a string; a tab advances to the next multiple of four.
+ * @param {string} text
+ */
+export function indentColumns(text) {
+  let cols = 0;
+  for (const ch of text) {
+    if (ch === '\t') cols += 4 - (cols % 4);
+    else cols += 1;
+  }
+  return cols;
+}
+
+/**
+ * Count leading spaces; a tab counts as four columns (CommonMark).
+ * @param {string} line
+ */
+export function leadingIndentColumns(line) {
+  const m = /^[ \t]*/.exec(line);
+  return indentColumns(m ? m[0] : '');
+}
+
+/**
+ * Parse a CommonMark fence line. Rejects inline code spans such as
+ * ```` ```example``` ```` (backtick fence info cannot contain backticks).
+ * Indent is not discarded: callers pass the raw line and a max indent.
+ * @param {string} line
+ * @param {number} [maxIndent]
+ * @returns {{ char: string, len: number, infoEmpty: boolean, indent: number } | null}
+ */
+export function parseFenceLine(line, maxIndent = 3) {
+  const indent = leadingIndentColumns(line);
+  if (indent > maxIndent) return null;
+  const trimmed = line.slice(line.match(/^[ \t]*/)[0].length);
+  const fence = /^(```+|~~~+)(.*)$/.exec(trimmed);
+  if (!fence) return null;
+  const marker = fence[1];
+  const rest = fence[2];
+  const char = marker[0];
+  const len = marker.length;
+  const infoEmpty = /^\s*$/.test(rest);
+  // Opening backtick fences cannot put backticks in the info string (CommonMark).
+  if (char === '`' && !infoEmpty && rest.includes('`')) return null;
+  return { char, len, infoEmpty, indent };
+}
+
+/**
+ * @param {string} line
+ * @param {number | null} [currentListIndent]
+ * @returns {number | null} content indent of a list item, or null
+ */
+export function listItemContentIndent(line, currentListIndent = null) {
+  const m = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/.exec(line);
+  if (!m) return null;
+  const markerIndent = indentColumns(m[1]);
+  // Top-level lists: marker indent 0-3. Nested/continuation: within the
+  // current list content indent + 3. Four-space indented code is not a list.
+  const maxMarkerIndent = currentListIndent == null ? 3 : currentListIndent + 3;
+  if (markerIndent > maxMarkerIndent) return null;
+  return indentColumns(m[0]);
+}
+
+/**
+ * Apply one changelog line to fence/list scan state.
+ * @param {{
+ *   openFence: {
+ *     char: string,
+ *     len: number,
+ *     maxCloseIndent: number,
+ *     listIndent: number | null,
+ *   } | null,
+ *   listIndent: number | null,
+ * }} state
+ * @param {string} line
+ */
+export function advanceChangelogScan(state, line) {
+  const blank = line.trim() === '';
+  const indent = leadingIndentColumns(line);
+
+  if (state.openFence) {
+    // List-scoped fences end when their containing list ends. Process the
+    // exiting line again as ordinary block context (e.g. a version heading).
+    if (
+      state.openFence.listIndent != null &&
+      !blank &&
+      indent < state.openFence.listIndent &&
+      listItemContentIndent(line, state.openFence.listIndent) == null
+    ) {
+      state.openFence = null;
+      state.listIndent = null;
+    } else {
+      // Closing indent is frozen at open time so fence contents cannot raise it.
+      const closer = parseFenceLine(line, state.openFence.maxCloseIndent);
+      if (
+        closer &&
+        closer.infoEmpty &&
+        closer.char === state.openFence.char &&
+        closer.len >= state.openFence.len
+      ) {
+        state.openFence = null;
+      }
+      return;
+    }
+  }
+
+  const itemIndent = listItemContentIndent(line, state.listIndent);
+  if (itemIndent != null) {
+    state.listIndent = itemIndent;
+  } else if (!blank && state.listIndent != null && indent < state.listIndent) {
+    state.listIndent = null;
+  }
+
+  // Top-level fences: 0-3 spaces. List-item fences: up to content indent + 3.
+  const maxIndent = state.listIndent == null ? 3 : state.listIndent + 3;
+  const fence = parseFenceLine(line, maxIndent);
+  if (!fence) return;
+  state.openFence = {
+    char: fence.char,
+    len: fence.len,
+    maxCloseIndent: maxIndent,
+    listIndent: state.listIndent,
+  };
+}
+
+/**
+ * Resolve the aggregate Release tag. Overrides must match `release-<digits>`
+ * so recovery lookup and the website can recognize the published Release.
+ * @param {string | undefined} override
+ * @param {number} [now]
+ */
+export function resolveReleaseTag(override, now = Date.now()) {
+  if (override) {
+    if (!/^release-\d+$/.test(override)) {
+      throw new Error(
+        `GITHUB_RELEASE_TAG must match release-<digits> (got ${JSON.stringify(override)})`,
+      );
+    }
+    return override;
+  }
+  return `release-${now}`;
+}
+
+/**
+ * @param {string} changelog
+ * @param {string} version
+ * @returns {{ content: string } | null}
+ */
+export function getChangelogEntry(changelog, version) {
+  const heading = `## ${version}`;
+  const lines = changelog.split(/\r?\n/);
+  /** @type {{
+   *   openFence: {
+   *     char: string,
+   *     len: number,
+   *     maxCloseIndent: number,
+   *     listIndent: number | null,
+   *   } | null,
+   *   listIndent: number | null,
+   * }} */
+  const state = { openFence: null, listIndent: null };
+  let start = -1;
+  // Scan from line 0 so a fenced or indented `## x.y.z` example is not the heading.
+  for (let i = 0; i < lines.length; i++) {
+    advanceChangelogScan(state, lines[i]);
+    if (
+      state.openFence == null &&
+      leadingIndentColumns(lines[i]) <= 3 &&
+      lines[i].trim() === heading
+    ) {
+      start = i + 1;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start; i < lines.length; i++) {
+    advanceChangelogScan(state, lines[i]);
+    if (state.openFence == null && isChangelogVersionHeading(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return { content: lines.slice(start, end).join('\n').trim() };
+}
+
+/**
+ * @param {string} body
+ * @param {number} [limit]
+ */
+export function clipReleaseBody(body, limit = GITHUB_RELEASE_BODY_SOFT_LIMIT) {
+  if (body.length <= limit) {
+    return { body, clipped: false };
+  }
+  const notice = `\n\n---\n\n${RELEASE_BODY_TRUNCATION_NOTICE}\n`;
+  const budget = Math.max(0, limit - notice.length);
+  let clippedBody = body.slice(0, budget);
+  // Prefer cutting on a section boundary when possible.
+  const lastSection = clippedBody.lastIndexOf('\n## ');
+  if (lastSection > budget * 0.5) {
+    clippedBody = clippedBody.slice(0, lastSection).trimEnd();
+  } else {
+    clippedBody = clippedBody.trimEnd();
+  }
+  return { body: clippedBody + notice, clipped: true };
+}
+
+export function defaultReleaseName(now = new Date()) {
+  return now.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+/**
+ * @param {{ name: string, version: string }[]} published
+ * @param {Awaited<ReturnType<typeof getPackages>>} workspace
+ */
+export async function buildAggregateReleaseBody(published, workspace) {
+  const byName = new Map(workspace.packages.map(p => [p.packageJson.name, p]));
+  const sections = [];
+  for (const { name, version } of published) {
+    const pkg = byName.get(name);
+    if (!pkg) {
+      throw new Error(`Published package not found in workspace: ${name}`);
+    }
+    const changelogPath = join(pkg.dir, 'CHANGELOG.md');
+    if (!existsSync(changelogPath)) {
+      throw new Error(`CHANGELOG.md missing for ${name}`);
+    }
+    const changelog = readFileSync(changelogPath, 'utf8');
+    const entry = getChangelogEntry(changelog, version);
+    if (!entry) {
+      throw new Error(`Could not find changelog entry for ${name}@${version}`);
+    }
+    sections.push(`## ${name}@${version}\n\n${entry.content}`);
+  }
+  return sections.join('\n\n');
+}
+
+/**
+ * True when a Release is a Mesh dated aggregate that this publisher wrote for
+ * the given published-package marker (tag shape + marker at body start).
+ * @param {{ tag_name: string, body: string | null, draft?: boolean }} release
+ * @param {string} marker
+ */
+export function isPublisherAggregateRelease(release, marker) {
+  if (release.draft) return false;
+  if (!/^release-\d+$/.test(release.tag_name)) return false;
+  const body = release.body || '';
+  // Publisher always prefixes the body with the marker; require that position
+  // so an unrelated Release that merely quotes the marker does not count.
+  return body.trimStart().startsWith(marker);
+}
+
+/**
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {string} marker
+ * @returns {Promise<{ html_url: string, tag_name: string } | null>}
+ */
+export async function findReleaseWithMarker(owner, repoName, token, marker) {
+  // Paginate until exhausted so an old same-publish marker is still found
+  // after more than 500 newer Releases exist.
+  for (let page = 1; ; page++) {
+    const url = `https://api.github.com/repos/${owner}/${repoName}/releases?per_page=100&page=${page}`;
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'graphql-mesh-aggregate-release',
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`GitHub list releases ${res.status}: ${text.slice(0, 200)}`);
+    }
+    /** @type {{ html_url: string, tag_name: string, body: string | null, draft: boolean }[]} */
+    const batch = await res.json();
+    if (!Array.isArray(batch) || batch.length === 0) return null;
+    for (const release of batch) {
+      if (isPublisherAggregateRelease(release, marker)) {
+        return { html_url: release.html_url, tag_name: release.tag_name };
+      }
+    }
+    if (batch.length < 100) return null;
+  }
+}
+
+export async function main() {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
+  if (!token) throw new Error('GITHUB_TOKEN or GH_TOKEN is required');
+
+  const raw = process.env.PUBLISHED_PACKAGES || '[]';
+  /** @type {{ name: string, version: string }[]} */
+  const published = JSON.parse(raw);
+  if (!Array.isArray(published) || published.length === 0) {
+    console.log('No published packages; skipping aggregate GitHub Release.');
+    return;
+  }
+
+  const repo = process.env.GITHUB_REPOSITORY || 'ardatan/graphql-mesh';
+  const [owner, repoName] = repo.split('/');
+  if (!owner || !repoName) throw new Error(`Invalid GITHUB_REPOSITORY: ${repo}`);
+
+  const marker = publishedPackagesMarker(published);
+  const existing = await findReleaseWithMarker(owner, repoName, token, marker);
+  if (existing) {
+    console.log(
+      `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
+    );
+    return;
+  }
+
+  const workspace = await getPackages(process.cwd());
+  const fullBody = await buildAggregateReleaseBody(published, workspace);
+  const prefix = `${marker}\n\n`;
+  const { body: clippedNotes, clipped } = clipReleaseBody(
+    fullBody,
+    Math.max(0, GITHUB_RELEASE_BODY_SOFT_LIMIT - prefix.length),
+  );
+  const body = `${prefix}${clippedNotes}`;
+  if (body.length > GITHUB_RELEASE_BODY_LIMIT) {
+    throw new Error(
+      `Clipped body still exceeds GitHub limit (${body.length} > ${GITHUB_RELEASE_BODY_LIMIT})`,
+    );
+  }
+  const name = process.env.GITHUB_RELEASE_NAME || defaultReleaseName();
+  const tag_name = resolveReleaseTag(process.env.GITHUB_RELEASE_TAG);
+  const prerelease = published.every(p => String(p.version).includes('-'));
+  const target_commitish = process.env.GITHUB_SHA || undefined;
+
+  /** @type {Record<string, unknown>} */
+  const payload = {
+    name,
+    tag_name,
+    body,
+    draft: false,
+    prerelease,
+    make_latest: 'true',
+  };
+  if (target_commitish) payload.target_commitish = target_commitish;
+
+  const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'graphql-mesh-aggregate-release',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`GitHub createRelease ${res.status}: ${text.slice(0, 400)}`);
+  }
+  const created = await res.json();
+  console.log(
+    `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
+  );
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}
