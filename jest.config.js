@@ -42,6 +42,8 @@ const LEAK_EXCLUSIONS = [
   '!**/packages/federation/tests/optimizations.test.ts',
   // createRequest stubs retain process-lifetime handles under detectLeaks (gql17 CI).
   '!**/packages/delegate/tests/createRequest.test.ts',
+  // ioredis-mock + fengari luaopen_io leaves a process-lifetime PIPEWRAP after EVAL.
+  '!**/packages/plugins/rate-limit/tests/consume-redis.spec.ts',
 ];
 
 const E2E_TEST_PATTERN = '**/e2e/**/?(*.)+(spec|test).[jt]s?(x)';
