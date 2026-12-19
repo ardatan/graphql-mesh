@@ -15,6 +15,7 @@ import {
   versionInfo,
   visit,
   visitWithTypeInfo,
+  type FieldNode,
   type GraphQLField,
   type GraphQLInterfaceType,
   type GraphQLObjectType,
@@ -33,8 +34,8 @@ import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.j
 import { getResponsePath } from './response-path.js';
 import {
   decideNestedPreflight,
-  ruleUsesParent,
   rulesReadArguments,
+  ruleUsesParent,
   selectRateLimitRule,
 } from './rules.js';
 
@@ -75,11 +76,16 @@ export default function useMeshRateLimit({
     // Response paths of objects selected through an interface. GraphQL.js
     // resolves nested fields with the runtime object parentType, so the
     // wrapper cannot rely on info.parentType to see the interface selection.
-    // Return interfaces are recorded per branch, then replaced with the
-    // executed field return type so a later exclusive fragment cannot hide
-    // the interface that actually ran.
+    // Preflight stores candidate return interfaces on the index-stripped path.
+    // The executed field then records the interface that actually ran on the
+    // path that keeps list indices, so sibling list items cannot overwrite
+    // each other.
     returnedInterfaceTypes: Map<string, Map<string, GraphQLInterfaceType>>;
-    conditionInterfaceTypes: Map<string, Map<string, GraphQLInterfaceType>>;
+    executedReturnedInterfaceTypes: Map<string, Map<string, GraphQLInterfaceType>>;
+    // Interface type conditions stay on the field selection that named them.
+    // Merging them onto the parent object path would let an inactive fragment
+    // charge a sibling field that did not select that interface.
+    conditionInterfaceTypes: WeakMap<FieldNode, Map<string, GraphQLInterfaceType>>;
   };
   const contextOnlyAls = new AsyncLocalStorage<ContextOnlyState>();
   // Coordinate preflight (this plugin's onExecute) with a trailing onExecute that
@@ -92,8 +98,15 @@ export default function useMeshRateLimit({
       denied: new Map(),
       inflight: new Map(),
       returnedInterfaceTypes: new Map(),
-      conditionInterfaceTypes: new Map(),
+      executedReturnedInterfaceTypes: new Map(),
+      conditionInterfaceTypes: new WeakMap(),
     };
+  }
+
+  function beginContextOnlyState(args: object): ContextOnlyState {
+    const state = createContextOnlyState();
+    contextOnlyStateByArgs.set(args, state);
+    return state;
   }
 
   function stateForExecuteArgs(args: object): ContextOnlyState {
@@ -103,6 +116,10 @@ export default function useMeshRateLimit({
       contextOnlyStateByArgs.set(args, state);
     }
     return state;
+  }
+
+  function releaseContextOnlyState(args: object): void {
+    contextOnlyStateByArgs.delete(args);
   }
 
   function markContextOnlyAdmitted(key: string): void {
@@ -142,6 +159,11 @@ export default function useMeshRateLimit({
     return JSON.stringify(normalizeResponseAncestry(path));
   }
 
+  /** Keep list indices so each list item owns its executed interface. */
+  function indexedObjectPathKey(path: ReadonlyArray<string | number>): string {
+    return JSON.stringify(path.filter(part => part !== '@'));
+  }
+
   function interfaceMap(
     store: Map<string, Map<string, GraphQLInterfaceType>> | undefined,
     path: ReadonlyArray<string | number>,
@@ -176,22 +198,23 @@ export default function useMeshRateLimit({
     if (!isInterfaceType(named)) {
       return;
     }
-    const store = contextOnlyAls.getStore()?.returnedInterfaceTypes;
+    const store = contextOnlyAls.getStore()?.executedReturnedInterfaceTypes;
     if (!store) {
       return;
     }
-    store.set(objectPathKey(responsePath), new Map([[named.name, named]]));
+    store.set(indexedObjectPathKey(responsePath), new Map([[named.name, named]]));
   }
 
   function recordConditionInterfaces(
     schema: GraphQLSchema,
     ancestors: ReadonlyArray<unknown>,
-    parentPath: ReadonlyArray<string | number>,
+    fieldNode: FieldNode,
   ): void {
     const store = contextOnlyAls.getStore()?.conditionInterfaceTypes;
     if (!store) {
       return;
     }
+    let current = store.get(fieldNode);
     for (const ancestor of ancestors) {
       if (
         ancestor == null ||
@@ -206,9 +229,14 @@ export default function useMeshRateLimit({
         continue;
       }
       const named = schema.getType(typeName);
-      if (isInterfaceType(named)) {
-        interfaceMap(store, parentPath).set(named.name, named);
+      if (!isInterfaceType(named)) {
+        continue;
       }
+      if (!current) {
+        current = new Map();
+        store.set(fieldNode, current);
+      }
+      current.set(named.name, named);
     }
   }
 
@@ -217,17 +245,23 @@ export default function useMeshRateLimit({
     runtimeType: GraphQLObjectType,
   ): GraphQLInterfaceType[] {
     const selected = new Map<string, GraphQLInterfaceType>();
+    // GraphQL 17 intersects object and interface parents to never after this
+    // guard, so read the interface through a widened value.
     if (isInterfaceType(info.parentType)) {
-      selected.set(info.parentType.name, info.parentType);
+      const parentInterface = info.parentType as unknown as GraphQLInterfaceType;
+      selected.set(parentInterface.name, parentInterface);
     }
     const parentPath = responsePathFromInfo(info.path).slice(0, -1);
-    const key = objectPathKey(parentPath);
     const store = contextOnlyAls.getStore();
-    for (const iface of store?.returnedInterfaceTypes.get(key)?.values() ?? []) {
+    const executed = store?.executedReturnedInterfaceTypes.get(indexedObjectPathKey(parentPath));
+    const returned = executed ?? store?.returnedInterfaceTypes.get(objectPathKey(parentPath));
+    for (const iface of returned?.values() ?? []) {
       selected.set(iface.name, iface);
     }
-    for (const iface of store?.conditionInterfaceTypes.get(key)?.values() ?? []) {
-      selected.set(iface.name, iface);
+    for (const fieldNode of info.fieldNodes) {
+      for (const iface of store?.conditionInterfaceTypes.get(fieldNode)?.values() ?? []) {
+        selected.set(iface.name, iface);
+      }
     }
     return [...selected.values()].filter(iface =>
       runtimeType.getInterfaces().some(implemented => implemented.name === iface.name),
@@ -644,7 +678,15 @@ export default function useMeshRateLimit({
       plugins.push({
         onExecute({ args, setExecuteFn, executeFn }) {
           const state = stateForExecuteArgs(args);
-          setExecuteFn(execArgs => contextOnlyAls.run(state, () => executeFn(execArgs)));
+          setExecuteFn(execArgs =>
+            contextOnlyAls.run(state, async () => {
+              try {
+                return await executeFn(execArgs);
+              } finally {
+                releaseContextOnlyState(args);
+              }
+            }),
+          );
         },
       });
     },
@@ -653,7 +695,7 @@ export default function useMeshRateLimit({
     },
     async onExecute({ args, setResultAndStopExecution }) {
       const { schema, document, contextValue: context, variableValues } = args;
-      const contextOnlyState = stateForExecuteArgs(args);
+      const contextOnlyState = beginContextOnlyState(args);
       wrapNestedRateLimitedFields(schema);
       return contextOnlyAls.run(contextOnlyState, async () => {
         const operation = getOperationAST(document, args.operationName);
@@ -704,16 +746,21 @@ export default function useMeshRateLimit({
               // Record before the rules check: the interface-returning parent
               // field often has no quota of its own.
               recordReturnedInterface(field, responsePath);
-              recordConditionInterfaces(schema, ancestors, responsePath.slice(0, -1));
-              const effective =
+              recordConditionInterfaces(schema, ancestors, node);
+              const rateLimitParent =
                 isObjectType(type) || isInterfaceType(type)
-                  ? effectiveRateLimitRules(schema, type, field)
+                  ? (type as RateLimitParentType)
                   : undefined;
-              const rules = effective?.rules ?? getRateLimitRules(schema, type, field);
-              if (!rules) {
+              const effective = rateLimitParent
+                ? effectiveRateLimitRules(schema, rateLimitParent, field)
+                : undefined;
+              const rules =
+                effective?.rules ??
+                (rateLimitParent ? getRateLimitRules(schema, rateLimitParent, field) : undefined);
+              if (!rules || !rateLimitParent) {
                 return;
               }
-              const bucketType = effective?.bucketType ?? (type as RateLimitParentType);
+              const bucketType = effective?.bucketType ?? rateLimitParent;
               const nested = ancestors.some(
                 ancestor =>
                   ancestor != null &&
@@ -729,10 +776,10 @@ export default function useMeshRateLimit({
               // Interface argument defaults can differ from the executed
               // concrete defaults. Defer argument-dependent abstract rules and
               // keep early-stop for argument-free interface quotas.
-              if (nested && isInterfaceType(type) && rulesReadArguments(rules)) {
+              if (nested && isInterfaceType(rateLimitParent) && rulesReadArguments(rules)) {
                 return;
               }
-              const interpolationType = isInterfaceType(bucketType) ? bucketType : type;
+              const interpolationType = isInterfaceType(bucketType) ? bucketType : rateLimitParent;
               const interpolationField = interpolationType.getFields()[field.name] ?? field;
               const fieldArgs = getArgumentValues(field, node, argumentVariables);
               const data = buildInterpolatorData(context, fieldArgs, {

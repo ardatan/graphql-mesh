@@ -155,19 +155,27 @@ export function rulesUseParent(rules: readonly RateLimitDirectiveArgs[] | undefi
   return Boolean(rules?.some(ruleUsesParent));
 }
 
+function predicateUsesArgs(template: string | undefined): boolean {
+  if (!template) {
+    return false;
+  }
+  return templateUsesArgs(normalizeRateLimitPredicateTemplate(template));
+}
+
 /** True when the matched policy can change with coerced field arguments. */
 export function ruleReadsArguments(rule: RateLimitDirectiveArgs): boolean {
-  const whenNeedsArgs = rule.whenFn ? true : templateUsesArgs(rule.when);
-  const skipIfNeedsArgs = rule.skipIfFn ? true : templateUsesArgs(rule.skipIf);
+  // Match evaluatePredicate precedence: Fn wins, so ignore the unused template.
+  const whenNeedsArgs = rule.whenFn ? true : predicateUsesArgs(rule.when);
+  const skipIfNeedsArgs = rule.skipIfFn ? true : predicateUsesArgs(rule.skipIf);
   return Boolean(
     rule.maxFn ||
-      rule.identifyFn ||
-      rule.arrayLengthField ||
-      (rule.identityArgs && rule.identityArgs.length > 0) ||
-      templateUsesArgs(rule.identifier) ||
-      templateUsesArgs(rule.message) ||
-      whenNeedsArgs ||
-      skipIfNeedsArgs,
+    rule.identifyFn ||
+    rule.arrayLengthField ||
+    (rule.identityArgs && rule.identityArgs.length > 0) ||
+    templateUsesArgs(rule.identifier) ||
+    templateUsesArgs(rule.message) ||
+    whenNeedsArgs ||
+    skipIfNeedsArgs,
   );
 }
 
