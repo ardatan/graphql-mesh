@@ -1,5 +1,6 @@
 {
   "name": "@examples/thrift-calculator",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "main": "build/main.js",

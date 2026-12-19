@@ -1,6 +1,7 @@
 {
   "name": "@e2e/protobuf-http",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "generate": "protoc -I proto --plugin=protoc-gen-es=$(yarn bin protoc-gen-es) --es_out=services/connect/gen --es_opt=target=ts --plugin=protoc-gen-ts=$(yarn bin protoc-gen-ts) --plugin=protoc-gen-twirp_ts=$(yarn bin protoc-gen-twirp_ts) --ts_out=services/twirp/gen --twirp_ts_out=services/twirp/gen proto/movies.proto && node ./scripts/fix-twirp-gen.mjs"

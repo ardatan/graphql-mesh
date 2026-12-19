@@ -1,6 +1,7 @@
 {
   "name": "@examples/stitching-stitching-directives-sdl",
   "version": "1.0.0",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "main": "index.js",

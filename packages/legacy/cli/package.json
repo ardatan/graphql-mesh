@@ -7,6 +7,7 @@
     "url": "ardatan/graphql-mesh",
     "directory": "packages/legacy/cli"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -43,12 +44,12 @@
   "dependencies": {
     "@graphql-codegen/core": "^7.0.0",
     "@graphql-codegen/typed-document-node": "^8.0.0",
-    "@graphql-codegen/typescript": "^7.0.1",
+    "@graphql-codegen/typescript": "^7.0.2",
     "@graphql-codegen/typescript-generic-sdk": "^6.0.1",
-    "@graphql-codegen/typescript-operations": "^7.0.4",
+    "@graphql-codegen/typescript-operations": "^7.0.5",
     "@graphql-codegen/typescript-resolvers": "^7.0.1",
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/config": "^0.112.2",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/http": "^0.110.1",

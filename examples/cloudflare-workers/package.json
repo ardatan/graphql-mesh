@@ -1,5 +1,6 @@
 {
   "name": "@examples/cloudflare-workers",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@graphql-mesh/cache-cfw-kv": "0.109.1",

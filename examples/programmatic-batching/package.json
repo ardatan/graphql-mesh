@@ -1,5 +1,6 @@
 {
   "name": "@examples/programmatic-batching",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

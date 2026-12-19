@@ -1,6 +1,7 @@
 {
   "name": "@examples/hive-example-gateway",
   "description": "Gateway Example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "start": "mesh dev"

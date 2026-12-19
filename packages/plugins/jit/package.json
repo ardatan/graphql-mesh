@@ -7,6 +7,7 @@
     "url": "ardatan/graphql-mesh",
     "directory": "packages/plugins/jit"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -42,7 +43,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-hive/gateway-runtime": "^3.1.0",
+    "@graphql-hive/gateway-runtime": "^3.1.1",
     "graphql": "17.1.0"
   },
   "publishConfig": {

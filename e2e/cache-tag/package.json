@@ -1,5 +1,6 @@
 {
   "name": "@e2e/cache-tag",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@apollo/subgraph": "^2.17.1",

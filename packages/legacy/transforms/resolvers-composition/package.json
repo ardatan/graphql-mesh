@@ -7,6 +7,7 @@
     "url": "ardatan/graphql-mesh",
     "directory": "packages/legacy/transforms/resolvers-composition"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -35,10 +36,10 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.3",
-    "@graphql-tools/resolvers-composition": "^8.0.11",
+    "@graphql-tools/resolvers-composition": "^8.0.12",
     "@graphql-tools/schema": "^11.0.10",
     "tslib": "^2.9.1"
   },

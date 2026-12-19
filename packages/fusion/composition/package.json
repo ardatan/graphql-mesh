@@ -8,6 +8,7 @@
     "url": "ardatan/graphql-mesh",
     "directory": "packages/fusion/composition"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -59,16 +60,16 @@
     "@theguild/federation-composition": "^0.28.0",
     "change-case": "^4.1.2",
     "graphql-scalars": "^2.0.1",
-    "minimatch": "^11.0.12",
+    "minimatch": "^11.0.13",
     "pluralize": "^8.0.0",
     "snake-case": "^3.0.0",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-hive/gateway-runtime": "^3.1.0",
+    "@graphql-hive/gateway-runtime": "^3.1.1",
     "@graphql-mesh/fusion-runtime": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
-    "@graphql-tools/executor": "4.1.10",
+    "@graphql-tools/executor": "4.2.0",
     "@repeaterjs/repeater": "3.1.0",
     "@types/minimatch": "6.0.0",
     "@types/pluralize": "^0.0.33",

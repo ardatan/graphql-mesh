@@ -1,6 +1,7 @@
 {
   "name": "@e2e/utils",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@apollo/gateway": "^2.14.5",
