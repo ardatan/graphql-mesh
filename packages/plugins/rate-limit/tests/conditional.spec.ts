@@ -2,11 +2,17 @@
 import { defaultFieldResolver, parse, validate } from 'graphql';
 import { envelop, useSchema } from '@envelop/core';
 import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
+import { hashSHA256 } from '@graphql-mesh/hash-sha256';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import useMeshRateLimit from '../src/index.js';
 import { isRateLimitPredicateTrue, normalizeRateLimitPredicateTemplate } from '../src/rules.js';
 import { directiveSDL, graphQLEnginePlugin } from './helpers.js';
+
+async function rateLimitCacheKey(identifier: string, fieldName: string, windowMs = 60_000) {
+  const hash = await hashSHA256(JSON.stringify([identifier, fieldName, windowMs]));
+  return `rate-limit:sha256:{${hash}}`;
+}
 
 describe('Rate Limit Plugin (per-role / conditional)', () => {
   describe('isRateLimitPredicateTrue', () => {
@@ -2526,10 +2532,15 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
       releaseGet = resolve;
     });
     let entered = 0;
+    let resolveEntered!: () => void;
+    const enteredGate = new Promise<void>(resolve => {
+      resolveEntered = resolve;
+    });
     const delayed = {
       get: async (key: string) => {
         entered += 1;
         if (entered === 1) {
+          resolveEntered();
           await gate;
         }
         return cache.get(key);
@@ -2568,9 +2579,7 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
       contextValue: await contextFactory(),
     };
     const first = execute(args);
-    while (entered < 1) {
-      await new Promise(resolve => setTimeout(resolve, 5));
-    }
+    await enteredGate;
     const second = execute(args);
     releaseGet();
     const [firstResult, secondResult] = await Promise.all([first, second]);
@@ -2728,7 +2737,7 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
       ],
     });
     const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
-    const document = parse('{ node { ... on HasChild { child { secret } } } }');
+    const document = parse('{ node { ... on HasChild { child { ... on Base { secret } } } } }');
     expect(validate(s, document)).toEqual([]);
     const result = await execute({
       schema: s,
@@ -2887,5 +2896,224 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
       contextValue: await contextFactory(),
     });
     expect(later.errors?.[0]?.message).toBe('node denied');
+  });
+
+  it('a refunded preview admission is not reused by the next list item', async () => {
+    using cache = new InMemoryLRUCache();
+    const nodeKey = await rateLimitCacheKey('node-preview', 'Node.secret');
+    let nodeReads = 0;
+    const wrapped = {
+      get: async (key: string) => {
+        // The first Node preview sees a full bucket. The consume that follows
+        // sees capacity again, so that unexpected admit must be refunded
+        // without leaving a reusable admission.
+        if (key === nodeKey && nodeReads === 0) {
+          nodeReads += 1;
+          return [Date.now()];
+        }
+        if (key === nodeKey) {
+          nodeReads += 1;
+        }
+        return cache.get(key);
+      },
+      set: cache.set.bind(cache),
+      delete: cache.delete.bind(cache),
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { nodes: [Node!]! }
+        type A implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'A' },
+        Query: { nodes: () => [{ __typename: 'A' }, { __typename: 'A' }] },
+        A: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as InMemoryLRUCache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'node-preview',
+              message: 'node denied',
+            },
+            {
+              type: 'A',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: 'concrete-preview',
+              message: 'concrete limited',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({ userId: 'u1' });
+    const first = await execute({
+      schema: s,
+      document: parse('{ nodes { ... on A { secret } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(first.errors?.some(error => error.message === 'node denied')).toBe(true);
+    expect(
+      first.data?.nodes?.some((item: { secret?: string } | null) => item?.secret === 'secret-a'),
+    ).toBe(true);
+    const later = await execute({
+      schema: s,
+      document: parse('{ nodes { ... on A { secret } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(later.errors?.[0]?.message).toBe('node denied');
+    expect(nodeReads).toBeGreaterThan(1);
+  });
+
+  it('a failed item does not refund a shared ceiling another item is still using', async () => {
+    using cache = new InMemoryLRUCache();
+    const nodeKeyA = await rateLimitCacheKey('a', 'Node.secret');
+    const nodeKeyB = await rateLimitCacheKey('b', 'Node.secret');
+    const concreteKey = await rateLimitCacheKey('concrete-bucket', 'A.secret');
+    const nodeReads = new Map<string, number>();
+    let releaseFirstCommit!: () => void;
+    const firstCommitGate = new Promise<void>(resolve => {
+      releaseFirstCommit = resolve;
+    });
+    let releaseSecondCommit!: () => void;
+    const secondCommitGate = new Promise<void>(resolve => {
+      releaseSecondCommit = resolve;
+    });
+    let releaseConcrete!: () => void;
+    const concreteGate = new Promise<void>(resolve => {
+      releaseConcrete = resolve;
+    });
+    let commitGets = 0;
+    let firstCommitKey: string | undefined;
+    let concreteWrites = 0;
+    let resolvePreviews!: () => void;
+    const previewsReady = new Promise<void>(resolve => {
+      resolvePreviews = resolve;
+    });
+    let resolveConcreteStarted!: () => void;
+    const concreteStarted = new Promise<void>(resolve => {
+      resolveConcreteStarted = resolve;
+    });
+    const wrapped = {
+      get: async (key: string) => {
+        if (key === nodeKeyA || key === nodeKeyB) {
+          const reads = (nodeReads.get(key) ?? 0) + 1;
+          nodeReads.set(key, reads);
+          if ((nodeReads.get(nodeKeyA) ?? 0) >= 1 && (nodeReads.get(nodeKeyB) ?? 0) >= 1) {
+            resolvePreviews();
+          }
+          // The first read is the preview. Hold commit reads until both items
+          // have previewed, then let one commit through and fail the other.
+          if (reads > 1) {
+            commitGets += 1;
+            if (commitGets === 1) {
+              firstCommitKey = key;
+              await firstCommitGate;
+            } else {
+              await secondCommitGate;
+            }
+          }
+        }
+        return cache.get(key);
+      },
+      set: async (key: string, value: unknown, options?: { ttl?: number }) => {
+        await cache.set(key, value, options);
+        // Hold the first shared concrete charge after it is written so the
+        // sibling can fail its Node commit while this item still needs it.
+        if (key === concreteKey) {
+          concreteWrites += 1;
+          if (concreteWrites === 1) {
+            resolveConcreteStarted();
+            await concreteGate;
+          }
+        }
+      },
+      delete: cache.delete.bind(cache),
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+    };
+    let nodes = [
+      { __typename: 'A', id: 'a' },
+      { __typename: 'A', id: 'b' },
+    ];
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { id: ID!, secret: String }
+        type Query { nodes: [Node!]! }
+        type A implements Node { id: ID!, secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'A' },
+        Query: {
+          nodes: () => nodes,
+        },
+        A: { secret: (parent: { id: string }) => `secret-${parent.id}` },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as InMemoryLRUCache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{$this.id}',
+              message: 'node denied',
+            },
+            {
+              type: 'A',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'concrete-bucket',
+              message: 'concrete denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const pending = execute({
+      schema: s,
+      document: parse('{ nodes { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    await previewsReady;
+    releaseFirstCommit();
+    await concreteStarted;
+    const siblingKey = firstCommitKey === nodeKeyA ? nodeKeyB : nodeKeyA;
+    await cache.set(siblingKey, [Date.now()], { ttl: 60 });
+    releaseSecondCommit();
+    releaseConcrete();
+    const first = await pending;
+    expect(first.errors?.some(error => error.message === 'node denied')).toBe(true);
+    expect(
+      first.data?.nodes?.filter((item: { secret?: string } | null) => item?.secret).length,
+    ).toBe(1);
+    // A fresh Node identity still shares the concrete ceiling charged above.
+    nodes = [{ __typename: 'A', id: 'c' }];
+    const later = await execute({
+      schema: s,
+      document: parse('{ nodes { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(later.errors?.[0]?.message).toBe('concrete denied');
   });
 });

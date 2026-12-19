@@ -317,6 +317,21 @@ export function createNestedEnforcement(
     // Bucket coordinate: interface name when rules are inherited, else runtime type.
     const fieldName = `${resolved.bucketType.name}.${info.fieldName}`;
     const responsePath = responsePathFromInfo(info.path);
+    const begunShared = new Set<string>();
+    let sharedSettled = false;
+    const finishBegun = async (succeeded: boolean) => {
+      if (sharedSettled) {
+        return;
+      }
+      sharedSettled = true;
+      for (const key of begunShared) {
+        const receipt = finishShareUse(key, succeeded) as RateLimitChargeReceipt | undefined;
+        if (receipt) {
+          await checkRateLimit.refund(receipt);
+        }
+      }
+      begunShared.clear();
+    };
     const enforceOne = async (
       ceilingFieldName: string,
       ceilingOptions: RateLimitDirectiveArgs,
@@ -399,6 +414,7 @@ export function createNestedEnforcement(
           return runCheck(true);
         }
         beginShareUse(shareKey);
+        begunShared.add(shareKey);
         const shared = await shareContextOnlyCheck(shareKey, () =>
           runCheck(false, receipt => {
             noteShareReceipt(shareKey, receipt);
@@ -477,84 +493,55 @@ export function createNestedEnforcement(
     if (options) {
       pending.push({ fieldName, options, data });
     }
-    // One ceiling keeps the consuming check, including rejected-attempt writes.
-    if (pending.length === 1) {
-      const only = pending[0]!;
-      return enforceOne(only.fieldName, only.options, only.data, false);
-    }
-    // Check every applicable ceiling before charging any of them. A later
-    // refusal must not leave an earlier interface debit behind.
-    for (const ceiling of pending) {
-      const preview = await enforceOne(ceiling.fieldName, ceiling.options, ceiling.data, true);
-      if (preview) {
-        // Record the rejection on the bucket that refused. Earlier ceilings
-        // stay uncharged. If capacity returned between preview and this write,
-        // undo that unexpected admit and keep the preview refusal.
-        let receipt: RateLimitChargeReceipt | undefined;
-        const consumed = await enforceOne(
+    let sharedSucceeded = false;
+    try {
+      // One ceiling keeps the consuming check, including rejected-attempt writes.
+      if (pending.length === 1) {
+        const only = pending[0]!;
+        const error = await enforceOne(only.fieldName, only.options, only.data, false);
+        sharedSucceeded = !error;
+        return error;
+      }
+      // Check every applicable ceiling before charging any of them. A later
+      // refusal must not leave an earlier interface debit behind.
+      for (const ceiling of pending) {
+        const preview = await enforceOne(ceiling.fieldName, ceiling.options, ceiling.data, true);
+        if (preview) {
+          // Record the rejection on the bucket that refused. Earlier ceilings
+          // stay uncharged. If capacity returned between preview and this write,
+          // the unexpected admit is settled below: refund only when no sibling
+          // still needs the charge, and drop the cached admission then.
+          await enforceOne(ceiling.fieldName, ceiling.options, ceiling.data, false);
+          return preview;
+        }
+      }
+      const receipts: RateLimitChargeReceipt[] = [];
+      for (const ceiling of pending) {
+        const error = await enforceOne(
           ceiling.fieldName,
           ceiling.options,
           ceiling.data,
           false,
-          charged => {
-            receipt = charged;
-          },
+          ruleUsesParent(ceiling.options)
+            ? receipt => {
+                receipts.push(receipt);
+              }
+            : undefined,
         );
-        if (!consumed && receipt) {
-          await checkRateLimit.refund(receipt);
+        if (error) {
+          for (const receipt of receipts) {
+            await checkRateLimit.refund(receipt);
+          }
+          // Finish only keys this item began. A later shared ceiling may already
+          // be in use by another list item.
+          return error;
         }
-        return preview;
       }
+      sharedSucceeded = true;
+      return undefined;
+    } finally {
+      await finishBegun(sharedSucceeded);
     }
-    const receipts: RateLimitChargeReceipt[] = [];
-    const sharedKeys = pending
-      .filter(ceiling => !ruleUsesParent(ceiling.options))
-      .map(ceiling => {
-        const identity = resolveBucketIdentity(ceiling.options, context, fieldArgs, ceiling.data);
-        return contextOnlyShareKey(
-          ceiling.fieldName,
-          getBucketKey(
-            ceiling.fieldName,
-            identity.identifier,
-            fieldArgs,
-            identity.identityArgs,
-            parseWindowMs(ceiling.options.window),
-          ),
-          rateLimitCallCost(fieldArgs, ceiling.options.arrayLengthField),
-          responsePath,
-          ceiling.options.max,
-        );
-      });
-    const settleShared = async (succeeded: boolean) => {
-      for (const key of sharedKeys) {
-        const receipt = finishShareUse(key, succeeded) as RateLimitChargeReceipt | undefined;
-        if (receipt) {
-          await checkRateLimit.refund(receipt);
-        }
-      }
-    };
-    for (const ceiling of pending) {
-      const error = await enforceOne(
-        ceiling.fieldName,
-        ceiling.options,
-        ceiling.data,
-        false,
-        ruleUsesParent(ceiling.options)
-          ? receipt => {
-              receipts.push(receipt);
-            }
-          : undefined,
-      );
-      if (error) {
-        for (const receipt of receipts) {
-          await checkRateLimit.refund(receipt);
-        }
-        await settleShared(false);
-        return error;
-      }
-    }
-    await settleShared(true);
-    return undefined;
   }
 
   return {
