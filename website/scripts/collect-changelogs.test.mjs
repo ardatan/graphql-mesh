@@ -4,8 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  buildPackageChangelogIndex,
   collectChangelogs,
   datedReleasesForSite,
+  listWorkspacePackages,
+  packageForChangelogSlug,
+  packageReleaseMarkdownForSite,
   DEPENDENCY_ONLY_RELEASE_NOTE,
   filterReleaseMarkdownForSite,
   isDatedReleaseTag,
@@ -344,7 +348,9 @@ test('collectChangelogs writes dated fixture output into a temporary directory',
   const prev = process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
   process.env.MESH_CHANGELOG_RELEASES_FIXTURE = fixture;
   try {
-    const result = await collectChangelogs(undefined, {
+    const packagesRoot = path.join(root, 'packages');
+    fs.mkdirSync(packagesRoot);
+    const result = await collectChangelogs(packagesRoot, {
       generatedDir: outDir,
       manifestPath,
       bodyPathBase: root,
@@ -361,8 +367,200 @@ test('collectChangelogs writes dated fixture output into a temporary directory',
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     assert.equal(manifest.source, 'github-releases-dated');
     assert.equal(manifest.datedReleaseCount, 1);
+    assert.equal(manifest.packageCount, 1);
+    assert.equal(manifest.packages[0].name, '@graphql-mesh/compose-cli');
+    assert.equal(manifest.packages[0].slug, 'compose-cli');
+    assert.deepEqual(manifest.packages[0].releaseSlugs, ['release-1000']);
   } finally {
     if (prev === undefined) delete process.env.MESH_CHANGELOG_RELEASES_FIXTURE;
     else process.env.MESH_CHANGELOG_RELEASES_FIXTURE = prev;
   }
+});
+
+test('listWorkspacePackages reads directory paths and skips dist copies', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-packages-'));
+  const writePkg = (directory, name, extra = {}) => {
+    const dir = path.join(root, directory);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, ...extra }));
+  };
+  writePkg('stitch', '@graphql-tools/stitch');
+  writePkg('plugins/rate-limit', '@graphql-mesh/plugin-rate-limit');
+  writePkg('legacy/cli', '@graphql-mesh/cli');
+  writePkg('loaders/openapi', '@omnigraph/openapi');
+  writePkg('legacy/handlers/openapi', '@graphql-mesh/openapi');
+  writePkg('config-schema', '@graphql-mesh/config-schema', { private: true });
+  writePkg('stitch/dist', '@graphql-tools/stitch');
+
+  const packages = listWorkspacePackages(root);
+  assert.deepEqual(
+    packages.map(pkg => `${pkg.directory}:${pkg.name}`),
+    [
+      'legacy/cli:@graphql-mesh/cli',
+      'legacy/handlers/openapi:@graphql-mesh/openapi',
+      'plugins/rate-limit:@graphql-mesh/plugin-rate-limit',
+      'stitch:@graphql-tools/stitch',
+      'loaders/openapi:@omnigraph/openapi',
+    ],
+  );
+});
+
+test('package changelog index keeps directory URLs and drops colliding short names', () => {
+  const releases = [
+    {
+      tag_name: 'release-200',
+      name: 'December 17, 2026',
+      published_at: '2026-12-17T12:00:00Z',
+      html_url: 'https://example.test/dec17',
+      draft: false,
+      body: [
+        '## @graphql-tools/stitch@12.0.11',
+        '',
+        '### Patch Changes',
+        '',
+        '- Lean federation schedules.',
+        '',
+        '## @graphql-mesh/fusion-runtime@3.0.12',
+        '',
+        '### Patch Changes',
+        '',
+        '- Updated dependencies',
+        '  - @graphql-tools/stitch@12.0.11',
+        '',
+        '## @graphql-mesh/plugin-rate-limit@0.111.0',
+        '',
+        '### Patch Changes',
+        '',
+        '- identifyFn support.',
+      ].join('\n'),
+    },
+    {
+      tag_name: 'release-100',
+      name: 'December 16, 2026',
+      published_at: '2026-12-16T12:00:00Z',
+      html_url: 'https://example.test/dec16',
+      draft: false,
+      body: [
+        '## @graphql-tools/batch-delegate@11.0.5',
+        '',
+        '### Patch Changes',
+        '',
+        '- Connect self-ref cycles.',
+        '',
+        '## @graphql-tools/batch-delegate@11.0.6',
+        '',
+        '### Patch Changes',
+        '',
+        '- Updated dependencies',
+        '  - @graphql-tools/delegate@14.0.5',
+        '',
+        '## @omnigraph/openapi@0.1.0',
+        '',
+        '### Patch Changes',
+        '',
+        '- OpenAPI loader note.',
+        '',
+        '## @graphql-mesh/openapi@0.1.0',
+        '',
+        '### Patch Changes',
+        '',
+        '- Legacy OpenAPI note.',
+      ].join('\n'),
+    },
+    {
+      tag_name: 'release-50',
+      name: 'Empty package day',
+      published_at: '2026-12-01T12:00:00Z',
+      html_url: 'https://example.test/empty',
+      draft: false,
+      body: [
+        '## @graphql-mesh/cli@1.0.0',
+        '',
+        '### Patch Changes',
+        '',
+        '- Updated dependencies',
+        '  - @graphql-mesh/utils@1.0.0',
+      ].join('\n'),
+    },
+  ];
+  const dated = datedReleasesForSite(releases);
+  const packages = buildPackageChangelogIndex(releases, dated, [
+    { name: '@graphql-tools/stitch', directory: 'stitch' },
+    { name: '@graphql-mesh/plugin-rate-limit', directory: 'plugins/rate-limit' },
+    { name: '@graphql-mesh/fusion-runtime', directory: 'fusion/runtime' },
+    { name: '@graphql-tools/batch-delegate', directory: 'batch-delegate' },
+    { name: '@omnigraph/openapi', directory: 'loaders/openapi' },
+    { name: '@graphql-mesh/openapi', directory: 'legacy/handlers/openapi' },
+    { name: '@graphql-mesh/cli', directory: 'legacy/cli' },
+    { name: '@graphql-mesh/transform-rate-limit', directory: 'legacy/transforms/rate-limit' },
+  ]);
+
+  const stitch = packageForChangelogSlug(packages, 'stitch');
+  assert.equal(stitch?.name, '@graphql-tools/stitch');
+  assert.deepEqual(stitch?.releaseSlugs, ['release-200']);
+
+  const rateLimit = packageForChangelogSlug(packages, 'plugins/rate-limit');
+  assert.equal(rateLimit?.name, '@graphql-mesh/plugin-rate-limit');
+  assert.equal(packageForChangelogSlug(packages, 'rate-limit'), undefined);
+
+  assert.equal(packageForChangelogSlug(packages, 'legacy/cli')?.name, '@graphql-mesh/cli');
+  assert.deepEqual(packageForChangelogSlug(packages, 'legacy/cli')?.releaseSlugs, []);
+
+  assert.equal(packageForChangelogSlug(packages, 'fusion/runtime')?.name, '@graphql-mesh/fusion-runtime');
+  assert.deepEqual(packageForChangelogSlug(packages, 'fusion/runtime')?.releaseSlugs, []);
+
+  assert.equal(packageForChangelogSlug(packages, 'openapi'), undefined);
+  assert.equal(packageForChangelogSlug(packages, 'loaders/openapi')?.name, '@omnigraph/openapi');
+  assert.equal(
+    packageForChangelogSlug(packages, 'legacy/handlers/openapi')?.name,
+    '@graphql-mesh/openapi',
+  );
+  assert.equal(packageForChangelogSlug(packages, 'missing-package'), undefined);
+  assert.equal(packageForChangelogSlug(packages, 'release-200'), undefined);
+
+  const batch = packageForChangelogSlug(packages, 'batch-delegate');
+  assert.deepEqual(batch?.releaseSlugs, ['release-100']);
+  const batchNotes = packageReleaseMarkdownForSite(releases[1].body, '@graphql-tools/batch-delegate');
+  assert.match(batchNotes, /batch-delegate@11\.0\.5/);
+  assert.match(batchNotes, /Connect self-ref cycles/);
+  assert.doesNotMatch(batchNotes, /batch-delegate@11\.0\.6/);
+  assert.doesNotMatch(batchNotes, /Updated dependencies/);
+
+  const stitchNotes = packageReleaseMarkdownForSite(releases[0].body, '@graphql-tools/stitch');
+  assert.match(stitchNotes, /Lean federation schedules/);
+  assert.doesNotMatch(stitchNotes, /fusion-runtime/);
+  assert.doesNotMatch(stitchNotes, /plugin-rate-limit/);
+});
+
+test('historical package without a workspace directory uses a unique short name', () => {
+  const releases = [
+    {
+      tag_name: 'release-10',
+      body: '## @graphql-mesh/serve-cli@1.0.0\n\n### Patch Changes\n\n- Serve note.\n',
+      draft: false,
+    },
+    {
+      tag_name: 'release-11',
+      body: '## @omnigraph/grpc@1.0.0\n\n### Patch Changes\n\n- Removed loader note.\n',
+      draft: false,
+    },
+  ];
+  const dated = datedReleasesForSite(
+    releases.map(release => ({
+      ...release,
+      published_at: '2026-01-01T00:00:00Z',
+      html_url: 'https://example.test/hist',
+    })),
+  );
+  const packages = buildPackageChangelogIndex(releases, dated, [
+    { name: '@graphql-mesh/grpc', directory: 'legacy/handlers/grpc' },
+  ]);
+  assert.equal(packageForChangelogSlug(packages, 'serve-cli')?.name, '@graphql-mesh/serve-cli');
+  assert.equal(packageForChangelogSlug(packages, 'grpc'), undefined);
+  assert.equal(packageForChangelogSlug(packages, 'omnigraph/grpc')?.name, '@omnigraph/grpc');
+  assert.equal(
+    packageForChangelogSlug(packages, 'legacy/handlers/grpc')?.name,
+    '@graphql-mesh/grpc',
+  );
+  assert.deepEqual(packageForChangelogSlug(packages, 'legacy/handlers/grpc')?.releaseSlugs, []);
 });

@@ -4,13 +4,14 @@
  * Release tooling publishes aggregate Releases (createGithubReleases:
  * aggregate, or Mesh's clipped creator). Bodies are package sections under
  * `## name@version`. Per-package `@name@version` Releases are ignored for
- * the site — only dated aggregates appear on /changelogs.
+ * the site. Dated aggregates appear on /changelogs. Package pages list the
+ * dated releases that still have a visible section for that package.
  *
  * Requires network + GITHUB_TOKEN/GH_TOKEN (GitHub caps unauthenticated
  * list results at 1000). Tests may set MESH_CHANGELOG_RELEASES_FIXTURE to a
  * JSON file of { tag_name, name?, body, published_at, html_url, draft? }[].
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +19,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = join(__dirname, '..');
 const defaultGeneratedDir = join(websiteRoot, 'src/generated/changelogs');
 const defaultManifestPath = join(websiteRoot, 'src/generated/changelogs-manifest.json');
+const defaultPackagesRoot = join(websiteRoot, '..', 'packages');
 const REPO = process.env.MESH_CHANGELOG_GITHUB_REPO || 'ardatan/graphql-mesh';
 const API = `https://api.github.com/repos/${REPO}/releases`;
 
@@ -439,16 +441,220 @@ export function datedReleasesForSite(releases) {
 }
 
 /**
- * @param {string} [_packagesRoot] unused; kept so callers/tests can pass packagesDir
+ * Public workspace packages and their directory paths under packages/.
+ * Directory paths come from the filesystem, not package.json metadata.
+ * @param {string} [packagesRoot]
+ * @returns {{ name: string, directory: string }[]}
+ */
+export function listWorkspacePackages(packagesRoot = defaultPackagesRoot) {
+  if (!packagesRoot || !existsSync(packagesRoot)) return [];
+  /** @type {{ name: string, directory: string }[]} */
+  const found = [];
+  /** @param {string} dir */
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (entry.name !== 'package.json') continue;
+      let pkg;
+      try {
+        pkg = JSON.parse(readFileSync(full, 'utf8'));
+      } catch {
+        continue;
+      }
+      if (!pkg?.name || pkg.private) continue;
+      const directory = relative(packagesRoot, dir).replace(/\\/g, '/');
+      if (!directory || directory === '.') continue;
+      found.push({ name: String(pkg.name), directory });
+    }
+  };
+  walk(packagesRoot);
+  found.sort((a, b) => a.name.localeCompare(b.name));
+  return found;
+}
+
+/**
+ * @param {string} packageName
+ * @returns {string}
+ */
+export function packageShortName(packageName) {
+  const slash = String(packageName).lastIndexOf('/');
+  return slash >= 0 ? String(packageName).slice(slash + 1) : String(packageName);
+}
+
+/**
+ * Markdown for one package from a release body, after the website filter.
+ * @param {string} body
+ * @param {string} packageName
+ * @returns {string}
+ */
+export function packageReleaseMarkdownForSite(body, packageName) {
+  const filtered = filterReleaseMarkdownForSite(body);
+  if (!filtered || filtered === DEPENDENCY_ONLY_RELEASE_NOTE) return '';
+  return splitAggregateReleaseBody(filtered)
+    .filter(section => section.name === packageName)
+    .map(section => `## ${section.name}@${section.version}\n\n${section.content}`.trim())
+    .join('\n\n');
+}
+
+/**
+ * Package pages derived from release headings plus workspace directory paths.
+ * Short names resolve only when exactly one known package owns that name.
+ * @param {{ tag_name: string, body: string | null, draft?: boolean }[]} releases
+ * @param {{ slug: string, body: string }[]} dated
+ * @param {{ name: string, directory: string }[]} workspacePackages
+ * @returns {{ name: string, slug: string, aliases: string[], releaseSlugs: string[] }[]}
+ */
+export function buildPackageChangelogIndex(releases, dated, workspacePackages) {
+  /** @type {Map<string, string>} */
+  const directoryByName = new Map();
+  for (const pkg of workspacePackages) directoryByName.set(pkg.name, pkg.directory);
+
+  /** @type {Set<string>} */
+  const known = new Set(workspacePackages.map(pkg => pkg.name));
+  for (const release of releases) {
+    if (release.draft) continue;
+    if (!isDatedReleaseTag(release.tag_name)) continue;
+    const raw = normalizeReleaseMarkdown(release.body || '');
+    if (!raw) continue;
+    for (const section of splitAggregateReleaseBody(raw)) known.add(section.name);
+  }
+
+  /** @type {Map<string, string[]>} */
+  const visibleByPackage = new Map();
+  for (const row of dated) {
+    const names =
+      row.body === DEPENDENCY_ONLY_RELEASE_NOTE
+        ? []
+        : [...new Set(splitAggregateReleaseBody(row.body).map(section => section.name))];
+    for (const name of names) {
+      known.add(name);
+      const slugs = visibleByPackage.get(name) ?? [];
+      slugs.push(row.slug);
+      visibleByPackage.set(name, slugs);
+    }
+  }
+
+  const names = [...known].sort();
+  /** @type {Map<string, Set<string>>} */
+  const shortClaims = new Map();
+  /** @param {string} token @param {string} name */
+  const claim = (token, name) => {
+    if (!token || token.includes('/')) return;
+    const owners = shortClaims.get(token) ?? new Set();
+    owners.add(name);
+    shortClaims.set(token, owners);
+  };
+  for (const name of names) {
+    claim(packageShortName(name), name);
+    const directory = directoryByName.get(name);
+    if (directory) claim(directory.split('/').pop() || '', name);
+  }
+
+  /** @param {string} token @returns {string | null} */
+  const uniqueOwner = token => {
+    const owners = shortClaims.get(token);
+    if (!owners || owners.size !== 1) return null;
+    return [...owners][0];
+  };
+
+  /** @type {Set<string>} */
+  const taken = new Set();
+  /** @type {{ name: string, slug: string, aliases: string[], releaseSlugs: string[] }[]} */
+  const packages = [];
+
+  for (const name of names) {
+    const directory = directoryByName.get(name);
+    if (!directory) continue;
+    taken.add(directory);
+    packages.push({
+      name,
+      slug: directory,
+      aliases: [],
+      releaseSlugs: visibleByPackage.get(name) ?? [],
+    });
+  }
+
+  for (const name of names) {
+    if (directoryByName.has(name)) continue;
+    const short = packageShortName(name);
+    const scoped = name.replace(/^@/, '');
+    let slug = scoped;
+    if (uniqueOwner(short) === name && !taken.has(short) && !/^release-\d+$/.test(short)) {
+      slug = short;
+    }
+    if (taken.has(slug) || /^release-\d+$/.test(slug) || slug === '__none__') slug = scoped;
+    taken.add(slug);
+    packages.push({
+      name,
+      slug,
+      aliases: [],
+      releaseSlugs: visibleByPackage.get(name) ?? [],
+    });
+  }
+
+  /** @type {Map<string, string | null>} */
+  const aliasOwner = new Map();
+  for (const pkg of packages) {
+    /** @type {Set<string>} */
+    const candidates = new Set();
+    const short = packageShortName(pkg.name);
+    if (uniqueOwner(short) === pkg.name) candidates.add(short);
+    const directory = directoryByName.get(pkg.name);
+    if (directory) {
+      const last = directory.split('/').pop() || '';
+      if (uniqueOwner(last) === pkg.name) candidates.add(last);
+    }
+    for (const token of candidates) {
+      if (!token || token === pkg.slug || taken.has(token)) continue;
+      if (/^release-\d+$/.test(token) || token === '__none__') continue;
+      if (aliasOwner.has(token) && aliasOwner.get(token) !== pkg.name) {
+        aliasOwner.set(token, null);
+        continue;
+      }
+      aliasOwner.set(token, pkg.name);
+    }
+  }
+
+  for (const pkg of packages) {
+    pkg.aliases = [...aliasOwner.entries()]
+      .filter(([, owner]) => owner === pkg.name)
+      .map(([token]) => token)
+      .sort();
+  }
+
+  packages.sort((a, b) => a.slug.localeCompare(b.slug) || a.name.localeCompare(b.name));
+  return packages;
+}
+
+/**
+ * @param {{ slug: string, aliases?: string[] }[]} packages
+ * @param {string} slug
+ */
+export function packageForChangelogSlug(packages, slug) {
+  return packages.find(pkg => pkg.slug === slug || (pkg.aliases ?? []).includes(slug));
+}
+
+/**
+ * @param {string} [packagesRoot] workspace packages directory used for changelog URLs
  * @param {{ generatedDir?: string, manifestPath?: string, bodyPathBase?: string }} [paths]
  */
-export async function collectChangelogs(_packagesRoot, paths = {}) {
+export async function collectChangelogs(packagesRoot, paths = {}) {
   const outDir = paths.generatedDir ?? defaultGeneratedDir;
   const outManifest = paths.manifestPath ?? defaultManifestPath;
   const bodyPathBase = paths.bodyPathBase ?? websiteRoot;
 
   const releases = await fetchGithubReleases();
   const dated = datedReleasesForSite(releases);
+  const packages = buildPackageChangelogIndex(
+    releases,
+    dated,
+    listWorkspacePackages(packagesRoot || defaultPackagesRoot),
+  );
 
   /** @type {{ slug: string, tag: string, title: string, publishedAt: string, htmlUrl: string, bodyPath: string, packageCount: number, packageCountClipped: boolean }[]} */
   const entries = [];
@@ -480,7 +686,9 @@ export async function collectChangelogs(_packagesRoot, paths = {}) {
         repo: REPO,
         releaseCount: releases.length,
         datedReleaseCount: entries.length,
+        packageCount: packages.length,
         entries,
+        packages,
       },
       null,
       2,
@@ -490,6 +698,7 @@ export async function collectChangelogs(_packagesRoot, paths = {}) {
   return {
     count: entries.length,
     entries,
+    packages,
     releaseCount: releases.length,
     generatedDir: outDir,
     manifestPath: outManifest,
@@ -497,9 +706,9 @@ export async function collectChangelogs(_packagesRoot, paths = {}) {
 }
 
 async function main() {
-  const { count, releaseCount } = await collectChangelogs();
+  const { count, packages, releaseCount } = await collectChangelogs();
   console.log(
-    `Wrote ${count} dated changelog pages from ${releaseCount} GitHub Releases → src/generated/changelogs/`,
+    `Wrote ${count} dated changelog pages and ${packages.length} package changelog pages from ${releaseCount} GitHub Releases → src/generated/changelogs/`,
   );
 }
 

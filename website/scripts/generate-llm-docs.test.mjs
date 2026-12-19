@@ -466,8 +466,10 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const nextConfig = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
   assert.match(nextConfig, /'\/changelog': '\/changelogs'/);
-  assert.match(nextConfig, /'\/changelogs\/compose-cli': '\/changelogs'/);
-  assert.match(nextConfig, /'\/changelogs\/legacy\/:path\*': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/compose-cli': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/stitch': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/legacy\/:path\*': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/plugins\/:path\*': '\/changelogs'/);
   assert.doesNotMatch(nextConfig, /'\/changelogs':\s*'\/changelogs\//);
   assert.ok(
     fs.existsSync(path.resolve(__dirname, '../scripts/collect-changelogs.mjs')),
@@ -486,6 +488,14 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
   );
   assert.match(collect, /github-releases-dated/);
   assert.match(collect, /isDatedReleaseTag/);
+  assert.match(collect, /buildPackageChangelogIndex/);
+  const detailPage = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/changelogs/[...slug]/page.tsx'),
+    'utf8',
+  );
+  assert.match(detailPage, /Aggregate release notes from GitHub Releases \(changesets\)\./);
+  assert.match(detailPage, /packageForChangelogSlug/);
+  assert.match(detailPage, /No changelog entries for this package/);
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
   assert.match(pkg.scripts.build, /collect-changelogs/);
   assert.match(pkg.scripts.dev, /collect-changelogs/);
