@@ -61,7 +61,7 @@ function assertSecureCredentialUrl(url: string): void {
   try {
     parsed = new URL(url);
   } catch {
-    return;
+    throw new Error(`SAP OData CSRF requires an absolute HTTPS URL: ${url}`);
   }
   if (parsed.protocol === 'https:') {
     return;
@@ -245,8 +245,10 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     }
     const previousCookie = cached?.root === root ? cached.cookie : undefined;
     if (force) {
-      // Cache did not change, or still holds the challenged token. Refresh.
-      cached = undefined;
+      // Invalidate the challenged token, but keep the session cookie so a failed
+      // refresh does not drop it from the next acquisition.
+      cached =
+        cached?.root === root ? { token: '', cookie: cached.cookie, root: cached.root } : undefined;
     }
     let inflight = inflightByRoot.get(root);
     if (!inflight) {
@@ -256,15 +258,24 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         // shared work its own deadline so abandoned acquisitions clear.
         assertSecureCredentialUrl(root);
         const timeout = AbortSignal.timeout(tokenFetchTimeoutMs);
-        const res = await raceAbort(
+        const fetchPromise = Promise.resolve(
           fetchFn(root, {
             method: 'GET',
             headers: tokenFetchHeaders(headers, previousCookie),
             signal: timeout,
             redirect: 'manual',
           }),
-          timeout,
         );
+        // A fetch that ignores abort can resolve after raceAbort already rejected.
+        fetchPromise.then(
+          late => {
+            if (timeout.aborted) {
+              cancelResponseBody(late);
+            }
+          },
+          () => undefined,
+        );
+        const res = await raceAbort(fetchPromise, timeout);
         if (timeout.aborted) {
           cancelResponseBody(res);
           throw abortReason(timeout);
@@ -286,7 +297,10 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         cancelResponseBody(res);
         cached = {
           token,
-          cookie: setCookie.length ? setCookie.join('; ') : previousCookie,
+          cookie: mergeCookieHeader(
+            previousCookie,
+            setCookie.length ? setCookie.join('; ') : undefined,
+          ),
           root,
         };
         return cached;

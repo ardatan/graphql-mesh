@@ -155,4 +155,103 @@ describe('useSapODataCsrf session and roots', () => {
     expect(rb.status).toBe(200);
     expect(fetchRoots.sort()).toEqual([rootA, rootB].sort());
   });
+
+  it('merges a partial refresh cookie with the acquired session cookie', async () => {
+    const cookies: string[] = [];
+    let fetchCount = 0;
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        fetchCount += 1;
+        if (fetchCount === 1) {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              'x-csrf-token': 'token-1',
+              'set-cookie': 'SAP_SESSIONID=sess; path=/',
+            },
+          });
+        }
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'x-csrf-token': 'token-2',
+            'set-cookie': 'route=next; path=/',
+          },
+        });
+      }
+      cookies.push(headers.get('cookie') || '');
+      if (
+        headers.get('x-csrf-token') === 'token-2' &&
+        (headers.get('cookie') || '').includes('SAP_SESSIONID=sess')
+      ) {
+        return new Response('ok', { status: 200 });
+      }
+      return new Response('csrf', {
+        status: 403,
+        headers: { 'x-csrf-token': 'Required' },
+      });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'x' })).status).toBe(200);
+    expect(cookies[0]).toBe('SAP_SESSIONID=sess');
+    expect(cookies[1]).toContain('SAP_SESSIONID=sess');
+    expect(cookies[1]).toContain('route=next');
+  });
+
+  it('keeps the session cookie after a failed token refresh', async () => {
+    const fetchCookies: Array<string | null> = [];
+    let fetchCount = 0;
+    let failRefresh = true;
+    let expired = false;
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        fetchCount += 1;
+        fetchCookies.push(headers.get('cookie'));
+        if (fetchCount === 1) {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              'x-csrf-token': 'token-1',
+              'set-cookie': 'SAP_SESSIONID=sess; path=/',
+            },
+          });
+        }
+        if (failRefresh) {
+          failRefresh = false;
+          return new Response(null, { status: 200 });
+        }
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-2' } });
+      }
+      if (expired || headers.get('x-csrf-token') !== 'token-1') {
+        if (headers.get('x-csrf-token') === 'token-2') {
+          return new Response('ok', { status: 200 });
+        }
+        return new Response('csrf', {
+          status: 403,
+          headers: { 'x-csrf-token': 'Required' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'seed' })).status).toBe(200);
+    expired = true;
+    await expect(fetchFn(BATCH, { method: 'POST', body: 'fail' })).rejects.toThrow(
+      /did not return/,
+    );
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'retry' })).status).toBe(200);
+    expect(fetchCookies).toEqual([null, 'SAP_SESSIONID=sess', 'SAP_SESSIONID=sess']);
+  });
 });

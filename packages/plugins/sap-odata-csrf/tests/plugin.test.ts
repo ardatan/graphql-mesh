@@ -306,11 +306,11 @@ describe('useSapODataCsrf', () => {
     ]);
     const slashes = '/'.repeat(20_000);
     const started = Date.now();
-    expect((await fetchFn(`not-a-url${slashes}$batch`, { method: 'POST', body: 'x' })).status).toBe(
-      200,
-    );
+    await expect(
+      fetchFn(`not-a-url${slashes}$batch`, { method: 'POST', body: 'x' }),
+    ).rejects.toThrow(/absolute HTTPS URL/);
     expect(Date.now() - started).toBeLessThan(1_000);
-    expect(fetchRoots).toEqual(['not-a-url']);
+    expect(fetchRoots).toEqual([]);
   });
 
   it('skips mutating requests whose URL is not under the configured SAP root', async () => {
@@ -933,5 +933,42 @@ describe('useSapODataCsrf', () => {
     expect((await loopback(`${loopbackRoot}/$batch`, { method: 'POST', body: 'x' })).status).toBe(
       200,
     );
+  });
+
+  it('cancels a token response that arrives after the acquisition deadline', async () => {
+    let releaseLate!: () => void;
+    const late = new Promise<void>(resolve => {
+      releaseLate = resolve;
+    });
+    let markCancelled!: () => void;
+    const cancelled = new Promise<void>(resolve => {
+      markCancelled = resolve;
+    });
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        await late;
+        return new Response(
+          new ReadableStream({
+            cancel() {
+              markCancelled();
+            },
+          }),
+          { status: 200, headers: { 'x-csrf-token': 'late-token' } },
+        );
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ tokenFetchTimeoutMs: 30 }).onFetch as any,
+    ]);
+    await expect(fetchFn(BATCH, { method: 'POST', body: 'x' })).rejects.toBeTruthy();
+    releaseLate();
+    await cancelled;
   });
 });
