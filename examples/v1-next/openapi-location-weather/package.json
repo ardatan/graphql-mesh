@@ -1,5 +1,6 @@
 {
   "name": "@examples-v1-next/openapi-location-weather",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

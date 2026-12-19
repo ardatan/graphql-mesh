@@ -1,5 +1,6 @@
 {
   "name": "@examples/spacex-cfw",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@envelop/core": "^6.0.1",

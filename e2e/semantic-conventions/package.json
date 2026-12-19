@@ -1,5 +1,6 @@
 {
   "name": "@e2e/semantic-conventions",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@graphql-mesh/compose-cli": "workspace:*",

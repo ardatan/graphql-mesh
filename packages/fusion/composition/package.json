@@ -8,6 +8,7 @@
     "url": "ardatan/graphql-mesh",
     "directory": "packages/fusion/composition"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"

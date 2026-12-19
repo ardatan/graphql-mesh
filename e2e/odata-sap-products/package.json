@@ -1,5 +1,6 @@
 {
   "name": "@e2e/odata-sap-products",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "dependencies": {

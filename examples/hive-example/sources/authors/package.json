@@ -1,6 +1,7 @@
 {
   "name": "@examples/hive-example-sources-authors",
   "description": "Authors Service",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "hive:publish": "hive schema:publish .mesh/sources/Authors/schema.graphql",

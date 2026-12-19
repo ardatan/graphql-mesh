@@ -1,9 +1,6 @@
 {
   "name": "@examples/json-schema-covid",
-  "author": {
-    "name": "JYC",
-    "url": "https://github.com/jycouet"
-  },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

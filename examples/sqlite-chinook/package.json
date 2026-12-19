@@ -1,5 +1,6 @@
 {
   "name": "@examples/sqlite-chinook",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

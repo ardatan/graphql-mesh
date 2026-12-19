@@ -1,5 +1,6 @@
 {
   "name": "@examples/fastify",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "build": "mesh build",

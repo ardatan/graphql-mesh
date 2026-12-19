@@ -1,5 +1,6 @@
 {
   "name": "@examples/json-schema-example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {

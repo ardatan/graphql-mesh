@@ -1,5 +1,6 @@
 {
   "name": "@examples/nextjs-sdk-example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "build": "next build",

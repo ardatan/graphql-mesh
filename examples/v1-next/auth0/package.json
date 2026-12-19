@@ -1,5 +1,6 @@
 {
   "name": "@examples-v1-next/auth0",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {
