@@ -147,34 +147,179 @@ export async function fetchGithubReleases() {
 export const RELEASE_BODY_TRUNCATION_MARKER =
   'Release notes truncated to fit GitHub’s 125000-character limit';
 
+/** Shown when every package section is an auto "Updated dependencies" republish. */
+export const DEPENDENCY_ONLY_RELEASE_NOTE = 'This release only contains dependency bumps.';
+
 /**
- * Prefer the producer’s published-package marker when present (survives clipping
- * of later ## sections). Falls back to counting retained headings.
+ * @param {string} line
+ * @returns {boolean}
+ */
+function isUpdatedDependenciesItem(line) {
+  return /^- Updated dependencies(?:\s|:|\[|$)/.test(line);
+}
+
+/**
+ * Future changelog-github-mesh dialect: `#### Updated dependencies`.
+ * @param {string} line
+ * @returns {number | null} heading level, or null
+ */
+function updatedDependenciesHeadingLevel(line) {
+  const m = /^(#{2,4})\s+Updated dependencies\s*$/.exec(line.trim());
+  return m ? m[1].length : null;
+}
+
+/**
+ * Drop auto-generated "Updated dependencies" blocks. Keeps changeset prose,
+ * Dependabot "dependencies updates", and Added/Removed dependency lines.
+ * @param {string} markdown
+ */
+export function stripUpdatedDependencies(markdown) {
+  const lines = String(markdown).split(/\r?\n/);
+  /** @type {string[]} */
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    const headingLevel = updatedDependenciesHeadingLevel(line);
+    if (headingLevel != null) {
+      i += 1;
+      while (i < lines.length) {
+        const nextHeading = /^(#{1,6})\s+/.exec(lines[i]);
+        if (nextHeading && nextHeading[1].length <= headingLevel) break;
+        i += 1;
+      }
+      continue;
+    }
+    if (isUpdatedDependenciesItem(line)) {
+      i += 1;
+      while (i < lines.length && /^[ \t]/.test(lines[i]) && lines[i].trim() !== '') {
+        i += 1;
+      }
+      continue;
+    }
+    out.push(line);
+    i += 1;
+  }
+  return dropEmptyMarkdownHeadings(out.join('\n')).trim();
+}
+
+/**
+ * @param {string} markdown
+ */
+function dropEmptyMarkdownHeadings(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  /** @type {string[]} */
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    const heading = /^(#{1,6})\s+\S/.exec(lines[i]);
+    if (!heading) {
+      kept.push(lines[i]);
+      continue;
+    }
+    const level = heading[1].length;
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() === '') j += 1;
+    const next = j < lines.length ? /^(#{1,6})\s+\S/.exec(lines[j]) : null;
+    if (j >= lines.length || (next && next[1].length <= level)) {
+      continue;
+    }
+    kept.push(lines[i]);
+  }
+  return kept.join('\n');
+}
+
+/**
+ * @param {string} content
+ */
+export function sectionHasReleaseNotes(content) {
+  return String(content)
+    .split(/\r?\n/)
+    .some(line => {
+      const trimmed = line.trim();
+      return trimmed !== '' && !/^#{1,6}\s+/.test(trimmed);
+    });
+}
+
+/**
+ * Website-only presentation filter. GitHub Release bodies stay complete.
+ * @param {string} body
+ * @returns {string}
+ */
+export function filterReleaseMarkdownForSite(body) {
+  const text = normalizeReleaseMarkdown(body);
+  if (!text) return '';
+  const heading = /^## (.+)@([^@\s]+)\s*$/gm;
+  /** @type {{ heading: string, start: number, headingEnd: number }[]} */
+  const hits = [];
+  let m;
+  while ((m = heading.exec(text))) {
+    hits.push({
+      heading: m[0].trim(),
+      start: m.index,
+      headingEnd: m.index + m[0].length,
+    });
+  }
+  if (hits.length === 0) {
+    const stripped = stripUpdatedDependencies(text);
+    return sectionHasReleaseNotes(stripped) ? stripped : DEPENDENCY_ONLY_RELEASE_NOTE;
+  }
+
+  const preamble = text.slice(0, hits[0].start).trim();
+  /** @type {string[]} */
+  const kept = [];
+  let truncation = '';
+  for (let i = 0; i < hits.length; i++) {
+    const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
+    let content = text.slice(hits[i].headingEnd, end);
+    const truncationAt = content.indexOf(RELEASE_BODY_TRUNCATION_MARKER);
+    if (truncationAt >= 0) {
+      const cut = content.lastIndexOf('\n---', truncationAt);
+      truncation = (cut >= 0 ? content.slice(cut) : content.slice(truncationAt)).trim();
+      content = cut >= 0 ? content.slice(0, cut) : content.slice(0, truncationAt);
+    }
+    const filtered = stripUpdatedDependencies(content);
+    if (sectionHasReleaseNotes(filtered)) {
+      kept.push(`${hits[i].heading}\n\n${filtered}`);
+    }
+  }
+
+  const parts = [];
+  if (preamble) parts.push(preamble);
+  if (kept.length === 0) {
+    parts.push(DEPENDENCY_ONLY_RELEASE_NOTE);
+  } else {
+    parts.push(...kept);
+  }
+  if (truncation) parts.push(truncation);
+  return parts.join('\n\n').trim();
+}
+
+/**
+ * Count package sections that remain after the website filter.
+ * Clipped releases still set packageCountClipped from the producer marker
+ * or truncation notice.
  * @param {string} body
  * @returns {{ packageCount: number, packageCountClipped: boolean }}
  */
 export function packageCountFromReleaseBody(body) {
-  const marker = body.match(/<!--\s*mesh-aggregate:([^>]*?)\s*-->/);
+  const text = normalizeReleaseMarkdown(body);
+  const original = splitAggregateReleaseBody(text);
+  const filtered = filterReleaseMarkdownForSite(text);
+  const remaining =
+    filtered === DEPENDENCY_ONLY_RELEASE_NOTE ? 0 : splitAggregateReleaseBody(filtered).length;
+  const marker = text.match(/<!--\s*mesh-aggregate:([^>]*?)\s*-->/);
+  let listed = 0;
   if (marker) {
-    const listed = marker[1]
+    listed = marker[1]
       .split(',')
       .map(s => s.trim())
-      .filter(Boolean);
-    if (listed.length > 0) {
-      const sections = splitAggregateReleaseBody(body);
-      const retained = sections.length;
-      return {
-        packageCount: listed.length,
-        packageCountClipped: retained < listed.length || body.includes(RELEASE_BODY_TRUNCATION_MARKER),
-      };
-    }
+      .filter(Boolean).length;
   }
-  const sections = splitAggregateReleaseBody(body);
-  const clipped = body.includes(RELEASE_BODY_TRUNCATION_MARKER);
-  return {
-    packageCount: sections.length || 1,
-    packageCountClipped: clipped,
-  };
+  const clipped =
+    text.includes(RELEASE_BODY_TRUNCATION_MARKER) || (listed > 0 && original.length < listed);
+  if (original.length === 0 && remaining === 0) {
+    return { packageCount: 1, packageCountClipped: clipped };
+  }
+  return { packageCount: remaining, packageCountClipped: clipped };
 }
 
 /**
@@ -189,9 +334,10 @@ export function datedReleasesForSite(releases) {
     if (release.draft) continue;
     const tag = release.tag_name;
     if (!isDatedReleaseTag(tag)) continue;
-    const body = normalizeReleaseMarkdown(release.body || '');
-    if (!body) continue;
-    const { packageCount, packageCountClipped } = packageCountFromReleaseBody(body);
+    const rawBody = normalizeReleaseMarkdown(release.body || '');
+    if (!rawBody) continue;
+    const body = filterReleaseMarkdownForSite(rawBody);
+    const { packageCount, packageCountClipped } = packageCountFromReleaseBody(rawBody);
     rows.push({
       slug: tag,
       tag,

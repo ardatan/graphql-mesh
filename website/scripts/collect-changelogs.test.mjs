@@ -6,11 +6,14 @@ import test from 'node:test';
 import {
   collectChangelogs,
   datedReleasesForSite,
+  DEPENDENCY_ONLY_RELEASE_NOTE,
+  filterReleaseMarkdownForSite,
   isDatedReleaseTag,
   normalizeReleaseMarkdown,
   packageCountFromReleaseBody,
   parsePackageTag,
   splitAggregateReleaseBody,
+  stripUpdatedDependencies,
 } from './collect-changelogs.mjs';
 
 test('isDatedReleaseTag accepts release-<ms> only', () => {
@@ -105,7 +108,7 @@ test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
   assert.equal(normalizeReleaseMarkdown('-   Updated dependencies'), '- Updated dependencies');
 });
 
-test('packageCountFromReleaseBody prefers mesh-aggregate marker over retained headings', () => {
+test('packageCountFromReleaseBody counts remaining sections after the website filter', () => {
   const body = [
     '<!-- mesh-aggregate:@graphql-mesh/foo@1.0.0,@graphql-mesh/bar@2.0.0,@graphql-mesh/baz@3.0.0 -->',
     '',
@@ -118,8 +121,146 @@ test('packageCountFromReleaseBody prefers mesh-aggregate marker over retained he
     '_Release notes truncated to fit GitHub’s 125000-character limit. See package CHANGELOG.md files for the full text._',
   ].join('\n');
   const counts = packageCountFromReleaseBody(body);
-  assert.equal(counts.packageCount, 3);
+  assert.equal(counts.packageCount, 1);
   assert.equal(counts.packageCountClipped, true);
+});
+
+const historicalDependencyOnly = [
+  '## @graphql-mesh/fusion-runtime@3.0.12',
+  '',
+  '### Patch Changes',
+  '',
+  '- Updated dependencies',
+  '  [[`8b85768`](https://github.com/ardatan/graphql-mesh/commit/8b85768)]:',
+  '  - @graphql-tools/stitch@12.0.11',
+  '  - @graphql-tools/federation@6.0.12',
+].join('\n');
+
+test('stripUpdatedDependencies drops historical and future dependency lists', () => {
+  const historical = [
+    '### Patch Changes',
+    '',
+    '- Updated dependencies []:',
+    '  - @graphql-mesh/fusion-runtime@3.0.12',
+    '',
+    '- [#10230](https://github.com/ardatan/graphql-mesh/pull/10230) Thanks - real note',
+  ].join('\n');
+  const strippedHistorical = stripUpdatedDependencies(historical);
+  assert.match(strippedHistorical, /real note/);
+  assert.doesNotMatch(strippedHistorical, /Updated dependencies/);
+  assert.doesNotMatch(strippedHistorical, /fusion-runtime@3\.0\.12/);
+
+  const future = [
+    '### Patch Changes',
+    '',
+    '#### Real change',
+    '',
+    'Keep this note.',
+    '',
+    '#### Updated dependencies',
+    '',
+    '[`abc`](https://github.com/ardatan/graphql-mesh/commit/abc)',
+    '',
+    '- `@graphql-mesh/bar@1.0.0`',
+  ].join('\n');
+  const strippedFuture = stripUpdatedDependencies(future);
+  assert.match(strippedFuture, /Keep this note/);
+  assert.doesNotMatch(strippedFuture, /Updated dependencies/);
+  assert.doesNotMatch(strippedFuture, /@graphql-mesh\/bar@1\.0\.0/);
+});
+
+test('filterReleaseMarkdownForSite omits dependency-only sections and keeps real notes', () => {
+  const body = [
+    '## @graphql-mesh/cache-inmemory-lru@0.12.2',
+    '',
+    '### Patch Changes',
+    '',
+    '- Long TTLs are chained.',
+    '',
+    historicalDependencyOnly,
+    '',
+    '## @graphql-mesh/incontext-sdk-codegen@0.4.12',
+    '',
+    '### Patch Changes',
+    '',
+    '- Updated dependencies []:',
+    '  - @graphql-mesh/fusion-runtime@3.0.12',
+    '',
+    '## @graphql-mesh/plugin-rate-limit@0.111.0',
+    '',
+    '### Minor Changes',
+    '',
+    '- identifyFn support.',
+    '',
+    '### Patch Changes',
+    '',
+    '- dependencies updates:',
+    '  - Added dependency `parse-duration@^2.1.11` (to `dependencies`)',
+    '  - Removed dependency `@envelop/rate-limiter@^11.0.2` (from `dependencies`)',
+    '',
+    '- Updated dependencies',
+    '  [[`fe43940`](https://github.com/ardatan/graphql-mesh/commit/fe43940)]:',
+    '  - @graphql-mesh/utils@0.108.5',
+    '',
+    '## @graphql-tools/federation@6.0.12',
+    '',
+    '### Patch Changes',
+    '',
+    '#### Updated dependencies',
+    '',
+    '- `@graphql-tools/stitch@12.0.11`',
+  ].join('\n');
+
+  const filtered = filterReleaseMarkdownForSite(body);
+  assert.match(filtered, /cache-inmemory-lru@0\.12\.2/);
+  assert.match(filtered, /Long TTLs are chained/);
+  assert.match(filtered, /plugin-rate-limit@0\.111\.0/);
+  assert.match(filtered, /identifyFn support/);
+  assert.match(filtered, /Added dependency `parse-duration@\^2\.1\.11`/);
+  assert.match(filtered, /Removed dependency `@envelop\/rate-limiter@\^11\.0\.2`/);
+  assert.doesNotMatch(filtered, /fusion-runtime@3\.0\.12/);
+  assert.doesNotMatch(filtered, /incontext-sdk-codegen@0\.4\.12/);
+  assert.doesNotMatch(filtered, /federation@6\.0\.12/);
+  assert.doesNotMatch(filtered, /Updated dependencies/);
+  assert.equal(packageCountFromReleaseBody(body).packageCount, 2);
+});
+
+test('filterReleaseMarkdownForSite shows a fallback when every section is dependency-only', () => {
+  const body = [
+    historicalDependencyOnly,
+    '',
+    '## @graphql-mesh/incontext-sdk-codegen@0.4.12',
+    '',
+    '### Patch Changes',
+    '',
+    '- Updated dependencies []:',
+    '  - @graphql-mesh/fusion-runtime@3.0.12',
+  ].join('\n');
+  assert.equal(filterReleaseMarkdownForSite(body), DEPENDENCY_ONLY_RELEASE_NOTE);
+  assert.equal(packageCountFromReleaseBody(body).packageCount, 0);
+});
+
+test('datedReleasesForSite stores filtered bodies and matching package counts', () => {
+  const rows = datedReleasesForSite([
+    {
+      tag_name: 'release-300',
+      name: 'December 17, 2026',
+      published_at: '2026-12-17T12:00:00Z',
+      html_url: 'https://example.test/dec17',
+      body: [
+        '## @graphql-mesh/utils@0.108.5',
+        '',
+        '- Flatten pubsub payloads.',
+        '',
+        historicalDependencyOnly,
+      ].join('\n'),
+      draft: false,
+    },
+  ]);
+  assert.equal(rows[0].packageCount, 1);
+  assert.match(rows[0].body, /Flatten pubsub payloads/);
+  assert.doesNotMatch(rows[0].body, /fusion-runtime@3\.0\.12/);
+  assert.doesNotMatch(rows[0].body, /Updated dependencies/);
 });
 
 test('collectChangelogs writes dated fixture output into a temporary directory', async () => {
