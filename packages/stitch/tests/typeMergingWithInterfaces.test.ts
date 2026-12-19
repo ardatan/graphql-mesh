@@ -506,3 +506,124 @@ describe('merging using type merging', () => {
     expect(result).toEqual(expectedResult);
   });
 });
+
+describe('client-owned __typename on abstract parents', () => {
+  it('keeps a client-owned id and still resolves interface and union members', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          node: Node
+          search: Search
+          book: Book
+        }
+        interface Node {
+          id: ID!
+        }
+        type Book implements Node {
+          id: ID!
+          title: String
+        }
+        union Search = Book
+      `,
+      resolvers: {
+        Query: {
+          node: () => ({ id: 'b1', title: 'Title', __typename: 'Book' }),
+          search: () => ({ id: 'b1', title: 'Title', __typename: 'Book' }),
+          book: () => ({ id: 'b1', title: 'Title', __typename: 'Book' }),
+        },
+        Node: {
+          __resolveType: () => 'Book',
+        },
+        Search: {
+          __resolveType: () => 'Book',
+        },
+      },
+    });
+    const stitchedSchema = stitchSchemas({
+      subschemas: [{ schema: source }],
+    });
+
+    const concrete = (await execute({
+      schema: stitchedSchema,
+      document: parse(/* GraphQL */ `
+        query {
+          book {
+            __typename: id
+            title
+          }
+        }
+      `),
+    })) as ExecutionResult;
+    expect(concrete.errors).toBeUndefined();
+    expect(concrete.data).toEqual({
+      book: { __typename: 'b1', title: 'Title' },
+    });
+
+    const abstractFields = (await execute({
+      schema: stitchedSchema,
+      document: parse(/* GraphQL */ `
+        query {
+          node {
+            __typename: id
+            ... on Book {
+              title
+            }
+          }
+          search {
+            __typename: id
+            ... on Book {
+              title
+            }
+          }
+        }
+      `),
+    })) as ExecutionResult;
+    expect(abstractFields.errors).toBeUndefined();
+    expect(abstractFields.data).toEqual({
+      node: { __typename: 'b1', title: 'Title' },
+      search: { __typename: 'b1', title: 'Title' },
+    });
+  });
+
+  it('rejects an unmarked out-of-set __typename on an interface field', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          node: Node
+        }
+        interface Node {
+          id: ID!
+        }
+        type User implements Node {
+          id: ID!
+        }
+        type Admin {
+          id: ID!
+          name: String
+        }
+      `,
+    });
+    const stitchedSchema = stitchSchemas({
+      subschemas: [
+        {
+          schema: source,
+          executor: async () =>
+            ({
+              data: { node: { id: '1', name: 'Bad', __typename: 'Admin' } },
+            }) as ExecutionResult,
+        },
+      ],
+    });
+    const result = (await execute({
+      schema: stitchedSchema,
+      document: parse(/* GraphQL */ `
+        query {
+          node {
+            id
+          }
+        }
+      `),
+    })) as ExecutionResult;
+    expect(result.data).toEqual({ node: null });
+  });
+});

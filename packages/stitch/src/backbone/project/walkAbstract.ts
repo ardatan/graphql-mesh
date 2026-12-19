@@ -1,7 +1,11 @@
 import { isAbstractType, isObjectType } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import { getHydratedSlotSource } from '../execute/hydrateEventPayload.js';
-import { readRuntimeTypename, RUNTIME_TYPENAME } from '../execute/runtimeTypename.js';
+import {
+  copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
+  readRuntimeTypename,
+  RUNTIME_TYPENAME,
+} from '../execute/runtimeTypename.js';
 import { collectProjectionFields as collectProjectionFieldsImport } from '../plan/projection/collect.js';
 import type { ProjectionCollectedField } from '../plan/projection/types.js';
 import { isPlanResolvedField as isPlanResolvedFieldImport } from '../planResolvedFields.js';
@@ -25,6 +29,7 @@ const projectPlannedValue = projectPlannedValueImport;
 const collectProjectionFields = collectProjectionFieldsImport;
 const copyExternalObjectAnnotations = copyExternalObjectAnnotationsImport;
 const hasOwnAnnotation = hasOwnAnnotationImport;
+const copyRuntimeTypenameMeta = copyRuntimeTypenameMetaImport;
 
 export function projectAbstractObject(
   ctx: ProjectionWalkCtx,
@@ -132,6 +137,17 @@ export function projectAbstractObject(
   }
   if (!ctx.wireMode) {
     copyExternalObjectAnnotations(value, projected);
+  }
+  if (!ctx.wireMode && runtimeName != null) {
+    Object.defineProperty(projected, RUNTIME_TYPENAME, {
+      value: runtimeName,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!ctx.wireMode) {
+    copyRuntimeTypenameMeta(value as Record<string, unknown>, projected);
   }
   return projected;
 }

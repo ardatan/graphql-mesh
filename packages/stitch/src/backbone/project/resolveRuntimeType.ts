@@ -45,6 +45,9 @@ export function resolveConcreteObjectType(
   if (stored != null) {
     const t = ctx.schema.getType(stored);
     if (isObjectType(t)) {
+      if (possible && !possible.includes(stored)) {
+        return null;
+      }
       return t;
     }
     if (t == null) {

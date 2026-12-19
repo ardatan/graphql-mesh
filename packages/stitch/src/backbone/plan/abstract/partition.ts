@@ -216,6 +216,19 @@ export function partitionSelectionsForSubschema(
         [...reservationPath, responseKey],
         fragments,
       );
+      // Keep client reservations and also reserve keys on this local selection.
+      // Nested partitions that received a foreign reservation root must still
+      // see sibling `__typename: id` keys that the client path does not visit.
+      if (siblingReservationRoot != null) {
+        const localKeys = siblingOccurrenceNestedResponseKeys(
+          selectionSet.selections,
+          responseKey,
+          fragments,
+        );
+        for (const key of localKeys) {
+          keys.add(key);
+        }
+      }
       siblingReservedByKey.set(memoKey, keys);
     }
     return keys;

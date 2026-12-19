@@ -1,5 +1,6 @@
 import {
   concatAST,
+  defaultTypeResolver,
   extendSchema,
   getNamedType,
   GraphQLSchema,
@@ -8,6 +9,7 @@ import {
   isInterfaceType,
   isObjectType,
   isSpecifiedDirective,
+  isUnionType,
   Kind,
   specifiedDirectives,
   type DocumentNode,
@@ -15,6 +17,7 @@ import {
   type GraphQLFieldResolver,
   type GraphQLNamedType,
   type GraphQLObjectType,
+  type GraphQLTypeResolver,
 } from 'graphql';
 import {
   defaultMergedResolver as classicDefaultMergedResolverImport,
@@ -38,6 +41,10 @@ import { inspect, type IResolvers } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js';
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
+import {
+  enumerableTypenameIsClientResponse as enumerableTypenameIsClientResponseImport,
+  readRuntimeTypename as readRuntimeTypenameImport,
+} from './backbone/execute/runtimeTypename.js';
 import { isPlanResolvedField } from './backbone/planResolvedFields.js';
 import { installRootProxyingResolvers } from './backbone/rootProxyingResolvers.js';
 import { getStitchingInfo } from './getStitchingInfo.js';
@@ -218,6 +225,9 @@ export function stitchSchemas<TContext extends Record<string, any> = Record<stri
   // progressive-override metadata from stitch opts (federation no longer writes
   // these via schemaExtensions / post-hook mutation).
   applyProgressiveOverrideOpts(getStitchingInfo(schema), options);
+  // After onStitchedSchema: a replacement schema still needs resolveType to
+  // prefer RUNTIME_TYPENAME when the enumerable `__typename` key is client-owned.
+  wrapAbstractTypeResolversForClientOwnedTypename(schema);
 
   // Shared executor + root proxies (plan/locals from info.schema).
   return installRootProxyingResolvers(schema);
@@ -375,6 +385,63 @@ function needsClassicTypeMerging(info: {
     }
   }
   return false;
+}
+
+/**
+ * Prefer planner/runtime typename stamps when GraphQL.js completes an interface
+ * or union. Client-owned `__typename: id` occupies the enumerable key, so the
+ * default resolver must not treat that id as the abstract runtime type.
+ */
+function wrapAbstractTypeResolversForClientOwnedTypename(schema: GraphQLSchema): void {
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (type.name.startsWith('__')) {
+      continue;
+    }
+    if (!isInterfaceType(type) && !isUnionType(type)) {
+      continue;
+    }
+    const previous = type.resolveType;
+    const wrapped: GraphQLTypeResolver<any, any> = (value, context, info, abstractType) => {
+      if (value != null && typeof value === 'object' && !Array.isArray(value)) {
+        const stamped = readRuntimeTypenameImport(value as Record<string, unknown>);
+        if (typeof stamped === 'string') {
+          const concrete = schema.getType(stamped);
+          if (isObjectType(concrete) && schema.isSubType(abstractType, concrete)) {
+            return stamped;
+          }
+        }
+      }
+      const ownsClientTypename =
+        value != null &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        enumerableTypenameIsClientResponseImport(value as Record<string, unknown>);
+      if (typeof previous === 'function' && previous !== defaultTypeResolver) {
+        return previous(value, context, info, abstractType);
+      }
+      if (ownsClientTypename) {
+        for (const possible of schema.getPossibleTypes(type)) {
+          if (typeof possible.isTypeOf === 'function' && possible.isTypeOf(value, context, info)) {
+            return possible.name;
+          }
+        }
+        return undefined as any;
+      }
+      if (typeof previous === 'function') {
+        return previous(value, context, info, abstractType);
+      }
+      return defaultTypeResolver(value, context, info, abstractType);
+    };
+    try {
+      type.resolveType = wrapped;
+    } catch {
+      Object.defineProperty(type, 'resolveType', {
+        value: wrapped,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
 }
 
 /**

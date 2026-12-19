@@ -283,6 +283,15 @@ function mergeClientOwnedTypenameValues(target: unknown, source: unknown): unkno
         source[i] != null &&
         typeof source[i] === 'object'
       ) {
+        if (!Array.isArray(target[i]) && !Array.isArray(source[i])) {
+          const lt = readRuntimeTypename(target[i] as Record<string, unknown>);
+          const rt = readRuntimeTypename(source[i] as Record<string, unknown>);
+          if (lt != null && rt != null && lt !== rt) {
+            // Same first-writer guard as shareable list merge.
+            out[i] = target[i];
+            continue;
+          }
+        }
         out[i] = mergeClientOwnedTypenameValues(target[i], source[i]);
       } else {
         out[i] = source[i];
@@ -336,12 +345,12 @@ export function mergeRuntimeTypenameFrom(
   resolvedRuntime?: string | undefined,
   options?: MergeRuntimeTypenameOptions,
 ): void {
+  // Trust a planner/entity stamp or an explicit merge winner. Do not promote an
+  // unmarked enumerable `__typename` into RUNTIME_TYPENAME: abstract membership
+  // checks must still apply, and a client-owned key must not become the type.
   const runtime =
     (typeof resolvedRuntime === 'string' ? resolvedRuntime : undefined) ??
-    readStoredRuntimeTypename(source) ??
-    (!enumerableTypenameIsClientResponse(source) && typeof source.__typename === 'string'
-      ? source.__typename
-      : undefined);
+    readStoredRuntimeTypename(source);
 
   if (enumerableTypenameIsClientResponse(source)) {
     const bothObjects =

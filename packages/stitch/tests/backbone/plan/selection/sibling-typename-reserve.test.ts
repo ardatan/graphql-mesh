@@ -47,6 +47,13 @@ describe('partitionSelectionsForSubschema sibling typename reservation', () => {
         id: ID!
         title: String
         child: Child
+        author: Author
+      }
+      type Author {
+        profile: Profile
+      }
+      type Profile {
+        child: Child
       }
       type Child {
         id: ID!
@@ -326,5 +333,78 @@ describe('partitionSelectionsForSubschema sibling typename reservation', () => {
     expect(printed).toContain('__typename: id');
     expect(printed).toContain('x');
     expect(printed).toContain(`${STITCH_TYPENAME_RESPONSE_KEY}: __typename`);
+  });
+
+  it('keeps dependency-local sibling reservations when the client path is absent', () => {
+    const clientReservation: FieldNode[] = [
+      {
+        kind: Kind.FIELD,
+        name: { kind: Kind.NAME, value: 'book' },
+        selectionSet: {
+          kind: Kind.SELECTION_SET,
+          selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'title' } }],
+        },
+      },
+    ];
+    const depSelection: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [
+        {
+          kind: Kind.FIELD,
+          name: { kind: Kind.NAME, value: 'author' },
+          selectionSet: {
+            kind: Kind.SELECTION_SET,
+            selections: [
+              {
+                kind: Kind.FIELD,
+                name: { kind: Kind.NAME, value: 'profile' },
+                selectionSet: {
+                  kind: Kind.SELECTION_SET,
+                  selections: [
+                    {
+                      kind: Kind.FIELD,
+                      name: { kind: Kind.NAME, value: 'child' },
+                      selectionSet: {
+                        kind: Kind.SELECTION_SET,
+                        selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'x' } }],
+                      },
+                    },
+                    {
+                      kind: Kind.FIELD,
+                      name: { kind: Kind.NAME, value: 'child' },
+                      selectionSet: {
+                        kind: Kind.SELECTION_SET,
+                        selections: [
+                          {
+                            kind: Kind.FIELD,
+                            name: { kind: Kind.NAME, value: 'id' },
+                            alias: { kind: Kind.NAME, value: '__typename' },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const { available } = partitionSelectionsForSubschema(
+      subschema,
+      'Book',
+      depSelection,
+      planCtx,
+      undefined,
+      undefined,
+      undefined,
+      clientReservation,
+      [],
+    );
+    const printed = print(available[0] as FieldNode).replace(/\s+/g, ' ');
+    expect(printed).toContain('__typename: id');
+    expect(printed).toContain(`${STITCH_TYPENAME_RESPONSE_KEY}: __typename`);
+    expect(printed).not.toMatch(/child \{\s*__typename\s+x/);
   });
 });

@@ -136,4 +136,25 @@ describe('mergeRootValues typename restore', () => {
     expect(readRuntimeTypename(child)).toBe('User');
     expect((child as Record<PropertyKey, unknown>)[CLIENT_OWNED_TYPENAME_KEY]).toBe(true);
   });
+
+  it('does not promote an unmarked __typename string onto RUNTIME_TYPENAME', () => {
+    const target: Record<string, unknown> = { id: 'n1' };
+    mergeRuntimeTypenameFrom(target, { __typename: 'Admin', id: 'n1' });
+    expect((target as Record<PropertyKey, unknown>)[RUNTIME_TYPENAME]).toBeUndefined();
+    expect(target.__typename).toBeUndefined();
+  });
+
+  it('keeps the first list element when client-owned nested runtime types disagree', () => {
+    const parent = stampClientOwned(stampRuntime({ id: '1' }, 'Node'), {
+      items: [stampRuntime({ a: 'A', __typename: 'User' }, 'User')],
+    });
+    const entity = stampClientOwned(stampRuntime({ id: '1' }, 'Node'), {
+      items: [stampRuntime({ b: 'B', __typename: 'Admin' }, 'Admin')],
+    });
+    mergeRuntimeTypenameFrom(parent, entity, 'Node');
+    const items = (parent.__typename as { items: Array<Record<string, unknown>> }).items;
+    expect(items[0]).toMatchObject({ a: 'A', __typename: 'User' });
+    expect(items[0]!.b).toBeUndefined();
+    expect(readRuntimeTypename(items[0]!)).toBe('User');
+  });
 });
