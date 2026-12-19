@@ -39,6 +39,9 @@ function isRequestUnderRoot(requestUrl: string, root: string): boolean {
     }
     const requestPath = stripTrailingSlashes(request.pathname) || '/';
     const rootPath = stripTrailingSlashes(base.pathname) || '/';
+    if (rootPath === '/') {
+      return true;
+    }
     return requestPath === rootPath || requestPath.startsWith(`${rootPath}/`);
   } catch {
     const request = stripTrailingSlashes(stripQueryAndHash(String(requestUrl)));
@@ -87,9 +90,12 @@ export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf
  * root. `endpoint` is both the token Fetch URL and that traffic scope.
  *
  * Caches the token for mutating calls. On 403 with `X-CSRF-Token: Required`
- * (session / token expiry), clears the cache only when the challenged token is
- * still the cached token, fetches a fresh token, and retries the upstream
- * request once (body is buffered so the retry can resend).
+ * (session / token expiry), reuses a different cached token only when the cache
+ * changed during that attempt; otherwise fetches a fresh token and retries the
+ * upstream request once (body is buffered so the retry can resend).
+ *
+ * The wrapped fetch re-checks the final URL and headers so a later hook that
+ * rewrites them cannot skip CSRF or apply an earlier root.
  *
  * Scope one plugin instance to one SAP service root and one credential context.
  */
@@ -158,19 +164,24 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     headers: Record<string, string>,
     force = false,
     staleToken?: string,
+    cacheBeforeAttempt?: CsrfEntry,
   ) {
     if (!force && cached?.token && cached.root === root) {
       return cached;
     }
     if (force) {
-      if (cached?.token && cached.root === root && staleToken && cached.token !== staleToken) {
-        // A later request already refreshed. Keep the newer shared token.
+      if (
+        cached?.token &&
+        cached.root === root &&
+        staleToken &&
+        cached !== cacheBeforeAttempt &&
+        cached.token !== staleToken
+      ) {
+        // Cache was replaced during this attempt. Reuse that entry.
         return cached;
       }
-      // Drop the stale cached token but keep a suitable in-flight refresh.
-      if (!cached || cached.token === staleToken || cached.root !== root) {
-        cached = undefined;
-      }
+      // Cache did not change, or still holds the challenged token. Refresh.
+      cached = undefined;
     }
     let inflight = inflightByRoot.get(root);
     if (!inflight) {
@@ -214,14 +225,9 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
   }
 
   return {
-    onFetch({ url, options, fetchFn, setFetchFn }) {
+    onFetch({ options, fetchFn, setFetchFn }) {
       const method = (options.method || 'GET').toUpperCase();
       if (!MUTATING.has(method)) {
-        return;
-      }
-      const requestUrl = String(url);
-      const root = csrfRootFromRequestUrl(requestUrl);
-      if (!isRequestUnderRoot(requestUrl, root)) {
         return;
       }
       // Hive / Mesh fetch hooks pass context + info; DOM `fetch` typings do not.
@@ -233,10 +239,23 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       ) => ReturnType<typeof fetch>;
       const innerFetch = fetchFn as HookFetch;
 
+      // Wrap every mutating fetch. A later hook can rewrite URL or headers, so
+      // scope and root are decided from the final request, not the hook-time URL.
       setFetchFn(async (hookRequestUrl, requestOptions, context, info) => {
+        const finalUrl = String(hookRequestUrl);
+        const finalMethod = (requestOptions?.method || method || 'GET').toUpperCase();
+        if (!MUTATING.has(finalMethod)) {
+          return innerFetch(finalUrl, requestOptions, context, info);
+        }
+        const root = csrfRootFromRequestUrl(finalUrl);
+        if (!isRequestUnderRoot(finalUrl, root)) {
+          return innerFetch(finalUrl, requestOptions, context, info);
+        }
+
         const signal = requestOptions?.signal;
         const buffered = await bufferFetchBody(requestOptions || {}, signal);
         const headers = headerRecord(buffered.headers);
+        const cacheBeforeAttempt = cached;
         const existing = readCsrfHeader(headers);
         const entry =
           existing && !/^(fetch|required)$/i.test(String(existing))
@@ -247,20 +266,27 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
           ...buffered,
           headers: applyCsrfHeaders(headers, entry),
         };
-        const response = await innerFetch(String(hookRequestUrl), withToken, context, info);
+        const response = await innerFetch(finalUrl, withToken, context, info);
         if (!isSapODataCsrfChallenge(response, headerName)) {
           return response;
         }
 
         cancelResponseBody(response);
 
-        // Session / token expiry: refresh only if this challenged token is still cached.
+        // Reuse a different cached token only if the cache changed during this attempt.
         const fresh = await raceAbort(
-          ensureToken(innerFetch as typeof fetch, root, headers, true, entry.token),
+          ensureToken(
+            innerFetch as typeof fetch,
+            root,
+            headers,
+            true,
+            entry.token,
+            cacheBeforeAttempt,
+          ),
           signal,
         );
         return innerFetch(
-          String(hookRequestUrl),
+          finalUrl,
           {
             ...buffered,
             headers: applyCsrfHeaders(headers, fresh),
