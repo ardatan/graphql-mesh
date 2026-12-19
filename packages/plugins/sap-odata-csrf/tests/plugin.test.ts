@@ -294,4 +294,145 @@ describe('useSapODataCsrf', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(fetchRoots).toEqual(['not-a-url']);
   });
+
+  it('skips mutating requests whose URL is not under the configured SAP root', async () => {
+    const calls: Array<{ url: string; token?: string | null; cookie?: string | null }> = [];
+    const upstream: typeof fetch = (async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        token: headers.get('x-csrf-token'),
+        cookie: headers.get('cookie'),
+      });
+      if (
+        (init?.method || 'GET').toUpperCase() === 'GET' &&
+        headers.get('x-csrf-token') === 'Fetch'
+      ) {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'x-csrf-token': 'token-1',
+            'set-cookie': 'SAP_SESSIONID=sap; path=/',
+          },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ endpoint: ROOT }).onFetch as any,
+    ]);
+
+    const other = await fetchFn('http://other.example/write', {
+      method: 'POST',
+      body: 'x',
+      headers: {
+        authorization: 'Bearer other',
+        cookie: 'other=1',
+      },
+    });
+    expect(other.status).toBe(200);
+    expect(calls).toEqual([{ url: 'http://other.example/write', token: null, cookie: 'other=1' }]);
+    expect(calls.some(c => c.url === ROOT)).toBe(false);
+
+    expect((await fetchFn(BATCH, { method: 'POST', body: 'x' })).status).toBe(200);
+    expect(calls.some(c => c.url === ROOT && c.token === 'Fetch')).toBe(true);
+    expect(calls.some(c => c.url === BATCH && c.token === 'token-1')).toBe(true);
+  });
+
+  it('does not evict a newer cached token when a late challenge arrives', async () => {
+    const valid = new Set<string>();
+    let nextToken = 0;
+    let fetchCount = 0;
+    let mutatingCount = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET' && headers.get('x-csrf-token') === 'Fetch') {
+        fetchCount += 1;
+        nextToken += 1;
+        const token = `token-${nextToken}`;
+        valid.clear();
+        valid.add(token);
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': token } });
+      }
+      mutatingCount += 1;
+      if (mutatingCount === 1) {
+        await firstGate;
+        return new Response('csrf', {
+          status: 403,
+          headers: { 'x-csrf-token': 'Required' },
+        });
+      }
+      const token = headers.get('x-csrf-token') || '';
+      if (!valid.has(token)) {
+        return new Response('csrf', {
+          status: 403,
+          headers: { 'x-csrf-token': 'Required' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf().onFetch as any,
+    ]);
+
+    const first = fetchFn(BATCH, { method: 'POST', body: '1' });
+    while (mutatingCount < 1) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    valid.clear();
+    expect((await fetchFn(BATCH, { method: 'POST', body: '2' })).status).toBe(200);
+    expect(fetchCount).toBe(2);
+    releaseFirst();
+    expect((await first).status).toBe(200);
+    expect(fetchCount).toBe(2);
+  });
+
+  it('writes a custom CSRF header and the standard X-CSRF-Token together', async () => {
+    const mutating: Array<Record<string, string | null>> = [];
+    const upstream: typeof fetch = (async (_input: any, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'GET') {
+        expect(headers.get('x-custom-csrf')).toBe('Fetch');
+        expect(headers.get('x-csrf-token')).toBe('Fetch');
+        return new Response(null, { status: 200, headers: { 'x-csrf-token': 'token-fresh' } });
+      }
+      mutating.push({
+        custom: headers.get('x-custom-csrf'),
+        standard: headers.get('x-csrf-token'),
+      });
+      if (headers.get('x-csrf-token') !== 'token-fresh') {
+        return new Response('csrf', {
+          status: 403,
+          headers: { 'x-csrf-token': 'Required' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const fetchFn = wrapFetchWithHooks([
+      csrfFetchPlugin(upstream).onFetch,
+      useSapODataCsrf({ headerName: 'x-custom-csrf' }).onFetch as any,
+    ]);
+
+    const res = await fetchFn(BATCH, {
+      method: 'POST',
+      body: 'x',
+      headers: { 'x-csrf-token': 'token-stale' },
+    });
+    expect(res.status).toBe(200);
+    expect(mutating[0]).toEqual({ custom: 'token-stale', standard: 'token-stale' });
+    expect(mutating.at(-1)).toEqual({ custom: 'token-fresh', standard: 'token-fresh' });
+  });
 });

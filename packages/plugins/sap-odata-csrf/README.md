@@ -12,6 +12,11 @@
 Hive Gateway plugin that fetches a SAP Gateway CSRF token, attaches it to mutating OData calls
 (including `POST /$batch`), and retries once after `403` with `X-CSRF-Token: Required`.
 
+Hive Gateway `onFetch` sees every upstream fetch. Register this plugin only for the SAP service it
+should protect. `endpoint` is the token Fetch URL and the traffic scope: mutating requests whose URL
+is not under that root are left unchanged. Omitting `endpoint` derives the root from each request
+URL.
+
 Scope one plugin instance to one SAP service root and one credential context.
 
 CSRF stays out of the OData loader and Connect transport.

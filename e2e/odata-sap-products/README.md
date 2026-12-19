@@ -3,8 +3,10 @@
 Connectors-path coverage for parentheses entity keys, multipart `$batch`, and
 `@graphql-mesh/plugin-sap-odata-csrf` against [mock-sap](https://pypi.org/project/mock-sap/)
 `0.23.0` (`python:3.12-slim`; no published Hub image). The plugin refreshes the CSRF token on `403`
-with `X-CSRF-Token: Required` (session expiry) and retries the upstream call once. Scope one plugin
-instance to one SAP service root and one credential context.
+with `X-CSRF-Token: Required` (session expiry) and retries the upstream call once. Hive Gateway
+`onFetch` sees every upstream fetch. Pass `endpoint` to scope CSRF to that SAP root; requests whose
+URL is not under the root are left unchanged. Scope one plugin instance to one SAP service root and
+one credential context.
 
 ```sh
 npm i @graphql-mesh/plugin-sap-odata-csrf

@@ -65,7 +65,9 @@ A naive forever-cache of the token fails after SAP session expiry: mutating call
 with `X-CSRF-Token: Required` until process restart. The plugin clears the cache on that challenge,
 fetches a fresh token, and retries the upstream request **once** (request body buffered so the retry
 can resend). Scope one plugin instance to one SAP service root and one credential context. Do not
-share an instance across SAP sessions on a multi-tenant Gateway.
+share an instance across SAP sessions on a multi-tenant Gateway. Hive Gateway `onFetch` sees every
+upstream fetch. `endpoint` is the token Fetch URL and the traffic scope: mutating requests whose URL
+is not under that SAP root are left unchanged.
 
 ```sh
 npm i @graphql-mesh/plugin-sap-odata-csrf

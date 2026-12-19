@@ -11,6 +11,7 @@ import {
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MERGE']);
 const SLASH = 0x2f;
+const STANDARD_CSRF_HEADER = 'x-csrf-token';
 
 /** Linear trailing-slash strip. `/\/+$/` is polynomial on long slash runs. */
 function stripTrailingSlashes(value: string): string {
@@ -21,8 +22,37 @@ function stripTrailingSlashes(value: string): string {
   return end === value.length ? value : value.slice(0, end);
 }
 
+function stripQueryAndHash(value: string): string {
+  const hash = value.indexOf('#');
+  const withoutHash = hash === -1 ? value : value.slice(0, hash);
+  const query = withoutHash.indexOf('?');
+  return query === -1 ? withoutHash : withoutHash.slice(0, query);
+}
+
+/** True when `requestUrl` is the SAP root or a path under it. */
+function isRequestUnderRoot(requestUrl: string, root: string): boolean {
+  try {
+    const request = new URL(requestUrl);
+    const base = new URL(root);
+    if (request.origin !== base.origin) {
+      return false;
+    }
+    const requestPath = stripTrailingSlashes(request.pathname) || '/';
+    const rootPath = stripTrailingSlashes(base.pathname) || '/';
+    return requestPath === rootPath || requestPath.startsWith(`${rootPath}/`);
+  } catch {
+    const request = stripTrailingSlashes(stripQueryAndHash(String(requestUrl)));
+    const normalizedRoot = stripTrailingSlashes(root);
+    return request === normalizedRoot || request.startsWith(`${normalizedRoot}/`);
+  }
+}
+
 export type SapODataCsrfOptions = {
-  /** Service root for `X-CSRF-Token: Fetch`. Omitting derives it (strips `/$batch`). */
+  /**
+   * SAP service root used for `X-CSRF-Token: Fetch` and as the traffic scope.
+   * Mutating requests whose URL is not under this root are left unchanged.
+   * Omitting derives the root from each request URL (strips `/$batch`).
+   */
   endpoint?: string;
   /** @default 'x-csrf-token' */
   headerName?: string;
@@ -52,18 +82,45 @@ export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf
  * Hive Gateway `onFetch` plugin for SAP Gateway CSRF.
  * Not part of the OData loader or Connect transport.
  *
+ * Hive Gateway `onFetch` sees every upstream fetch. This plugin applies CSRF
+ * only to mutating requests whose URL is under the configured or derived SAP
+ * root. `endpoint` is both the token Fetch URL and that traffic scope.
+ *
  * Caches the token for mutating calls. On 403 with `X-CSRF-Token: Required`
- * (session / token expiry), clears the cache, fetches a fresh token, and
- * retries the upstream request once (body is buffered so the retry can resend).
+ * (session / token expiry), clears the cache only when the challenged token is
+ * still the cached token, fetches a fresh token, and retries the upstream
+ * request once (body is buffered so the retry can resend).
  *
  * Scope one plugin instance to one SAP service root and one credential context.
  */
 export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
-  const headerName = opts.headerName || 'x-csrf-token';
+  const headerName = opts.headerName || STANDARD_CSRF_HEADER;
   const configuredEndpoint = opts.endpoint ? stripTrailingSlashes(opts.endpoint) : undefined;
   const tokenFetchTimeoutMs = opts.tokenFetchTimeoutMs ?? 30_000;
   let cached: CsrfEntry | undefined;
   const inflightByRoot = new Map<string, Promise<CsrfEntry>>();
+
+  function csrfHeaderNames(): string[] {
+    if (headerName.toLowerCase() === STANDARD_CSRF_HEADER) {
+      return [headerName];
+    }
+    return [headerName, STANDARD_CSRF_HEADER];
+  }
+
+  function readCsrfHeader(headers: Record<string, string>): string | undefined {
+    return (
+      getHeaderCaseInsensitive(headers, headerName) ||
+      getHeaderCaseInsensitive(headers, STANDARD_CSRF_HEADER)
+    );
+  }
+
+  function setCsrfHeaders(headers: Record<string, string>, value: string): Record<string, string> {
+    let next = headers;
+    for (const name of csrfHeaderNames()) {
+      next = setHeaderCaseInsensitive(next, name, value);
+    }
+    return next;
+  }
 
   function csrfRootFromRequestUrl(requestUrl: string): string {
     if (configuredEndpoint) {
@@ -84,7 +141,7 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     headers: Record<string, string>,
     entry: CsrfEntry,
   ): Record<string, string> {
-    let next = setHeaderCaseInsensitive(headers, headerName, entry.token);
+    let next = setCsrfHeaders(headers, entry.token);
     if (entry.cookie) {
       const existingCookie = getHeaderCaseInsensitive(next, 'cookie');
       const merged = mergeCookieHeader(existingCookie, entry.cookie);
@@ -100,13 +157,20 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
     root: string,
     headers: Record<string, string>,
     force = false,
+    staleToken?: string,
   ) {
     if (!force && cached?.token && cached.root === root) {
       return cached;
     }
     if (force) {
+      if (cached?.token && cached.root === root && staleToken && cached.token !== staleToken) {
+        // A later request already refreshed. Keep the newer shared token.
+        return cached;
+      }
       // Drop the stale cached token but keep a suitable in-flight refresh.
-      cached = undefined;
+      if (!cached || cached.token === staleToken || cached.root !== root) {
+        cached = undefined;
+      }
     }
     let inflight = inflightByRoot.get(root);
     if (!inflight) {
@@ -116,7 +180,7 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
         // shared work its own deadline so abandoned acquisitions clear.
         const res = await fetchFn(root, {
           method: 'GET',
-          headers: setHeaderCaseInsensitive(headers, headerName, 'Fetch'),
+          headers: setCsrfHeaders(headers, 'Fetch'),
           signal: AbortSignal.timeout(tokenFetchTimeoutMs),
         });
         const token = res.headers.get(headerName) || res.headers.get('X-CSRF-Token');
@@ -155,7 +219,11 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       if (!MUTATING.has(method)) {
         return;
       }
-      const root = csrfRootFromRequestUrl(String(url));
+      const requestUrl = String(url);
+      const root = csrfRootFromRequestUrl(requestUrl);
+      if (!isRequestUnderRoot(requestUrl, root)) {
+        return;
+      }
       // Hive / Mesh fetch hooks pass context + info; DOM `fetch` typings do not.
       type HookFetch = (
         input: string,
@@ -165,13 +233,11 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
       ) => ReturnType<typeof fetch>;
       const innerFetch = fetchFn as HookFetch;
 
-      setFetchFn(async (requestUrl, requestOptions, context, info) => {
+      setFetchFn(async (hookRequestUrl, requestOptions, context, info) => {
         const signal = requestOptions?.signal;
         const buffered = await bufferFetchBody(requestOptions || {}, signal);
         const headers = headerRecord(buffered.headers);
-        const existing =
-          getHeaderCaseInsensitive(headers, headerName) ||
-          getHeaderCaseInsensitive(headers, 'X-CSRF-Token');
+        const existing = readCsrfHeader(headers);
         const entry =
           existing && !/^(fetch|required)$/i.test(String(existing))
             ? ({ token: String(existing), root } satisfies CsrfEntry)
@@ -181,20 +247,20 @@ export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
           ...buffered,
           headers: applyCsrfHeaders(headers, entry),
         };
-        const response = await innerFetch(String(requestUrl), withToken, context, info);
+        const response = await innerFetch(String(hookRequestUrl), withToken, context, info);
         if (!isSapODataCsrfChallenge(response, headerName)) {
           return response;
         }
 
         cancelResponseBody(response);
 
-        // Session / token expiry: drop cache, fetch a fresh token, retry once.
+        // Session / token expiry: refresh only if this challenged token is still cached.
         const fresh = await raceAbort(
-          ensureToken(innerFetch as typeof fetch, root, headers, true),
+          ensureToken(innerFetch as typeof fetch, root, headers, true, entry.token),
           signal,
         );
         return innerFetch(
-          String(requestUrl),
+          String(hookRequestUrl),
           {
             ...buffered,
             headers: applyCsrfHeaders(headers, fresh),
