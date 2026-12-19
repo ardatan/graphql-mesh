@@ -1,0 +1,46 @@
+<p align="center">
+  <a href="https://graphql-mesh.dev">
+    <img src="https://graphql-mesh.dev/logo.svg" height="80" alt="GraphQL Mesh" />
+  </a>
+</p>
+
+# `@graphql-mesh/plugin-sap-odata-csrf`
+
+[![npm version](https://img.shields.io/npm/v/@graphql-mesh/plugin-sap-odata-csrf.svg)](https://www.npmjs.com/package/@graphql-mesh/plugin-sap-odata-csrf)
+[![license](https://img.shields.io/npm/l/@graphql-mesh/plugin-sap-odata-csrf.svg)](https://github.com/ardatan/graphql-mesh/blob/master/LICENSE)
+
+Hive Gateway plugin that fetches a SAP Gateway CSRF token, attaches it to mutating OData calls
+(including `POST /$batch`), and retries once after `403` with `X-CSRF-Token: Required`.
+
+Scope one plugin instance to one SAP service root and one credential context.
+
+CSRF stays out of the OData loader and Connect transport.
+
+## Installation
+
+```bash
+npm i @graphql-mesh/plugin-sap-odata-csrf
+# or
+pnpm add @graphql-mesh/plugin-sap-odata-csrf
+```
+
+## Usage
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+import { useSapODataCsrf } from '@graphql-mesh/plugin-sap-odata-csrf'
+
+export const gatewayConfig = defineConfig({
+  plugins: () => [
+    useSapODataCsrf({
+      endpoint: 'https://host/sap/opu/odata4/sap/api_product/srvd_a2x/sap/api_product/0001'
+    })
+  ]
+})
+```
+
+## Documentation
+
+- [S/4HANA-like OData product service](https://graphql-mesh.dev/v2/examples/sap-s4-odata)
+- [GitHub repository](https://github.com/ardatan/graphql-mesh)
+- [Issue tracker](https://github.com/ardatan/graphql-mesh/issues)

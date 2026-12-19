@@ -1,0 +1,200 @@
+import type { GatewayPlugin } from '@graphql-hive/gateway';
+import { raceAbort } from './abort.js';
+import { bufferFetchBody } from './buffer.js';
+import {
+  cancelResponseBody,
+  getHeaderCaseInsensitive,
+  headerRecord,
+  mergeCookieHeader,
+  setHeaderCaseInsensitive,
+} from './headers.js';
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MERGE']);
+
+export type SapODataCsrfOptions = {
+  /** Service root for `X-CSRF-Token: Fetch`. Omitting derives it (strips `/$batch`). */
+  endpoint?: string;
+  /** @default 'x-csrf-token' */
+  headerName?: string;
+  /**
+   * Independent deadline for the shared CSRF token Fetch (ms).
+   * Caller abort does not cancel that Fetch; this bound clears abandoned work.
+   * @default 30000
+   */
+  tokenFetchTimeoutMs?: number;
+};
+
+type CsrfEntry = { token: string; cookie?: string; root: string };
+
+/**
+ * SAP Gateway CSRF challenge: HTTP 403 with `X-CSRF-Token: Required`
+ * (or the configured header name). Used after session / token expiry.
+ */
+export function isSapODataCsrfChallenge(response: Response, headerName = 'x-csrf-token'): boolean {
+  if (response.status !== 403) {
+    return false;
+  }
+  const value = response.headers.get(headerName) || response.headers.get('X-CSRF-Token') || '';
+  return /^required$/i.test(value.trim());
+}
+
+/**
+ * Hive Gateway `onFetch` plugin for SAP Gateway CSRF.
+ * Not part of the OData loader or Connect transport.
+ *
+ * Caches the token for mutating calls. On 403 with `X-CSRF-Token: Required`
+ * (session / token expiry), clears the cache, fetches a fresh token, and
+ * retries the upstream request once (body is buffered so the retry can resend).
+ *
+ * Scope one plugin instance to one SAP service root and one credential context.
+ */
+export function useSapODataCsrf(opts: SapODataCsrfOptions = {}): GatewayPlugin {
+  const headerName = opts.headerName || 'x-csrf-token';
+  const configuredEndpoint = opts.endpoint?.replace(/\/+$/, '');
+  const tokenFetchTimeoutMs = opts.tokenFetchTimeoutMs ?? 30_000;
+  let cached: CsrfEntry | undefined;
+  const inflightByRoot = new Map<string, Promise<CsrfEntry>>();
+
+  function csrfRootFromRequestUrl(requestUrl: string): string {
+    if (configuredEndpoint) {
+      return configuredEndpoint;
+    }
+    try {
+      const u = new URL(requestUrl);
+      u.pathname = u.pathname.replace(/\/\$batch\/?$/i, '');
+      u.search = '';
+      u.hash = '';
+      return u.toString().replace(/\/+$/, '');
+    } catch {
+      return String(requestUrl)
+        .replace(/\/\$batch\/?$/i, '')
+        .replace(/\/+$/, '');
+    }
+  }
+
+  function applyCsrfHeaders(
+    headers: Record<string, string>,
+    entry: CsrfEntry,
+  ): Record<string, string> {
+    let next = setHeaderCaseInsensitive(headers, headerName, entry.token);
+    if (entry.cookie) {
+      const existingCookie = getHeaderCaseInsensitive(next, 'cookie');
+      const merged = mergeCookieHeader(existingCookie, entry.cookie);
+      if (merged) {
+        next = setHeaderCaseInsensitive(next, 'cookie', merged);
+      }
+    }
+    return next;
+  }
+
+  async function ensureToken(
+    fetchFn: typeof fetch,
+    root: string,
+    headers: Record<string, string>,
+    force = false,
+  ) {
+    if (!force && cached?.token && cached.root === root) {
+      return cached;
+    }
+    if (force) {
+      // Drop the stale cached token but keep a suitable in-flight refresh.
+      cached = undefined;
+    }
+    let inflight = inflightByRoot.get(root);
+    if (!inflight) {
+      const pending = (async () => {
+        // Token Fetch is not tied to a caller AbortSignal so one waiter's cancel
+        // does not abort refresh for other waiters on the same root. Give the
+        // shared work its own deadline so abandoned acquisitions clear.
+        const res = await fetchFn(root, {
+          method: 'GET',
+          headers: setHeaderCaseInsensitive(headers, headerName, 'Fetch'),
+          signal: AbortSignal.timeout(tokenFetchTimeoutMs),
+        });
+        const token = res.headers.get(headerName) || res.headers.get('X-CSRF-Token');
+        if (!token || /^(fetch|required)$/i.test(token)) {
+          cancelResponseBody(res);
+          throw new Error(`SAP OData CSRF fetch did not return ${headerName} from ${root}`);
+        }
+        const setCookie =
+          typeof (res.headers as { getSetCookie?: () => string[] }).getSetCookie === 'function'
+            ? (res.headers as { getSetCookie: () => string[] })
+                .getSetCookie()
+                .map(c => c.split(';')[0])
+            : [res.headers.get('set-cookie')?.split(';')[0]].filter(Boolean);
+        // Headers alone are enough; release the token GET body promptly.
+        cancelResponseBody(res);
+        cached = {
+          token,
+          cookie: setCookie.length ? setCookie.join('; ') : undefined,
+          root,
+        };
+        return cached;
+      })().finally(() => {
+        if (inflightByRoot.get(root) === pending) {
+          inflightByRoot.delete(root);
+        }
+      });
+      inflightByRoot.set(root, pending);
+      inflight = pending;
+    }
+    return inflight;
+  }
+
+  return {
+    onFetch({ url, options, fetchFn, setFetchFn }) {
+      const method = (options.method || 'GET').toUpperCase();
+      if (!MUTATING.has(method)) {
+        return;
+      }
+      const root = csrfRootFromRequestUrl(String(url));
+      // Hive / Mesh fetch hooks pass context + info; DOM `fetch` typings do not.
+      type HookFetch = (
+        input: string,
+        init?: RequestInit,
+        context?: unknown,
+        info?: unknown,
+      ) => ReturnType<typeof fetch>;
+      const innerFetch = fetchFn as HookFetch;
+
+      setFetchFn(async (requestUrl, requestOptions, context, info) => {
+        const signal = requestOptions?.signal;
+        const buffered = await bufferFetchBody(requestOptions || {}, signal);
+        const headers = headerRecord(buffered.headers);
+        const existing =
+          getHeaderCaseInsensitive(headers, headerName) ||
+          getHeaderCaseInsensitive(headers, 'X-CSRF-Token');
+        const entry =
+          existing && !/^(fetch|required)$/i.test(String(existing))
+            ? ({ token: String(existing), root } satisfies CsrfEntry)
+            : await raceAbort(ensureToken(innerFetch as typeof fetch, root, headers), signal);
+
+        const withToken = {
+          ...buffered,
+          headers: applyCsrfHeaders(headers, entry),
+        };
+        const response = await innerFetch(String(requestUrl), withToken, context, info);
+        if (!isSapODataCsrfChallenge(response, headerName)) {
+          return response;
+        }
+
+        cancelResponseBody(response);
+
+        // Session / token expiry: drop cache, fetch a fresh token, retry once.
+        const fresh = await raceAbort(
+          ensureToken(innerFetch as typeof fetch, root, headers, true),
+          signal,
+        );
+        return innerFetch(
+          String(requestUrl),
+          {
+            ...buffered,
+            headers: applyCsrfHeaders(headers, fresh),
+          },
+          context,
+          info,
+        );
+      });
+    },
+  };
+}
