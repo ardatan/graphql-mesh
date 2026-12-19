@@ -399,11 +399,13 @@ test('website workflow sets SITE_URL to production on master and to the PR previ
   const entry = /SITE_URL:([\s\S]*?\}\})/.exec(workflow);
   assert.ok(entry, 'expected a SITE_URL entry in website.yml');
   const expression = entry[1].replace(/\s+/g, ' ');
-  assert.match(expression, /github\.ref == 'refs\/heads\/master' && 'https:\/\/graphql-mesh\.dev'/);
+  assert.match(expression, /github\.event_name == 'pull_request'/);
   assert.match(
     expression,
     /format\('https:\/\/pr-\{0\}\.graphql-mesh-ai3\.pages\.dev', github\.event\.pull_request\.number\)/,
   );
+  assert.match(expression, /\|\| 'https:\/\/graphql-mesh\.dev'/);
+  assert.doesNotMatch(expression, /github\.ref == 'refs\/heads\/master'/);
   assert.doesNotMatch(expression, /\|\| ''/);
 });
 
@@ -496,8 +498,13 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
   assert.match(websiteWorkflow, /workflow_run\.run_attempt/);
   assert.match(websiteWorkflow, /actions\/runs\/\$\{RUN_ID\}\/attempts\/\$\{RUN_ATTEMPT\}\/jobs/);
   assert.match(websiteWorkflow, /workflow_run\.conclusion == 'cancelled'/);
-  assert.match(websiteWorkflow, /workflow_run\.created_at/);
+  assert.match(websiteWorkflow, /published_at/);
+  assert.match(websiteWorkflow, /run_started_at/);
   assert.match(websiteWorkflow, /mesh-aggregate:/);
+  assert.match(
+    websiteWorkflow,
+    /github\.event_name == 'pull_request' && github\.sha \|\| 'master'/,
+  );
   const detailPage = fs.readFileSync(
     path.resolve(__dirname, '../src/app/changelogs/[...slug]/page.tsx'),
     'utf8',

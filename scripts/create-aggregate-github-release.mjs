@@ -130,19 +130,31 @@ export function listItemContentIndent(line, currentListIndent = null) {
  *     indentText: string,
  *   } | null,
  *   listIndent: number | null,
+ *   listStack?: number[],
  * }} state
  * @param {string} line
  */
 export function advanceChangelogScan(state, line) {
   const blank = line.trim() === '';
   const indent = leadingIndentColumns(line);
+  if (!state.listStack) state.listStack = state.listIndent == null ? [] : [state.listIndent];
+
+  const syncListIndent = () => {
+    state.listIndent = state.listStack.length ? state.listStack[state.listStack.length - 1] : null;
+  };
+  const popListsBelow = contentIndent => {
+    while (state.listStack.length && contentIndent < state.listStack[state.listStack.length - 1]) {
+      state.listStack.pop();
+    }
+    syncListIndent();
+  };
 
   if (state.openFence) {
     // List-scoped fences end when their containing list ends. Process the
     // exiting line again as ordinary block context (e.g. a version heading).
     if (state.openFence.listIndent != null && !blank && indent < state.openFence.listIndent) {
       state.openFence = null;
-      state.listIndent = null;
+      popListsBelow(indent);
     } else {
       // Closing indent is frozen at open time so fence contents cannot raise it.
       const closer = parseFenceLine(line, state.openFence.maxCloseIndent);
@@ -160,9 +172,15 @@ export function advanceChangelogScan(state, line) {
 
   const itemIndent = listItemContentIndent(line, state.listIndent);
   if (itemIndent != null) {
-    state.listIndent = itemIndent;
-  } else if (!blank && state.listIndent != null && indent < state.listIndent) {
-    state.listIndent = null;
+    while (state.listStack.length && state.listStack[state.listStack.length - 1] > itemIndent) {
+      state.listStack.pop();
+    }
+    if (!state.listStack.length || state.listStack[state.listStack.length - 1] < itemIndent) {
+      state.listStack.push(itemIndent);
+    }
+    syncListIndent();
+  } else if (!blank) {
+    popListsBelow(indent);
   }
 
   // Top-level fences: 0-3 spaces. List-item fences: up to content indent + 3.
@@ -242,7 +260,17 @@ export function getChangelogEntry(changelog, version) {
       break;
     }
   }
-  return { content: lines.slice(start, end).join('\n').trim() };
+  return { content: trimBlankEdges(lines.slice(start, end).join('\n')) };
+}
+
+/**
+ * Drop surrounding blank lines and keep the first content line's indentation.
+ * @param {string} content
+ */
+function trimBlankEdges(content) {
+  return String(content)
+    .replace(/^(?:[ \t]*\r?\n)+/, '')
+    .replace(/(?:\r?\n[ \t]*)+$/, '');
 }
 
 /**
@@ -286,8 +314,12 @@ export function clipReleaseBody(body, limit = GITHUB_RELEASE_BODY_SOFT_LIMIT) {
   const notice = `\n\n---\n\n${RELEASE_BODY_TRUNCATION_NOTICE}\n`;
   const budget = Math.max(0, limit - notice.length);
   let clippedBody = body.slice(0, budget);
-  // Prefer cutting on a section boundary when possible.
-  const lastSection = clippedBody.lastIndexOf('\n## ');
+  // Prefer cutting on a section boundary when possible. A `## ` line inside
+  // an open fence is not a section boundary.
+  let lastSection = clippedBody.lastIndexOf('\n## ');
+  while (lastSection > 0 && openFenceAtEnd(clippedBody.slice(0, lastSection)) != null) {
+    lastSection = clippedBody.lastIndexOf('\n## ', lastSection - 1);
+  }
   if (lastSection > budget * 0.5) {
     clippedBody = clippedBody.slice(0, lastSection).trimEnd();
   } else {
@@ -337,9 +369,17 @@ export async function buildAggregateReleaseBody(published, workspace) {
     if (!entry) {
       throw new Error(`Could not find changelog entry for ${name}@${version}`);
     }
-    sections.push(`## ${name}@${version}\n\n${entry.content}`);
+    sections.push(`## ${name}@${version}\n\n${closeOpenFence(entry.content)}`);
   }
   return sections.join('\n\n');
+}
+
+/**
+ * Close a fence that is still open at the end of a changelog entry.
+ * @param {string} content
+ */
+export function closeOpenFence(content) {
+  return `${content}${fenceCloser(openFenceAtEnd(content))}`;
 }
 
 /**

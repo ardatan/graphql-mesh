@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clipReleaseBody,
+  closeOpenFence,
   getChangelogEntry,
   GITHUB_RELEASE_BODY_LIMIT,
   GITHUB_RELEASE_BODY_SOFT_LIMIT,
@@ -242,6 +243,33 @@ test('getChangelogEntry ends a list fence when a shallower sibling item starts',
   assert.doesNotMatch(entry.content, /## 0\.9\.0/);
 });
 
+test('getChangelogEntry keeps a parent-list version heading after a nested item', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '- Parent',
+    '  - Child',
+    '  ## 1.0.0',
+    '  Still parent notes.',
+    '',
+    '## 1.0.0',
+    '',
+    'Older.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /Still parent notes/);
+  assert.doesNotMatch(entry.content, /Older/);
+});
+
+test('getChangelogEntry keeps leading indentation on the first note line', () => {
+  const md = ['## 2.0.0', '', '    const x = 1;', '', '## 1.0.0', '', 'Older.', ''].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.equal(entry.content, '    const x = 1;');
+});
+
 test('getChangelogEntry keeps a list-item version heading inside the current release', () => {
   const md = [
     '## 1.0.0',
@@ -422,6 +450,16 @@ test('clipReleaseBody closes an open fence before the truncation notice', () => 
   assert.match(clipped, /```\n\n---\n\n/);
 });
 
+test('clipReleaseBody does not cut at a version heading inside a fence', () => {
+  const visible = `## @scope/keep@1.0.0\n\n${'visible note. '.repeat(12)}`;
+  const fenced = ['```md', '## @scope/example@9.9.9', 'hidden'.repeat(20), '```'].join('\n');
+  const body = `${visible}\n\n${fenced}\n\n## @scope/later@1.0.0\n\nLater note.\n`;
+  const { body: clipped, clipped: wasClipped } = clipReleaseBody(body, visible.length + 40);
+  assert.equal(wasClipped, true);
+  assert.match(clipped, /visible note/);
+  assert.doesNotMatch(clipped, /Later note/);
+});
+
 test('clipReleaseBody closes a list-item fence at the opener indent', () => {
   const body = [
     '- Example',
@@ -440,6 +478,14 @@ test('clipReleaseBody closes a list-item fence at the opener indent', () => {
   const beforeNotice = clipped.slice(0, noticeAt);
   assert.match(beforeNotice, /\n {2}```\n/);
   assert.doesNotMatch(beforeNotice, /\n```\n/);
+});
+
+test('closeOpenFence closes a fence left open at the end of a changelog entry', () => {
+  assert.equal(closeOpenFence('note\n\n```js\nconst x = 1;'), 'note\n\n```js\nconst x = 1;\n```');
+  assert.equal(
+    closeOpenFence('note\n\n```js\nconst x = 1;\n```'),
+    'note\n\n```js\nconst x = 1;\n```',
+  );
 });
 
 test('publishedPackagesMarker is stable regardless of input order', () => {

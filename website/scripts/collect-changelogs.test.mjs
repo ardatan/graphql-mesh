@@ -113,6 +113,8 @@ test('datedReleasesForSite keeps only release-* and skips per-package + drafts',
 
 test('normalizeReleaseMarkdown tidies dependency list spacing', () => {
   assert.equal(normalizeReleaseMarkdown('-   Updated dependencies'), '- Updated dependencies');
+  const fenced = ['```js', 'const re = /\\[/;', '-   literal', '```'].join('\n');
+  assert.equal(normalizeReleaseMarkdown(fenced), fenced);
 });
 
 test('packageCountFromReleaseBody counts remaining sections after the website filter', () => {
@@ -638,6 +640,57 @@ test('packageCountFromReleaseBody counts distinct retained packages', () => {
   );
   assert.equal(packageCountFromReleaseBody(body).packageCount, 1);
   assert.equal(splitAggregateReleaseBody(filterReleaseMarkdownForSite(body)).length, 2);
+});
+
+test('splitAggregateReleaseBody ignores a contact heading and a list-item fence closer', () => {
+  const body = [
+    '## @graphql-mesh/cli@1.0.0',
+    '',
+    '- Example:',
+    '',
+    '    ```md',
+    '    ## @graphql-mesh/hidden@9.9.9',
+    '  ```',
+    '',
+    '## Contact support@example.com',
+    '',
+    'Write to support.',
+    '',
+    '## @graphql-mesh/cli@1.0.1',
+    '',
+    'Real note.',
+  ].join('\n');
+  const sections = splitAggregateReleaseBody(body);
+  assert.deepEqual(
+    sections.map(section => `${section.name}@${section.version}`),
+    ['@graphql-mesh/cli@1.0.0', '@graphql-mesh/cli@1.0.1'],
+  );
+  assert.match(sections[0].content, /Contact support@example.com/);
+  assert.match(sections[0].content, /Write to support/);
+});
+
+test('filterReleaseMarkdownForSite keeps a quoted truncation marker and fenced category heading', () => {
+  const body = [
+    '## @graphql-mesh/cli@1.0.0',
+    '',
+    '```md',
+    'Release notes truncated to fit GitHub’s 125000-character limit',
+    '### Patch Changes',
+    '## Example',
+    '```',
+    '',
+    '#### Updated dependencies',
+    '',
+    '- @graphql-mesh/utils@1.0.0',
+    '',
+    'Still here.',
+  ].join('\n');
+  const filtered = filterReleaseMarkdownForSite(body);
+  assert.match(filtered, /Release notes truncated/);
+  assert.match(filtered, /### Patch Changes/);
+  assert.match(filtered, /## Example/);
+  assert.match(filtered, /Still here/);
+  assert.equal(packageCountFromReleaseBody(body).packageCountClipped, false);
 });
 
 test('datedReleasesForSite skips a dated tag that is not an aggregate body', () => {

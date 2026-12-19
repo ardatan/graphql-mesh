@@ -29,10 +29,15 @@ const API = `https://api.github.com/repos/${REPO}/releases`;
  * @param {string} markdown
  */
 export function normalizeReleaseMarkdown(markdown) {
-  return String(markdown)
-    .replace(/\\+([\[\]])/g, '$1')
-    .replace(/^- {2,}/gm, '- ')
-    .trim();
+  const lines = String(markdown).split(/\r?\n/);
+  const state = createFenceScan();
+  const cleaned = lines.map(line => {
+    const inFence = state.openFence != null;
+    advanceFenceScan(state, line);
+    if (inFence || state.openFence != null || leadingIndentColumns(line) >= 4) return line;
+    return line.replace(/\\+([\[\]])/g, '$1').replace(/^- {2,}/, '- ');
+  });
+  return cleaned.join('\n').trim();
 }
 
 /**
@@ -80,44 +85,46 @@ function trimSectionEdges(content) {
 function findAggregateSectionHits(text) {
   /** @type {{ name: string, version: string, heading: string, start: number, headingEnd: number }[]} */
   const hits = [];
-  /** @type {{ char: string, len: number } | null} */
-  let openFence = null;
+  const state = createFenceScan();
   let index = 0;
   while (index <= text.length) {
     const newline = text.indexOf('\n', index);
     const lineEnd = newline === -1 ? text.length : newline;
     const line = text.slice(index, lineEnd).replace(/\r$/, '');
-    if (openFence) {
-      const closer = parseFenceLine(line);
-      if (
-        closer &&
-        closer.infoEmpty &&
-        closer.char === openFence.char &&
-        closer.len >= openFence.len
-      ) {
-        openFence = null;
-      }
-    } else {
-      const fence = parseFenceLine(line);
-      if (fence) {
-        openFence = { char: fence.char, len: fence.len };
-      } else {
-        const match = /^## (.+)@([^@\s]+)\s*$/.exec(line);
-        if (match) {
-          hits.push({
-            name: match[1],
-            version: match[2],
-            heading: line.trim(),
-            start: index,
-            headingEnd: index + line.length,
-          });
-        }
+    const inFence = state.openFence != null;
+    advanceFenceScan(state, line);
+    if (!inFence && state.openFence == null) {
+      const heading = parsePackageSectionHeading(line);
+      if (heading) {
+        hits.push({
+          name: heading.name,
+          version: heading.version,
+          heading: line.trim(),
+          start: index,
+          headingEnd: index + line.length,
+        });
       }
     }
     if (newline === -1) break;
     index = newline + 1;
   }
   return hits;
+}
+
+/**
+ * Package section headings are `## name@version` with an npm name and semver.
+ * Ordinary headings such as `## Contact support@example.com` are not packages.
+ * @param {string} line
+ * @returns {{ name: string, version: string } | null}
+ */
+function parsePackageSectionHeading(line) {
+  if (leadingIndentColumns(line) > 3) return null;
+  const match =
+    /^## ((?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+)@(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)\s*$/.exec(
+      line,
+    );
+  if (!match) return null;
+  return { name: match[1], version: match[2] };
 }
 
 /**
@@ -208,6 +215,33 @@ export async function fetchGithubReleases() {
 export const RELEASE_BODY_TRUNCATION_MARKER =
   'Release notes truncated to fit GitHub’s 125000-character limit';
 
+/** Complete producer footer written by clipReleaseBody. */
+export const RELEASE_BODY_TRUNCATION_FOOTER =
+  '_Release notes truncated to fit GitHub’s 125000-character limit. See package CHANGELOG.md files for the full text._';
+
+/**
+ * True when the complete producer footer is the end of the body and outside code.
+ * A quoted marker inside a fence is not a clipped release.
+ * @param {string} body
+ */
+export function hasReleaseTruncationFooter(body) {
+  const text = String(body).replace(/\s+$/, '');
+  if (!text.endsWith(RELEASE_BODY_TRUNCATION_FOOTER)) return false;
+  const footerAt = text.length - RELEASE_BODY_TRUNCATION_FOOTER.length;
+  const state = createFenceScan();
+  let index = 0;
+  while (index < footerAt) {
+    const newline = text.indexOf('\n', index);
+    const lineEnd = newline === -1 || newline > footerAt ? footerAt : newline;
+    const line = text.slice(index, lineEnd).replace(/\r$/, '');
+    if (index >= footerAt) break;
+    advanceFenceScan(state, line);
+    if (newline === -1 || newline >= footerAt) break;
+    index = newline + 1;
+  }
+  return state.openFence == null;
+}
+
 /** Shown when every package section is an auto "Updated dependencies" republish. */
 export const DEPENDENCY_ONLY_RELEASE_NOTE = 'This release only contains dependency bumps.';
 
@@ -239,6 +273,92 @@ function parseFenceLine(line, maxIndent = 3) {
   const infoEmpty = /^\s*$/.test(fence[2]);
   if (char === '`' && !infoEmpty && fence[2].includes('`')) return null;
   return { char, len: fence[1].length, infoEmpty };
+}
+
+/**
+ * @returns {{
+ *   openFence: { char: string, len: number, maxCloseIndent: number, listIndent: number | null } | null,
+ *   listIndent: number | null,
+ *   listStack: number[],
+ * }}
+ */
+function createFenceScan() {
+  return { openFence: null, listIndent: null, listStack: [] };
+}
+
+/**
+ * @param {string} line
+ * @param {number | null} currentListIndent
+ */
+function listItemContentIndent(line, currentListIndent = null) {
+  const match = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/.exec(line);
+  if (!match) return null;
+  let markerIndent = 0;
+  for (const ch of match[1]) markerIndent += ch === '\t' ? 4 - (markerIndent % 4) : 1;
+  const maxMarkerIndent = currentListIndent == null ? 3 : currentListIndent + 3;
+  if (markerIndent > maxMarkerIndent) return null;
+  let contentIndent = markerIndent;
+  for (const ch of match[0].slice(match[1].length)) {
+    contentIndent += ch === '\t' ? 4 - (contentIndent % 4) : 1;
+  }
+  return contentIndent;
+}
+
+/**
+ * Track list-relative fences. A four-space top-level line is indented code.
+ * @param {ReturnType<typeof createFenceScan>} state
+ * @param {string} line
+ */
+function advanceFenceScan(state, line) {
+  const blank = line.trim() === '';
+  const indent = leadingIndentColumns(line);
+  const popListsBelow = contentIndent => {
+    while (state.listStack.length && contentIndent < state.listStack[state.listStack.length - 1]) {
+      state.listStack.pop();
+    }
+    state.listIndent = state.listStack.length ? state.listStack[state.listStack.length - 1] : null;
+  };
+
+  if (state.openFence) {
+    if (state.openFence.listIndent != null && !blank && indent < state.openFence.listIndent) {
+      state.openFence = null;
+      popListsBelow(indent);
+    } else {
+      const closer = parseFenceLine(line, state.openFence.maxCloseIndent);
+      if (
+        closer &&
+        closer.infoEmpty &&
+        closer.char === state.openFence.char &&
+        closer.len >= state.openFence.len
+      ) {
+        state.openFence = null;
+      }
+      return;
+    }
+  }
+
+  const itemIndent = listItemContentIndent(line, state.listIndent);
+  if (itemIndent != null) {
+    while (state.listStack.length && state.listStack[state.listStack.length - 1] > itemIndent) {
+      state.listStack.pop();
+    }
+    if (!state.listStack.length || state.listStack[state.listStack.length - 1] < itemIndent) {
+      state.listStack.push(itemIndent);
+    }
+    state.listIndent = state.listStack[state.listStack.length - 1];
+  } else if (!blank) {
+    popListsBelow(indent);
+  }
+
+  const maxIndent = state.listIndent == null ? 3 : state.listIndent + 3;
+  const fence = parseFenceLine(line, maxIndent);
+  if (!fence) return;
+  state.openFence = {
+    char: fence.char,
+    len: fence.len,
+    maxCloseIndent: maxIndent,
+    listIndent: state.listIndent,
+  };
 }
 
 /**
@@ -309,32 +429,29 @@ export function stripUpdatedDependencies(markdown) {
   const lines = String(markdown).split(/\r?\n/);
   /** @type {string[]} */
   const out = [];
-  /** @type {{ char: string, len: number } | null} */
-  let openFence = null;
+  const state = createFenceScan();
   let removedDependencyBlock = false;
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
-    if (openFence) {
+    if (state.openFence) {
       out.push(line);
-      const closer = parseFenceLine(line);
-      if (
-        closer &&
-        closer.infoEmpty &&
-        closer.char === openFence.char &&
-        closer.len >= openFence.len
-      ) {
-        openFence = null;
-      }
+      advanceFenceScan(state, line);
       i += 1;
       continue;
     }
-    const fence = parseFenceLine(line);
-    if (fence) {
-      openFence = { char: fence.char, len: fence.len };
+    const fenceState = createFenceScan();
+    fenceState.listIndent = state.listIndent;
+    fenceState.listStack = [...state.listStack];
+    advanceFenceScan(fenceState, line);
+    if (fenceState.openFence) {
+      state.listIndent = fenceState.listIndent;
+      state.listStack = fenceState.listStack;
+      state.openFence = fenceState.openFence;
       out.push(line);
       i += 1;
       continue;
     }
+    advanceFenceScan(state, line);
     if (leadingIndentColumns(line) >= 4) {
       out.push(line);
       i += 1;
@@ -344,7 +461,11 @@ export function stripUpdatedDependencies(markdown) {
     if (headingLevel != null) {
       let end = i + 1;
       while (end < lines.length) {
-        if (parseFenceLine(lines[end]) || leadingIndentColumns(lines[end]) >= 4) break;
+        const probe = createFenceScan();
+        probe.listIndent = state.listIndent;
+        probe.listStack = [...state.listStack];
+        advanceFenceScan(probe, lines[end]);
+        if (probe.openFence || leadingIndentColumns(lines[end]) >= 4) break;
         const nextHeading = /^(#{1,6})\s+/.exec(lines[end]);
         if (nextHeading && nextHeading[1].length <= headingLevel) break;
         end += 1;
@@ -380,8 +501,11 @@ function dropEmptyStructuralHeadings(markdown) {
   const lines = markdown.split(/\r?\n/);
   /** @type {string[]} */
   const kept = [];
+  const state = createFenceScan();
   for (let i = 0; i < lines.length; i++) {
-    if (!isStructuralChangesHeading(lines[i])) {
+    const inFence = state.openFence != null;
+    advanceFenceScan(state, lines[i]);
+    if (inFence || !isStructuralChangesHeading(lines[i])) {
       kept.push(lines[i]);
       continue;
     }
@@ -416,27 +540,28 @@ export function sectionHasReleaseNotes(content) {
  * @returns {string}
  */
 export function filterReleaseMarkdownForSite(body) {
-  const text = normalizeReleaseMarkdown(body);
+  let text = normalizeReleaseMarkdown(body);
   if (!text) return '';
+  let truncation = '';
+  if (hasReleaseTruncationFooter(text)) {
+    const footerAt = text.lastIndexOf(RELEASE_BODY_TRUNCATION_FOOTER);
+    const cut = text.lastIndexOf('\n---', footerAt);
+    truncation = (cut >= 0 ? text.slice(cut) : text.slice(footerAt)).trim();
+    text = (cut >= 0 ? text.slice(0, cut) : text.slice(0, footerAt)).trimEnd();
+  }
   const hits = findAggregateSectionHits(text);
   if (hits.length === 0) {
     const stripped = stripUpdatedDependencies(text);
-    return sectionHasReleaseNotes(stripped) ? stripped : DEPENDENCY_ONLY_RELEASE_NOTE;
+    const visible = sectionHasReleaseNotes(stripped) ? stripped : DEPENDENCY_ONLY_RELEASE_NOTE;
+    return truncation ? `${visible}\n\n${truncation}` : visible;
   }
 
   const preamble = text.slice(0, hits[0].start).trim();
   /** @type {string[]} */
   const kept = [];
-  let truncation = '';
   for (let i = 0; i < hits.length; i++) {
     const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
-    let content = text.slice(hits[i].headingEnd, end);
-    const truncationAt = content.indexOf(RELEASE_BODY_TRUNCATION_MARKER);
-    if (truncationAt >= 0) {
-      const cut = content.lastIndexOf('\n---', truncationAt);
-      truncation = (cut >= 0 ? content.slice(cut) : content.slice(truncationAt)).trim();
-      content = cut >= 0 ? content.slice(0, cut) : content.slice(0, truncationAt);
-    }
+    const content = text.slice(hits[i].headingEnd, end);
     const filtered = trimSectionEdges(stripUpdatedDependencies(content));
     if (sectionHasReleaseNotes(filtered)) {
       kept.push(`${hits[i].heading}\n\n${filtered}`);
@@ -477,8 +602,7 @@ export function packageCountFromReleaseBody(body) {
       .map(s => s.trim())
       .filter(Boolean).length;
   }
-  const clipped =
-    text.includes(RELEASE_BODY_TRUNCATION_MARKER) || (listed > 0 && original.length < listed);
+  const clipped = hasReleaseTruncationFooter(text) || (listed > 0 && original.length < listed);
   if (original.length === 0 && remaining === 0) {
     return { packageCount: 1, packageCountClipped: clipped };
   }
