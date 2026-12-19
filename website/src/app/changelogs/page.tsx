@@ -62,7 +62,7 @@ export default function ChangelogsIndexPage() {
           Changelogs
         </h1>
         <p className="mb-10 text-base text-neutral-600 dark:text-neutral-400">
-          Dated release notes from GitHub Releases (changesets aggregates).
+          Changelogs by date.
         </p>
         <ol className="divide-y divide-neutral-200 dark:divide-neutral-800">
           {releases.map(entry => (

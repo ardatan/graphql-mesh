@@ -478,7 +478,7 @@ test('collect-changelogs and next config expose dated /changelogs timeline', () 
     'utf8',
   );
   assert.match(indexPage, /manifest\.entries/);
-  assert.match(indexPage, /Dated release notes/);
+  assert.match(indexPage, /Changelogs by date/);
   assert.doesNotMatch(indexPage, /permanentRedirect/);
   const collect = fs.readFileSync(
     path.resolve(__dirname, '../scripts/collect-changelogs.mjs'),
