@@ -35,8 +35,8 @@ export function getHeaderCaseInsensitive(
 
 /**
  * Merge Cookie headers by cookie-pair name. Later pairs replace earlier ones
- * with the same name (case-insensitive), so a refreshed SAP session cookie
- * replaces the caller's stale value instead of appending a duplicate.
+ * with the same name, so a refreshed SAP session cookie replaces the caller's
+ * stale value instead of appending a duplicate. Cookie names are case-sensitive.
  */
 export function mergeCookieHeader(
   existing: string | undefined,
@@ -56,7 +56,7 @@ export function mergeCookieHeader(
         continue;
       }
       const eq = trimmed.indexOf('=');
-      const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim().toLowerCase();
+      const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim();
       byName.set(name, trimmed);
     }
   };
