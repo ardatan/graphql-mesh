@@ -9,6 +9,7 @@ import {
   parseFenceLine,
   publishedPackagesMarker,
   RELEASE_BODY_TRUNCATION_NOTICE,
+  resolveReleaseTag,
 } from './create-aggregate-github-release.mjs';
 
 test('getChangelogEntry extracts a version section', () => {
@@ -68,9 +69,106 @@ test('getChangelogEntry keeps numbered content headings and fenced version-like 
 
 test('parseFenceLine rejects inline code spans that look like fences', () => {
   assert.equal(parseFenceLine('```example```'), null);
-  assert.deepEqual(parseFenceLine('```md'), { char: '`', len: 3, infoEmpty: false });
-  assert.deepEqual(parseFenceLine('```'), { char: '`', len: 3, infoEmpty: true });
-  assert.deepEqual(parseFenceLine('~~~~'), { char: '~', len: 4, infoEmpty: true });
+  assert.deepEqual(parseFenceLine('```md'), { char: '`', len: 3, infoEmpty: false, indent: 0 });
+  assert.deepEqual(parseFenceLine('```'), { char: '`', len: 3, infoEmpty: true, indent: 0 });
+  assert.deepEqual(parseFenceLine('~~~~'), { char: '~', len: 4, infoEmpty: true, indent: 0 });
+});
+
+test('parseFenceLine ignores indented-code-block fence lookalikes', () => {
+  assert.equal(parseFenceLine('    ```ts'), null);
+  assert.equal(parseFenceLine('\t```ts'), null);
+  assert.deepEqual(parseFenceLine('   ```ts'), {
+    char: '`',
+    len: 3,
+    infoEmpty: false,
+    indent: 3,
+  });
+  assert.deepEqual(parseFenceLine('    ```ts', 7), {
+    char: '`',
+    len: 3,
+    infoEmpty: false,
+    indent: 4,
+  });
+});
+
+test('getChangelogEntry ignores unbalanced indented fence lookalikes', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '    ```ts',
+    '    const x = 1',
+    '',
+    '## 1.0.0',
+    '',
+    '- older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /const x = 1/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('getChangelogEntry keeps list-item fences', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '- example:',
+    '',
+    '    ```md',
+    '    ## 9.9.9',
+    '    ```',
+    '',
+    '## 1.0.0',
+    '',
+    '- older',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /## 9\.9\.9/);
+  assert.doesNotMatch(entry.content, /older/);
+});
+
+test('getChangelogEntry finds the heading outside fenced examples', () => {
+  const md = [
+    '# pkg',
+    '',
+    '## 2.0.0',
+    '',
+    '```md',
+    '## 1.0.0',
+    '```',
+    '',
+    '- newer notes',
+    '',
+    '## 1.0.0',
+    '',
+    '- older notes',
+    '',
+    '## 0.9.0',
+    '',
+    '- oldest',
+    '',
+  ].join('\n');
+  const v1 = getChangelogEntry(md, '1.0.0');
+  assert.ok(v1);
+  assert.match(v1.content, /older notes/);
+  assert.doesNotMatch(v1.content, /oldest/);
+  const v2 = getChangelogEntry(md, '2.0.0');
+  assert.ok(v2);
+  assert.match(v2.content, /newer notes/);
+  assert.doesNotMatch(v2.content, /older notes/);
+});
+
+test('resolveReleaseTag requires release-<digits> overrides', () => {
+  assert.equal(resolveReleaseTag(undefined, 42), 'release-42');
+  assert.equal(resolveReleaseTag('release-99'), 'release-99');
+  assert.throws(() => resolveReleaseTag('custom'), /release-<digits>/);
 });
 
 test('getChangelogEntry does not treat inline code spans as opening fences', () => {

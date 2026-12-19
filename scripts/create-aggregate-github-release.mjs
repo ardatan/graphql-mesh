@@ -12,7 +12,7 @@
  *   PUBLISHED_PACKAGES — JSON [{ name, version }, ...] from changesets-action
  *   GITHUB_REPOSITORY — owner/repo (default ardatan/graphql-mesh)
  *   GITHUB_RELEASE_NAME — optional title (default: today's UTC "Month D, YYYY")
- *   GITHUB_RELEASE_TAG — optional tag (default: release-<ms>)
+ *   GITHUB_RELEASE_TAG — optional tag; must match release-<digits> (default: release-<ms>)
  *   GITHUB_SHA — optional; set as target_commitish so the tag matches the
  *     commit that produced the notes (workflow run SHA)
  */
@@ -56,12 +56,39 @@ export function isChangelogVersionHeading(line) {
 }
 
 /**
+ * Column width of a string; a tab advances to the next multiple of four.
+ * @param {string} text
+ */
+export function indentColumns(text) {
+  let cols = 0;
+  for (const ch of text) {
+    if (ch === '\t') cols += 4 - (cols % 4);
+    else cols += 1;
+  }
+  return cols;
+}
+
+/**
+ * Count leading spaces; a tab counts as four columns (CommonMark).
+ * @param {string} line
+ */
+export function leadingIndentColumns(line) {
+  const m = /^[ \t]*/.exec(line);
+  return indentColumns(m ? m[0] : '');
+}
+
+/**
  * Parse a CommonMark fence line. Rejects inline code spans such as
  * ```` ```example``` ```` (backtick fence info cannot contain backticks).
- * @param {string} trimmed
- * @returns {{ char: string, len: number, infoEmpty: boolean } | null}
+ * Indent is not discarded: callers pass the raw line and a max indent.
+ * @param {string} line
+ * @param {number} [maxIndent]
+ * @returns {{ char: string, len: number, infoEmpty: boolean, indent: number } | null}
  */
-export function parseFenceLine(trimmed) {
+export function parseFenceLine(line, maxIndent = 3) {
+  const indent = leadingIndentColumns(line);
+  if (indent > maxIndent) return null;
+  const trimmed = line.slice(line.match(/^[ \t]*/)[0].length);
   const fence = /^(```+|~~~+)(.*)$/.exec(trimmed);
   if (!fence) return null;
   const marker = fence[1];
@@ -71,7 +98,60 @@ export function parseFenceLine(trimmed) {
   const infoEmpty = /^\s*$/.test(rest);
   // Opening backtick fences cannot put backticks in the info string (CommonMark).
   if (char === '`' && !infoEmpty && rest.includes('`')) return null;
-  return { char, len, infoEmpty };
+  return { char, len, infoEmpty, indent };
+}
+
+/**
+ * @param {string} line
+ * @returns {number | null} content indent of a list item, or null
+ */
+export function listItemContentIndent(line) {
+  const m = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/.exec(line);
+  if (!m) return null;
+  return indentColumns(m[0]);
+}
+
+/**
+ * Apply one changelog line to fence/list scan state.
+ * @param {{ openFence: { char: string, len: number } | null, listIndent: number | null }} state
+ * @param {string} line
+ */
+export function advanceChangelogScan(state, line) {
+  const listIndent = listItemContentIndent(line);
+  if (listIndent != null) state.listIndent = listIndent;
+  else if (line.trim() !== '' && leadingIndentColumns(line) === 0) state.listIndent = null;
+
+  // Top-level fences: 0-3 spaces. List-item fences: up to content indent + 3.
+  const maxIndent = state.listIndent == null ? 3 : state.listIndent + 3;
+  const fence = parseFenceLine(line, maxIndent);
+  if (!fence) return;
+  if (state.openFence == null) {
+    state.openFence = { char: fence.char, len: fence.len };
+  } else if (
+    fence.infoEmpty &&
+    fence.char === state.openFence.char &&
+    fence.len >= state.openFence.len
+  ) {
+    state.openFence = null;
+  }
+}
+
+/**
+ * Resolve the aggregate Release tag. Overrides must match `release-<digits>`
+ * so recovery lookup and the website can recognize the published Release.
+ * @param {string | undefined} override
+ * @param {number} [now]
+ */
+export function resolveReleaseTag(override, now = Date.now()) {
+  if (override) {
+    if (!/^release-\d+$/.test(override)) {
+      throw new Error(
+        `GITHUB_RELEASE_TAG must match release-<digits> (got ${JSON.stringify(override)})`,
+      );
+    }
+    return override;
+  }
+  return `release-${now}`;
 }
 
 /**
@@ -82,31 +162,24 @@ export function parseFenceLine(trimmed) {
 export function getChangelogEntry(changelog, version) {
   const heading = `## ${version}`;
   const lines = changelog.split(/\r?\n/);
+  /** @type {{ openFence: { char: string, len: number } | null, listIndent: number | null }} */
+  const state = { openFence: null, listIndent: null };
   let start = -1;
+  // Scan from line 0 so a fenced `## x.y.z` example is not treated as the heading.
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === heading) {
+    const inFence = state.openFence != null;
+    advanceChangelogScan(state, lines[i]);
+    if (!inFence && state.openFence == null && lines[i].trim() === heading) {
       start = i + 1;
       break;
     }
   }
   if (start < 0) return null;
   let end = lines.length;
-  /** @type {{ char: string, len: number } | null} */
-  let openFence = null;
   for (let i = start; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    const fence = parseFenceLine(trimmed);
-    if (fence) {
-      if (openFence == null) {
-        // Opener: empty info (` ``` `) or language id (` ```md `).
-        openFence = { char: fence.char, len: fence.len };
-      } else if (fence.infoEmpty && fence.char === openFence.char && fence.len >= openFence.len) {
-        openFence = null;
-      }
-      continue;
-    }
-    if (openFence != null) continue;
-    if (isChangelogVersionHeading(lines[i])) {
+    const inFence = state.openFence != null;
+    advanceChangelogScan(state, lines[i]);
+    if (!inFence && state.openFence == null && isChangelogVersionHeading(lines[i])) {
       end = i;
       break;
     }
@@ -260,7 +333,7 @@ export async function main() {
     );
   }
   const name = process.env.GITHUB_RELEASE_NAME || defaultReleaseName();
-  const tag_name = process.env.GITHUB_RELEASE_TAG || `release-${Date.now()}`;
+  const tag_name = resolveReleaseTag(process.env.GITHUB_RELEASE_TAG);
   const prerelease = published.every(p => String(p.version).includes('-'));
   const target_commitish = process.env.GITHUB_SHA || undefined;
 

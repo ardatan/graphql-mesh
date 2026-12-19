@@ -28,7 +28,9 @@ concurrency:
     github.event.workflow_run.head_repository.full_name != github.repository ||
     github.event.workflow_run.event != 'push') && format('{0}-ineligible-{1}', github.workflow,
     github.run_id)) || format('{0}-production', github.workflow) }}
-  cancel-in-progress: true
+  # PR previews cancel superseded runs. Production (push + release refresh)
+  # queues so a refresh cannot kill an in-flight master deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: write-all
 
