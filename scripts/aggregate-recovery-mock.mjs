@@ -1,6 +1,6 @@
 /**
  * In-memory Git Data API used by recovery-ref tests.
- * @param {{ failMatchingRefs?: boolean, failMatchingRefsAfter?: number, failGitWrites?: boolean, loseCreateResponse?: boolean, rejectCreateStatus?: number, failReleaseDelete?: boolean, failDeleteRef?: string, releases?: 'fail' | object[] }} [options]
+ * @param {{ failMatchingRefs?: boolean, failMatchingRefsAfter?: number, failGitWrites?: boolean, loseCreateResponse?: boolean, rejectCreateStatus?: number, failReleaseReads?: boolean, failReleaseReadsAfterReject?: boolean, failReleaseDelete?: boolean, failDeleteRef?: string, releases?: 'fail' | object[] }} [options]
  */
 export function createRecoveryGitMock(options = {}) {
   /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, refs: Map<string, string>, createdReleases: object[] }} */
@@ -9,6 +9,7 @@ export function createRecoveryGitMock(options = {}) {
     trees: new Map(),
     commits: new Map(),
     refs: new Map(),
+    tags: new Set(),
     createdReleases: [],
   };
   let nextId = 1;
@@ -33,11 +34,15 @@ export function createRecoveryGitMock(options = {}) {
         return new Response('releases unavailable', { status: 503 });
       }
       if (method === 'GET') {
+        if (options.failReleaseReads) {
+          return new Response('releases unavailable', { status: 403 });
+        }
         return json(200, options.releases);
       }
       if (method === 'POST') {
         const payload = JSON.parse(String(init.body || '{}'));
         if (options.rejectCreateStatus && !payload.draft) {
+          if (options.failReleaseReadsAfterReject) options.failReleaseReads = true;
           return new Response('create rejected', { status: options.rejectCreateStatus });
         }
         const created = {
@@ -49,6 +54,7 @@ export function createRecoveryGitMock(options = {}) {
         };
         store.createdReleases.push(created);
         options.releases.push(created);
+        if (!payload.draft && payload.tag_name) store.tags.add(payload.tag_name);
         if (options.loseCreateResponse && !payload.draft) {
           return new Response('not json', { status: 201 });
         }
@@ -114,6 +120,11 @@ export function createRecoveryGitMock(options = {}) {
           object: { sha },
         })),
       );
+    }
+    const tagRef = /\/git\/ref\/tags\/([^/?]+)$/.exec(path);
+    if (method === 'GET' && tagRef) {
+      if (!store.tags.has(tagRef[1])) return json(404, { message: 'Not Found' });
+      return json(200, { ref: `refs/tags/${tagRef[1]}`, object: { sha: 'tag-sha' } });
     }
     const namedRef = refNameFromPath(path);
     if (method === 'GET' && namedRef) {

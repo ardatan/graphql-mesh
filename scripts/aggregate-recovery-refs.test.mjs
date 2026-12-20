@@ -410,6 +410,48 @@ test('definitive create rejection stays retryable', async () => {
   }
 });
 
+test('failed rejection cleanup retries when the attempted tag is absent', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const releases = [];
+  const options = { releases, rejectCreateStatus: 403, failReleaseReadsAfterReject: true };
+  const { fetchImpl } = createRecoveryGitMock(options);
+  globalThis.fetch = fetchImpl;
+
+  try {
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([
+      { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+    ]);
+    process.env.GITHUB_RELEASE_TAG = 'release-12';
+    process.env.GITHUB_RELEASE_NAME = 'Rejected cleanup';
+    await assert.rejects(() => main(), /GitHub createRelease 403/);
+    assert.ok(
+      releases.some(release =>
+        String(release.body || '').startsWith('<!-- mesh-pending-aggregate-attempted:'),
+      ),
+    );
+    options.rejectCreateStatus = undefined;
+    options.failReleaseReads = false;
+    await main();
+    assert.equal(releases.filter(release => !release.draft).length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('unrelated confirmation draft does not hide a later publication', async () => {
   const originalFetch = globalThis.fetch;
   const previous = {

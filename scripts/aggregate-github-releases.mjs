@@ -229,6 +229,19 @@ function confirmationCovers(drafts, published) {
 }
 
 /**
+ * True when GitHub still has the tag created with a dated Release.
+ * A missing tag means the create request did not leave a Release behind.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {string} tag
+ */
+export async function releaseTagExists(owner, repoName, token, tag) {
+  const ref = await githubJson(owner, repoName, token, `/git/ref/tags/${tag}`);
+  return Boolean(ref?.object?.sha || ref?.ref);
+}
+
+/**
  * Drop one batch's attempted drafts after that batch is confirmed.
  * @param {string} owner
  * @param {string} repoName

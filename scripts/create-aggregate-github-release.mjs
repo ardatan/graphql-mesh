@@ -17,11 +17,14 @@
  *     commit that produced the notes (workflow run SHA)
  *
  * Reconciliation: a draft marked mesh-pending-aggregate-attempted means a
- * create request may have reached GitHub. If that dated Release is absent,
- * do not delete the draft and do not republish those versions. After
- * confirming GitHub never created the Release, delete only that attempted
- * draft and rerun the publisher. A definitive 400, 401, 403, or 404 create
- * rejection clears the attempt so a later run can retry.
+ * create request may have reached GitHub. If that dated Release is absent
+ * and its tag remains, do not delete the draft and do not republish those
+ * versions. If the Release and the tag are both absent, the create did not
+ * leave a Release, so a later run can retry. After confirming GitHub never
+ * created the Release, delete only that attempted draft and rerun the
+ * publisher. A definitive 400, 401, 403, or 404 create rejection clears the
+ * attempt so a later run can retry. If that cleanup fails, the next run
+ * uses the same tag check.
  */
 import { fileURLToPath } from 'node:url';
 import { getPackages } from '@manypkg/get-packages';
@@ -31,13 +34,14 @@ import {
   listReleases,
   markPublicationAttempted,
   markPublicationConfirmed,
+  releaseTagExists,
   syncPendingDrafts,
   upsertPendingAggregate,
 } from './aggregate-github-releases.mjs';
 import {
   aggregateRunMarker,
+  attemptedPendingAggregateDrafts,
   packageCanSupplyNotes,
-  packagesFromAttemptedDrafts,
   packagesFromConfirmedDrafts,
   pendingAggregateDrafts,
   pendingPackagesFromReleases,
@@ -60,6 +64,7 @@ import {
   GITHUB_RELEASE_BODY_LIMIT,
   GITHUB_RELEASE_BODY_SOFT_LIMIT,
   isPublisherAggregateRelease,
+  parseAttemptedPendingAggregate,
   publishedPackagesMarker,
   resolveReleaseTag,
 } from './aggregate-release-body.mjs';
@@ -182,8 +187,29 @@ export async function main() {
       pkg => `${pkg.name}@${pkg.version}`,
     ),
   );
-  const attemptedPackages = packagesFromAttemptedDrafts(releases);
-  const openAttempted = pendingPackagesStillOpen(attemptedPackages, releases);
+  const unresolvedAttempted = [];
+  for (const draft of attemptedPendingAggregateDrafts(releases)) {
+    const parsed = parseAttemptedPendingAggregate(draft.body);
+    if (!parsed) continue;
+    const open = pendingPackagesStillOpen(parsed.packages, releases);
+    if (open.length === 0) continue;
+    let tagPresent = true;
+    try {
+      tagPresent = await releaseTagExists(owner, repoName, token, parsed.tag);
+    } catch (err) {
+      console.error(err);
+    }
+    if (!tagPresent) {
+      try {
+        await deleteRelease(owner, repoName, token, draft.id);
+      } catch (err) {
+        console.error(err);
+      }
+      continue;
+    }
+    unresolvedAttempted.push(...open);
+  }
+  const openAttempted = unionPublishedPackages(unresolvedAttempted);
   const unresolvedKeys = new Set(openAttempted.map(pkg => `${pkg.name}@${pkg.version}`));
   if (openAttempted.length > 0) {
     console.error(
@@ -305,7 +331,11 @@ export async function main() {
     const text = await res.text();
     // 408, 409, 422, and 5xx can mean the Release was created. Keep the attempt.
     if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
-      await deleteAttemptedPendingDrafts(owner, repoName, token, published);
+      try {
+        await deleteAttemptedPendingDrafts(owner, repoName, token, published);
+      } catch (err) {
+        console.error(err);
+      }
     }
     throw new Error(`GitHub createRelease ${res.status}: ${text.slice(0, 400)}`);
   }
