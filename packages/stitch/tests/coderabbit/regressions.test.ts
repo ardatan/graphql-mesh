@@ -1,5 +1,6 @@
 import {
   buildSchema,
+  execute,
   GraphQLDirective,
   GraphQLEnumType,
   GraphQLInputObjectType,
@@ -1052,9 +1053,10 @@ describe('CodeRabbit stitch regressions', () => {
       }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
-      let A: GraphQLInputObjectType;
-      let B: GraphQLInputObjectType;
-      A = new GraphQLInputObjectType({
+      // Circular input types: deferred assignment needs `let`.
+      // eslint-disable-next-line prefer-const -- B is filled after A for the cycle
+      let B!: GraphQLInputObjectType;
+      const A = new GraphQLInputObjectType({
         name: 'A',
         fields: () => ({
           b: { type: B },
@@ -1101,9 +1103,10 @@ describe('CodeRabbit stitch regressions', () => {
       }
       const { compileVariableCoercers } =
         await import('../../src/backbone/plan/variableCoercers.js');
-      let NodeInput: GraphQLInputObjectType;
-      let BoxInput: GraphQLInputObjectType;
-      NodeInput = new GraphQLInputObjectType({
+      // Circular input types: deferred assignment needs `let`.
+      // eslint-disable-next-line prefer-const -- BoxInput filled after NodeInput
+      let BoxInput!: GraphQLInputObjectType;
+      const NodeInput = new GraphQLInputObjectType({
         name: 'NodeInput',
         fields: () => ({
           next: {
@@ -1168,6 +1171,832 @@ describe('CodeRabbit stitch regressions', () => {
       ctx.wireVariableValues = { constructor: null };
       expect(shouldForwardRawNodeVariable(ctx, 'constructor')).toBe(true);
       expect(nodeWireValue(ctx, 'constructor')).toBeNull();
+    });
+  });
+
+  describe('post-10171 sticky deferred follow-ups', () => {
+    it('matches plan-stamped reuse sources by merge-key identity, not id alone', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id tenant }',
+            fieldName: '_entities',
+            key: (obj: { id: string; tenant: string }) => ({
+              __typename: 'Product',
+              id: obj.id,
+              tenant: obj.tenant,
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: {
+        __typename: string;
+        id: string;
+        tenant: string;
+        price?: number;
+      } = { __typename: 'Product', id: '1', tenant: 'b' };
+      const sourceA = { __typename: 'Product', id: '1', tenant: 'a', price: 10 };
+      const sourceB = { __typename: 'Product', id: '1', tenant: 'b', price: 20 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [sourceA, sourceB]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(true);
+      expect(parent.price).toBe(20);
+    });
+
+    it('does not treat raw single-field equality as identity when the key callback differs', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      // selectionSet is `{ sku }` but identity includes variant via key callback.
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            fieldName: '_entities',
+            key: (obj: { sku: string; variant?: string }) => ({
+              __typename: 'Product',
+              id: obj.sku,
+              variant: obj.variant ?? 'default',
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: {
+        __typename: string;
+        sku: string;
+        variant: string;
+        price?: number;
+      } = { __typename: 'Product', sku: 'S1', variant: 'b' };
+      const wrong = { __typename: 'Product', sku: 'S1', variant: 'a', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [wrong]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('declines plan-stamped reuse when multi entryPoints share a raw key namespace', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'products',
+        merge: {
+          Product: {
+            entryPoints: [
+              {
+                selectionSet: '{ upc }',
+                fieldName: 'productsByUpc',
+                key: (obj: { upc?: string }) => obj.upc,
+                argsFromKeys: (keys: readonly unknown[]) => ({ upcs: keys }),
+              },
+              {
+                selectionSet: '{ sku }',
+                fieldName: 'productsBySku',
+                key: (obj: { sku?: string }) => obj.sku,
+                argsFromKeys: (keys: readonly unknown[]) => ({ skus: keys }),
+              },
+            ],
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; sku: string; price?: number } = {
+        __typename: 'Product',
+        sku: '1',
+      };
+      const upcSource = { __typename: 'Product', upc: '1', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [upcSource]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('treats rejecting incomplete key callbacks as a reuse miss', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id region }',
+            fieldName: '_entities',
+            key: (obj: { id?: string; region?: string }) => {
+              if (obj.region == null) {
+                throw new Error('incomplete key');
+              }
+              return { __typename: 'Product', id: obj.id, region: obj.region };
+            },
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: string; region: string; price?: number } = {
+        __typename: 'Product',
+        id: '1',
+        region: 'eu',
+      };
+      const incomplete = { __typename: 'Product', id: '1', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [incomplete]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+      expect(ctx.errors).toHaveLength(0);
+    });
+
+    it('declines classic string selectionSet identity when aliases are present', async () => {
+      const { representationKeyParts } = await import('../../src/backbone/execute/entityReuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ alias: sku }',
+          },
+        },
+      } as any;
+      expect(
+        representationKeyParts(
+          { __typename: 'Product', alias: 'A', sku: 'S1' },
+          subschema,
+          'Product',
+        ),
+      ).toBeNull();
+    });
+
+    it('uses cacheKeyFn for plan-source representation identity', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      // Composite selection bypasses the single-field prefilter; key returns
+      // only id so identity hits the single-scalar cacheKeyFn branch.
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id tenant }',
+            fieldName: '_entities',
+            key: (obj: { id: string | number; tenant: string }) => ({
+              __typename: 'Product',
+              id: obj.id,
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+            dataLoaderOptions: {
+              cacheKeyFn: (key: { id: string | number }) => `id:${typeof key.id}:${key.id}`,
+            },
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: number; tenant: string; price?: number } = {
+        __typename: 'Product',
+        id: 1,
+        tenant: 'eu',
+      };
+      const source = { __typename: 'Product', id: '1', tenant: 'eu', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('keeps number vs string key identity without cacheKeyFn', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      // Composite selection forces representationKeyParts (not stamped-field
+      // fast path). No cacheKeyFn — identity must still distinguish 1 from "1".
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id tenant }',
+            fieldName: '_entities',
+            key: (obj: { id: string | number; tenant: string }) => ({
+              __typename: 'Product',
+              id: obj.id,
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: number; tenant: string; price?: number } = {
+        __typename: 'Product',
+        id: 1,
+        tenant: 'eu',
+      };
+      const source = { __typename: 'Product', id: '1', tenant: 'eu', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('treats rejecting cacheKeyFn on a producer as a reuse miss', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ id region }',
+            fieldName: '_entities',
+            key: (obj: { id: string; region?: string | null }) => ({
+              __typename: 'Product',
+              id: obj.id,
+              region: obj.region ?? null,
+            }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+            dataLoaderOptions: {
+              cacheKeyFn: (key: { id: string; region: string | null }) => {
+                if (key.region == null) {
+                  throw new Error('incomplete cache key');
+                }
+                return `${key.id}:${key.region}`;
+              },
+            },
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; id: string; region: string; price?: number } = {
+        __typename: 'Product',
+        id: '1',
+        region: 'eu',
+      };
+      const incomplete = { __typename: 'Product', id: '1', region: null, price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [incomplete]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+      expect(ctx.errors).toHaveLength(0);
+    });
+
+    it('declines plan-source reuse when classic selectionSet coexists with args()', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            args: (obj: { sku: string; variant?: string }) => ({
+              sku: obj.sku,
+              variant: obj.variant,
+            }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; sku: string; variant: string; price?: number } = {
+        __typename: 'Product',
+        sku: 'S1',
+        variant: 'b',
+      };
+      const source = { __typename: 'Product', sku: 'S1', variant: 'a', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('declines plan-source reuse when classic selectionSet coexists with resolve()', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            resolve: () => {
+              throw new Error('custom resolve must own the lookup');
+            },
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      const parent: { __typename: string; sku: string; id: string; price?: number } = {
+        __typename: 'Product',
+        sku: 'S1',
+        id: 'b',
+      };
+      const source = { __typename: 'Product', sku: 'S1', id: 'a', price: 10 };
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [source]]]),
+      } as any;
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(false);
+      expect(parent.price).toBeUndefined();
+    });
+
+    it('compares stamped merge keys, not aliased display values, on the prefilter', async () => {
+      const { tryReuseFromPlanSources } = await import('../../src/backbone/execute/entityReuse.js');
+      const { compileReuseSelection } = await import('../../src/backbone/plan/selection/reuse.js');
+      const { STITCH_KEY_VALUES } = await import('../../src/backbone/stitchKeyAlias.js');
+      const subschema = {
+        name: 'inventory',
+        merge: {
+          Product: {
+            selectionSet: '{ sku }',
+            fieldName: '_entities',
+            key: (obj: { sku: string }) => ({ __typename: 'Product', id: obj.sku }),
+            argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+          },
+        },
+      } as any;
+      const reuseSelection = compileReuseSelection(parseSelectionSet('{ price }'));
+      // Client selected `sku: name` — raw sku is display text; stamped key differs.
+      const parent: Record<string, any> = { __typename: 'Product', sku: 'Widget' };
+      Object.defineProperty(parent, STITCH_KEY_VALUES, {
+        value: { sku: 'SKU-B' },
+        enumerable: false,
+        configurable: true,
+      });
+      const wrong: Record<string, any> = {
+        __typename: 'Product',
+        sku: 'Widget',
+        price: 10,
+      };
+      Object.defineProperty(wrong, STITCH_KEY_VALUES, {
+        value: { sku: 'SKU-A' },
+        enumerable: false,
+        configurable: true,
+      });
+      const right: Record<string, any> = {
+        __typename: 'Product',
+        sku: 'Other',
+        price: 20,
+      };
+      Object.defineProperty(right, STITCH_KEY_VALUES, {
+        value: { sku: 'SKU-B' },
+        enumerable: false,
+        configurable: true,
+      });
+      const ctx = {
+        errors: [],
+        schema: buildSchema('type Query { ping: String }'),
+        reuseProducersById: new Map([['prod', [wrong, right]]]),
+      } as any;
+
+      expect(
+        tryReuseFromPlanSources(ctx, parent, ['prod'], reuseSelection, subschema, 'Product'),
+      ).toBe(true);
+      expect(parent.price).toBe(20);
+    });
+
+    it('keeps independently gated same-key fields when flattening selections', async () => {
+      const { flattenSameTypeSelections } =
+        await import('../../src/backbone/plan/selection/setBasics.js');
+      const sel = parseSelectionSet(/* GraphQL */ `
+        {
+          name @include(if: $a)
+          ... {
+            name @include(if: $b)
+          }
+        }
+      `);
+      const flat = flattenSameTypeSelections(sel);
+      const names = flat.selections.filter(
+        (s): s is FieldNode => s.kind === Kind.FIELD && s.name.value === 'name',
+      );
+      expect(names.length).toBe(2);
+      const gates = names.map(n => n.directives?.map(d => print(d)).join(' ') ?? '');
+      expect(gates.some(g => g.includes('$a'))).toBe(true);
+      expect(gates.some(g => g.includes('$b'))).toBe(true);
+    });
+
+    it('does not elide a Fetch covered only by a gated producer field', async () => {
+      const { elideCoveredEntityFetches } =
+        await import('../../src/backbone/plan/optimize/elideCoveredEntityFetches.js');
+      const subschema = { name: 'S' } as any;
+      const draft = {
+        kind: 'Parallel' as const,
+        nodes: [
+          {
+            kind: 'Fetch' as const,
+            id: 'P',
+            subschema,
+            entityTypeName: 'Product',
+            flattenPaths: [['items']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'related' },
+                  selectionSet: {
+                    kind: Kind.SELECTION_SET,
+                    selections: [
+                      {
+                        kind: Kind.FIELD,
+                        name: { kind: Kind.NAME, value: 'score' },
+                        directives: [
+                          {
+                            kind: Kind.DIRECTIVE,
+                            name: { kind: Kind.NAME, value: 'include' },
+                            arguments: [
+                              {
+                                kind: Kind.ARGUMENT,
+                                name: { kind: Kind.NAME, value: 'if' },
+                                value: {
+                                  kind: Kind.VARIABLE,
+                                  name: { kind: Kind.NAME, value: 'show' },
+                                },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Fetch' as const,
+            id: 'F',
+            subschema,
+            entityTypeName: 'Product',
+            dependsOn: ['P'],
+            flattenPaths: [['items', 'related']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'score' },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      const out = elideCoveredEntityFetches(draft as any, {} as any);
+      const walk = (n: any, acc: any[] = []): any[] => {
+        if (n.kind === 'Fetch' && n.id === 'F') acc.push(n);
+        if (n.nodes) for (const c of n.nodes) walk(c, acc);
+        if (n.continue) walk(n.continue, acc);
+        return acc;
+      };
+      expect(walk(out).length).toBe(1);
+    });
+
+    it('rewrites dependents onto covering producers when eliding a Fetch', async () => {
+      const { elideCoveredEntityFetches } =
+        await import('../../src/backbone/plan/optimize/elideCoveredEntityFetches.js');
+      const subschema = { name: 'S' } as any;
+      const draft = {
+        kind: 'Parallel' as const,
+        nodes: [
+          {
+            kind: 'Fetch' as const,
+            id: 'P',
+            subschema,
+            entityTypeName: 'Product',
+            flattenPaths: [['items']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'related' },
+                  selectionSet: {
+                    kind: Kind.SELECTION_SET,
+                    selections: [
+                      {
+                        kind: Kind.FIELD,
+                        name: { kind: Kind.NAME, value: 'score' },
+                      },
+                      {
+                        kind: Kind.FIELD,
+                        name: { kind: Kind.NAME, value: 'detail' },
+                        selectionSet: {
+                          kind: Kind.SELECTION_SET,
+                          selections: [
+                            {
+                              kind: Kind.FIELD,
+                              name: { kind: Kind.NAME, value: 'id' },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Fetch' as const,
+            id: 'F',
+            subschema,
+            entityTypeName: 'Product',
+            dependsOn: ['P'],
+            flattenPaths: [['items', 'related']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'score' },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Fetch' as const,
+            id: 'G',
+            subschema,
+            entityTypeName: 'Product',
+            dependsOn: ['F'],
+            flattenPaths: [['items', 'related', 'detail']],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.FIELD,
+                  name: { kind: Kind.NAME, value: 'title' },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      const out = elideCoveredEntityFetches(draft as any, {} as any);
+      const find = (n: any, id: string): any => {
+        if (n.id === id) return n;
+        if (n.nodes) {
+          for (const c of n.nodes) {
+            const hit = find(c, id);
+            if (hit) return hit;
+          }
+        }
+        return null;
+      };
+      expect(find(out, 'F')).toBeNull();
+      const g = find(out, 'G');
+      expect(g).toBeTruthy();
+      expect(g.dependsOn).toContain('P');
+      expect(g.dependsOn).not.toContain('F');
+    });
+
+    it('lean wire keeps first-writer on conflicting shareable-list typenames', async () => {
+      const { leanMergeEntityIntoParent } = await import('../../src/backbone/execute/leanWire.js');
+      const parent = {
+        items: [
+          { __typename: 'OnlyA', a: 1 },
+          { __typename: 'Common', c: 1 },
+        ],
+      };
+      leanMergeEntityIntoParent(
+        parent,
+        {
+          items: [
+            { __typename: 'OnlyB', b: 2 },
+            { __typename: 'Common', c: 2 },
+          ],
+        },
+        { name: 'S' } as any,
+      );
+      expect(parent.items[0]).toMatchObject({ __typename: 'OnlyA', a: 1 });
+      expect(parent.items[1]).toMatchObject({ __typename: 'Common', c: 2 });
+    });
+
+    it('leanSkipHashRemember skips non-forced hash remember', async () => {
+      const { rememberEntityForReuse, createEntityReuseStore } =
+        await import('../../src/backbone/execute/entityReuse.js');
+      const subschema = {
+        name: 'INV',
+        merge: {
+          Product: {
+            selectionSet: '{ upc }',
+            fieldName: '_entities',
+            key: (p: any) => ({ upc: p.upc }),
+          },
+        },
+      } as any;
+      const ctx: any = {
+        operation: { operation: 'query' },
+        errors: [],
+        leanSkipHashRemember: true,
+        entityByRepHash: undefined,
+        entityReusePlanIndex: new Map([
+          ['INV\0Product', { entityNodeCount: 2, topKeys: new Set(['inStock']) }],
+        ]),
+      };
+      rememberEntityForReuse(ctx, subschema, 'Product', {
+        __typename: 'Product',
+        upc: '1',
+        inStock: true,
+      });
+      expect(ctx.entityByRepHash).toBeUndefined();
+      rememberEntityForReuse(
+        ctx,
+        subschema,
+        'Product',
+        { __typename: 'Product', upc: '1', inStock: true },
+        undefined,
+        'entity',
+        true,
+      );
+      // force still seeds when leanSkipHashRemember (prefetch legacy path)
+      expect(ctx.entityByRepHash?.size).toBe(1);
+      // restore empty for createEntityReuseStore smoke
+      ctx.entityByRepHash = createEntityReuseStore();
+      expect(ctx.entityByRepHash.size).toBe(0);
+    });
+
+    function sharedRootSchemas() {
+      const schemaA = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            a: String
+          }
+          type Query {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Query: {
+            item: () => ({ a: 'from-a' }),
+          },
+        },
+      });
+      const schemaB = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Item {
+            b: String
+          }
+          type Query {
+            item: Item
+          }
+        `,
+        resolvers: {
+          Query: {
+            item: async () => {
+              await Promise.resolve();
+              return null;
+            },
+          },
+        },
+      });
+      return stitchSchemas({
+        subschemas: [{ schema: schemaA }, { schema: schemaB }],
+        typeMergingOptions: {
+          validationSettings: { validationLevel: ValidationLevel.Off },
+        },
+      });
+    }
+
+    const sharedRootDocument = parse(/* GraphQL */ `
+      {
+        item {
+          a
+          b
+        }
+      }
+    `);
+
+    it('shared-root keeps prior non-null when another owner returns null (classic execute)', async () => {
+      const result = await execute({
+        schema: sharedRootSchemas(),
+        document: sharedRootDocument,
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        item: { a: 'from-a', b: null },
+      });
+    });
+
+    it('shared-root keeps prior non-null via direct backbone executor (dataflow)', async () => {
+      // Concurrent same-key roots compile as dataflow (not lean syncTopo).
+      const { buildQueryPlan, getBackboneExecutorBySchema } =
+        await import('../../src/backbone/index.js');
+      const schema = sharedRootSchemas();
+      const plan = buildQueryPlan(
+        schema,
+        sharedRootDocument.definitions[0] as OperationDefinitionNode,
+        {},
+      );
+      expect(plan.plan?.mode).toBe('dataflow');
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = (await executor({
+        document: sharedRootDocument,
+        variables: {},
+        context: {},
+      })) as { data?: unknown; errors?: unknown };
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        item: { a: 'from-a', b: null },
+      });
+    });
+
+    it('leanWire root assign preserves non-null and uses own-property writes', () => {
+      // Mirrors leanSchedule runRootFetch assign + setOwnDataField (not reachable
+      // for concurrent same-key roots, which stay on dataflow).
+      const data: Record<string, any> = {};
+      const assign = (responseKey: string, v: unknown) => {
+        const existing = Object.prototype.hasOwnProperty.call(data, responseKey)
+          ? data[responseKey]
+          : undefined;
+        if (existing != null && v != null) {
+          Object.assign(data, { [responseKey]: { ...existing, ...(v as object) } });
+        } else if (v !== undefined && !(existing != null && v == null)) {
+          Object.defineProperty(data, responseKey, {
+            value: v,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+      };
+      assign('item', { a: 'from-a' });
+      assign('item', null); // must not wipe
+      expect(data.item).toEqual({ a: 'from-a' });
+      assign('__proto__', { id: 'p1' });
+      expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+      expect(Object.prototype.hasOwnProperty.call(data, '__proto__')).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(data, '__proto__')?.value).toEqual({ id: 'p1' });
+      assign('id', null);
+      expect(Object.prototype.hasOwnProperty.call(data, 'id')).toBe(true);
+      expect(data.id).toBeNull();
+    });
+
+    it('stamped merge keys win over aliased response fields for entity key()', async () => {
+      const { stampStitchKeysFromSelection } =
+        await import('../../src/backbone/execute/stitchKeySelection.js');
+      const { parentWithStitchKeysAsFields, STITCH_KEY_VALUES } =
+        await import('../../src/backbone/stitchKeyAlias.js');
+      // Client `upc: name` plus planner inject `__stitch_key_upc_0: upc`.
+      const parent: Record<string, any> = {
+        __typename: 'Product',
+        upc: 'Table',
+        __stitch_key_upc_0: '1',
+      };
+      stampStitchKeysFromSelection(parent, [
+        {
+          responseKey: '__stitch_key_upc_0',
+          fieldName: 'upc',
+          inject: true,
+        },
+      ]);
+      expect((parent as any)[STITCH_KEY_VALUES]).toEqual({ upc: '1' });
+      const keyed = parentWithStitchKeysAsFields(parent);
+      expect(keyed.upc).toBe('1');
+      expect(parent.upc).toBe('Table');
+      const key = ((obj: { upc: string }) => obj.upc)(keyed as { upc: string });
+      expect(key).toBe('1');
     });
   });
 });

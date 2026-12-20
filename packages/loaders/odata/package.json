@@ -1,12 +1,13 @@
 {
   "name": "@omnigraph/odata",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/loaders/odata"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -40,10 +41,10 @@
     "@graphql-mesh/store": "^0.108.1",
     "@graphql-mesh/string-interpolation": "^0.6.3",
     "@graphql-mesh/transport-common": "^2.0.4",
-    "@graphql-mesh/transport-connect": "^0.13.4",
+    "@graphql-mesh/transport-connect": "^0.14.0",
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.3",
-    "@graphql-tools/delegate": "^14.0.3",
+    "@graphql-tools/delegate": "^14.0.5",
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",

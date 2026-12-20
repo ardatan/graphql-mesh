@@ -72,9 +72,8 @@ export function createRawExecutionResult(
       },
       set(value) {
         (materialize() as Record<string, unknown>)[key] = value;
-        if (key === 'data') {
-          raw.bytes = undefined;
-        }
+        // A consumer forwarding the entire envelope must see plugin changes too.
+        raw.bytes = undefined;
       },
     });
   }
@@ -83,7 +82,7 @@ export function createRawExecutionResult(
 }
 
 /**
- * Returns the JSON body of a raw result until its `data` is read or set. Treat the returned bytes
+ * Returns the JSON body of a raw result until its `data` is read or any result field is set. Treat the returned bytes
  * as read-only, since they may be shared with other consumers. Returns `undefined` for other results.
  */
 export function getRawResponseBytes(result: ExecutionResult): Uint8Array | undefined {

@@ -172,7 +172,16 @@ function createStitchPublishResultCallback(
   schema: GraphQLSchema,
   metadata: Map<string, Map<string, PubsubPublishMetadata>>,
 ): StitchPublishResultFn {
-  return ({ data, rawData, publish, requestDocument, operationName, context, variableValues }) => {
+  return ({
+    data,
+    rawData,
+    publish,
+    requestDocument,
+    operationName,
+    context,
+    variableValues,
+    rootValue,
+  }) => {
     const pubsub = (context as { pubsub?: PubSubLike } | undefined)?.pubsub;
     if (pubsub == null || !metadata.size) {
       return;
@@ -182,6 +191,7 @@ function createStitchPublishResultCallback(
       operationName: operationName ?? undefined,
       context,
       variables: variableValues,
+      rootValue,
     };
     // `data` is client-projected; `rawData` keeps inject aliases for keyed stubs.
     handleResultWithPubSubPublish(

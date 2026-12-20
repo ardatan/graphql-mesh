@@ -1,10 +1,11 @@
 {
   "name": "@examples/federation-example-gateway-supergraph",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/supergraph": "0.14.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/supergraph": "0.14.2",
     "graphql": "17.1.0"
   }
 }

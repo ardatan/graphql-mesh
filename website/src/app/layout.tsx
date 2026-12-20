@@ -2,6 +2,7 @@ import type { FC, ReactNode } from 'react';
 import localFont from 'next/font/local';
 import '@theguild/components/style.css';
 import { HiveLayout } from '@theguild/components/server';
+import { JsonLd, softwareApplicationLd } from '../components/json-ld';
 import { OldHostRedirect } from '../components/old-host-redirect';
 import { SiteFooter } from '../components/site-footer';
 import { SiteHeader } from '../components/site-header';
@@ -36,6 +37,7 @@ const RootLayout: FC<{
       }
       footer={<SiteFooter />}
     >
+      <JsonLd data={softwareApplicationLd()} />
       {children}
     </HiveLayout>
   );

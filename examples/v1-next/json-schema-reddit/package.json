@@ -1,5 +1,6 @@
 {
   "name": "@examples-v1-next/json-schema-reddit",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "compose": "yarn mesh-compose",

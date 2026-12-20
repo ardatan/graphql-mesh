@@ -1,5 +1,105 @@
 # @graphql-mesh/transport-connect
 
+## 0.14.2
+
+### Patch Changes
+
+#### multipart OData `$batch` GET parts now keep a blank line after embedded HTTP headers once RFC 2046 MIME framing consumes the CRLF before the next boundary (SAP Gateway 400 without it)
+
+[#10253](https://github.com/ardatan/graphql-mesh/pull/10253) ·
+[`6812da0`](https://github.com/ardatan/graphql-mesh/commit/6812da0c48b4dfcbe1e50e44396277829f9a8d09)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/transport-common@2.0.6`
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+
+## 0.14.1
+
+### Patch Changes
+
+- [#10221](https://github.com/ardatan/graphql-mesh/pull/10221)
+  [`0658641`](https://github.com/ardatan/graphql-mesh/commit/065864143f10f7545626f9e55afaaeb391ab6143)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`qs@^6.17.2` ↗︎](https://www.npmjs.com/package/qs/v/6.17.2) (from `^6.17.1`,
+    in `dependencies`)
+
+## 0.14.0
+
+### Minor Changes
+
+- [#10211](https://github.com/ardatan/graphql-mesh/pull/10211)
+  [`ae16378`](https://github.com/ardatan/graphql-mesh/commit/ae16378da44fa81793097dd2c0a2f79765c9b912)
+  Thanks [@ardatan](https://github.com/ardatan)! - SAP S/4HANA / OData V4 product-service
+  compatibility: parentheses entity key URLs and standards-compliant multipart `$batch`.
+
+  **Why:** Strict OData V4 backends (SAP S/4HANA product services) reject Mesh's historical
+  key-as-segment URLs (`/EntitySet/key/`) and LF-only multipart `$batch` bodies that embed absolute
+  request URLs.
+
+  **What changed:**
+
+  - `@omnigraph/odata` `entityKeyFormat: 'parentheses'` emits OData protocol paths such as
+    `/Product('{$args.Product}')` (string/Guid keys quoted; numerics unquoted). Default remains
+    `'path'`.
+  - `transport-connect` multipart `$batch` now uses CRLF MIME lines and path-relative
+    request-targets without a leading `/` (plus `Host`), matching OData 4.0 / SAP Gateway
+    expectations (a leading `/` is an absolute-path ref vs the host root).
+
+  SAP Gateway `X-CSRF-Token` for POST / `$batch` can be handled with a Hive Gateway `onFetch` plugin
+  (see `/v2/examples/sap-s4-odata` and the inline helper in `e2e/odata-sap-products`). Transport
+  stays free of SAP-specific CSRF.
+
+  **Migration:** TripPin / MS Graph configs keep working with defaults. For SAP S/4HANA-style
+  product services:
+
+  ```ts
+  loadODataSubgraph('ProductService', {
+    endpoint: 'https://…/sap/opu/odata4/sap/api_product/srvd_a2x/sap/api_product/0001/',
+    entityKeyFormat: 'parentheses',
+    batch: 'multipart'
+  })
+  ```
+
+## 0.13.5
+
+### Patch Changes
+
+- [#10184](https://github.com/ardatan/graphql-mesh/pull/10184)
+  [`49a1281`](https://github.com/ardatan/graphql-mesh/commit/49a1281248b8f2f96c0234690e96397c2811e296)
+  Thanks [@ardatan](https://github.com/ardatan)! - dependencies updates:
+  - Updated dependency
+    [`@apollo/subgraph@^2.17.1` ↗︎](https://www.npmjs.com/package/@apollo/subgraph/v/2.17.1) (from
+    `^2.17.0`, in `dependencies`)
+
+- [#10184](https://github.com/ardatan/graphql-mesh/pull/10184)
+  [`49a1281`](https://github.com/ardatan/graphql-mesh/commit/49a1281248b8f2f96c0234690e96397c2811e296)
+  Thanks [@ardatan](https://github.com/ardatan)! - dependencies updates:
+  - Updated dependency
+    [`@apollo/subgraph@^2.17.1` ↗︎](https://www.npmjs.com/package/@apollo/subgraph/v/2.17.1) (from
+    `^2.17.0`, in `dependencies`)
+- Updated dependencies
+  [[`e6e0cfb`](https://github.com/ardatan/graphql-mesh/commit/e6e0cfb6e94f79494829b719c7242307f1098bbb),
+  [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-mesh/utils@0.108.4
+  - @graphql-mesh/json-selection@0.1.3
+  - @graphql-mesh/string-interpolation@0.6.4
+  - @graphql-mesh/transport-common@2.0.5
+
 ## 0.13.4
 
 ### Patch Changes

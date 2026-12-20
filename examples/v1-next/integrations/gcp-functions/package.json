@@ -1,5 +1,6 @@
 {
   "name": "@examples-v1-next/gcp-functions",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "main": "dist/index.js",
   "scripts": {

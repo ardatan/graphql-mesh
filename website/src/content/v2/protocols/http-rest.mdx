@@ -3,16 +3,15 @@ description: HTTP/REST Connectors protocol -- OpenAPI, JSON Schema, OData, SOAP-
 ---
 
 import { Callout, Cards } from '@theguild/components'
-import { ConceptRef, DirectiveRef } from '../../../components/v2-directive-ref'
+import { ConceptRef } from '../../../components/v2-directive-ref'
 
 # HTTP / REST
 
 This family fits when the source speaks **HTTP** and GraphQL fields should map to `GET` / `POST` /
 ... with a response `selection`. Mesh loaders for OpenAPI, JSON Schema, OData, and SOAP **emit**
 
-<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (<DirectiveRef name="connect" /> /
-<DirectiveRef name="source" />
-); you can also hand-write the same shape.
+<ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> (`@connect` / `@source`); you can
+also hand-write the same shape.
 
 | Piece         | Detail                                                                                                                                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -138,7 +137,9 @@ Walkthrough: [FHIR](/v2/examples/fhir).
 
 The OData loader emits HTTP/REST Connectors (`@connect` / `@source`) with `$this` entity paths and
 query options. For a large enterprise Graph API on the same path, see
-[Microsoft Graph](/v2/examples/microsoft-graph). Entity fill for `Person`:
+[Microsoft Graph](/v2/examples/microsoft-graph). For S/4HANA-like parentheses keys, multipart
+`$batch`, and CSRF as a Gateway plugin, see
+[S/4HANA-like OData product service](/v2/examples/sap-s4-odata). Entity fill for `Person`:
 
 ```ts
 import { defineConfig } from '@graphql-mesh/compose-cli'

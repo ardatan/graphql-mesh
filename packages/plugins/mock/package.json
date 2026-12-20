@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/plugin-mock",
-  "version": "0.109.1",
+  "version": "0.109.2",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/plugins/mock"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -37,9 +38,9 @@
   "dependencies": {
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
-    "@graphql-tools/executor": "^4.1.10",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-tools/executor": "^4.2.0",
     "@graphql-tools/mock": "^10.1.5",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/utils": "^13.2.3",

@@ -1,5 +1,6 @@
 {
   "name": "@examples/gcp-functions",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "main": "dist/index.js",
   "scripts": {
@@ -12,8 +13,8 @@
   },
   "dependencies": {
     "@google-cloud/functions-framework": "5.0.5",
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/json-schema": "0.113.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/json-schema": "0.113.3",
     "@types/node": "^26.6.12",
     "graphql": "17.1.0",
     "typescript": "^7.0.2"

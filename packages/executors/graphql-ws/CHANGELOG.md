@@ -1,5 +1,13 @@
 # @graphql-tools/executor-graphql-ws
 
+## 4.0.4
+
+### Patch Changes
+
+- Updated dependencies
+  [[`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-tools/executor-common@2.1.1
+
 ## 4.0.3
 
 ### Patch Changes

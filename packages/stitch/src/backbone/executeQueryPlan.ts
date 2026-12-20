@@ -1,9 +1,14 @@
-import { GraphQLError, type GraphQLSchema } from 'graphql';
-import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
+import type { FieldNode, GraphQLError, GraphQLSchema } from 'graphql';
+import { isAsyncIterable, type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, setBackboneStatus } from './backboneStatus.js';
 import { executeDataflowPlan } from './execute/dataflow.js';
 import type { EntityReusePlanIndex } from './execute/entityReuse.js';
+import {
+  errorFromFetchThrow,
+  isGraphQLErrorLike,
+  locateRootFieldErrors,
+} from './execute/errors.js';
 import { getSubschemaExecutor } from './execute/executors.js';
 import { planEnablesLeanWire } from './execute/leanWire.js';
 import { finalizeRootResult } from './execute/mergeResults.js';
@@ -14,8 +19,75 @@ import { lazyVariableErrors } from './lazyVariables.js';
 import { pickUsedRequestVariables, usedVariableNamesForDocument } from './plan/passthrough.js';
 import { completedDataForQueryPlanPublish } from './projectResult.js';
 import { flushQueryPlanPublish, runQueryPlanPublish } from './pubsub/publish/run.js';
-import { ensureVariableValue } from './runIf.js';
+import { ensureVariableValue, evaluateRunIf } from './runIf.js';
 import type { BackboneExecutionContext, QueryPlan, QueryPlanNodes } from './types.js';
+
+type PassthroughRoot = { responseKey: string; rootField: FieldNode };
+
+function collectActivePassthroughRoots(
+  plan: QueryPlan,
+  gateVars: Record<string, any>,
+): PassthroughRoot[] {
+  const active: PassthroughRoot[] = [];
+  for (const node of plan.plan.nodes) {
+    if (node.kind !== 'Fetch' || node.rootField == null) {
+      continue;
+    }
+    if (!evaluateRunIf(node.runIf, gateVars, plan.variableCoercers)) {
+      continue;
+    }
+    active.push({
+      responseKey: node.rootField.alias?.value ?? node.rootField.name.value,
+      rootField: node.rootField,
+    });
+  }
+  return active;
+}
+
+/**
+ * Passthrough returns the hop result as-is, so lean `pushResultErrors` never
+ * runs. Locate pathless / remappable hop errors onto active roots and null
+ * those fields (parity with classic Fetch + throw locate).
+ */
+function locatePassthroughHopResult(
+  result: ExecutionResult,
+  plan: QueryPlan,
+  gateVars: Record<string, any>,
+): ExecutionResult {
+  if (!result.errors?.length) {
+    return result;
+  }
+  const active = collectActivePassthroughRoots(plan, gateVars);
+  if (active.length === 0) {
+    return result;
+  }
+  const data: Record<string, any> =
+    result.data != null && typeof result.data === 'object' && !Array.isArray(result.data)
+      ? { ...(result.data as Record<string, any>) }
+      : Object.create(null);
+  const errors: GraphQLError[] = [];
+  for (const err of result.errors) {
+    const hasPath = isGraphQLErrorLike(err) && Array.isArray(err.path) && err.path.length > 0;
+    if (hasPath) {
+      const pathKey = String(err.path![0]);
+      const matched = active.find(root => root.responseKey === pathKey) ?? active[0]!;
+      errors.push(
+        ...locateRootFieldErrors([err as GraphQLError], matched.responseKey, matched.rootField),
+      );
+      if (!(matched.responseKey in data)) {
+        data[matched.responseKey] = null;
+      }
+    } else {
+      for (const { responseKey, rootField } of active) {
+        errors.push(...locateRootFieldErrors([err as GraphQLError], responseKey, rootField));
+        if (!(responseKey in data)) {
+          data[responseKey] = null;
+        }
+      }
+    }
+  }
+  return { ...result, data, errors };
+}
 
 function stampVariableCoercionRequestErrors(errors: readonly GraphQLError[]): GraphQLError[] {
   for (const error of errors) {
@@ -67,6 +139,8 @@ export function executeQueryPlan(
     // Same lifecycle as the normal path so Island wrappers see HYDRATED after.
     setBackboneStatus(contextValue, BackboneStatus.EXECUTING);
     const used = usedVariableNamesForDocument(request.document, plan.operation);
+    // Coerced bag for throw-path runIf (@skip/@include). Hop still gets wire.
+    let coercedVariableValues: Record<string, any> | undefined;
     // Request-error parity: coerce used vars with stitch messages / HTTP 400.
     // Unused invalid keys stay omitted (lazy product). On success, hop still
     // gets the original wire values, not the coerced bag.
@@ -84,6 +158,7 @@ export function executeQueryPlan(
         setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
         return failed;
       }
+      coercedVariableValues = bags.coerced;
     }
     const variables = pickUsedRequestVariables(request.variables, used);
     const executor = getSubschemaExecutor(subschema, contextValue);
@@ -100,16 +175,54 @@ export function executeQueryPlan(
           extensions: request.extensions,
           subgraphName: subschema.name,
         }) as MaybePromise<ExecutionResult | AsyncIterable<ExecutionResult>>,
-      result => result,
+      result => {
+        if (isAsyncIterable(result)) {
+          return result;
+        }
+        return locatePassthroughHopResult(
+          result,
+          plan,
+          coercedVariableValues ?? Object.create(null),
+        );
+      },
       err => {
-        // Match classic Fetch transport failure: GraphQL result, not a rejection.
-        const graphQLError =
-          err instanceof GraphQLError
-            ? err
-            : new GraphQLError(err instanceof Error ? err.message : String(err), {
-                originalError: err instanceof Error ? err : undefined,
-              });
-        return { data: null, errors: [graphQLError] };
+        // Match classic root Fetch `writeRootThrowFailure`: locate at each
+        // active root response key (lean remapping never runs on passthrough).
+        // Passthrough eligibility already excludes non-null roots, so field
+        // nulls are safe without gateway null bubbling.
+        const gateVars = coercedVariableValues ?? Object.create(null);
+        const active = collectActivePassthroughRoots(plan, gateVars);
+        const data: Record<string, null> = Object.create(null);
+        for (const { responseKey } of active) {
+          data[responseKey] = null;
+        }
+        const alreadyLocated =
+          isGraphQLErrorLike(err) && Array.isArray(err.path) && err.path.length > 0;
+        const errors: GraphQLError[] = [];
+        if (active.length === 0) {
+          errors.push(errorFromFetchThrow(err, subschema, 'unknown'));
+          return { data: null, errors };
+        }
+        if (alreadyLocated) {
+          // Keep a pre-pathed throw once; still null every active root.
+          // Match fallback AST node to path[0] so locations do not point at a
+          // different root when the throw had no nodes of its own.
+          const pathKey = String(err.path![0]);
+          const matched = active.find(root => root.responseKey === pathKey);
+          errors.push(
+            errorFromFetchThrow(
+              err,
+              subschema,
+              matched?.responseKey ?? pathKey,
+              matched?.rootField,
+            ),
+          );
+        } else {
+          for (const { responseKey, rootField } of active) {
+            errors.push(errorFromFetchThrow(err, subschema, responseKey, rootField));
+          }
+        }
+        return { data, errors };
       },
       () => {
         setBackboneStatus(contextValue, BackboneStatus.HYDRATED);
@@ -160,6 +273,8 @@ export function executeQueryPlan(
     entityReusePlanIndex: plan.entityReusePlanIndex ?? EMPTY_ENTITY_REUSE_INDEX,
     wireFinalResult,
     leanWire,
+    // Natural leanWire ⇒ no cross-node hash. All-thin + prefetch clears this.
+    leanSkipHashRemember: leanWire === true,
     // Fuse client projection into finalize (one tree walk, shared variable bag).
     // Subscriptions set projectionExecutionRoot per event before finalize.
     wireProjection:
@@ -221,7 +336,7 @@ export function executeQueryPlan(
     return executeDataflowPlan(selected, ctx);
   };
 
-  // Sticky / lean wire query: sync schedule + no publish → Exp-style finalize
+  // Lean wire query: sync schedule + no publish → lean finalize
   // (no handleMaybePromise nesting, no publish/flush handoff).
   const leanSyncWire =
     wireFinalResult &&

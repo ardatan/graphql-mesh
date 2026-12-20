@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/types",
-  "version": "0.108.1",
+  "version": "0.108.2",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/legacy/types"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -36,9 +37,9 @@
   },
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
-    "@graphql-tools/batch-delegate": "^11.0.4",
-    "@graphql-tools/delegate": "^14.0.3",
+    "@graphql-hive/pubsub": "^3.0.1",
+    "@graphql-tools/batch-delegate": "^11.0.7",
+    "@graphql-tools/delegate": "^14.0.6",
     "@graphql-tools/utils": "^13.2.3",
     "@graphql-typed-document-node/core": "^3.2.0",
     "@repeaterjs/repeater": "^3.1.0",

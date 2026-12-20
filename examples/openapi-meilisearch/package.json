@@ -1,13 +1,14 @@
 {
   "name": "@examples/openapi-meilisearch",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {
     "start": "mesh dev"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/openapi": "0.113.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/openapi": "0.113.2",
     "graphql": "17.1.0"
   }
 }

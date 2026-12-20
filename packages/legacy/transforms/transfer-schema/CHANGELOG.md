@@ -1,5 +1,42 @@
 # @graphql-mesh/transform-transfer-schema
 
+## 0.108.1
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-hive/pubsub@^3.0.1` ↗︎](https://www.npmjs.com/package/@graphql-hive/pubsub/v/3.0.1)
+  (from `^3.0.0`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-hive/pubsub@^3.0.1` ↗︎](https://www.npmjs.com/package/@graphql-hive/pubsub/v/3.0.1)
+  (from `^3.0.0`, in `dependencies`)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+
 ## 0.108.0
 
 ### Minor Changes

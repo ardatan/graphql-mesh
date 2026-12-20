@@ -1,6 +1,7 @@
 {
   "name": "@examples/hello-world-esm",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "main": "index.js",
@@ -10,15 +11,15 @@
     "test": "jest"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/json-schema": "0.113.1",
-    "@graphql-mesh/plugin-mock": "0.109.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/json-schema": "0.113.3",
+    "@graphql-mesh/plugin-mock": "0.109.2",
     "graphql": "17.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "jest": "30.4.2",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   }
 }

@@ -130,9 +130,12 @@ function projectPubSubPayload(
   node: SubscriptionNode,
   args: Record<string, any>,
   contextValue: unknown,
+  /** GraphQL parent for `$this` (operation rootValue on Subscription-root fields). */
+  thisValue: unknown = {},
 ): unknown {
   if (node.selection) {
     return applyPubSubSelection(node.selection, payload, {
+      thisValue,
       args,
       context: contextValue,
       env: typeof process !== 'undefined' ? process.env : {},
@@ -393,7 +396,7 @@ function applyEventAndContinue(
   return handleMaybePromise(
     () =>
       stampEventTypename(
-        projectPubSubPayload(rawPayload, node, args, baseCtx.contextValue),
+        projectPubSubPayload(rawPayload, node, args, baseCtx.contextValue, baseCtx.rootValue ?? {}),
         fieldType,
         baseCtx.schema,
         baseCtx.contextValue,

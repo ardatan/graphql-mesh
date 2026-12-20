@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/plugin-live-query",
-  "version": "0.108.1",
+  "version": "0.108.2",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/plugins/live-query"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -37,11 +38,11 @@
   "dependencies": {
     "@envelop/core": "^6.0.1",
     "@envelop/live-query": "^11.0.2",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
     "@n1ru4l/in-memory-live-query-store": "^0.11.0",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",

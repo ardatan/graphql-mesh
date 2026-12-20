@@ -1,12 +1,13 @@
 {
   "name": "@omnigraph/json-schema",
-  "version": "0.113.1",
+  "version": "0.114.3",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/loaders/json-schema"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -36,15 +37,15 @@
   },
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/fusion-composition": "^0.12.5",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/transport-common": "^2.0.4",
-    "@graphql-mesh/transport-connect": "^0.13.4",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
-    "@graphql-tools/delegate": "^14.0.3",
+    "@graphql-mesh/fusion-composition": "^0.12.8",
+    "@graphql-mesh/string-interpolation": "^0.6.4",
+    "@graphql-mesh/transport-common": "^2.0.6",
+    "@graphql-mesh/transport-connect": "^0.14.2",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-tools/delegate": "^14.0.6",
     "@graphql-tools/utils": "^13.2.3",
     "@json-schema-tools/meta-schema": "^1.8.3",
     "@whatwg-node/fetch": "^0.12.1",
@@ -56,12 +57,12 @@
     "graphql-scalars": "^2.0.1",
     "json-machete": "^0.98.1",
     "pascal-case": "3.1.2",
-    "qs": "^6.17.1",
+    "qs": "^6.17.2",
     "to-json-schema": "^0.2.5",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-tools/executor": "^4.1.10",
+    "@graphql-tools/executor": "^4.2.0",
     "@types/qs": "6.15.1",
     "@types/to-json-schema": "0.2.4",
     "graphql": "17.1.0"

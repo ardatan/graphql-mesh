@@ -20,9 +20,17 @@ package-lock.json
 newrelic-agent.log
 website/public/_redirects
 website/public/llms.txt
+website/public/llms-full.txt
 website/public/v2.md
 website/public/v2/
+website/public/v1.md
+website/public/v1/
+website/public/docs.md
+website/public/docs/
 website/public/skills/
+website/public/sitemap.xml
+website/public/robots.txt
+website/src/generated/changelogs-manifest.json
 website/playwright/
 packages/legacy/types/src/config-schema.ts
 newrelic_agent.log

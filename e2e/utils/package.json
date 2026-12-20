@@ -1,6 +1,7 @@
 {
   "name": "@e2e/utils",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@apollo/gateway": "^2.14.5",
@@ -10,8 +11,8 @@
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "dockerode": "^5.0.1",
-    "glob": "^15.0.3",
+    "glob": "^15.0.5",
     "graphql": "^17.1.0",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   }
 }

@@ -1,5 +1,42 @@
 # @graphql-mesh/plugin-mock
 
+## 0.109.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-tools/executor@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.0)
+  (from `^4.1.10`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-tools/executor@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.0)
+  (from `^4.1.10`, in `dependencies`)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+
 ## 0.109.1
 
 ### Patch Changes

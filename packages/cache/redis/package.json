@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/cache-redis",
-  "version": "0.109.3",
+  "version": "0.109.5",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/cache/redis"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -60,20 +61,20 @@
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/types": "^0.108.1",
+    "@graphql-mesh/types": "^0.108.2",
     "@opentelemetry/api": "^1.10.0",
     "@whatwg-node/disposablestack": "^0.1.0",
-    "ioredis": "^6.1.1",
+    "ioredis": "^6.2.0",
     "ioredis-mock": "^9.0.0",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@aws-crypto/sha256-js": "^6.0.0",
-    "@aws-sdk/credential-providers": "^3.1187.0",
-    "@aws-sdk/util-format-url": "^3.972.64",
+    "@aws-sdk/credential-providers": "^3.1190.0",
+    "@aws-sdk/util-format-url": "^3.972.65",
     "@smithy/protocol-http": "^5.6.2",
     "@smithy/signature-v4": "^5.7.6",
-    "@types/ioredis-mock": "8.2.8",
+    "@types/ioredis-mock": "8.2.9",
     "graphql": "17.1.0"
   },
   "publishConfig": {

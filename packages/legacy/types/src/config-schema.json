@@ -3022,12 +3022,52 @@
         "config": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/RateLimitTransformConfig"
+            "$ref": "#/definitions/RateLimitPluginRuleConfig"
           },
           "additionalItems": false
         }
       },
       "required": ["config"]
+    },
+    "RateLimitPluginRuleConfig": {
+      "additionalProperties": false,
+      "type": "object",
+      "title": "RateLimitPluginRuleConfig",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "The type name that the following field belongs to"
+        },
+        "field": {
+          "type": "string",
+          "description": "The field of the type that the rate limit is applied to"
+        },
+        "max": {
+          "type": "integer",
+          "description": "The maximum number of requests that can be made in a given time period"
+        },
+        "ttl": {
+          "type": "integer",
+          "description": "The time period in which the rate limit is applied (milliseconds)"
+        },
+        "identifier": {
+          "type": "string",
+          "description": "The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)"
+        },
+        "message": {
+          "type": "string",
+          "description": "Error message when the limit is exceeded (Mesh string interpolator)"
+        },
+        "when": {
+          "type": "string",
+          "description": "Boolean predicate path (prefer a boolean mapped from Generic Auth `context.currentUser`, such as `$context.currentUser.premium`; braced form also works). `currentUser.scope` is not a boolean and never matches. Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field)."
+        },
+        "skipIf": {
+          "type": "string",
+          "description": "Boolean predicate path (prefer `$context.currentUser.admin` after mapping scopes from the same Generic Auth user `@requiresScopes` reads). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass)."
+        }
+      },
+      "required": ["type", "field", "max", "ttl", "identifier"]
     },
     "ResponseCacheConfig": {
       "additionalProperties": false,

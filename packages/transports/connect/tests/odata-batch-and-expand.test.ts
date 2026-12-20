@@ -511,6 +511,82 @@ describe('OData $batch json coalescing', () => {
     b.abort();
     expect(batchAbortSignal!.aborted).toBe(true);
   });
+
+  it('multipart /$batch uses CRLF and relative request URLs (OData 4.0 / SAP)', async () => {
+    let batchBody = '';
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/$batch')) {
+        return Response.json({ ok: true });
+      }
+      batchBody = String(init?.body || '');
+      const boundary = 'batchresponse_test';
+      let response = '';
+      for (let i = 0; i < 2; i++) {
+        response += `--${boundary}\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"id":${i}}\r\n`;
+      }
+      response += `--${boundary}--\r\n`;
+      return new Response(response, {
+        headers: { 'content-type': `multipart/mixed;boundary=${boundary}` },
+      });
+    }) as any;
+
+    const batchFetch = createODataBatchFetch({
+      fetchFn,
+      endpoint: 'https://odata.example.com/sap/opu/odata/sap/API_PRODUCT_SRV',
+      batchMode: 'multipart',
+    });
+    const context = {};
+    await Promise.all([
+      batchFetch(
+        "https://odata.example.com/sap/opu/odata/sap/API_PRODUCT_SRV/ProductSet('HT-1000')",
+        {},
+        context,
+      ),
+      batchFetch(
+        "https://odata.example.com/sap/opu/odata/sap/API_PRODUCT_SRV/ProductSet('HT-1007')",
+        {},
+        context,
+      ),
+    ]);
+
+    expect(batchBody).toContain('\r\n');
+    expect(batchBody).toMatch(/Content-Transfer-Encoding: binary\r\n/);
+    // Path-relative to /$batch (no leading `/` — that would resolve at the host root).
+    expect(batchBody).toMatch(/GET ProductSet\('HT-1000'\) HTTP\/1\.1\r\n/);
+    expect(batchBody).toMatch(/GET ProductSet\('HT-1007'\) HTTP\/1\.1\r\n/);
+    expect(batchBody).not.toMatch(/GET \/ProductSet\(/);
+    expect(batchBody).not.toMatch(
+      /GET https:\/\/odata\.example\.com\/sap\/opu\/odata\/sap\/API_PRODUCT_SRV/,
+    );
+    expect(batchBody).toMatch(/Host: odata\.example\.com\r\n/);
+
+    // RFC 2046: the CRLF before `--boundary` is part of the delimiter, not the part body.
+    // After stripping it, each GET application/http message must still end with a blank
+    // line (HTTP header terminator). Without that extra CRLF, SAP Gateway returns 400.
+    const boundaryMatch = batchBody.match(/^--(batch_\d+)/);
+    expect(boundaryMatch).toBeTruthy();
+    const requestBoundary = boundaryMatch![1];
+    const delim = `--${requestBoundary}`;
+    const rawParts = batchBody.split(delim).slice(1);
+    const httpMessages: string[] = [];
+    for (const chunk of rawParts) {
+      if (chunk.startsWith('--')) break;
+      let part = chunk.replace(/^\r\n/, '');
+      // Consume the CRLF that precedes the next boundary (MIME delimiter framing).
+      if (part.endsWith('\r\n')) part = part.slice(0, -2);
+      const headerEnd = part.search(/\r\n\r\n/);
+      expect(headerEnd).toBeGreaterThanOrEqual(0);
+      httpMessages.push(part.slice(headerEnd + 4));
+    }
+    expect(httpMessages.length).toBe(2);
+    for (const http of httpMessages) {
+      expect(http.startsWith('GET ')).toBe(true);
+      // Header terminator must survive MIME framing (not only appear before `--boundary`).
+      expect(http.endsWith('\r\n\r\n')).toBe(true);
+      const afterRequestLine = http.slice(http.indexOf('\n') + 1);
+      expect(afterRequestLine.includes('\r\n\r\n')).toBe(true);
+    }
+  });
 });
 
 describe('rebuildOpenInputObjects', () => {

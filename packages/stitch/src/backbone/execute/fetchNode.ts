@@ -86,6 +86,7 @@ import {
   prepareResolveToWriteValue,
   resolveToNodeReturnType,
 } from './resolveTo/write.js';
+import { stampStitchTypenamesFromInjects as stampStitchTypenamesFromInjectsImport } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
@@ -109,6 +110,7 @@ const getDefinedRootType = getDefinedRootTypeImport;
 const getStitchingInfo = getStitchingInfoImport;
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const stampStitchTypenamesFromInjects = stampStitchTypenamesFromInjectsImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
 const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
@@ -618,6 +620,7 @@ export function executeFetchNode(
           skipDeep,
         );
         if (annotated != null) {
+          stampStitchTypenamesFromInjects(annotated, node.stitchTypenameInjects, ctx.schema);
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           if (fieldDef) {
@@ -643,7 +646,7 @@ export function executeFetchNode(
           const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
           const fieldDef = rootType.getFields()[rootFieldNode.name.value];
           seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
-          // Plan-stamped reuseFrom producers (Router sources): register root objects.
+          // Plan-stamped reuseFrom producers: register root objects.
           const produced: Array<Record<string, any>> = [];
           const rootVal = ctx.data[responseKey];
           if (Array.isArray(rootVal)) {
@@ -809,8 +812,20 @@ export function executeFetchNode(
     reusePhase.remember = true;
   }
   // Plan-stamped reuseFrom runs even when hash tryReuse is off (leanWire).
+  // After prefetch, producers are already registered under this node's id —
+  // treat that as sources/copy so nested parents with the same merge key can
+  // skip a second HTTP without the hash store (reuseFrom-only).
   // Contextual identity is never passed here.
-  if (!opts?.forceRememberReuse && (reusePhase.tryReuse || (node.reuseFrom?.length ?? 0) > 0)) {
+  let reuseFrom = node.reuseFrom;
+  if (
+    !opts?.forceRememberReuse &&
+    (reuseFrom == null || reuseFrom.length === 0) &&
+    node.id != null &&
+    (ctx.reuseProducersById?.get(node.id)?.length ?? 0) > 0
+  ) {
+    reuseFrom = [node.id];
+  }
+  if (!opts?.forceRememberReuse && (reusePhase.tryReuse || (reuseFrom?.length ?? 0) > 0)) {
     parentsWithPaths = parentsWithPaths.filter(
       ({ parent: p }) =>
         !tryReuseEntityIntoParent(
@@ -821,7 +836,7 @@ export function executeFetchNode(
           node.selectionSet,
           undefined,
           node.reuseSelection,
-          node.reuseFrom,
+          reuseFrom,
         ),
     );
     if (!parentsWithPaths.length) {
@@ -1034,8 +1049,8 @@ export function executeFetchNode(
             ctx.schema,
             node.subschema,
             ctx,
-            node.selectionSet,
             node.stitchKeyInjects,
+            node.stitchTypenameInjects,
           );
           mergedParents.push(p);
           if (reusePhase.remember) {

@@ -24,6 +24,7 @@ import {
   getMeshGeneratedResolveTypeMemberKey,
   getTypeResolverForAbstractType,
   isMeshGeneratedResolveType,
+  markPayloadReadingResolver,
   meshResolveTypeMemberKey,
 } from './getTypeResolverForAbstractType.js';
 import { addExecutionLogicToScalar, processScalarType } from './scalars.js';
@@ -310,7 +311,7 @@ function installXmlListPluralization(field: GraphQLField<any, any>) {
   const flattenScalars = isScalarType(leaf) || isEnumType(leaf);
   const fieldName = field.name;
   const leafName = leaf.name;
-  field.resolve = function xmlListPluralization(root) {
+  field.resolve = markPayloadReadingResolver(function xmlListPluralization(root) {
     let result = root?.[fieldName];
     if (result == null) return result;
     if (!Array.isArray(result)) {
@@ -322,7 +323,7 @@ function installXmlListPluralization(field: GraphQLField<any, any>) {
     return result
       .flat(Infinity)
       .map(item => coerceXmlLeafForGraphQLType(unwrapXmlScalarLeaf(item), leafName));
-  };
+  });
 }
 
 /**
@@ -338,7 +339,7 @@ function installXmlScalarUnwrap(field: GraphQLField<any, any>) {
   if (!isScalarType(named) && !isEnumType(named)) return;
   const fieldName = field.name;
   const typeName = named.name;
-  field.resolve = function xmlScalarUnwrap(root) {
+  field.resolve = markPayloadReadingResolver(function xmlScalarUnwrap(root) {
     return coerceXmlLeafForGraphQLType(unwrapXmlScalarLeaf(root?.[fieldName]), typeName);
-  };
+  });
 }

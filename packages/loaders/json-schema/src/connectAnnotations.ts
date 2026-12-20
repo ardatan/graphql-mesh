@@ -1,4 +1,5 @@
 import {
+  getNamedType,
   isEnumType,
   isInputObjectType,
   isInterfaceType,
@@ -11,6 +12,7 @@ import {
   type GraphQLEnumType,
   type GraphQLInputType,
   type GraphQLNamedOutputType,
+  type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLUnionType,
 } from 'graphql';
@@ -33,6 +35,7 @@ import {
 } from '@graphql-mesh/transport-connect';
 import { sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { getDirectiveExtensions } from '@graphql-tools/utils';
+import { MESH_CONNECT_CYCLE_WRAPPER_EXT } from './breakDirectConnectCycles.js';
 import { getMeshEntityKeyFields, getMeshEntityRef, isMeshEntityType } from './entityRefs.js';
 import type {
   ConnectSelectionOptions,
@@ -240,7 +243,8 @@ export function getEnumNameToJsonRemap(enumType: GraphQLEnumType): Array<[string
 }
 
 /**
- * `$args.foo` → `$args.foo->match(["GQL", $("json")], …, [@, $args.foo])` when remapped.
+ * `$args.foo` -> `$args.foo->match(["GQL", json], ..., [@, $args.foo])` when remapped.
+ * Path/header templates keep `[@, $args.foo]` so a missing arg still re-reads the path.
  */
 export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumType): string {
   const pairs = getEnumNameToJsonRemap(enumType);
@@ -248,11 +252,100 @@ export function wrapArgExprWithEnumMatch(argExpr: string, enumType: GraphQLEnumT
     return argExpr;
   }
   // Use JSON literals (not `$()`) so path/header templates can eval `->match` after
-  // global `$("…")` literal expansion in `resolveTemplate`.
+  // global `$("...")` literal expansion in `resolveTemplate`.
   const arms = pairs
     .map(([gql, json]) => `[${JSON.stringify(gql)}, ${JSON.stringify(json)}]`)
     .join(', ');
   return `${argExpr}->match(${arms}, [@, ${argExpr}])`;
+}
+
+/**
+ * Body / relative field expr: GraphQL enum name to JSON value via `->match`.
+ * Fallback is `[@, @]` (passthrough). A bare field name fallback is a string literal.
+ */
+export function wrapBodyFieldExprWithEnumMatch(
+  fieldExpr: string,
+  enumType: GraphQLEnumType,
+  listDepthOrIsList: number | boolean = 0,
+): string {
+  const pairs = getEnumNameToJsonRemap(enumType);
+  if (!pairs.length) {
+    return fieldExpr;
+  }
+  const arms = pairs
+    .map(([gql, json]) => `[${JSON.stringify(gql)}, ${JSON.stringify(json)}]`)
+    .join(', ');
+  const listDepth =
+    typeof listDepthOrIsList === 'boolean'
+      ? listDepthOrIsList
+        ? 1
+        : 0
+      : Math.max(0, listDepthOrIsList);
+  if (listDepth <= 0) {
+    return `${fieldExpr}->match(${arms}, [@, @])`;
+  }
+  // One `->map` per list wrapper so `[[Terms]]` stays nested after remap.
+  let inner = `@->match(${arms}, [@, @])`;
+  for (let i = 1; i < listDepth; i++) {
+    inner = `@->map(${inner})`;
+  }
+  return `${fieldExpr}->map(${inner})`;
+}
+
+/** Unwrap NonNull/List wrappers; report list nesting depth. */
+function unwrapInputType(inputType: GraphQLInputType): {
+  named: GraphQLInputType;
+  isList: boolean;
+  listDepth: number;
+} {
+  let t: GraphQLInputType = inputType;
+  let listDepth = 0;
+  while (isNonNullType(t) || isListType(t)) {
+    if (isListType(t)) {
+      listDepth += 1;
+    }
+    t = t.ofType as GraphQLInputType;
+  }
+  return { named: t, isList: listDepth > 0, listDepth };
+}
+
+/** List nesting depth for an output field type (NonNull ignored). */
+function outputListDepth(type: GraphQLOutputType): number {
+  let t: GraphQLOutputType = type;
+  let depth = 0;
+  while (isNonNullType(t) || isListType(t)) {
+    if (isListType(t)) {
+      depth += 1;
+    }
+    t = t.ofType;
+  }
+  return depth;
+}
+
+/**
+ * Response field: JSON value → GraphQL enum name via `->match`.
+ * Emits one `->map` per list wrapper (mirrors body-side list depth).
+ */
+function wrapResponseFieldExprWithEnumMatch(
+  fieldExpr: string,
+  enumType: GraphQLEnumType,
+  listDepth: number,
+): string {
+  const pairs = getEnumNameToJsonRemap(enumType);
+  if (!pairs.length) {
+    return fieldExpr;
+  }
+  const arms = pairs
+    .map(([gql, json]) => `[${JSON.stringify(json)}, ${JSON.stringify(gql)}]`)
+    .join(', ');
+  if (listDepth <= 0) {
+    return `${fieldExpr}->match(${arms}, [@, @])`;
+  }
+  let inner = `@->match(${arms}, [@, @])`;
+  for (let i = 1; i < listDepth; i++) {
+    inner = `@->map(${inner})`;
+  }
+  return `${fieldExpr}->map(${inner})`;
 }
 
 /**
@@ -1086,6 +1179,67 @@ function wrapFieldSubselection(prefix: string, nested: string): string {
   return `${prefix} {\n${indentNestedSelection(nested)}\n}`;
 }
 
+/**
+ * Nested remapped input object that preserves explicit JSON null
+ * (`{ settings: null }` stays in the body; missing stays omitted).
+ * Populated arm is an object literal so Hive evaluates the nested selection
+ * against the left value (not a stringified `settings { … }` path).
+ */
+function wrapNullableObjectBodyField(
+  lhs: string,
+  valueExpr: string,
+  nested: string,
+  listDepth = 0,
+): string {
+  const objectLit = `{\n${indentNestedSelection(nested)}\n}`;
+  if (listDepth <= 0) {
+    return `${lhs}: ${valueExpr}->match([null, null], [@, ${objectLit}])`;
+  }
+  // Per-element null so `[null, {…}]` keeps nulls instead of projecting `{}`.
+  let inner = `@->match([null, null], [@, ${objectLit}])`;
+  for (let i = 1; i < listDepth; i++) {
+    inner = `@->map(${inner})`;
+  }
+  return `${lhs}: ${valueExpr}->map(${inner})`;
+}
+
+/**
+ * True when the JSON Schema object member forbids undeclared properties.
+ * `patternProperties` still admit keys outside declared `properties`, so those
+ * members are not closed for dual-key abstract spreads.
+ */
+function objectTypeForbidsAdditionalProperties(type: GraphQLObjectType): boolean {
+  const ext = type.extensions as
+    { additionalProperties?: unknown; patternProperties?: unknown } | undefined;
+  if (ext?.patternProperties) {
+    return false;
+  }
+  return ext?.additionalProperties === false;
+}
+
+/** JSON path for an object field, honoring `@resolveRootField`. */
+function connectorsPathForObjectField(objectType: GraphQLObjectType, fieldName: string): string {
+  const field = objectType.getFields()[fieldName];
+  if (!field) {
+    return fieldName;
+  }
+  const dirs = getDirectiveExtensions(field);
+  const rrf =
+    dirs?.resolveRootField?.[0]?.field ||
+    (field.extensions as any)?.directives?.resolveRootField?.[0]?.field ||
+    field.astNode?.directives
+      ?.find(d => d.name.value === 'resolveRootField')
+      ?.arguments?.find(a => a.name.value === 'field');
+  let jsonName: string | undefined;
+  if (typeof rrf === 'string') {
+    jsonName = rrf;
+  } else if (rrf && typeof rrf === 'object' && 'value' in rrf) {
+    const v = (rrf as { value?: { value?: string } | string }).value;
+    jsonName = typeof v === 'string' ? v : v?.value;
+  }
+  return jsonName && jsonName !== fieldName ? connectorsJsonKeyPath(jsonName) : fieldName;
+}
+
 /** Compact length for `maxLength` checks (newlines/indent are SDL sugar only). */
 function compactSelectionLength(selection: string): number {
   return selection.replace(/\s+/g, ' ').trim().length;
@@ -1210,6 +1364,159 @@ export function buildStatusUnionConnectExtras(
 }
 
 /**
+ * True when `type` (or nested object/union members) has an enum whose JSON
+ * value differs from the GraphQL name - those need response `->match` arms.
+ */
+export function typeTreeHasRemappedEnum(
+  type: GraphQLOutputType,
+  visited: Set<string> = new Set(),
+): boolean {
+  const named = unwrapType(type);
+  if (visited.has(named.name)) {
+    return false;
+  }
+  visited.add(named.name);
+  if (isEnumType(named)) {
+    return getEnumNameToJsonRemap(named).length > 0;
+  }
+  if (isUnionType(named)) {
+    return named.getTypes().some(member => typeTreeHasRemappedEnum(member, visited));
+  }
+  if (isObjectType(named) || isInterfaceType(named)) {
+    return Object.values(named.getFields()).some(field =>
+      typeTreeHasRemappedEnum(field.type, visited),
+    );
+  }
+  return false;
+}
+
+/** Collapse a member selection into Apollo object-literal fields (comma-separated). */
+function selectionToObjectLitFields(selection: string): string {
+  return extractTopLevelSelectionFields(selection)
+    .map(([, block]) => block.replace(/\s*\n\s*/g, ' ').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+/**
+ * Connectors v0.4 abstract-type spread for plain oneOf unions (no OpenAPI
+ * discriminator / status map). Uses presence of an exclusive member field:
+ *
+ * `... $(id ?? null)->match([null, { __typename: "Error", … }], [@, { __typename: "Customer", … }])`
+ *
+ * Router requires literal `__typename` in every branch
+ * (https://www.apollographql.com/docs/graphos/connectors/mapping/abstract-types).
+ * Two object members with exclusive fields only; otherwise returns ''.
+ */
+export function buildPlainOneOfAbstractSelection(
+  unionType: GraphQLUnionType,
+  options: {
+    skipFields?: Set<string>;
+    depth?: number;
+    implementations?: ReadonlyArray<GraphQLOutputType>;
+    leavesOnly?: boolean;
+    limit?: ResolvedConnectSelectionLimit;
+    visited?: ReadonlySet<string>;
+  } = {},
+): string {
+  const members = unionType.getTypes();
+  if (members.length !== 2 || !members.every(isObjectType)) {
+    return '';
+  }
+  const [a, b] = members;
+  const aFields = a.getFields();
+  const bFields = b.getFields();
+  const aExclusive = Object.keys(aFields)
+    .map(String)
+    .filter(name => !(name in bFields));
+  const bExclusive = Object.keys(bFields)
+    .map(String)
+    .filter(name => !(name in aFields));
+  // Only NonNull *scalar/enum* exclusives (not lists/objects) are sound
+  // presence discriminators. Optional exclusives miss on valid payloads.
+  // Object- or list-valued exclusives must not be the match left: Hive
+  // projects object-literal arms against an object/array left (`typeof []`
+  // is `'object'`), so member fields would be read from the discriminator
+  // instead of `$`. `getNamedType` unwraps `[String]!` → String, so reject
+  // list wrappers before the named-type check.
+  const pickRequiredExclusive = (
+    exclusive: string[],
+    fields: ReturnType<GraphQLObjectType['getFields']>,
+  ): string | undefined =>
+    exclusive.find(name => {
+      const fieldType = fields[name].type;
+      if (!isNonNullType(fieldType)) {
+        return false;
+      }
+      // Unwrap NonNull wrappers only; reject list-valued exclusives even when
+      // the named type is scalar/enum (`[String]!` → getNamedType → String).
+      let inner: GraphQLOutputType = fieldType.ofType;
+      while (isNonNullType(inner)) {
+        inner = inner.ofType;
+      }
+      if (isListType(inner)) {
+        return false;
+      }
+      const named = getNamedType(inner);
+      // JSON / JSONObject / Any can hold objects/arrays at runtime; using them as
+      // match left re-roots member projection (same bug as object exclusives).
+      if (!isScalarType(named) && !isEnumType(named)) {
+        return false;
+      }
+      if (named.name === 'JSON' || named.name === 'JSONObject' || named.name === 'Any') {
+        return false;
+      }
+      // GraphQL enum shape is not enough: object/array `@enum` wire values as the
+      // match left would re-root member projections the same way.
+      if (isEnumType(named)) {
+        const pairs = getEnumNameToJsonRemap(named);
+        if (pairs.some(([, json]) => json !== null && typeof json === 'object')) {
+          return false;
+        }
+      }
+      return true;
+    });
+  const aKey = pickRequiredExclusive(aExclusive, aFields);
+  const bKey = pickRequiredExclusive(bExclusive, bFields);
+  // Presence alone is not exclusive when JSON Schema allows additional
+  // properties: a valid B payload may still carry A's key. Emit literal
+  // `__typename` spreads only when both members are closed
+  // (`additionalProperties: false`); otherwise return '' so callers keep `$`
+  // (bake) or fall back to a flat merge (expandPlainUnions) and Mesh
+  // shape-based resolveType can preserve valid responses with extra keys.
+  if (
+    !aKey ||
+    !bKey ||
+    !objectTypeForbidsAdditionalProperties(a) ||
+    !objectTypeForbidsAdditionalProperties(b)
+  ) {
+    return '';
+  }
+  const childOpts = {
+    skipFields: options.skipFields,
+    depth: (options.depth ?? 0) + 1,
+    implementations: options.implementations,
+    leavesOnly: options.leavesOnly,
+    limit: options.limit,
+    visited: options.visited,
+    // Nested plain unions (e.g. Customer.contact) must still expand; `visited`
+    // provides cycle protection across the member tree.
+    expandPlainUnions: true,
+  };
+  const aBody = selectionToObjectLitFields(buildSelectionForType(a, childOpts));
+  const bBody = selectionToObjectLitFields(buildSelectionForType(b, childOpts));
+  if (!aBody || !bBody) {
+    return '';
+  }
+  const aLit = `{ __typename: ${JSON.stringify(a.name)}${aBody ? `, ${aBody}` : ''} }`;
+  const bLit = `{ __typename: ${JSON.stringify(b.name)}${bBody ? `, ${bBody}` : ''} }`;
+  const aPath = connectorsPathForObjectField(a, aKey);
+  const bPath = connectorsPathForObjectField(b, bKey);
+  // only A → ALit; only B → BLit; neither / both → null (no wrong typename).
+  return `... $(${aPath} ?? null)->match(\n  [null, $(${bPath} ?? null)->match([null, null], [@, ${bLit}])],\n  [@, $(${bPath} ?? null)->match([null, ${aLit}], [@, null])]\n)`;
+}
+
+/**
  * Build a Connectors selection that maps JSON fields with matching GraphQL names.
  * Skips fields that already have their own `@connect` (e.g. links).
  */
@@ -1232,6 +1539,23 @@ export function buildSelectionForType(
      * (`Volume` → `VolumeSource` → … → `Volume`) when softDepth is inactive.
      */
     visited?: ReadonlySet<string>;
+    /**
+     * Expand plain unions into member field selections. Default false during
+     * compose pass 1 so `getFields()` does not finalize graphql-compose object
+     * types before pending link fields attach. Set from
+     * {@link bakePlainUnionEnumSelection} after the schema is built, or in unit
+     * tests that use plain GraphQL types.
+     * `true`: try abstract spreads then flat-merge.
+     * `'flat'`: flat-merge only (no nested abstract spreads). Used when an open
+     * parent is already flattening so nested closed unions cannot stamp a
+     * foreign `__typename` onto a sibling member.
+     */
+    expandPlainUnions?: boolean | 'flat';
+    /**
+     * When true, omit cycle-wrapper field nests at every depth (used to recover
+     * a fitting enclosing selection before leavesOnly / `$` fallback).
+     */
+    omitCycleWrappers?: boolean;
   } = {},
 ): string {
   const limit = options.limit ?? resolveConnectSelectionLimit();
@@ -1241,10 +1565,12 @@ export function buildSelectionForType(
     implementations = [],
     leavesOnly = false,
     visited = new Set(),
+    expandPlainUnions = false,
+    omitCycleWrappers = false,
   } = options;
   // Fresh traversal state per root build. Shared `selectionLimit` across ops
   // must not leak `visitBudgetExhausted` from a prior exhausted field.
-  if (depth === 0 && !leavesOnly) {
+  if (depth === 0 && !leavesOnly && !omitCycleWrappers) {
     limit.passthroughVisits = 0;
     limit.visitBudgetExhausted = false;
   }
@@ -1253,6 +1579,8 @@ export function buildSelectionForType(
     implementations,
     limit,
     visited,
+    expandPlainUnions,
+    omitCycleWrappers,
   };
   // Soft depth only applies for `leavesOnly` overLimit (Router-oriented). With
   // default `passthrough`, expand until maxLength / visit budget then `$`.
@@ -1295,60 +1623,155 @@ export function buildSelectionForType(
     // finalize graphql-compose object types before pending link fields are attached.
     const statusExtras = buildStatusUnionConnectExtras(named);
     const discTypename = buildDiscriminatorTypenameSelection(named);
-    if (!statusExtras && !discTypename) {
-      // Non-status / non-discriminator unions: pass through (`$`) for Hive resolveType.
+    if (!statusExtras && !discTypename && !expandPlainUnions) {
+      // Plain oneOf: keep `$` during compose pass 1 (shape-based resolveType + links).
+      // Abstract-type expand happens later via bakePlainUnionEnumSelection.
       return '';
     }
-    // Merge by top-level field block (brace-aware). Line-by-line dedupe would
-    // drop subsequent `}` closers and corrupt nested selections.
-    const merged = new Map<string, string>();
-    for (const member of members) {
-      const part = buildSelectionForType(member, { ...nestedOpts, depth: depth + 1 });
-      if (!part) continue;
-      for (const [key, block] of extractTopLevelSelectionFields(part)) {
-        if (!merged.has(key)) {
-          merged.set(key, block);
+    // Plain oneOf (#10198 / Router): prefer Connectors v0.4 abstract-type spread
+    // with literal `__typename` branches over a flat field merge.
+    if (!statusExtras && !discTypename && expandPlainUnions === true) {
+      const abstractSel = buildPlainOneOfAbstractSelection(named, {
+        ...nestedOpts,
+        depth,
+      });
+      if (abstractSel) {
+        // Partial spreads omit deep nests after the visit budget; do not commit them.
+        if (limit.visitBudgetExhausted) {
+          if (limit.overLimit === 'passthrough') {
+            warnConnectSelectionPassthrough(limit, named.name);
+            return '';
+          }
+        } else if (compactSelectionLength(abstractSel) > limit.maxLength) {
+          if (limit.overLimit === 'passthrough') {
+            warnConnectSelectionPassthrough(limit, named.name);
+            return '';
+          }
+        } else {
+          return abstractSel;
         }
       }
     }
-    const mergedSelection = [statusExtras?.typenameSelection || discTypename, ...merged.values()]
-      .filter(Boolean)
-      .join('\n');
-    if (compactSelectionLength(mergedSelection) > limit.maxLength) {
-      // Prefer `__typename` bake alone over `$` so status unions stay Connectors-native
-      // after `@statusCodeTypeName` is stripped (no Mesh runtime fallback).
-      if (limit.overLimit === 'passthrough') {
-        warnConnectSelectionPassthrough(limit, named.name);
-        return statusExtras?.typenameSelection || discTypename || '';
-      }
-      if (!leavesOnly) {
-        const leafMerged = new Map<string, string>();
-        for (const member of members) {
-          const part = buildSelectionForType(member, {
-            ...nestedOpts,
-            depth: depth + 1,
-            leavesOnly: true,
-          });
-          if (!part) continue;
-          for (const [key, block] of extractTopLevelSelectionFields(part)) {
-            if (!leafMerged.has(key)) leafMerged.set(key, block);
-          }
+    // Status / discriminator / abstract-fallback: merge member fields.
+    // Bare `$` drops enum `->match` arms after `@enum` is stripped.
+    // Nested closed unions under a flat-merge parent use `'flat'` so we never
+    // concatenate foreign abstract spreads that stamp the wrong `__typename`.
+    // Plain open unions prefer bare shared leaves so Int equal to an enum key
+    // is not rewritten. Status / property-discriminator unions bind conflicting
+    // remaps per keyed value (`$status` or `$.discField`).
+    const mergeExpand: boolean | 'flat' = expandPlainUnions === false ? false : 'flat';
+    const preferBareSharedLeaves = !statusExtras && !discTypename;
+    const discInfo = !statusExtras ? getDiscriminatorInfo(named) : null;
+    const keyedMappings = statusExtras
+      ? getStatusCodeTypeNameMappings(named)
+      : discInfo
+        ? discInfo.mapping.map(([json, typeName]) => ({
+            statusCode: String(json),
+            typeName,
+          }))
+        : [];
+    const keyedMatchLeft = statusExtras
+      ? '$status'
+      : discInfo
+        ? connectorsJsonKeyPath(discInfo.field, { rootDollar: true })
+        : '';
+    const wrapperKeys = new Set<string>();
+    const noteWrapperKeys = (
+      member: (typeof members)[number],
+      fields: Map<string, string>,
+    ): void => {
+      const memberFields =
+        isObjectType(member) || isInterfaceType(member) ? member.getFields() : {};
+      for (const key of fields.keys()) {
+        const mf = memberFields[key];
+        if (
+          mf &&
+          ((mf.extensions as { meshConnectCycleBroken?: boolean } | undefined)
+            ?.meshConnectCycleBroken === true ||
+            !!unwrapType(mf.type).extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT])
+        ) {
+          wrapperKeys.add(key);
         }
-        const leafSelection = [
-          statusExtras?.typenameSelection || discTypename,
-          ...leafMerged.values(),
+      }
+    };
+    const buildMemberFieldMaps = (leafOnly: boolean) => {
+      const byMember: Array<{ typeName: string; fields: Map<string, string> }> = [];
+      for (const member of members) {
+        const part = buildSelectionForType(member, {
+          ...nestedOpts,
+          depth: depth + 1,
+          leavesOnly: leafOnly,
+          expandPlainUnions: mergeExpand,
+        });
+        if (!part) continue;
+        const fields = new Map(extractTopLevelSelectionFields(part));
+        noteWrapperKeys(member, fields);
+        byMember.push({
+          typeName: member.name,
+          fields,
+        });
+      }
+      return byMember;
+    };
+    const mergeMemberMaps = (
+      byMember: Array<{ typeName: string; fields: Map<string, string> }>,
+    ): Map<string, string> => {
+      if (keyedMappings.length && keyedMatchLeft) {
+        return mergeStatusUnionMemberFields(byMember, keyedMappings, keyedMatchLeft);
+      }
+      const merged = new Map<string, string>();
+      for (const m of byMember) {
+        for (const [key, block] of m.fields) {
+          mergeUnionMemberFieldBlock(merged, key, block, preferBareSharedLeaves);
+        }
+      }
+      return merged;
+    };
+    const merged = mergeMemberMaps(buildMemberFieldMaps(false));
+    const typenamePrefix = statusExtras?.typenameSelection || discTypename || '';
+    const mergedSelection = [typenamePrefix, ...merged.values()].filter(Boolean).join('\n');
+    if (!mergedSelection) {
+      // No expandable member fields (and no typename bake): empty selection becomes `$` at attach.
+      return '';
+    }
+    if (compactSelectionLength(mergedSelection) > limit.maxLength) {
+      // Prefer dropping cycle-wrapper nests before typename-only / leavesOnly fallback
+      // so ordinary member fields that still fit stay mapped.
+      if (wrapperKeys.size) {
+        const withoutWrappers = [
+          typenamePrefix,
+          ...[...merged.entries()]
+            .filter(([key]) => !wrapperKeys.has(key))
+            .map(([, block]) => block),
         ]
           .filter(Boolean)
           .join('\n');
         if (
+          withoutWrappers &&
+          compactSelectionLength(withoutWrappers) <= limit.maxLength &&
+          withoutWrappers !== typenamePrefix
+        ) {
+          return withoutWrappers;
+        }
+      }
+      // Prefer `__typename` bake alone over `$` so status unions stay Connectors-native
+      // after `@statusCodeTypeName` is stripped (no Mesh runtime fallback).
+      if (limit.overLimit === 'passthrough') {
+        warnConnectSelectionPassthrough(limit, named.name);
+        return typenamePrefix;
+      }
+      if (!leavesOnly) {
+        const leafMerged = mergeMemberMaps(buildMemberFieldMaps(true));
+        const leafSelection = [typenamePrefix, ...leafMerged.values()].filter(Boolean).join('\n');
+        if (
           leafSelection &&
           compactSelectionLength(leafSelection) <= limit.maxLength &&
-          leafSelection !== (statusExtras?.typenameSelection || discTypename || '')
+          leafSelection !== typenamePrefix
         ) {
           return leafSelection;
         }
       }
-      return statusExtras?.typenameSelection || discTypename || '';
+      return typenamePrefix;
     }
     return mergedSelection;
   }
@@ -1406,6 +1829,8 @@ export function buildSelectionForType(
     }
   }
   const lines: string[] = [];
+  /** Line indexes from Connect cycle-wrapper nests (prefer dropping these under maxLength). */
+  const cycleWrapperLineIndexes = new Set<number>();
   /**
    * True when an object/interface/union field was omitted because nested
    * expansion returned empty (visit budget / cycle / unresolved). Under
@@ -1482,18 +1907,31 @@ export function buildSelectionForType(
     // Entity ref: OpenAPI/HATEOAS links (`meshEntityRef`) or inferred FK
     // (`supplierId` + resolvable `Supplier`) → stub instead of inlining the tree.
     // https://www.apollographql.com/docs/graphos/connectors/entities/across-subgraphs
+    // Cycle wrappers must not read the process-wide entity-ref registry under a
+    // colliding type name from an earlier load (e.g. stale `User_friends.name`).
+    const ownerIsCycleWrapper = !!named.extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT];
     let entityRef =
       ((field.extensions as any)?.meshEntityRef as Record<string, string> | undefined) ||
-      getMeshEntityRef(named.name, fieldName);
-    if (!entityRef && isObjectType(named)) {
+      (ownerIsCycleWrapper ? undefined : getMeshEntityRef(named.name, fieldName));
+    if (!entityRef && !ownerIsCycleWrapper && isObjectType(named)) {
       for (const iface of named.getInterfaces()) {
         entityRef = getMeshEntityRef(iface.name, fieldName);
         if (entityRef) break;
       }
     }
     const fieldNamedEarly = unwrapType(field.type);
+    // Cycle wrappers can collide with a process-wide entity registry name from
+    // an earlier load; never infer an entity stub for a generated wrapper.
+    const fieldIsCycleWrapper =
+      !!fieldNamedEarly.extensions?.[MESH_CONNECT_CYCLE_WRAPPER_EXT] ||
+      (field.extensions as { meshConnectCycleBroken?: boolean } | undefined)
+        ?.meshConnectCycleBroken === true;
+    if (omitCycleWrappers && fieldIsCycleWrapper) {
+      continue;
+    }
     if (
       !entityRef &&
+      !fieldIsCycleWrapper &&
       (isObjectType(fieldNamedEarly) || isInterfaceType(fieldNamedEarly)) &&
       isMeshEntityType(fieldNamedEarly.name)
     ) {
@@ -1537,10 +1975,14 @@ export function buildSelectionForType(
       const pairs = getEnumNameToJsonRemap(fieldNamed);
       if (pairs.length) {
         // Keep JSON literal types (0 not "0") so `$x->match` compares correctly.
-        const arms = pairs
-          .map(([gql, json]) => `[${JSON.stringify(json)}, ${JSON.stringify(gql)}]`)
-          .join(', ');
-        lines.push(`${fieldName}: ${jsonPath}->match(${arms}, [@, ${jsonPath}])`);
+        // List-valued enums need one `->map` per wrapper (`[30]` → `["_30"]`).
+        lines.push(
+          `${fieldName}: ${wrapResponseFieldExprWithEnumMatch(
+            jsonPath,
+            fieldNamed,
+            outputListDepth(field.type),
+          )}`,
+        );
         continue;
       }
     }
@@ -1556,6 +1998,9 @@ export function buildSelectionForType(
       }
       const nested = buildSelectionForType(field.type, { ...nestedOpts, depth: depth + 1 });
       if (nested) {
+        if (fieldIsCycleWrapper) {
+          cycleWrapperLineIndexes.add(lines.length);
+        }
         lines.push(wrapFieldSubselection(aliasPrefix, nested));
       } else if (isObjectLike) {
         // Empty object/interface/union expansion (cycle / budget / unresolved): omit -
@@ -1602,6 +2047,30 @@ export function buildSelectionForType(
     });
   }
   if (compactSelectionLength(joined) > limit.maxLength) {
+    // Prefer dropping cycle-wrapper nests over softDepth / leavesOnly rebuilds that
+    // would also omit unrelated sibling objects that previously fitted.
+    if (!leavesOnly && !omitCycleWrappers && cycleWrapperLineIndexes.size) {
+      const withoutWrappers = lines.filter((_, i) => !cycleWrapperLineIndexes.has(i)).join('\n');
+      if (withoutWrappers && compactSelectionLength(withoutWrappers) <= limit.maxLength) {
+        return withoutWrappers;
+      }
+    }
+    // Descendant wrappers (nested under ordinary fields) leave no direct index.
+    // Retry once with wrapper nests omitted at every depth before leavesOnly/`$`.
+    if (!leavesOnly && !omitCycleWrappers) {
+      const withoutNestedWrappers = buildSelectionForType(type, {
+        ...options,
+        omitCycleWrappers: true,
+        depth,
+        visited,
+      });
+      if (
+        withoutNestedWrappers &&
+        compactSelectionLength(withoutNestedWrappers) <= limit.maxLength
+      ) {
+        return withoutNestedWrappers;
+      }
+    }
     if (limit.overLimit === 'passthrough') {
       // Prefer leavesOnly rebuild before `$` so Router keeps scalar leaf maps.
       if (!leavesOnly) {
@@ -1620,14 +2089,11 @@ export function buildSelectionForType(
       warnConnectSelectionPassthrough(limit, named.name);
       return '';
     }
-    // leavesOnly: scalar/enum leaves under the cap when possible.
+    // Scalar/enum leaves under the cap when possible.
     // Use `visited` (not `nextVisited`) so this type can be re-entered for the rebuild.
     if (!leavesOnly) {
       return buildSelectionForType(type, {
-        skipFields,
-        implementations,
-        limit,
-        visited,
+        ...childOpts,
         depth,
         leavesOnly: true,
       });
@@ -1688,7 +2154,356 @@ function rebuildSelectionLeavesOnly(
 }
 
 /**
- * Split a Connectors selection into top-level field blocks, preserving nested `{ … }`.
+ * Advance `i` past a quoted string starting at `s[i]` (`"` / `'`), honoring `\`.
+ * Returns the index of the closing quote (or `s.length - 1` if unclosed).
+ */
+function skipQuotedSelectionString(s: string, i: number): number {
+  const quote = s[i];
+  i++;
+  while (i < s.length) {
+    if (s[i] === '\\' && i + 1 < s.length) {
+      i += 2;
+      continue;
+    }
+    if (s[i] === quote) {
+      return i;
+    }
+    i++;
+  }
+  return s.length - 1;
+}
+
+/**
+ * Index of the matching closer for `{` / `(` / `[` at `open`, skipping quotes.
+ * Returns -1 when unbalanced.
+ */
+function findMatchingSelectionCloser(s: string, open: number): number {
+  const openCh = s[open];
+  const closeCh = openCh === '{' ? '}' : openCh === '(' ? ')' : openCh === '[' ? ']' : '';
+  if (!closeCh) {
+    return -1;
+  }
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedSelectionString(s, i);
+      continue;
+    }
+    if (ch === openCh) depth++;
+    else if (ch === closeCh) {
+      depth--;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+/** True when a field block is a Connectors abstract-type / spread expression. */
+function isAbstractSpreadSelectionBlock(block: string): boolean {
+  return block.trimStart().startsWith('...');
+}
+
+/**
+ * Index of a field-body `{` at paren/bracket depth 0 (skips quotes). Returns -1
+ * when the only braces sit inside `->match([...])` / call arguments.
+ */
+function indexOfFieldSubselectionBrace(block: string): number {
+  let depthParen = 0;
+  let depthBracket = 0;
+  for (let i = 0; i < block.length; i++) {
+    const ch = block[i];
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedSelectionString(block, i);
+      continue;
+    }
+    if (ch === '(') depthParen++;
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1);
+    else if (ch === '[') depthBracket++;
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1);
+    else if (ch === '{' && depthParen === 0 && depthBracket === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Body inside the outermost field `{ … }` subselection, or undefined if leaf.
+ * Ignores braces inside quoted strings and inside `()` / `[]` (match args).
+ */
+function extractFieldSubselectionBody(block: string): string | undefined {
+  // Abstract spreads are atomic — never treat their match `{ … }` arms as a field body.
+  if (isAbstractSpreadSelectionBlock(block)) {
+    return undefined;
+  }
+  const open = indexOfFieldSubselectionBrace(block);
+  if (open < 0) {
+    return undefined;
+  }
+  const close = findMatchingSelectionCloser(block, open);
+  if (close < 0) {
+    return undefined;
+  }
+  return block.slice(open + 1, close).trim();
+}
+
+/**
+ * Collapse whitespace for selection equality, preserving spaces inside quotes
+ * so enum remaps for JSON values like `" a"` vs `"  a"` stay distinct.
+ */
+function normalizeSelectionBlock(block: string): string {
+  let out = '';
+  let i = 0;
+  while (i < block.length) {
+    const ch = block[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < block.length) {
+        if (block[i] === '\\' && i + 1 < block.length) {
+          out += block[i] + block[i + 1];
+          i += 2;
+          continue;
+        }
+        out += block[i];
+        if (block[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      while (i < block.length && /\s/.test(block[i])) i++;
+      if (out.length > 0 && out[out.length - 1] !== ' ') {
+        out += ' ';
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out.trim();
+}
+
+function selectionBlockHasValueTransform(block: string): boolean {
+  return /->(?:match|map)\(/.test(block);
+}
+
+/** RHS of `key: expr` (or the bare path when there is no colon). */
+function selectionFieldRhs(block: string): string {
+  let i = 0;
+  while (i < block.length && /\s/.test(block[i])) i++;
+  if (block[i] === '"' || block[i] === "'") {
+    i = skipQuotedSelectionString(block, i) + 1;
+  } else {
+    while (i < block.length && /[A-Za-z0-9_]/.test(block[i])) i++;
+  }
+  while (i < block.length && /\s/.test(block[i])) i++;
+  if (block[i] === ':') {
+    return block.slice(i + 1).trim();
+  }
+  return block.trim();
+}
+
+/**
+ * Qualify a status-match arm so Hive reads a field / nest from the response root.
+ * Bare `code` or `detail { id }` are literals in match values; `$.code` /
+ * `$.detail { id }` project from the HTTP body.
+ */
+function qualifyStatusMatchRhs(rhs: string): string {
+  const t = rhs.trim();
+  if (!t || t.startsWith('$') || t.startsWith('@') || t.startsWith('{') || t.startsWith('(')) {
+    return t;
+  }
+  if (t.startsWith('"') || t.startsWith("'")) {
+    const end = skipQuotedSelectionString(t, 0);
+    if (end > 0) {
+      const lit = t.slice(0, end + 1);
+      const rest = t.slice(end + 1).trimStart();
+      return `$[${lit}]${rest}`;
+    }
+  }
+  if (/^[A-Za-z_]/.test(t)) {
+    return `$.${t}`;
+  }
+  return t;
+}
+
+function statusCodeMatchKey(code: string): string {
+  const asNum = Number(code);
+  return Number.isFinite(asNum) && String(asNum) === code ? String(asNum) : JSON.stringify(code);
+}
+
+/**
+ * When status-union members disagree on a shared field (e.g. enum remap vs bare
+ * Int), bind each status code to that member's RHS so overlapping JSON values
+ * stay correct for every mapped member.
+ */
+function buildStatusAwareFieldBlock(
+  fieldKey: string,
+  byTypeName: Map<string, string>,
+  mappings: Array<{ statusCode: string; typeName: string }>,
+  matchLeft = '$status',
+): string {
+  const blocks = [...byTypeName.values()];
+  if (blocks.length === 0) {
+    return fieldKey;
+  }
+  if (
+    blocks.length === 1 ||
+    blocks.every(b => normalizeSelectionBlock(b) === normalizeSelectionBlock(blocks[0]))
+  ) {
+    return blocks[0];
+  }
+  const arms: string[] = [];
+  let defaultRhs: string | undefined;
+  for (const m of mappings) {
+    const block = byTypeName.get(m.typeName);
+    if (!block) continue;
+    const rhs = qualifyStatusMatchRhs(selectionFieldRhs(block));
+    if (m.statusCode === 'default') {
+      defaultRhs = rhs;
+      continue;
+    }
+    arms.push(`[${statusCodeMatchKey(m.statusCode)}, ${rhs}]`);
+    if (defaultRhs == null) {
+      defaultRhs = rhs;
+    }
+  }
+  if (!arms.length) {
+    return blocks[0];
+  }
+  const fallback = defaultRhs ?? qualifyStatusMatchRhs(selectionFieldRhs(blocks[0]));
+  const lhs = /^[A-Za-z_][\w]*$/.test(fieldKey) ? fieldKey : JSON.stringify(fieldKey);
+  return `${lhs}: ${matchLeft}->match(${arms.join(', ')}, [@, ${fallback}])`;
+}
+
+/**
+ * Merge per-member field maps for a status-code or property-discriminator union.
+ * Compatible nests merge recursively; conflicting leaf remaps become
+ * `$status->match` / `$.disc->match` arms.
+ */
+function mergeStatusUnionMemberFields(
+  byMember: Array<{ typeName: string; fields: Map<string, string> }>,
+  mappings: Array<{ statusCode: string; typeName: string }>,
+  matchLeft = '$status',
+): Map<string, string> {
+  const keys = new Set<string>();
+  for (const m of byMember) {
+    for (const key of m.fields.keys()) {
+      keys.add(key);
+    }
+  }
+  const merged = new Map<string, string>();
+  for (const key of keys) {
+    const byTypeName = new Map<string, string>();
+    for (const m of byMember) {
+      const block = m.fields.get(key);
+      if (block) {
+        byTypeName.set(m.typeName, block);
+      }
+    }
+    if (byTypeName.size === 0) continue;
+    const blocks = [...byTypeName.values()];
+    if (
+      blocks.length === 1 ||
+      blocks.every(b => normalizeSelectionBlock(b) === normalizeSelectionBlock(blocks[0]))
+    ) {
+      merged.set(key, blocks[0]);
+      continue;
+    }
+    const bodies = blocks.map(b => extractFieldSubselectionBody(b));
+    if (bodies.every(b => b != null)) {
+      const nestedByMember = byMember
+        .map(m => {
+          const block = m.fields.get(key);
+          if (!block) return null;
+          const body = extractFieldSubselectionBody(block);
+          if (body == null) return null;
+          return {
+            typeName: m.typeName,
+            fields: new Map(extractTopLevelSelectionFields(body)),
+          };
+        })
+        .filter((m): m is { typeName: string; fields: Map<string, string> } => m != null);
+      const nestedMerged = mergeStatusUnionMemberFields(nestedByMember, mappings, matchLeft);
+      const prefixEnd = indexOfFieldSubselectionBrace(blocks[0]);
+      const prefix = blocks[0].slice(0, prefixEnd < 0 ? blocks[0].length : prefixEnd).trimEnd();
+      merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
+      continue;
+    }
+    merged.set(key, buildStatusAwareFieldBlock(key, byTypeName, mappings, matchLeft));
+  }
+  return merged;
+}
+
+/**
+ * Merge one member field block into a shared map for plain-union flatten.
+ * Compatible nested selections merge recursively. When
+ * `preferBareSharedLeaves` is true (plain open unions), remapped-vs-bare
+ * shared leaves prefer bare so an Int equal to an enum match key is not
+ * rewritten. Status / discriminator merges pass false (first-wins). Residual
+ * abstract-spread conflicts keep the first expression only.
+ */
+function mergeUnionMemberFieldBlock(
+  merged: Map<string, string>,
+  key: string,
+  block: string,
+  preferBareSharedLeaves = false,
+): void {
+  const existing = merged.get(key);
+  if (!existing) {
+    merged.set(key, block);
+    return;
+  }
+  if (normalizeSelectionBlock(existing) === normalizeSelectionBlock(block)) {
+    return;
+  }
+  // Abstract spreads are atomic: keep the first complete expression only.
+  if (
+    key === '...' ||
+    isAbstractSpreadSelectionBlock(existing) ||
+    isAbstractSpreadSelectionBlock(block)
+  ) {
+    return;
+  }
+  const existingBody = extractFieldSubselectionBody(existing);
+  const incomingBody = extractFieldSubselectionBody(block);
+  if (existingBody != null && incomingBody != null) {
+    const nestedMerged = new Map<string, string>();
+    for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(existingBody)) {
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferBareSharedLeaves);
+    }
+    for (const [nestedKey, nestedBlock] of extractTopLevelSelectionFields(incomingBody)) {
+      mergeUnionMemberFieldBlock(nestedMerged, nestedKey, nestedBlock, preferBareSharedLeaves);
+    }
+    const prefixEnd = indexOfFieldSubselectionBrace(existing);
+    const prefix = existing.slice(0, prefixEnd < 0 ? existing.length : prefixEnd).trimEnd();
+    merged.set(key, wrapFieldSubselection(prefix, [...nestedMerged.values()].join('\n')));
+    return;
+  }
+  // Prefer bare leaf over remapped leaf only on plain open unions. Nested
+  // object bodies are not "bare" Int passthrough and must not wipe `->match`.
+  if (
+    preferBareSharedLeaves &&
+    existingBody == null &&
+    incomingBody == null &&
+    selectionBlockHasValueTransform(existing) &&
+    !selectionBlockHasValueTransform(block)
+  ) {
+    merged.set(key, block);
+  }
+}
+
+/**
+ * Split a Connectors selection into top-level field blocks, preserving nested `{ … }`
+ * and multiline abstract spreads. Brace/paren counts ignore quoted strings.
  */
 function extractTopLevelSelectionFields(selection: string): Array<[string, string]> {
   const fields: Array<[string, string]> = [];
@@ -1703,11 +2518,25 @@ function extractTopLevelSelectionFields(selection: string): Array<[string, strin
     }
     const key = trimmed.split(/[\s:{]/)[0];
     let block = line;
-    let depth = (line.match(/{/g) || []).length - (line.match(/}/g) || []).length;
+    // Quote-aware nesting: `{…}`, `(…)`, `[…]` so `->match(` spreads stay one block.
+    const nestingDelta = (text: string): number => {
+      let delta = 0;
+      for (let j = 0; j < text.length; j++) {
+        const ch = text[j];
+        if (ch === '"' || ch === "'") {
+          j = skipQuotedSelectionString(text, j);
+          continue;
+        }
+        if (ch === '{' || ch === '(' || ch === '[') delta++;
+        else if (ch === '}' || ch === ')' || ch === ']') delta--;
+      }
+      return delta;
+    };
+    let depth = nestingDelta(line);
     i++;
     while (depth > 0 && i < lines.length) {
       block += '\n' + lines[i];
-      depth += (lines[i].match(/{/g) || []).length - (lines[i].match(/}/g) || []).length;
+      depth += nestingDelta(lines[i]);
       i++;
     }
     if (key) {
@@ -1909,8 +2738,9 @@ export function inferBodySelection(operationConfig: JSONSchemaOperationConfig): 
 }
 
 /**
- * Walk an input type for `@resolveRootField` remaps and build an explicit Connectors
- * body subselection: `$args.input { "product-name": product_name plainField }`.
+ * Walk an input type for `@resolveRootField` and enum remaps and build an explicit
+ * Connectors body subselection:
+ * `$args.input { "product-name": product_name terms: terms->match(...) }`.
  * Returns undefined when no remaps exist (bare `$args.input` is enough).
  */
 export function buildInputBodySelection(
@@ -1933,17 +2763,27 @@ export function buildInputBodySelection(
         ? rrf
         : (field.extensions as any)?.directives?.resolveRootField?.[0]?.field;
     const nested = buildInputBodySelection(field.type, depth + 1);
+    const { named: leafNamed, listDepth: leafListDepth } = unwrapInputType(field.type);
+    const enumLeaf =
+      !nested && isEnumType(leafNamed) && getEnumNameToJsonRemap(leafNamed).length
+        ? wrapBodyFieldExprWithEnumMatch(field.name, leafNamed, leafListDepth)
+        : undefined;
     if (jsonName && jsonName !== field.name) {
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
-        lines.push(wrapFieldSubselection(`${lhs}: ${field.name}`, nested));
+        lines.push(wrapNullableObjectBodyField(lhs, field.name, nested, leafListDepth));
+      } else if (enumLeaf) {
+        lines.push(`${lhs}: ${enumLeaf}`);
       } else {
         lines.push(`${lhs}: ${field.name}`);
       }
     } else if (nested) {
       hasRemap = true;
-      lines.push(wrapFieldSubselection(field.name, nested));
+      lines.push(wrapNullableObjectBodyField(field.name, field.name, nested, leafListDepth));
+    } else if (enumLeaf) {
+      hasRemap = true;
+      lines.push(`${field.name}: ${enumLeaf}`);
     } else {
       lines.push(field.name);
     }
@@ -1981,6 +2821,87 @@ export function bakeEnumRootSelection(selection: string, returnType: GraphQLOutp
 }
 
 /**
+ * After the schema is built (links attached), expand plain oneOf `$` selections
+ * to Connectors v0.4 abstract-type spreads when possible (#10198).
+ *
+ * Always try when the return type is a plain multi-member union (not only when
+ * remapped enums exist): Router rejects bare `$` / flat merges on union returns.
+ * Falls back to `$` when no exclusive-field discriminator can be derived.
+ */
+export function bakePlainUnionEnumSelection(
+  selection: string,
+  returnType: GraphQLOutputType,
+  limit?: ResolvedConnectSelectionLimit,
+): string {
+  if (selection !== '$') return selection;
+  const named = unwrapType(returnType);
+  if (!isUnionType(named) || named.getTypes().length < 2) return selection;
+  if (buildStatusUnionConnectExtras(named) || buildDiscriminatorTypenameSelection(named)) {
+    return selection;
+  }
+  const limitResolved = limit ?? resolveConnectSelectionLimit();
+  // Fresh visit budget per root field (shared limit objects must not accumulate
+  // visits across unrelated fields when members start at depth > 0).
+  limitResolved.passthroughVisits = 0;
+  limitResolved.visitBudgetExhausted = false;
+
+  const finishAbstract = (abstractSel: string): string => {
+    if (!abstractSel) {
+      return selection;
+    }
+    if (limitResolved.visitBudgetExhausted) {
+      if (limitResolved.overLimit === 'passthrough') {
+        warnConnectSelectionPassthrough(limitResolved, named.name);
+      }
+      // Partial abstract spread after the visit budget: keep `$` / caller fallback.
+      return selection;
+    }
+    if (compactSelectionLength(abstractSel) > limitResolved.maxLength) {
+      if (limitResolved.overLimit === 'passthrough') {
+        warnConnectSelectionPassthrough(limitResolved, named.name);
+        return selection;
+      }
+      // `leavesOnly`: shrink to scalar/enum leaves under the cap when possible.
+      limitResolved.visitBudgetExhausted = false;
+      limitResolved.passthroughVisits = 0;
+      const leafSel = buildSelectionForType(named, {
+        limit: limitResolved,
+        expandPlainUnions: true,
+        leavesOnly: true,
+      });
+      if (
+        leafSel &&
+        !limitResolved.visitBudgetExhausted &&
+        compactSelectionLength(leafSel) <= limitResolved.maxLength
+      ) {
+        return leafSel;
+      }
+      return selection;
+    }
+    // Nullable JSON null wrapping (`$->match([null, null], [@, ...spread])`) is
+    // rejected by Router's selection parser (nom::Eof). Leave null handling to
+    // the gateway when the field is nullable; presence discriminators still apply
+    // for object payloads.
+    return abstractSel;
+  };
+
+  // Prefer abstract-type spread; expandPlainUnions also falls back to flat merge
+  // when exclusive fields are missing (Hive-only path).
+  if (!typeTreeHasRemappedEnum(named)) {
+    return finishAbstract(
+      buildPlainOneOfAbstractSelection(named, {
+        limit: limitResolved,
+      }),
+    );
+  }
+  const expanded = buildSelectionForType(named, {
+    limit: limitResolved,
+    expandPlainUnions: true,
+  });
+  return finishAbstract(expanded);
+}
+
+/**
  * Object-body entries for remapped `$args.input` fields (used when
  * `requestBaseBody` was baked as `{ …base, ...$args.input }`).
  * Example: `"product-name": $args.input.product_name`.
@@ -2007,17 +2928,27 @@ function buildRemappedInputObjectEntries(
         : (field.extensions as any)?.directives?.resolveRootField?.[0]?.field;
     const nested = buildInputBodySelection(field.type, depth + 1);
     const valuePath = `${inputPath}.${field.name}`;
+    const { named: leafNamed, listDepth: leafListDepth } = unwrapInputType(field.type);
+    const enumLeaf =
+      !nested && isEnumType(leafNamed) && getEnumNameToJsonRemap(leafNamed).length
+        ? wrapBodyFieldExprWithEnumMatch(valuePath, leafNamed, leafListDepth)
+        : undefined;
     if (jsonName && jsonName !== field.name) {
       hasRemap = true;
       const lhs = /^[A-Za-z_][\w]*$/.test(jsonName) ? jsonName : JSON.stringify(jsonName);
       if (nested) {
-        lines.push(wrapFieldSubselection(`${lhs}: ${valuePath}`, nested));
+        lines.push(wrapNullableObjectBodyField(lhs, valuePath, nested, leafListDepth));
+      } else if (enumLeaf) {
+        lines.push(`${lhs}: ${enumLeaf}`);
       } else {
         lines.push(`${lhs}: ${valuePath}`);
       }
     } else if (nested) {
       hasRemap = true;
-      lines.push(wrapFieldSubselection(`${field.name}: ${valuePath}`, nested));
+      lines.push(wrapNullableObjectBodyField(field.name, valuePath, nested, leafListDepth));
+    } else if (enumLeaf) {
+      hasRemap = true;
+      lines.push(`${field.name}: ${enumLeaf}`);
     } else {
       lines.push(`${field.name}: ${valuePath}`);
     }
@@ -2057,7 +2988,23 @@ export function bakeInputBodySelection(
   if (trimmed.includes('{')) return body;
   const sub = buildInputBodySelection(inputArg.type);
   if (!sub) return body;
-  return `$args.input { ${sub} }`;
+  const { listDepth } = unwrapInputType(inputArg.type);
+  const objectLit = `{\n${indentNestedSelection(sub)}\n}`;
+  // Top-level array bodies must map per element; a bare object projection against
+  // the array collapses remapped lists to `{}`. Bind bare remaps via object-lit
+  // match arms (same pattern as nested list fields).
+  if (listDepth > 0) {
+    let mapped = `@->match([null, null], [@, ${objectLit}])`;
+    for (let i = 1; i < listDepth; i++) {
+      mapped = `@->map(${mapped})`;
+    }
+    return `$args.input->map(${mapped})`;
+  }
+  // Bare `$args.input { … }` remaps enum/date leaves for Connect runtimes. Do not
+  // wrap with `$args.input->match([null, null], [@, { … }])`: object-literal match
+  // arms are not bound to the match left on every runtime, which can POST `{}`.
+  // Whole-body null / omit presence for remapped input is deferred.
+  return `$args.input ${objectLit}`;
 }
 
 /**

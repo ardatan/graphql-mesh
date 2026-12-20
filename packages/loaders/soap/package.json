@@ -1,12 +1,13 @@
 {
   "name": "@omnigraph/soap",
-  "version": "0.111.0",
+  "version": "0.111.1",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/loaders/soap"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -39,7 +40,7 @@
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.0",
     "@graphql-mesh/transport-common": "^2.0.1",
-    "@graphql-mesh/transport-connect": "^0.13.0",
+    "@graphql-mesh/transport-connect": "^0.14.0",
     "@graphql-mesh/types": "^0.108.0",
     "@graphql-mesh/utils": "^0.108.0",
     "@graphql-tools/utils": "^13.2.3",

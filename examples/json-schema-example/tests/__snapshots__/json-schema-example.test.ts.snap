@@ -7,8 +7,7 @@ directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entit
 directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {me:User @connect(source:"FakeAPI" http:{GET:"/me"} selection:"""firstName lastName jobTitle companyId birthDate foos {id}""") company(id:String!):Company @connect(source:"FakeAPI" http:{GET:"/company/{$args.id}"} selection:"""name
-type:type->match(["Public Limited", "Public_Limited"], ["Private Limited", "Private_Limited"], ["One Person", "One_Person"], [@,
-type])""")} """Fake User Object"""
+type:type->match(["Public Limited", "Public_Limited"], ["Private Limited", "Private_Limited"], ["One Person", "One_Person"], [@, @])""")} """Fake User Object"""
 type User {firstName:String lastName:String jobTitle:String companyId:String birthDate:Date foos:[Foo] company:Company} """Represents date values"""
 scalar Date
 type Foo {id:String} """Fake Company"""

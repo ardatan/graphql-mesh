@@ -1,5 +1,348 @@
 # @graphql-mesh/plugin-rate-limit
 
+## 0.112.0
+
+### Minor Changes
+
+#### Support per-role / conditional rate limits on the same field (`when` / `whenFn`, `skipIf` /
+
+[#10250](https://github.com/ardatan/graphql-mesh/pull/10250) ·
+[`83cff23`](https://github.com/ardatan/graphql-mesh/commit/83cff23f3343d3af8101ab84cba9e321724d386d)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+`skipIfFn`, `maxFn`, repeatable `@rateLimit`). Predicates read the Generic Auth user that
+`@requiresScopes` reads (`context.currentUser`, default scopes at `currentUser.scope`). `when` and
+`skipIf` match only boolean `true`, so map that scope to a boolean such as
+`$context.currentUser.admin`, or read the scope in `whenFn` / `skipIfFn`. Prefer unbraced boolean
+paths (braced still works). An identifier uses `currentUser` only when the template names it.
+Without `identifier` or `identifyFn`, the bucket uses the authorization header or network metadata,
+so operators must set an identifier to bucket by the Generic Auth user. `@requiresScopes` still
+decides access. Rate-limit only chooses the budget. First matching rule wins. Limiting is bypassed
+only when `skipIf` is exactly `true`. `maxFn` returning `null` also bypasses limiting.
+
+Interface selections still consume the interface quota, including `... on User` fragments under an
+interface field and narrower interface fragments such as `... on Named`. A concrete implementation
+rule is an extra ceiling and cannot loosen that cap. Inherited interface rules pool one quota across
+implementing types (interface coordinate). Context-only admissions are not reused across different
+resolved maxima. Type-conditioned fragments do not charge or coerce arguments until the runtime type
+is known. Interface conditions apply only to the active field selection, including composite fields
+and separate occurrences of one named fragment. Each list item, including elements of an interface
+list, keeps the interface quota of the branch that produced it. Unbraced `$args` predicates defer
+abstract preflight the same way braced predicates do. Overlapping executes keep separate admissions
+even when they reuse one arguments object. Nested list elements keep their own runtime types, merged
+field selections keep every active interface ceiling, and a concrete refusal does not debit an
+interface ceiling that was only previewed. Unconfigured composite fields keep the execution
+`fieldResolver`. Abstract type resolution is shared with the executor. Runtime fragment walks reuse
+spreads and stay within the preflight selection bound. Per-request rate-limit state lives on the
+GraphQL execution context, so overlapping executes stay isolated without `node:async_hooks`.
+
+Fixes #7551.
+
+### Patch Changes
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+
+## 0.111.0
+
+### Minor Changes
+
+- [#10230](https://github.com/ardatan/graphql-mesh/pull/10230)
+  [`fe43940`](https://github.com/ardatan/graphql-mesh/commit/fe439400e19ebc721afba023ae4ff7dbdd74f371)
+  Thanks [@ardatan](https://github.com/ardatan)! - Rate-limit config accepts Hive Gateway-style
+  `identifyFn` and a mutually exclusive union of `identifier` | `identifyFn` | `identityArgs` (omit
+  all three for the default viewer identity).
+
+  The plugin no longer depends on `@envelop/rate-limiter`. Shared Redis rate limits use an atomic
+  Lua sliding-window admit **inside the plugin** (RedisCache duck-typed adapter); other caches use
+  get/set timestamp arrays plus same-process bucket serialization. Buckets use
+  `rate-limit:sha256:{…}` keys (Redis sorted set + `:idemp:` keys; other caches: JSON timestamps).
+  The Mesh Cache API stays generic KV (+ set ops); it does not expose rate-limit or Lua APIs.
+
+  `@rateLimit(window:)` parses durations with `parse-duration` (single units, compounds, clock) plus
+  ISO-8601 periods (`P1D`, `P1DT2H`, `PT1H`; months ≈ 30d, years ≈ 365d). The legacy `msec` unit
+  alias maps to `ms`. Whole milliseconds only. The rate-limit family spec documents that grammar.
+
+  **Migration / rollout:**
+
+  - Stop all old Mesh/Gateway writers, then **delete** physical keys matching `rate-limit:*`
+    **including any ioredis `keyPrefix`** (e.g. URL `?keyPrefix=tenant:` stores
+    `tenant:rate-limit:*` — a bare `rate-limit:*` SCAN misses them). Do not rely on a Redis restart
+    when RDB/AOF persistence is enabled — restart reloads old string keys and the Lua path
+    WRONGTYPEs. Start only new instances after the delete. Same stop → delete → start sequence for
+    rollback (sorted-set buckets are not readable by the old get/set path).
+  - Redis bucket keys use a Cluster hash tag (`rate-limit:sha256:{…}`) plus per-request idempotency
+    keys (`…:idemp:…`) so a lost-reply EVAL resend returns the stored admit/deny even if another
+    charge landed in between. Idempotency TTL is at least the quota window and floors at 10s. After
+    that horizon, a resend whose age vs Redis `TIME` (+ 1s clock-lead slack) exceeds the idemp TTL
+    is denied without recalculating. **Keep Mesh process clocks within that horizon of Redis** — a
+    client clock lagging Redis by more than ~idemp TTL can deny a _fresh_ request before charging
+    (not only a resend). New charge scores and prune cutoffs always use Redis `TIME`. If the idemp
+    `SET` fails after a charge, those members are ZREM'd.
+  - Redis ACL must allow: `EVAL` (or `+@scripting`), plus `GET`, `SET`, `TIME`, `ZADD`, `ZREM`,
+    `ZCOUNT`, `ZCARD`, `ZREMRANGEBYSCORE`, `PEXPIRE`, `DEL`.
+  - Window compounds / ISO forms work on Mesh plugin; Hive Gateway's built-in `rateLimiting` still
+    uses a narrower parser until Gateway switches to this plugin (same admit path, Redis Lua, and
+    Mesh window grammar).
+  - Large `arrayLengthField` values expand to one Lua ARGV member per item. Bound **request rate**
+    and **array size** at ingress — every mutating attempt (including denies) keeps an idempotency
+    key for at least the quota window (10s floor).
+
+### Patch Changes
+
+- [#10230](https://github.com/ardatan/graphql-mesh/pull/10230)
+  [`fe43940`](https://github.com/ardatan/graphql-mesh/commit/fe439400e19ebc721afba023ae4ff7dbdd74f371)
+  Thanks [@ardatan](https://github.com/ardatan)! - dependencies updates:
+  - Added dependency
+    [`parse-duration@^2.1.11` ↗︎](https://www.npmjs.com/package/parse-duration/v/2.1.11) (to
+    `dependencies`)
+  - Removed dependency
+    [`@envelop/rate-limiter@^11.0.2` ↗︎](https://www.npmjs.com/package/@envelop/rate-limiter/v/11.0.2)
+    (from `dependencies`)
+
+## 0.110.3
+
+### Patch Changes
+
+- [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)
+  Thanks [@ardatan](https://github.com/ardatan)! - ## Connect self-ref cycles
+  (`@omnigraph/json-schema` minor; OpenAPI/RAML and Mesh composition patch)
+
+  ### What was wrong
+
+  Direct JSON Schema / OpenAPI self-refs such as `User.friends: [User]` hit the Connect selection
+  cycle / `visited` limit. The nest was omitted from `@connect(selection:)`, so gateway validation
+  failed on unresolved connector fields.
+
+  ### What was fixed
+  - Auto-Connect roots rewrite those fields to scalar-leaf wrapper types (for example
+    `User_friends`) and map `friends { id name }` in the parent selection so the nest stays
+    printable.
+  - Schema filters that mark source fields `@inaccessible` also hide matching leaves on generated
+    wrappers and strip them from nested `@connect(selection:)` maps.
+  - Wrapper provenance stays in-memory only on the live schema (`meshConnectCycleOf` and related
+    extensions). Type renames remap that metadata. No public GraphQL directive is emitted for
+    wrappers.
+
+  ### Migration
+
+  Generated SDL changes the field type from the cycling object to a wrapper with scalar leaves.
+  Operations that assumed `friends: [User]` (or relied on a missing nest) must follow the wrapper
+  shape:
+
+  ```graphql
+  # Before (often omitted from @connect selection under the cycle limit)
+  type User {
+    id: ID!
+    name: String
+    friends: [User]
+  }
+
+  # After
+  type User {
+    id: ID!
+    name: String
+    friends: [User_friends]
+  }
+  type User_friends {
+    id: ID!
+    name: String
+  }
+  ```
+
+  Introspection shows `User_friends` (or `User_friendsN` when that name is already taken). OpenAPI
+  and RAML loaders pick this up through the shared JSON Schema path. Mesh composition transforms
+  keep filter / rename behavior aligned with the wrappers.
+
+  ## Connectors enum and null parity (`@omnigraph/json-schema`, `@graphql-mesh/json-selection`)
+
+  ### What was wrong
+
+  After the transport-connect cutover, remapped enums and some null parents were wrong on the wire
+  and in GraphQL results:
+
+  - Request bodies sent GraphQL enum names such as `"_30"` instead of JSON Schema values such as
+    `30`.
+  - Plain `oneOf` unions used bare `$`, so response enums did not remap after `@enum` strip.
+  - Missing or null enum fields could resolve to the string field name.
+  - Missing nested objects became `{ leaf: null }` instead of GraphQL `null`.
+
+  ### What was fixed
+  - Request bodies bake GraphQL-to-JSON enum remaps with `->match` (same idea as path / query).
+  - Plain `oneOf` unions expand member field selections (including enum `->match`).
+  - Response enum fallback arms use `[@, @]` so missing or null enums resolve to null.
+  - Nested object subselection on a missing or null parent stays `null`.
+
+  ### Migration
+  - Upstream bodies with remapped enums again receive JSON Schema values (for example `30`). If
+    clients or mocks adapted to the broken `"_30"` form on 0.113.x, switch them back.
+  - Clients that treated a missing nested object as a truthy `{ leaf: null }` object must use null
+    checks again (`if (address)` is false when the parent is absent).
+  - `format: date` inputs stay calendar date strings (`YYYY-MM-DD`). The old transport-rest rewrite
+    to midnight UTC (`T00:00:00.000Z`) is not restored; use `format: date-time` when the upstream
+    expects a DateTime.
+
+  ## PubSub `$this` parent binding (`json-selection`, `subgraph`, `utils`, Mesh runtime, stitch)
+
+  ### What was wrong
+
+  `@pubsubPublish` / `@pubsubOperation` JSONSelection `$this` pointed at the bus payload or field
+  result. That disagreed with `@connect` and the pubsub spec, where `$this` is the GraphQL parent.
+
+  ### What was fixed
+
+  `$this` binds to the GraphQL parent. The selection root (`$` / bare paths) remains the payload or
+  field result. `$args` is unchanged.
+
+  ### Migration
+
+  If a `selection` relied on the previous incorrect `$this.foo` meaning a payload key, use `$.foo`
+  for a standalone value projection (same idea as legacy `result: "foo"`). Bare `foo` is an
+  object-map field (Connect top-level form, for example `id title: name`), not a value projection.
+  Keep `$this` paths only for the GraphQL parent.
+
+  ```graphql
+  # Before (incorrect: $this meant payload)
+  @pubsubPublish(topic: "user", selection: "id: $this.id")
+
+  # After (payload key via $; $this is GraphQL parent when needed)
+  @pubsubPublish(topic: "user", selection: "id: $.id")
+  @pubsubPublish(topic: "user-{$this.tenant}", selection: "id: $.id")
+  ```
+
+  ## Rate-limit `$this` on nested fields (`@graphql-mesh/plugin-rate-limit`)
+
+  ### What was wrong
+
+  Nested `@rateLimit` identifier and message templates that used `$this` (or `this` / `root`) read
+  the operation root value, so buckets and messages did not key off the parent object.
+
+  ### What was fixed
+
+  Nested fields bind `$this` to the parent object when the field resolves. Root fields still use the
+  operation root value and keep the pre-execution check.
+
+  ```graphql
+  type User {
+    id: ID!
+    secret: String
+      @rateLimit(max: 1, window: "1m", identifier: "{$this.id}", message: "Limited {$this.id}")
+  }
+  ```
+
+  For `{ users { secret } }` with parents `{ id: "a" }` and `{ id: "b" }`, each user gets its own
+  bucket (`a` / `b`), not a single bucket from `rootValue`.
+
+  ## Raw response byte invalidation (`@graphql-tools/executor-common`)
+
+  ### What was wrong
+
+  `getRawResponseBytes` kept the original JSON bytes after a plugin assigned `errors` or
+  `extensions`. Consumers that forward the complete envelope could resend a body that omitted those
+  plugin changes.
+
+  ### What was fixed
+
+  Setting any result field (not only `data`) clears the cached bytes so forwarders fall back to the
+  updated result.
+
+  ```ts
+  const { result } = createRawExecutionResult(bytes)
+  result.errors = [new GraphQLError('blocked')]
+  // Before: getRawResponseBytes(result) still returned the original bytes
+  // After: getRawResponseBytes(result) is undefined; serialize from result instead
+  ```
+
+  ## Skip upload scan when there are no files (executor-http, delegate, stitch, batch-execute, batch-delegate)
+
+  ### What was wrong
+
+  HTTP execution always walked variables for uploads, even on entity / merge hops whose variables
+  came from subgraph JSON with no files.
+
+  ### What was fixed
+  - Set `noFiles: true` on an `ExecutionRequest` whose variables the caller built without uploads.
+    `@graphql-tools/executor-http` then sends JSON without an upload walk. The flag is a normal
+    request property, so object spreads used by request transforms keep it.
+  - Mesh stitch sets `noFiles` on backbone entity / batch merge hops when the hop binds no client
+    variables. Classic merge resolvers leave the upload scan on by default; callers may pass
+    `noFiles: true` on `delegateToSchema` / `batchDelegateToSchema` when they know the finalized
+    request is upload-free.
+  - When Hive Gateway batches same-tick subgraph hops, `mergeRequests` keeps `noFiles` only if every
+    request in the batch opted in. Classic `batchDelegateToSchema` shared DataLoaders AND `noFiles`
+    the same way across keys in one batch, so a marked call cannot suppress the upload scan for an
+    unmarked peer.
+
+  ```ts
+  // Before: every hop scanned variables for Upload / Blob
+  delegateToSchema({ schema, operation, fieldName, args, context, info })
+
+  // After: opt out when the finalized variables are upload-free
+  delegateToSchema({
+    schema,
+    operation,
+    fieldName,
+    args,
+    context,
+    info,
+    noFiles: true
+  })
+
+  batchDelegateToSchema({
+    schema,
+    operation,
+    fieldName,
+    key,
+    argsFromKeys,
+    context,
+    info,
+    noFiles: true
+  })
+  ```
+
+  `ExecutionRequest.noFiles` is also honored when calling an HTTP executor directly.
+
+  ## Stitch plan-time facts and coerce follow-ups (stitch, delegate, federation, wrap)
+
+  ### What was wrong
+
+  Per-request AST walks rebuilt hop documents, projection, and variable bags on the hot path.
+  Deferred plan / coerce gaps remained after the QueryPlan work: hydrate fragment bodies were
+  recompiled per spread, delegated binds could pick unrelated same-named wire variables, union
+  reentry could drop member merge keys, invalid subscription / mutation variables reached subscribe
+  or root writes, flatten null slots drifted from classic behavior, and GraphQL 17 `default.value`
+  input defaults were not coerced like explicit values.
+
+  ### What was fixed
+  - Plan-time execute facts: context documents, leaves, reuse, merge / hydrate, delegated documents,
+    and root fields.
+  - Lazy variable coerce / wire passthrough; reuse `info.variableValues` when present.
+  - Lean wire plus plan-stamped `reuseFrom` and lean syncTopo schedule (prefetch-aware).
+  - Smaller hop documents via same-type flatten and tighter `__typename`.
+  - Internal plan rename to `QueryPlan` (not a public breaking change).
+  - Share compiled hydrate fragment bodies across spread wrappers.
+  - Stamp client-variable sources on delegated binds (no unrelated same-named wire fallback).
+  - Keep union reentry merge keys under member inline fragments.
+  - Reject invalid subscription / mutation variables before subscribe or root writes.
+  - Match classic flatten null-slot fidelity; coerce GraphQL 17 `default.value` like explicit
+    inputs.
+
+- Updated dependencies
+  [[`e6e0cfb`](https://github.com/ardatan/graphql-mesh/commit/e6e0cfb6e94f79494829b719c7242307f1098bbb),
+  [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-mesh/utils@0.108.4
+  - @graphql-mesh/string-interpolation@0.6.4
+
 ## 0.110.2
 
 ### Patch Changes

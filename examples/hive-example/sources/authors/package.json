@@ -1,6 +1,7 @@
 {
   "name": "@examples/hive-example-sources-authors",
   "description": "Authors Service",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "hive:publish": "hive schema:publish .mesh/sources/Authors/schema.graphql",
@@ -13,9 +14,9 @@
     "typescript": "^7.0.2"
   },
   "devDependencies": {
-    "@graphql-hive/cli": "0.69.1",
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/openapi": "0.113.1",
+    "@graphql-hive/cli": "0.70.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/openapi": "0.113.2",
     "@types/node": "^26.6.12",
     "graphql": "17.1.0"
   }

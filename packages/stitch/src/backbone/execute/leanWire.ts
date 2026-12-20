@@ -1,12 +1,18 @@
 /**
  * Lean wire execute mode - plan-stamped hot path for plain federation plans.
  *
- * When enabled (wire final result + in-place projection + no cross-node entity
- * reuse):
- * - No entityByRepHash store / tryReuse / remember
+ * When enabled (wire final result + in-place projection):
+ * - Hash remember/tryReuse skipped unless prefetch force-seeds the store
+ * - Plan-stamped reuseFrom covers cross-node copy
  * - unwrapNullabilityAliases is identity when the payload has no aliases
  * - Entity merge assigns fields in place without FIELD_SUBSCHEMA / error maps
- * - Flatten collect uses compiled Router-style walkers
+ * - Flatten collect uses compiled walkers
+ *
+ * {@link planEnablesLeanWire} still bails when the plan can cross-node reuse so
+ * mixed Island / provides-on-interface plans keep the hash path by default.
+ * All-thin lean schedules force leanWire on those federation plans separately
+ * (see {@link executeQueryPlanSelection}) while keeping the hash store when
+ * prefetch needs force-seed.
  *
  * Classic / Island / resolveTo / contextual paths stay on the full interpreter.
  */
@@ -15,6 +21,7 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { isDangerousObjectKey } from '@graphql-tools/utils';
 import type { QueryPlan } from '../types.js';
 import { planCanCrossEntityReuse } from './entityReuse.js';
+import { mergeRuntimeTypenameFrom, readRuntimeTypename } from './runtimeTypename.js';
 
 /** Plan qualifies for lean wire execute (structural, not a perf flag). */
 export function planEnablesLeanWire(plan: QueryPlan): boolean {
@@ -27,7 +34,9 @@ export function planEnablesLeanWire(plan: QueryPlan): boolean {
   if (plan.publish != null) {
     return false;
   }
-  // Cross-node hash reuse still needs the full store/try path.
+  // Cross-node hash reuse still needs the full store/try path for mixed /
+  // abstract plans. All-thin schedules may still force leanWire in
+  // runQueryPlan; prefetch plans keep hash remember for nested tryReuse.
   if (planCanCrossEntityReuse(plan.entityReusePlanIndex)) {
     return false;
   }
@@ -46,6 +55,8 @@ export function leanMergeEntityIntoParent(
   subschema: Subschema,
   resolveTypename?: (prior: string | undefined, next: string | undefined) => string | undefined,
 ): void {
+  // Caller stamps planner-marked private aliases via selection before merge.
+  // Unmarked client `__stitch_typename` aliases are ordinary response keys.
   for (const key in entity) {
     if (key === '__typename' || isDangerousObjectKey(key)) {
       continue;
@@ -66,41 +77,42 @@ export function leanMergeEntityIntoParent(
       continue;
     }
     // Shareable lists: keep parent list when lengths match and only typenames
-    // differ (classic mergeEntityValuesInPlace policy) - assign otherwise.
+    // differ (classic mergeShareableArrays / mergeEntityValuesInPlace) - assign
+    // otherwise. Exclusive union members (different __typename) keep the
+    // first-writer item; do not deep-merge OnlyA with OnlyB.
     if (Array.isArray(prior) && Array.isArray(next) && prior.length === next.length) {
-      let onlyTypenameConflict = true;
+      let onlyObjectSlots = true;
       for (let i = 0; i < prior.length; i++) {
         const a = prior[i];
         const b = next[i];
         if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') {
-          onlyTypenameConflict = false;
+          onlyObjectSlots = false;
           break;
         }
       }
-      if (onlyTypenameConflict) {
+      if (onlyObjectSlots) {
         for (let i = 0; i < prior.length; i++) {
-          leanMergeEntityIntoParent(
-            prior[i] as Record<string, any>,
-            next[i] as Record<string, any>,
-            subschema,
-            resolveTypename,
-          );
+          const left = prior[i] as Record<string, any>;
+          const right = next[i] as Record<string, any>;
+          const lt = readRuntimeTypename(left);
+          const rt = readRuntimeTypename(right);
+          if (lt != null && rt != null && lt !== rt) {
+            // First-writer wins (matches mergeShareableArrays).
+            continue;
+          }
+          leanMergeEntityIntoParent(left, right, subschema, resolveTypename);
         }
         continue;
       }
     }
     parent[key] = next;
   }
-  const priorTypename = parent.__typename as string | undefined;
-  const resultTypename = entity.__typename as string | undefined;
-  if (resolveTypename) {
-    const resolved = resolveTypename(priorTypename, resultTypename);
-    if (resolved != null) {
-      parent.__typename = resolved;
-    }
-  } else if (typeof resultTypename === 'string') {
-    parent.__typename = resultTypename;
-  }
+  const priorTypename = readRuntimeTypename(parent);
+  const resultTypename = readRuntimeTypename(entity);
+  const resolved = resolveTypename
+    ? resolveTypename(priorTypename, resultTypename)
+    : resultTypename;
+  mergeRuntimeTypenameFrom(parent, entity, resolved);
   (parent as any)[OBJECT_SUBSCHEMA_SYMBOL] = subschema;
 }
 

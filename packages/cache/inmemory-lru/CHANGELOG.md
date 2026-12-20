@@ -1,5 +1,15 @@
 # @graphql-mesh/cache-inmemory-lru
 
+## 0.12.2
+
+### Patch Changes
+
+- [#10230](https://github.com/ardatan/graphql-mesh/pull/10230)
+  [`fe43940`](https://github.com/ardatan/graphql-mesh/commit/fe439400e19ebc721afba023ae4ff7dbdd74f371)
+  Thanks [@ardatan](https://github.com/ardatan)! - Long TTLs (beyond Node's ~24.8-day `setTimeout`
+  maximum) are chained so entries such as a 30-day rate-limit window stay live instead of expiring
+  almost immediately.
+
 ## 0.12.1
 
 ### Patch Changes

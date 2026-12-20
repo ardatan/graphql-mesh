@@ -17,6 +17,7 @@ export function defaultIdentify(context: any = {}): string {
 }
 
 const PARENT_KEY = /^(?:\$this|this|root)(?:[.[\->]|$)/;
+const ARGS_KEY = /^(?:\$args|args)(?:[.[\->]|$)/;
 
 function interpolationKeys(template: string): string[] {
   const keys: string[] = [];
@@ -38,6 +39,47 @@ export function templateUsesParent(template: string | undefined): boolean {
     return false;
   }
   return interpolationKeys(template).some(key => PARENT_KEY.test(key));
+}
+
+/** True when a Mesh template reads field arguments (`$args` or `args`). */
+export function templateUsesArgs(template: string | undefined): boolean {
+  if (!template) {
+    return false;
+  }
+  return interpolationKeys(template).some(key => ARGS_KEY.test(key));
+}
+
+/** Argument names a Mesh template reads, or undefined when the name is not static. */
+export function templateArgumentNames(template: string | undefined): string[] | undefined {
+  if (!template) {
+    return [];
+  }
+  const names: string[] = [];
+  for (const key of interpolationKeys(normalizeTemplate(template))) {
+    if (!ARGS_KEY.test(key)) {
+      continue;
+    }
+    const match = /^(?:\$args|args)(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[(?:'|")([^'"]+)(?:'|")\])/.exec(
+      key,
+    );
+    const name = match?.[1] ?? match?.[2];
+    if (!name) {
+      return undefined;
+    }
+    names.push(name);
+  }
+  return names;
+}
+
+function normalizeTemplate(template: string): string {
+  const trimmed = template.trim();
+  if (!trimmed || trimmed.includes('{')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('$')) {
+    return `{${trimmed}}`;
+  }
+  return `{${trimmed}}`;
 }
 
 export function buildInterpolatorData(

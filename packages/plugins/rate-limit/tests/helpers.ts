@@ -1,10 +1,10 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { parse, specifiedRules, validate } from 'graphql';
 import { envelop, useEngine, useSchema } from '@envelop/core';
-import type InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru';
+import type { KeyValueCache } from '@graphql-mesh/types';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import useMeshRateLimit from '../src/index.js';
+import useMeshRateLimit, { type RateLimitConfig } from '../src/index.js';
 
 export const graphQLEnginePlugin = useEngine({
   parse,
@@ -22,52 +22,76 @@ export const directiveSDL = /* GraphQL */ `
     identifier: String
     identityArgs: [String]
     arrayLengthField: String
-  ) on FIELD_DEFINITION
+    when: String
+    skipIf: String
+  ) repeatable on FIELD_DEFINITION
 `;
 
 export function createQuery({
   cache,
   mode,
   identifier,
+  identifyFn,
   message,
   identityArgs,
+  max = 1,
+  ttl = 60_000,
   enginePlugin = graphQLEnginePlugin,
   type = 'Query',
   field = 'foo',
 }: {
-  cache: InMemoryLRUCache;
+  cache: KeyValueCache;
   mode: 'config' | 'directive';
   identifier?: string;
+  identifyFn?: (context: unknown, args: Record<string, unknown>) => string;
   message?: string;
   identityArgs?: string[];
+  max?: number;
+  ttl?: number;
   enginePlugin?: typeof graphQLEnginePlugin;
   type?: string;
   field?: string;
 }) {
-  const directiveOptions = Object.entries({ identifier, message, identityArgs })
-    .filter(([, value]) => value !== undefined)
-    .map(([name, value]) => `${name}: ${JSON.stringify(value)}`)
-    .join(', ');
+  const directiveArgParts = [
+    `max: ${max}`,
+    `window: "${ttl}ms"`,
+    ...Object.entries({ identifier, message, identityArgs })
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => `${name}: ${JSON.stringify(value)}`),
+  ];
   const schema = makeExecutableSchema({
     typeDefs: `
           ${directiveSDL}
           type Query {
             foo(id: ID, identifier: String): String ${
-              mode === 'directive' ? `@rateLimit(max: 1, window: "1m", ${directiveOptions})` : ''
+              mode === 'directive' ? `@rateLimit(${directiveArgParts.join(', ')})` : ''
             }
             bar: String
           }
         `,
     resolvers: { Query: { foo: () => 'bar', bar: () => 'baz' } },
   });
+  const configEntry = {
+    type,
+    field,
+    max,
+    ttl,
+    ...(message !== undefined ? { message } : {}),
+    ...(identifier !== undefined
+      ? { identifier }
+      : identifyFn !== undefined
+        ? { identifyFn }
+        : identityArgs !== undefined
+          ? { identityArgs }
+          : {}),
+  } as RateLimitConfig;
   const getEnveloped = envelop({
     plugins: [
       enginePlugin,
       useSchema(schema),
       useMeshRateLimit({
         cache,
-        config:
-          mode === 'config' ? [{ type, field, max: 1, ttl: 60_000, identifier, message }] : [],
+        config: mode === 'config' ? [configEntry] : [],
       }),
     ],
   });

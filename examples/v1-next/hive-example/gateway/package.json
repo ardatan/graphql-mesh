@@ -1,5 +1,6 @@
 {
   "name": "@examples-v1-next/hive-example-gateway",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "gateway:start": "yarn mesh-serve supergraph"

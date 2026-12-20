@@ -1,5 +1,30 @@
 # @graphql-mesh/transport-grpc
 
+## 0.8.3
+
+### Patch Changes
+
+- [#10184](https://github.com/ardatan/graphql-mesh/pull/10184)
+  [`49a1281`](https://github.com/ardatan/graphql-mesh/commit/49a1281248b8f2f96c0234690e96397c2811e296)
+  Thanks [@ardatan](https://github.com/ardatan)! - dependencies updates:
+  - Updated dependency
+    [`@apollo/subgraph@^2.17.1` ↗︎](https://www.npmjs.com/package/@apollo/subgraph/v/2.17.1) (from
+    `^2.17.0`, in `dependencies`)
+
+- [#10184](https://github.com/ardatan/graphql-mesh/pull/10184)
+  [`49a1281`](https://github.com/ardatan/graphql-mesh/commit/49a1281248b8f2f96c0234690e96397c2811e296)
+  Thanks [@ardatan](https://github.com/ardatan)! - dependencies updates:
+  - Updated dependency
+    [`@apollo/subgraph@^2.17.1` ↗︎](https://www.npmjs.com/package/@apollo/subgraph/v/2.17.1) (from
+    `^2.17.0`, in `dependencies`)
+- Updated dependencies
+  [[`e6e0cfb`](https://github.com/ardatan/graphql-mesh/commit/e6e0cfb6e94f79494829b719c7242307f1098bbb),
+  [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-mesh/utils@0.108.4
+  - @graphql-tools/executor-common@2.1.1
+  - @graphql-mesh/string-interpolation@0.6.4
+  - @graphql-mesh/transport-common@2.0.5
+
 ## 0.8.2
 
 ### Patch Changes

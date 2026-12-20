@@ -20,6 +20,7 @@ import {
   isSafeObjectKey,
   memoize1,
   mergeDeep,
+  type ExecutionRequest,
   type ExecutionResult,
   type Executor,
   type Maybe,
@@ -131,6 +132,11 @@ export function delegateRequest<
   const transformer = new Transformer<TContext>(delegationContext);
 
   const processedRequest = transformer.transformRequest(options.request);
+  // Set after transformRequest so a rebuild that dropped the flag still skips the
+  // upload scan. Spreads of `{ ...request }` keep `noFiles` when it was already set.
+  if (options.noFiles) {
+    (processedRequest as ExecutionRequest & { noFiles?: boolean }).noFiles = true;
+  }
 
   if (options.validateRequest) {
     validateRequest(delegationContext, processedRequest.document);

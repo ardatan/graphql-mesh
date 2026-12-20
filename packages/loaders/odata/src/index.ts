@@ -127,6 +127,15 @@ export interface LoadGraphQLSchemaFromODataOpts {
    * @default false
    */
   expandNavProps?: boolean;
+  /**
+   * Entity key URL shape baked into `@connect` paths.
+   * `path` keeps historical `/EntitySet/{key}/`; `parentheses` emits OData
+   * protocol / SAP S/4HANA form `/EntitySet('key')` (or unquoted numerics).
+   *
+   * @default 'path'
+   * @example 'parentheses'
+   */
+  entityKeyFormat?: 'path' | 'parentheses';
 }
 
 export async function loadNonExecutableGraphQLSchemaFromOData(
@@ -142,6 +151,7 @@ export async function loadNonExecutableGraphQLSchemaFromOData(
     schemaHeaders,
     batch,
     expandNavProps,
+    entityKeyFormat,
   }: LoadGraphQLSchemaFromODataOpts,
 ) {
   const eventEmitterSet = new Set<EventEmitter>();
@@ -1079,10 +1089,14 @@ export async function loadNonExecutableGraphQLSchemaFromOData(
     endpoint,
     operationHeaders:
       typeof operationHeaders === 'object' && operationHeaders ? operationHeaders : undefined,
+    entityKeyFormat,
   });
 
   let schema = schemaComposer.buildSchema();
-  const odataOpts: { batch?: typeof batch; expandNavProps?: boolean } = {};
+  const odataOpts: {
+    batch?: typeof batch;
+    expandNavProps?: boolean;
+  } = {};
   if (batch != null) odataOpts.batch = batch;
   if (expandNavProps != null) odataOpts.expandNavProps = expandNavProps;
   applyODataConnectSchemaExtensions(

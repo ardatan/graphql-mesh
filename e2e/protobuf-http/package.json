@@ -1,6 +1,7 @@
 {
   "name": "@e2e/protobuf-http",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "generate": "protoc -I proto --plugin=protoc-gen-es=$(yarn bin protoc-gen-es) --es_out=services/connect/gen --es_opt=target=ts --plugin=protoc-gen-ts=$(yarn bin protoc-gen-ts) --plugin=protoc-gen-twirp_ts=$(yarn bin protoc-gen-twirp_ts) --ts_out=services/twirp/gen --twirp_ts_out=services/twirp/gen proto/movies.proto && node ./scripts/fix-twirp-gen.mjs"
@@ -8,7 +9,7 @@
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
     "@connectrpc/connect": "2.4.1",
-    "@connectrpc/connect-node": "2.3.2",
+    "@connectrpc/connect-node": "2.4.1",
     "@graphql-hive/gateway": "^3.1.0",
     "@graphql-mesh/compose-cli": "workspace:*",
     "@graphql-mesh/transport-protobuf": "workspace:*",

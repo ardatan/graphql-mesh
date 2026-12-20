@@ -1,5 +1,58 @@
 # @graphql-mesh/cache-redis
 
+## 0.109.5
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency [`ioredis@^6.2.0` ↗︎](https://www.npmjs.com/package/ioredis/v/6.2.0) (from
+  `^6.1.1`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency [`ioredis@^6.2.0` ↗︎](https://www.npmjs.com/package/ioredis/v/6.2.0) (from
+  `^6.1.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/types@0.108.2`
+
+## 0.109.4
+
+### Patch Changes
+
+- [#10209](https://github.com/ardatan/graphql-mesh/pull/10209)
+  [`1824655`](https://github.com/ardatan/graphql-mesh/commit/1824655ac1983ae50319f82fb0ef39f6e408d648)
+  Thanks [@enisdenjo](https://github.com/enisdenjo)! - Recover Redis Cluster IAM caches from a
+  failed first connection attempt or a failed first IAM token
+
+  Previously a failed first `connect()` or a failed first token was kept around and returned by
+  every later cache call until the process restarted. Now the failure is logged, cache calls go to
+  the client that ioredis keeps reconnecting, and the token refresh timer starts even if the first
+  token fails.
+
+- [#10209](https://github.com/ardatan/graphql-mesh/pull/10209)
+  [`1824655`](https://github.com/ardatan/graphql-mesh/commit/1824655ac1983ae50319f82fb0ef39f6e408d648)
+  Thanks [@enisdenjo](https://github.com/enisdenjo)! - Fix Redis Cluster IAM authentication with
+  ioredis 6
+
+  Since ioredis 6 the cluster's connection pool creates node connections from its own copy of
+  `redisOptions`, so the IAM token password getter was never seen and every node got `AUTH` with an
+  empty password. The getter is now installed on the pool's copy too.
+
 ## 0.109.3
 
 ### Patch Changes

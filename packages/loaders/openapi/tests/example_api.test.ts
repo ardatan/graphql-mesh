@@ -1415,7 +1415,8 @@ describe('example_api', () => {
     ).toEqual({
       name: 'familyCircular',
       type: {
-        name: 'familyObject',
+        // Direct self-ref rewritten to a scalar-leaf wrapper for Connect selection.
+        name: 'familyObject_familyCircular',
       },
     });
   });

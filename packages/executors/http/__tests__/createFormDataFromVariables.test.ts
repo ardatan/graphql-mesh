@@ -130,4 +130,22 @@ describe('createFormDataFromVariables', () => {
     const bytes = Buffer.from(await file.arrayBuffer());
     expect(bytes.toString('utf8')).toBe('ABCD');
   });
+
+  it('does not look through variables when noFiles is set', () => {
+    const representation = { __typename: 'User', id: '1' };
+    // the upload scan would read it
+    Object.defineProperty(representation, 'then', {
+      get() {
+        throw new Error('the noFiles request was scanned');
+      },
+    });
+    const body = {
+      query: '{ a }',
+      variables: { representations: [representation], id: '1' },
+    };
+    const sent = createFormDataFromVariables(body, { ...opts, noFiles: true });
+    expect(sent).toBe(
+      '{"query":"{ a }","variables":{"representations":[{"__typename":"User","id":"1"}],"id":"1"}}',
+    );
+  });
 });

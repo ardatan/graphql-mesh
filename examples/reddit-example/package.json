@@ -1,9 +1,10 @@
 {
   "name": "@examples/reddit-example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/json-schema": "0.113.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/json-schema": "0.113.3",
     "graphql": "17.1.0"
   }
 }

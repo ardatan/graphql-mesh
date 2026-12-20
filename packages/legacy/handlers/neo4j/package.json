@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/neo4j",
-  "version": "0.111.1",
+  "version": "0.111.2",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/legacy/handlers/neo4j"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -36,11 +37,11 @@
   },
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
-    "@graphql-mesh/store": "^0.108.1",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
-    "@omnigraph/neo4j": "^0.15.1",
+    "@graphql-hive/pubsub": "^3.0.1",
+    "@graphql-mesh/store": "^0.108.2",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
+    "@omnigraph/neo4j": "^0.15.2",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "tslib": "^2.9.1"

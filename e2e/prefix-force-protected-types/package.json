@@ -1,6 +1,7 @@
 {
   "name": "@e2e/prefix-force-protected-types",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@graphql-hive/gateway": "^3.1.0",

@@ -13,11 +13,10 @@ import {
 } from 'graphql';
 import type {
   InterfaceTypeComposer,
-  ObjectTypeComposer,
   ObjectTypeComposerFieldConfig,
   SchemaComposer,
 } from 'graphql-compose';
-import { GraphQLJSON } from 'graphql-compose';
+import { GraphQLJSON, ObjectTypeComposer } from 'graphql-compose';
 import type { IStringifyOptions } from 'qs';
 import { type Logger } from '@graphql-hive/logger';
 import { process } from '@graphql-mesh/cross-helpers';
@@ -30,10 +29,17 @@ import {
 } from '@graphql-mesh/utils';
 import { getDirectiveExtensions, MapperKind, mapSchema } from '@graphql-tools/utils';
 import {
+  breakDirectConnectCycles,
+  collectObjectTypeClosure,
+  isMeshConnectCycleWrapper,
+} from './breakDirectConnectCycles.js';
+import {
   applyStaticQueryParamArgDefaults,
   bakeEnumRootSelection,
   bakeInputBodySelection,
+  bakePlainUnionEnumSelection,
   buildConnectHttpArgs,
+  buildDiscriminatorTypenameSelection,
   buildSelectionForType,
   buildSourceDirectiveArgs,
   buildStatusUnionConnectExtras,
@@ -205,6 +211,8 @@ export function addExecutionDirectivesToComposer(
 
   // Pass 0: register GET-by-key return types as entity-resolvable so later
   // selections can emit `field: { id: fieldId }` stubs instead of huge trees.
+  // Runs before cycle break so entity-backed self-refs (meshEntityRef / FK stub)
+  // can be skipped instead of rewritten to a wrapper with no connector.
   for (const operationConfig of operations) {
     if (!('path' in operationConfig) || !operationConfig.path) {
       continue;
@@ -223,6 +231,53 @@ export function addExecutionDirectivesToComposer(
     const field = rootTypeComposer.getField(fieldName);
     registerEntityTypeFromGetPath(getNamedType(field.type.getType()), String(operationConfig.path));
   }
+
+  // Before selection emit: break direct self-refs that would hit the cycle /
+  // `visited` omit limit into scalar-leaf wrapper types. Scope to types reached
+  // from automatic Connect selection expand (skip PubSub-only / explicit selection).
+  const autoConnectRoots: string[] = [];
+  for (const operationConfig of operations) {
+    if (isPubSubOperationConfig(operationConfig)) {
+      continue;
+    }
+    if (!('path' in operationConfig) || !operationConfig.path) {
+      continue;
+    }
+    if (
+      'selection' in operationConfig &&
+      typeof (operationConfig as { selection?: string }).selection === 'string' &&
+      (operationConfig as { selection?: string }).selection!.trim()
+    ) {
+      continue;
+    }
+    const { rootTypeName, fieldName } = getOperationMetadata(operationConfig);
+    const rootTypeComposer = schemaComposer[rootTypeName];
+    if (!rootTypeComposer?.hasField?.(fieldName)) {
+      continue;
+    }
+    const returnNamed = getNamedType(rootTypeComposer.getField(fieldName).type.getType());
+    if (isObjectType(returnNamed) || isInterfaceType(returnNamed)) {
+      autoConnectRoots.push(returnNamed.name);
+    } else if (isUnionType(returnNamed)) {
+      const members = returnNamed.getTypes();
+      // Selection expands single-member unions and status/discriminator unions only.
+      // Plain multi-member unions stay on `$` passthrough; do not rewrite their members.
+      if (members.length === 1) {
+        autoConnectRoots.push(members[0].name);
+      } else {
+        const statusExtras = buildStatusUnionConnectExtras(returnNamed);
+        const discTypename = buildDiscriminatorTypenameSelection(returnNamed);
+        if (statusExtras || discTypename) {
+          for (const member of members) {
+            autoConnectRoots.push(member.name);
+          }
+        }
+      }
+    }
+  }
+  breakDirectConnectCycles(schemaComposer, {
+    typeNames: collectObjectTypeClosure(schemaComposer, autoConnectRoots),
+  });
 
   const handleLinkMap = (
     linkMap: Record<string, JSONSchemaLinkConfig>,
@@ -656,6 +711,10 @@ ${operationConfig.description || ''}
     if (!('getTypeName' in tc) || typeof (tc as any).getDirectives !== 'function') {
       continue;
     }
+    // Cycle wrappers are embedded response shapes, not entity stub targets.
+    if (tc instanceof ObjectTypeComposer && isMeshConnectCycleWrapper(tc as ObjectTypeComposer)) {
+      continue;
+    }
     const typeName = (tc as ObjectTypeComposer).getTypeName();
     const meshTypeConnect = getMeshTypeConnect(typeName);
     if (!meshTypeConnect?.http) {
@@ -765,9 +824,9 @@ ${operationConfig.description || ''}
       return type;
     },
     [MapperKind.OBJECT_FIELD]: (fieldConfig, _fieldName, typeName) =>
-      finalizeConnectorsField(fieldConfig, typeName),
+      finalizeConnectorsField(fieldConfig, typeName, selectionLimit),
     [MapperKind.INTERFACE_FIELD]: (fieldConfig, _fieldName, typeName) =>
-      finalizeConnectorsField(fieldConfig, typeName),
+      finalizeConnectorsField(fieldConfig, typeName, selectionLimit),
   });
   // Strip Mesh execution directives now that connect selections/paths carry the remap.
   schema = mapSchema(schema, {
@@ -844,6 +903,7 @@ ${operationConfig.description || ''}
 function finalizeConnectorsField(
   fieldConfig: GraphQLFieldConfig<any, any>,
   typeName: string,
+  selectionLimit?: ReturnType<typeof resolveConnectSelectionLimit>,
 ): GraphQLFieldConfig<any, any> {
   let next = fieldConfig;
   const ext = (next.extensions || {}) as { directives?: Record<string, any[]> };
@@ -883,9 +943,13 @@ function finalizeConnectorsField(
         nextConnect = { ...nextConnect, http };
       }
       if (typeof nextConnect.selection === 'string' && next.type) {
+        let selection = bakeEnumRootSelection(nextConnect.selection, next.type as any);
+        // Plain oneOf `$` → merged member selection when remapped enums need ->match
+        // (#10198). Runs after buildSchema so link fields are already attached.
+        selection = bakePlainUnionEnumSelection(selection, next.type as any, selectionLimit);
         nextConnect = {
           ...nextConnect,
-          selection: bakeEnumRootSelection(nextConnect.selection, next.type as any),
+          selection,
         };
       }
       return nextConnect;

@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/supergraph",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/legacy/handlers/supergraph"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -36,14 +37,14 @@
   },
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/store": "^0.108.1",
+    "@graphql-mesh/store": "^0.108.2",
     "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
-    "@graphql-tools/federation": "^6.0.6",
-    "@graphql-tools/url-loader": "^10.0.10",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-tools/federation": "^6.0.16",
+    "@graphql-tools/url-loader": "^10.1.0",
     "@graphql-tools/utils": "^13.2.3",
     "lodash.get": "^4.4.2",
     "tslib": "^2.9.1"

@@ -149,7 +149,8 @@ describe.each(['config', 'directive'] as const)('%s fragment response paths', mo
       const limited = await run('decoy-b');
       expect(limited.errors?.[0]?.message).toBe('Limited target');
       expect(limited.errors?.[0]?.path).toEqual(['node', 'common', 'result']);
-      expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(3);
+      // Nonmatching `... on Decoy` must not charge; only the runtime Target bucket is used.
+      expect(await cache.getKeysByPrefix('rate-limit:')).toHaveLength(1);
     },
   );
 

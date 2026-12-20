@@ -399,11 +399,13 @@ test('website workflow sets SITE_URL to production on master and to the PR previ
   const entry = /SITE_URL:([\s\S]*?\}\})/.exec(workflow);
   assert.ok(entry, 'expected a SITE_URL entry in website.yml');
   const expression = entry[1].replace(/\s+/g, ' ');
-  assert.match(expression, /github\.ref == 'refs\/heads\/master' && 'https:\/\/graphql-mesh\.dev'/);
+  assert.match(expression, /github\.event_name == 'pull_request'/);
   assert.match(
     expression,
     /format\('https:\/\/pr-\{0\}\.graphql-mesh-ai3\.pages\.dev', github\.event\.pull_request\.number\)/,
   );
+  assert.match(expression, /\|\| 'https:\/\/graphql-mesh\.dev'/);
+  assert.doesNotMatch(expression, /github\.ref == 'refs\/heads\/master'/);
   assert.doesNotMatch(expression, /\|\| ''/);
 });
 
@@ -435,12 +437,127 @@ test('default OG and Twitter metadata use the production OG image and a large su
   const metadata = fs.readFileSync(path.resolve(__dirname, '../src/app/metadata.tsx'), 'utf8');
   assert.match(metadata, /ogImageUrl = 'https:\/\/graphql-mesh\.dev\/graphql-mesh-og\.png'/);
   assert.match(metadata, /openGraph:[\s\S]*url: ogImageUrl/);
-  assert.match(metadata, /twitter:[\s\S]*card: 'summary_large_image'[\s\S]*images: \[ogImageUrl\]/);
+  assert.match(
+    metadata,
+    /twitter:[\s\S]*site: '@ardatanrikulu'[\s\S]*card: 'summary_large_image'[\s\S]*images: \[ogImageUrl\]/,
+  );
 
   const png = fs.readFileSync(path.resolve(__dirname, '../public/graphql-mesh-og.png'));
   assert.equal(png.subarray(1, 4).toString('ascii'), 'PNG');
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
+});
+
+test('generated llms-full.txt concatenates v2 Markdown twins', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const fullPath = path.resolve(__dirname, '../public/llms-full.txt');
+  const twinPath = path.resolve(__dirname, '../public/v2/ai/agent-flow.md');
+  assert.ok(
+    fs.existsSync(fullPath) && fs.existsSync(twinPath),
+    'missing generated llms-full.txt or agent-flow.md; run "yarn generate:llm-docs" first',
+  );
+  const full = fs.readFileSync(fullPath, 'utf8');
+  const twin = fs.readFileSync(twinPath, 'utf8').trim();
+  assert.ok(full.includes(twin.slice(0, 120)), 'llms-full should include agent-flow twin content');
+  const siteUrl = (process.env.SITE_URL || 'https://graphql-mesh.dev').replace(/\/$/, '');
+  // Literal includes: SITE_URL may contain regex metacharacters (e.g. [::1]).
+  assert.ok(full.includes(`canonical: ${JSON.stringify(`${siteUrl}/v2`)}`));
+});
+
+test('collect-changelogs and next config expose dated /changelogs timeline', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const nextConfig = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
+  assert.match(nextConfig, /'\/changelog': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/compose-cli': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/stitch': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/legacy\/:path\*': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs\/plugins\/:path\*': '\/changelogs'/);
+  assert.doesNotMatch(nextConfig, /'\/changelogs':\s*'\/changelogs\//);
+  assert.ok(
+    fs.existsSync(path.resolve(__dirname, '../scripts/collect-changelogs.mjs')),
+    'collect-changelogs.mjs missing',
+  );
+  const indexPage = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/changelogs/page.tsx'),
+    'utf8',
+  );
+  assert.match(indexPage, /manifest\.entries/);
+  assert.match(indexPage, /Changelogs by date/);
+  assert.doesNotMatch(indexPage, /permanentRedirect/);
+  const collect = fs.readFileSync(
+    path.resolve(__dirname, '../scripts/collect-changelogs.mjs'),
+    'utf8',
+  );
+  assert.match(collect, /github-releases-dated/);
+  assert.match(collect, /isDatedReleaseTag/);
+  assert.match(collect, /buildPackageChangelogIndex/);
+  const websiteWorkflow = fs.readFileSync(
+    path.resolve(__dirname, '../../.github/workflows/website.yml'),
+    'utf8',
+  );
+  assert.match(websiteWorkflow, /workflow_run\.run_attempt/);
+  assert.match(websiteWorkflow, /run_started_at/);
+  assert.doesNotMatch(websiteWorkflow, /index\("success"\)/);
+  assert.match(websiteWorkflow, /workflow_run\.conclusion == 'cancelled'/);
+  assert.match(websiteWorkflow, /published_at/);
+  assert.match(websiteWorkflow, /run_started_at/);
+  assert.match(websiteWorkflow, /mesh-aggregate:/);
+  assert.match(websiteWorkflow, /mesh-aggregate-run:/);
+  assert.doesNotMatch(websiteWorkflow, /the-guild-org\/shared-config\/setup@v1/);
+  assert.match(
+    websiteWorkflow,
+    /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/,
+  );
+  assert.match(
+    websiteWorkflow,
+    /github\.event_name == 'pull_request' && github\.sha \|\| 'master'/,
+  );
+  assert.match(websiteWorkflow, /publication-\$\{\{ github\.run_id \}\}/);
+  assert.match(websiteWorkflow, /needs\.publication\.outputs\.published == 'true'/);
+  assert.match(websiteWorkflow, /format\('\{0\}-production', github\.workflow\)/);
+  const publicationAt = websiteWorkflow.indexOf('publication:');
+  const deploymentAt = websiteWorkflow.indexOf('deployment:');
+  const productionAt = websiteWorkflow.indexOf("format('{0}-production', github.workflow)");
+  assert.ok(publicationAt >= 0 && deploymentAt > publicationAt);
+  assert.ok(productionAt > deploymentAt);
+  const detailPage = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/changelogs/[...slug]/page.tsx'),
+    'utf8',
+  );
+  assert.match(detailPage, /Aggregate release notes from GitHub Releases \(changesets\)\./);
+  assert.match(detailPage, /packageForChangelogSlug/);
+  assert.match(detailPage, /No changelog entries for this package/);
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+  assert.match(pkg.scripts.build, /collect-changelogs/);
+  assert.match(pkg.scripts.dev, /collect-changelogs/);
+  assert.match(pkg.scripts.analyze, /collect-changelogs/);
+});
+
+test('generated routes do not double-nest section paths under /v2', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const llmsPath = path.resolve(__dirname, '../public/llms.txt');
+  assert.ok(
+    fs.existsSync(llmsPath),
+    'missing generated public/llms.txt; run yarn generate:llm-docs',
+  );
+  const body = fs.readFileSync(llmsPath, 'utf8');
+  assert.doesNotMatch(body, /\/v2\/guides\/migration\/guides\/migration/);
+  assert.match(body, /\/v2\/guides\/migration\/from-v0-v1\.md/);
+});
+
+test('v0 and v1 Markdown twins carry a superseded-version banner', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const v0 = path.resolve(__dirname, '../public/docs.md');
+  const v1 = path.resolve(__dirname, '../public/v1.md');
+  assert.ok(
+    fs.existsSync(v0) && fs.existsSync(v1),
+    'missing docs.md/v1.md; run yarn generate:llm-docs',
+  );
+  for (const file of [v0, v1]) {
+    const body = fs.readFileSync(file, 'utf8');
+    assert.match(body, /superseded/i);
+    assert.match(body, /\/v2\/guides\/migration\.md/);
+  }
 });
 
 test('For Agents menu resolves absolute URLs, limits page prompts to /v2 routes, and clears stale fallback text', () => {

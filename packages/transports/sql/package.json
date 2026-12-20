@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/transport-sql",
-  "version": "0.2.4",
+  "version": "0.3.1",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/transports/sql"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -40,9 +41,9 @@
   "dependencies": {
     "@apollo/subgraph": "^2.17.1",
     "@dataplan/pg": "^1.3.0",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/transport-common": "^2.0.4",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/string-interpolation": "^0.6.4",
+    "@graphql-mesh/transport-common": "^2.0.6",
+    "@graphql-mesh/utils": "^0.108.6",
     "@graphql-tools/utils": "^13.2.3",
     "@types/node": "^26.6.12",
     "@whatwg-node/disposablestack": "^0.1.0",
@@ -50,7 +51,7 @@
     "dataloader": "^2.2.2",
     "grafast": "^1.3.0",
     "graphile-config": "^1.1.3",
-    "mysql2": "^3.26.6",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "pg-sql2": "^5.0.2",
     "tslib": "^2.9.1"

@@ -1,5 +1,6 @@
 {
   "name": "@examples/graphql-file-upload-example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -8,8 +9,8 @@
     "test": "jest"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/graphql": "0.108.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/graphql": "0.108.2",
     "concurrently": "10.1.0",
     "graphql": "17.1.0",
     "graphql-yoga": "^6.1.1",
