@@ -210,15 +210,19 @@ export function createSelectionHelpers(
     const state = als.getStore();
     // Call the original resolver. The schema wrapper keys by info.path, which
     // is the list field while recording items, not the item occurrence.
-    const resolveType =
-      scope.originalResolveTypes.get(named) ??
-      named.resolveType ??
-      state?.typeResolver ??
-      defaultTypeResolver;
+    const originalResolveType = scope.originalResolveTypes.get(named) ?? named.resolveType;
     const target = unwrapListOccurrence(state, value);
-    const resolved = await memoizeResolvedType(state, occurrence, named.name, value, () =>
-      resolveType(target as never, context, info, named),
-    );
+    const resolved = await memoizeResolvedType(state, occurrence, named.name, value, () => {
+      if (originalResolveType) {
+        return originalResolveType(target as never, context, info, named);
+      }
+      // The execution typeResolver memoizes by occurrence. Pass the proxy so a
+      // repeated object does not reuse the previous list item's decision.
+      if (state?.typeResolver) {
+        return state.typeResolver(value, context, info, named);
+      }
+      return defaultTypeResolver(target as never, context, info, named);
+    });
     const resolvedName =
       typeof resolved === 'string'
         ? resolved
@@ -304,49 +308,140 @@ export function createSelectionHelpers(
     field: GraphQLField<unknown, unknown>,
     result: AsyncIterable<unknown> & { initialCount?: number },
     responsePath: ReadonlyArray<string | number>,
+    valueType: GraphQLOutputType,
     context: unknown,
     info: GraphQLResolveInfo,
   ): AsyncIterable<unknown> & { initialCount?: number } {
+    const itemType = listItemType(valueType);
+    // A manual iterator forwards return() immediately. An async generator would
+    // queue cancellation behind a pending pull.
     const wrapped = {
       initialCount: result.initialCount,
-      async *[Symbol.asyncIterator]() {
+      [Symbol.asyncIterator]() {
         const iterator = result[Symbol.asyncIterator]();
         let index = 0;
-        let finished = false;
-        try {
-          while (true) {
+        let closed = false;
+        return {
+          async next() {
+            if (closed) {
+              return { done: true, value: undefined };
+            }
             const next = await iterator.next();
             if (next.done) {
-              finished = true;
-              return;
+              closed = true;
+              return { done: true, value: undefined };
             }
-            const item = await next.value;
-            const prepared = await materializeCompositeResult(getNamedOrList(field.type), item);
+            const itemIndex = index;
+            index += 1;
+            // A rejected item value is an item error. Awaiting it would reject
+            // next() and hide later valid items.
+            if (
+              next.value != null &&
+              typeof (next.value as { then?: unknown }).then === 'function'
+            ) {
+              try {
+                next.value = await next.value;
+              } catch (error) {
+                const rejected = Promise.reject(error);
+                rejected.catch(() => undefined);
+                return { done: false, value: rejected };
+              }
+            }
+            const materialized = await materializeCompositeResult(itemType, next.value);
+            const exposed = wrapNestedAsyncLists(
+              schema,
+              field,
+              materialized,
+              [...responsePath, itemIndex],
+              itemType,
+              context,
+              info,
+            );
             await recordRuntimeObjectTypes(
               schema,
               field,
-              prepared,
-              [...responsePath, index],
+              exposed,
+              [...responsePath, itemIndex],
               context,
               info,
-              getNamedOrList(field.type),
+              itemType,
             );
-            index += 1;
-            yield prepared;
-          }
-        } finally {
-          // Forward cancellation only when the consumer stopped early. A
-          // completed iterator should keep its own normal shutdown.
-          if (!finished) {
+            return { done: false, value: exposed };
+          },
+          async return() {
+            closed = true;
             await iterator.return?.();
-          }
-        }
+            return { done: true, value: undefined };
+          },
+          async throw(error: unknown) {
+            closed = true;
+            if (iterator.throw) {
+              return iterator.throw(error);
+            }
+            throw error;
+          },
+        };
       },
     };
     return wrapped;
   }
 
-  function getNamedOrList(type: GraphQLOutputType): GraphQLOutputType {
+  function wrapNestedAsyncLists(
+    schema: GraphQLSchema,
+    field: GraphQLField<unknown, unknown>,
+    value: unknown,
+    responsePath: ReadonlyArray<string | number>,
+    valueType: GraphQLOutputType,
+    context: unknown,
+    info: GraphQLResolveInfo,
+  ): unknown {
+    if (value == null) {
+      return value;
+    }
+    if (typeof (value as { then?: unknown }).then === 'function') {
+      const pending = Promise.resolve(value).then(
+        resolved =>
+          wrapNestedAsyncLists(schema, field, resolved, responsePath, valueType, context, info),
+        error => Promise.reject(error),
+      );
+      pending.catch(() => undefined);
+      return pending;
+    }
+    let current = valueType;
+    while (isNonNullType(current)) {
+      current = current.ofType;
+    }
+    if (!isListType(current)) {
+      return value;
+    }
+    if (isAsyncIterable(value)) {
+      return wrapStreamedCompositeResult(
+        schema,
+        field,
+        value,
+        responsePath,
+        current,
+        context,
+        info,
+      );
+    }
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    return value.map((item, index) =>
+      wrapNestedAsyncLists(
+        schema,
+        field,
+        item,
+        [...responsePath, index],
+        current.ofType,
+        context,
+        info,
+      ),
+    );
+  }
+
+  function listItemType(type: GraphQLOutputType): GraphQLOutputType {
     let current = type;
     while (isNonNullType(current)) {
       current = current.ofType;
@@ -635,6 +730,7 @@ export function createSelectionHelpers(
     materializeCompositeResult,
     recordRuntimeObjectTypes,
     selectedInterfaceTypes,
+    wrapNestedAsyncLists,
     wrapStreamedCompositeResult,
   };
 }

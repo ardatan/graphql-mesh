@@ -3644,4 +3644,383 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     expect(failed.errors?.[0]?.message).toBe('concrete cache failed');
     expect((await cache.get(nodeKey)) ?? []).toEqual([]);
   });
+
+  it('passes the original source to field resolvers and isTypeOf', async () => {
+    using cache = new InMemoryLRUCache();
+    class Account {
+      #secret = 'secret-a';
+      get secret() {
+        return this.#secret;
+      }
+    }
+    const account = new Account();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { node: Node! }
+        type User implements Node { secret: String }
+      `,
+      resolvers: {
+        Query: { node: () => account },
+        User: {
+          secret: parent => parent.secret,
+        },
+      },
+    });
+    (schema.getType('User') as { isTypeOf?: (value: unknown) => boolean }).isTypeOf = value =>
+      value === account;
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ node { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({ data: { node: { secret: 'secret-a' } } });
+  });
+
+  it('keeps fallback typeResolver decisions separate for each list occurrence', async () => {
+    using cache = new InMemoryLRUCache();
+    const shared = { id: 'same' };
+    let calls = 0;
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { nodes: [Node!]! }
+        type User implements Node { secret: String }
+        type Admin implements Node { secret: String }
+      `,
+      resolvers: {
+        Query: { nodes: () => [shared, shared] },
+        User: { secret: () => 'user-secret' },
+        Admin: { secret: () => 'admin-secret' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ nodes { ... on User { secret } ... on Admin { secret } } }'),
+      contextValue: await contextFactory(),
+      typeResolver: () => {
+        calls += 1;
+        return calls === 1 ? 'User' : 'Admin';
+      },
+    });
+    expect(calls).toBe(2);
+    expect(result).toEqual({
+      data: {
+        nodes: [{ secret: 'user-secret' }, { secret: 'admin-secret' }],
+      },
+    });
+  });
+
+  it('refunds a parent-dependent admit after a refused preview', async () => {
+    using cache = new InMemoryLRUCache();
+    const nodeKey = await rateLimitCacheKey('u1', 'Node.secret');
+    let nodeGets = 0;
+    const wrapped = {
+      get: async (key: string) => {
+        if (key === nodeKey) {
+          nodeGets += 1;
+          if (nodeGets === 1) {
+            return [Date.now()];
+          }
+          // Capacity returns after the refused preview and before the
+          // accounting write.
+          await cache.set(nodeKey, [], { ttl: 60 });
+        }
+        return cache.get(key);
+      },
+      set: cache.set.bind(cache),
+      delete: cache.delete.bind(cache),
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { id: ID!, secret: String }
+        type Query { node: Node! }
+        type User implements Node { id: ID!, secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: { node: () => ({ __typename: 'User', id: 'u1' }) },
+        User: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as InMemoryLRUCache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{$this.id}',
+              message: 'node denied',
+            },
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: 'user-bucket',
+              message: 'user denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const denied = await execute({
+      schema: s,
+      document: parse('{ node { ... on User { secret } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(denied.errors?.[0]?.message).toBe('node denied');
+    expect((await cache.get(nodeKey)) ?? []).toEqual([]);
+  });
+
+  it('settles later shared keys when one refund throws', async () => {
+    using cache = new InMemoryLRUCache();
+    const aKey = await rateLimitCacheKey('a-bucket', 'A.secret');
+    const bKey = await rateLimitCacheKey('b-bucket', 'B.secret');
+    const wrapped = {
+      get: cache.get.bind(cache),
+      set: async (key: string, value: unknown, options?: { ttl?: number }) => {
+        if (key !== aKey && key !== bKey && Array.isArray(value) && value.length > 0) {
+          throw new Error('user cache failed');
+        }
+        if (key === aKey && Array.isArray(value) && value.length === 0) {
+          throw new Error('refund failed');
+        }
+        await cache.set(key, value, options);
+      },
+      delete: cache.delete.bind(cache),
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface A { id: ID!, secret: String }
+        interface B { id: ID!, secret: String }
+        type Query { node: B! }
+        type T implements A & B { id: ID!, secret: String }
+      `,
+      resolvers: {
+        A: { __resolveType: () => 'T' },
+        B: { __resolveType: () => 'T' },
+        Query: { node: () => ({ __typename: 'T', id: 't1' }) },
+        T: { secret: () => 'secret-t' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as InMemoryLRUCache,
+          config: [
+            {
+              type: 'A',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'a-bucket',
+              message: 'a denied',
+            },
+            {
+              type: 'B',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'b-bucket',
+              message: 'b denied',
+            },
+            {
+              type: 'T',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{$this.id}',
+              message: 't denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const failed = await execute({
+      schema: s,
+      document: parse('{ node { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(failed.errors?.[0]?.message).toBe('user cache failed');
+    expect((await cache.get(bKey)) ?? []).toEqual([]);
+  });
+
+  it('keeps a rejected streamed item from hiding the next item', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { nodes: [Node] }
+        type User implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: {
+          nodes: () => {
+            let step = 0;
+            return {
+              [Symbol.asyncIterator]() {
+                return {
+                  next: async () => {
+                    step += 1;
+                    if (step === 1) {
+                      return { done: false, value: Promise.reject(new Error('bad item')) };
+                    }
+                    if (step === 2) {
+                      return { done: false, value: { __typename: 'User' } };
+                    }
+                    return { done: true, value: undefined };
+                  },
+                };
+              },
+            };
+          },
+        },
+        User: { secret: () => 'secret-b' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ nodes { secret } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result.errors?.[0]?.message).toBe('bad item');
+    expect(result.data).toEqual({ nodes: [null, { secret: 'secret-b' }] });
+  });
+
+  it('forwards abort to a pending non-generator pull', async () => {
+    using cache = new InMemoryLRUCache();
+    let returned = false;
+    let releasePull!: () => void;
+    const pull = new Promise<void>(resolve => {
+      releasePull = resolve;
+    });
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { nodes: [Node!]! }
+        type User implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: {
+          nodes: () => ({
+            [Symbol.asyncIterator]() {
+              return {
+                next: () =>
+                  pull.then(() => ({
+                    done: false,
+                    value: { __typename: 'User' },
+                  })),
+                return: async () => {
+                  returned = true;
+                  releasePull();
+                  return { done: true, value: undefined };
+                },
+              };
+            },
+          }),
+        },
+        User: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [graphQLEnginePlugin, useSchema(schema), useMeshRateLimit({ cache, config: [] })],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const abort = new AbortController();
+    const pending = execute({
+      schema: s,
+      document: parse('{ nodes { secret } }'),
+      contextValue: await contextFactory(),
+      signal: abort.signal,
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    abort.abort();
+    await pending.catch(() => undefined);
+    expect(returned).toBe(true);
+  });
+
+  it('records runtime types for an inner async list', async () => {
+    using cache = new InMemoryLRUCache();
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { rows: [[Node]] }
+        type User implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: {
+          rows: () => [
+            {
+              async *[Symbol.asyncIterator]() {
+                yield { __typename: 'User' };
+              },
+            },
+          ],
+        },
+        User: { secret: () => 'secret-a' },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 0,
+              ttl: 60_000,
+              identifier: 'node-bucket',
+              message: 'node denied',
+            },
+            {
+              type: 'User',
+              field: 'secret',
+              max: 5,
+              ttl: 60_000,
+              identifier: 'user-bucket',
+              message: 'user denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ rows { ... on User { secret } } }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result.errors?.[0]?.message).toBe('node denied');
+  });
 });
