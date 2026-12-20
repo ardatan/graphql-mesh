@@ -64,7 +64,6 @@ export function createRateLimiter(
 ): RateLimitLimiter {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
   const unpersistedFinalizations = finalizationsFor(cache);
-  let retryFinalization: ReturnType<typeof setInterval> | undefined;
   // One duck-type: Redis needs Lua for cross-instance atomicity; get/set over-admits there.
   const useRedis = isRedisCacheBackend(cache);
 
@@ -77,37 +76,6 @@ export function createRateLimiter(
         pendingCacheKey(receipt.cacheKey, receipt.pendingId),
         Date.now() + Math.max(receipt.windowMs, PENDING_LEASE_MS),
       );
-    }
-    if (retryFinalization || unpersistedFinalizations.size === 0) {
-      return;
-    }
-    // Keep trying the marker write. Another process can refund only while
-    // that write is still failing and this process has not stored the marker.
-    retryFinalization = setInterval(() => {
-      persistRememberedFinalizations().catch(() => undefined);
-    }, 1_000);
-    retryFinalization.unref?.();
-  };
-
-  const persistRememberedFinalizations = async () => {
-    const now = Date.now();
-    for (const [pendingKey, until] of unpersistedFinalizations) {
-      if (until <= now) {
-        unpersistedFinalizations.delete(pendingKey);
-        continue;
-      }
-      try {
-        await cache.set(`${pendingKey}:finalized`, true, {
-          ttl: Math.max((until - now) / 1000, PENDING_LEASE_MS / 1000),
-        });
-        unpersistedFinalizations.delete(pendingKey);
-      } catch {
-        // The shared memory record still protects limiters on this cache.
-      }
-    }
-    if (unpersistedFinalizations.size === 0 && retryFinalization) {
-      clearInterval(retryFinalization);
-      retryFinalization = undefined;
     }
   };
 
