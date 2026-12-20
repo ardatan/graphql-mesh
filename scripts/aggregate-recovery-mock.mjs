@@ -1,6 +1,6 @@
 /**
  * In-memory Git Data API used by recovery-ref tests.
- * @param {{ failMatchingRefs?: boolean, failMatchingRefsAfter?: number, failGitWrites?: boolean, loseCreateResponse?: boolean, failReleaseDelete?: boolean, failDeleteRef?: string, releases?: 'fail' | object[] }} [options]
+ * @param {{ failMatchingRefs?: boolean, failMatchingRefsAfter?: number, failGitWrites?: boolean, loseCreateResponse?: boolean, rejectCreateStatus?: number, failReleaseDelete?: boolean, failDeleteRef?: string, releases?: 'fail' | object[] }} [options]
  */
 export function createRecoveryGitMock(options = {}) {
   /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, refs: Map<string, string>, createdReleases: object[] }} */
@@ -37,6 +37,9 @@ export function createRecoveryGitMock(options = {}) {
       }
       if (method === 'POST') {
         const payload = JSON.parse(String(init.body || '{}'));
+        if (options.rejectCreateStatus && !payload.draft) {
+          return new Response('create rejected', { status: options.rejectCreateStatus });
+        }
         const created = {
           id: nextId++,
           html_url: 'https://example.test/release',

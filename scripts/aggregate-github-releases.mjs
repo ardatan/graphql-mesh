@@ -8,6 +8,8 @@ import {
   attemptedPendingAggregateMarker,
   confirmedPendingAggregateMarker,
   isPublisherAggregateRelease,
+  parseAttemptedPendingAggregate,
+  parsePendingAggregateMarker,
   pendingAggregateMarker,
 } from './aggregate-release-body.mjs';
 
@@ -213,14 +215,34 @@ export async function markPublicationAttempted(owner, repoName, token, tag, publ
 }
 
 /**
- * Drop attempted drafts after the publication outcome is recorded.
+ * True when a draft confirmation already covers every package in this batch.
+ * @param {{ body?: string | null }[]} drafts
+ * @param {{ name: string, version: string }[]} published
+ */
+function confirmationCovers(drafts, published) {
+  const keys = new Set(
+    drafts.flatMap(draft =>
+      (parsePendingAggregateMarker(draft.body) || []).map(pkg => `${pkg.name}@${pkg.version}`),
+    ),
+  );
+  return published.every(pkg => keys.has(`${pkg.name}@${pkg.version}`));
+}
+
+/**
+ * Drop one batch's attempted drafts after that batch is confirmed.
  * @param {string} owner
  * @param {string} repoName
  * @param {string} token
+ * @param {{ name: string, version: string }[]} published
  */
-export async function deleteAttemptedPendingDrafts(owner, repoName, token) {
+export async function deleteAttemptedPendingDrafts(owner, repoName, token, published) {
   const latest = await listReleases(owner, repoName, token);
+  const keys = new Set(published.map(pkg => `${pkg.name}@${pkg.version}`));
   for (const draft of attemptedPendingAggregateDrafts(latest)) {
+    const packages = parseAttemptedPendingAggregate(draft.body)?.packages || [];
+    if (packages.length === 0 || packages.some(pkg => !keys.has(`${pkg.name}@${pkg.version}`))) {
+      continue;
+    }
     await deleteRelease(owner, repoName, token, draft.id);
   }
 }
@@ -243,9 +265,6 @@ export async function markPublicationConfirmed(
 ) {
   const latest = await listReleases(owner, repoName, token);
   const confirmedBody = `${confirmedPendingAggregateMarker(published)}\n`;
-  for (const draft of attemptedPendingAggregateDrafts(latest)) {
-    await deleteRelease(owner, repoName, token, draft.id);
-  }
   if (skippedPending.length > 0) {
     const [keep, ...extra] = pendingAggregateDrafts(latest);
     await upsertPendingAggregate(owner, repoName, token, keep, skippedPending);
@@ -255,7 +274,7 @@ export async function markPublicationConfirmed(
   const confirmedDrafts = confirmedPendingAggregateDrafts(afterAttempted);
   const pendingDrafts = pendingAggregateDrafts(afterAttempted);
   if (skippedPending.length > 0 || pendingDrafts.length === 0) {
-    if (confirmedDrafts.length === 0) {
+    if (!confirmationCovers(confirmedDrafts, published)) {
       const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases`, {
         method: 'POST',
         headers: githubHeaders(token, { 'Content-Type': 'application/json' }),
@@ -273,6 +292,7 @@ export async function markPublicationConfirmed(
         );
       }
     }
+    await deleteAttemptedPendingDrafts(owner, repoName, token, published);
     return;
   }
   for (const draft of pendingDrafts) {
@@ -289,4 +309,5 @@ export async function markPublicationConfirmed(
       throw new Error(`GitHub confirm pending Release ${res.status}: ${text.slice(0, 200)}`);
     }
   }
+  await deleteAttemptedPendingDrafts(owner, repoName, token, published);
 }

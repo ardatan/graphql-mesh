@@ -8,7 +8,7 @@
     "analyze": "node scripts/collect-changelogs.mjs && cross-env ANALYZE=true next build",
     "build": "node scripts/collect-changelogs.mjs && node scripts/generate-llm-docs.mjs && next build --webpack && next-sitemap && yarn pagefind",
     "collect:changelogs": "node scripts/collect-changelogs.mjs",
-    "dev": "node scripts/collect-changelogs.mjs && node scripts/generate-llm-docs.mjs && next dev --webpack",
+    "dev": "node scripts/collect-changelogs.mjs --offline-ok && node scripts/generate-llm-docs.mjs && next dev --webpack",
     "generate:llm-docs": "node scripts/generate-llm-docs.mjs",
     "pagefind": "pagefind --site .next/server/app --output-path out/_pagefind",
     "start": "next start --webpack",

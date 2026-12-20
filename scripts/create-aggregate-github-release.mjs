@@ -15,6 +15,13 @@
  *   GITHUB_RELEASE_TAG — optional tag; must match release-<digits> (default: release-<ms>)
  *   GITHUB_SHA — optional; set as target_commitish so the tag matches the
  *     commit that produced the notes (workflow run SHA)
+ *
+ * Reconciliation: a draft marked mesh-pending-aggregate-attempted means a
+ * create request may have reached GitHub. If that dated Release is absent,
+ * do not delete the draft and do not republish those versions. After
+ * confirming GitHub never created the Release, delete only that attempted
+ * draft and rerun the publisher. A definitive 400, 401, 403, or 404 create
+ * rejection clears the attempt so a later run can retry.
  */
 import { fileURLToPath } from 'node:url';
 import { getPackages } from '@manypkg/get-packages';
@@ -177,17 +184,22 @@ export async function main() {
   );
   const attemptedPackages = packagesFromAttemptedDrafts(releases);
   const openAttempted = pendingPackagesStillOpen(attemptedPackages, releases);
+  const unresolvedKeys = new Set(openAttempted.map(pkg => `${pkg.name}@${pkg.version}`));
   if (openAttempted.length > 0) {
-    throw new Error(
+    console.error(
       `Aggregate publication was attempted and the Release is absent for ${openAttempted
         .map(pkg => `${pkg.name}@${pkg.version}`)
-        .join(', ')}. Reconcile before republishing.`,
+        .join(', ')}. Leaving that batch unresolved.`,
     );
   }
   const pendingPackages = unionPublishedPackages(
     pendingPackagesFromReleases(releases),
     recorded,
-  ).filter(pkg => !confirmedKeys.has(`${pkg.name}@${pkg.version}`));
+  ).filter(
+    pkg =>
+      !confirmedKeys.has(`${pkg.name}@${pkg.version}`) &&
+      !unresolvedKeys.has(`${pkg.name}@${pkg.version}`),
+  );
   const workspace = await getPackages(process.cwd());
   // Recover only the pending draft. Do not reconstruct withdrawn current
   // versions from the workspace changelog on a later no-op master run.
@@ -211,13 +223,15 @@ export async function main() {
         .join(', ')}`,
     );
   }
-  const published = unionPublishedPackages(requested, recoverablePending);
+  const published = unionPublishedPackages(
+    requested.filter(pkg => !unresolvedKeys.has(`${pkg.name}@${pkg.version}`)),
+    recoverablePending,
+  );
   if (published.length === 0) {
     console.log('No published packages; skipping aggregate GitHub Release.');
     await syncPendingDrafts(owner, repoName, token, skippedPending);
     await cleanupRecoveryAfterDrafts(skippedPending);
     await deleteSettledConfirmedDrafts(owner, repoName, token);
-    await deleteAttemptedPendingDrafts(owner, repoName, token);
     return;
   }
 
@@ -229,11 +243,10 @@ export async function main() {
       `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
     );
     await acknowledgePublication(published, skippedPending);
-    await deleteAttemptedPendingDrafts(owner, repoName, token);
+    await deleteAttemptedPendingDrafts(owner, repoName, token, published);
     await syncPendingDrafts(owner, repoName, token, skippedPending);
     await cleanupRecoveryAfterDrafts(skippedPending);
     await deleteSettledConfirmedDrafts(owner, repoName, token);
-    await deleteAttemptedPendingDrafts(owner, repoName, token);
     return;
   }
 
@@ -290,6 +303,10 @@ export async function main() {
 
   if (!res.ok) {
     const text = await res.text();
+    // 408, 409, 422, and 5xx can mean the Release was created. Keep the attempt.
+    if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+      await deleteAttemptedPendingDrafts(owner, repoName, token, published);
+    }
     throw new Error(`GitHub createRelease ${res.status}: ${text.slice(0, 400)}`);
   }
   const created = await res.json();
@@ -297,11 +314,10 @@ export async function main() {
     `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
   );
   await acknowledgePublication(published, skippedPending);
-  await deleteAttemptedPendingDrafts(owner, repoName, token);
+  await deleteAttemptedPendingDrafts(owner, repoName, token, published);
   await syncPendingDrafts(owner, repoName, token, skippedPending);
   await cleanupRecoveryAfterDrafts(skippedPending);
   await deleteSettledConfirmedDrafts(owner, repoName, token);
-  await deleteAttemptedPendingDrafts(owner, repoName, token);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

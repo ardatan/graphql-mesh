@@ -97,7 +97,11 @@ function sliceFromColumn(line, column) {
   let cols = 0;
   for (let i = 0; i < line.length; i++) {
     if (cols >= column) return line.slice(i);
-    cols += line[i] === '\t' ? 4 - (cols % 4) : 1;
+    const width = line[i] === '\t' ? 4 - (cols % 4) : 1;
+    if (cols + width > column) {
+      return `${' '.repeat(cols + width - column)}${line.slice(i + 1)}`;
+    }
+    cols += width;
   }
   return '';
 }

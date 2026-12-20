@@ -284,6 +284,14 @@ export async function fetchGithubReleases() {
 
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
   if (!token) {
+    // Local `yarn dev` passes --offline-ok so the site can start without a token.
+    // Production build still requires a token or an explicit fixture.
+    if (process.argv.includes('--offline-ok')) {
+      console.warn(
+        'collect-changelogs: no GITHUB_TOKEN or MESH_CHANGELOG_RELEASES_FIXTURE; writing an empty offline changelog set.',
+      );
+      return [];
+    }
     throw new Error(
       'collect-changelogs requires GITHUB_TOKEN or GH_TOKEN (GitHub returns HTTP 422 after 1000 unauthenticated list results). ' +
         'Set a token, or MESH_CHANGELOG_RELEASES_FIXTURE for offline/tests.',

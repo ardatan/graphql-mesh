@@ -134,6 +134,11 @@ test('clipReleaseBody closes a list-item fence at the opener indent', () => {
   assert.doesNotMatch(beforeNotice, /\n```\n/);
 });
 
+test('closeOpenFence keeps tab padding when the list content column falls inside a tab', () => {
+  const content = ['-\t  ```js', '\tconst x = 1;'].join('\n');
+  assert.equal(closeOpenFence(content), content);
+});
+
 test('closeOpenFence does not reopen a fence that started on the list marker line', () => {
   const content = ['- ```js', '  const x = 1;', '  ```'].join('\n');
   assert.equal(closeOpenFence(content), content);

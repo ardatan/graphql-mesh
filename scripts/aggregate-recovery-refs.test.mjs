@@ -352,8 +352,162 @@ test('lost create response does not republish a withdrawn aggregate', async () =
     releases.splice(0, releases.length, ...releases.filter(release => release.draft));
     options.loseCreateResponse = false;
     process.env.PUBLISHED_PACKAGES = '[]';
-    await assert.rejects(() => main(), /publication was attempted/);
+    await main();
     assert.equal(releases.filter(release => !release.draft).length, 0);
+    assert.ok(
+      releases.some(release =>
+        String(release.body || '').startsWith('<!-- mesh-pending-aggregate-attempted:'),
+      ),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('definitive create rejection stays retryable', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const releases = [];
+  const options = { releases, rejectCreateStatus: 403 };
+  const { fetchImpl } = createRecoveryGitMock(options);
+  globalThis.fetch = fetchImpl;
+
+  try {
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([
+      { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+    ]);
+    process.env.GITHUB_RELEASE_TAG = 'release-8';
+    process.env.GITHUB_RELEASE_NAME = 'Rejected create';
+    await assert.rejects(() => main(), /GitHub createRelease 403/);
+    assert.equal(
+      releases.some(release =>
+        String(release.body || '').startsWith('<!-- mesh-pending-aggregate-attempted:'),
+      ),
+      false,
+    );
+    options.rejectCreateStatus = undefined;
+    await main();
+    assert.equal(releases.filter(release => !release.draft).length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('unrelated confirmation draft does not hide a later publication', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const published = { name: '@graphql-mesh/cli', version: '0.104.4' };
+  const skipped = { name: '@mesh-test/missing-notes', version: '9.9.9' };
+  const releases = [
+    {
+      id: 11,
+      html_url: 'https://example.test/confirmed-a',
+      tag_name: 'mesh-pending-aggregate',
+      body: `${confirmedPendingAggregateMarker([{ name: '@graphql-mesh/compose-cli', version: '2.0.0' }])}\n`,
+      draft: true,
+    },
+    {
+      id: 12,
+      html_url: 'https://example.test/pending-c',
+      tag_name: 'mesh-pending-aggregate',
+      body: `${pendingAggregateMarker([published, skipped])}\n`,
+      draft: true,
+    },
+  ];
+  const { fetchImpl } = createRecoveryGitMock({ failGitWrites: true, releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([published]);
+    process.env.GITHUB_RELEASE_TAG = 'release-9';
+    process.env.GITHUB_RELEASE_NAME = 'Unrelated confirmation';
+    await assert.rejects(() => main(), /git data unavailable|GitHub .* 503/);
+    assert.ok(
+      releases.some(release =>
+        String(release.body || '').startsWith(confirmedPendingAggregateMarker([published])),
+      ),
+    );
+    assert.deepEqual(
+      parsePendingAggregateMarker(
+        releases.find(release =>
+          /^<!--\s*mesh-pending-aggregate:/.test(String(release.body || '').trimStart()),
+        )?.body,
+      ),
+      [skipped],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('unresolved older attempt does not block a newer batch', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const releases = [];
+  const options = { releases, loseCreateResponse: true };
+  const { fetchImpl } = createRecoveryGitMock(options);
+  globalThis.fetch = fetchImpl;
+
+  try {
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([
+      { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+    ]);
+    process.env.GITHUB_RELEASE_TAG = 'release-10';
+    process.env.GITHUB_RELEASE_NAME = 'Older attempt';
+    await assert.rejects(() => main());
+    releases.splice(0, releases.length, ...releases.filter(release => release.draft));
+    options.loseCreateResponse = false;
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([
+      { name: '@graphql-mesh/cli', version: '0.104.4' },
+    ]);
+    process.env.GITHUB_RELEASE_TAG = 'release-11';
+    process.env.GITHUB_RELEASE_NAME = 'Newer batch';
+    await main();
+    assert.equal(releases.filter(release => !release.draft).length, 1);
+    assert.ok(
+      releases.some(release =>
+        String(release.body || '').includes('mesh-pending-aggregate-attempted:release-10:'),
+      ),
+    );
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of Object.entries(previous)) {
