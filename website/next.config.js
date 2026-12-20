@@ -51,6 +51,7 @@ export default withGuildDocs({
       '/docs/transforms/cache': '/docs/cache/cache-introduction',
       '/docs/transforms/mock': '/docs/plugins/mock',
       '/openapi': '/docs/handlers/openapi',
+      '/partners': 'https://the-guild.dev/graphql/hive/partners',
       '/v1/serve': 'https://the-guild.dev/graphql/hive/docs/gateway',
       '/v1/serve/:path*': 'https://the-guild.dev/graphql/hive/docs/gateway/:path*',
       '/v1/introduction': '/v1',
