@@ -57,8 +57,13 @@ export function createNestedEnforcement(
     recordExecutedReturnedInterface,
     shareContextOnlyCheck,
   } = state;
-  const { materializeCompositeResult, recordRuntimeObjectTypes, selectedInterfaceTypes } =
-    selection;
+  const {
+    isAsyncIterable,
+    materializeCompositeResult,
+    recordRuntimeObjectTypes,
+    selectedInterfaceTypes,
+    wrapStreamedCompositeResult,
+  } = selection;
   /**
    * Direct rules on every interface this object implements for `fieldName`.
    * Interface selections still consume these ceilings even when the concrete
@@ -143,6 +148,37 @@ export function createNestedEnforcement(
     });
   }
 
+  /**
+   * True when resolve-time enforcement can still apply another ceiling.
+   * Preflight must preview in that case so a later refusal does not leave
+   * an earlier debit behind.
+   */
+  function needsCeilingPreview(
+    schema: GraphQLSchema,
+    type: RateLimitParentType,
+    fieldName: string,
+  ): boolean {
+    const buckets = new Set<string>();
+    const field = type.getFields()[fieldName];
+    if (field && getRateLimitRules(schema, type, field)) {
+      buckets.add(type.name);
+    }
+    const objects = isObjectType(type) ? [type] : schema.getPossibleTypes(type);
+    for (const object of objects) {
+      const objectField = object.getFields()[fieldName];
+      if (objectField && getRateLimitRules(schema, object, objectField)) {
+        buckets.add(object.name);
+      }
+      for (const iface of object.getInterfaces()) {
+        const ifaceField = iface.getFields()[fieldName];
+        if (ifaceField && getRateLimitRules(schema, iface, ifaceField)) {
+          buckets.add(iface.name);
+        }
+      }
+    }
+    return buckets.size > 1;
+  }
+
   function needsNestedEnforcement(
     schema: GraphQLSchema,
     type: GraphQLObjectType,
@@ -180,7 +216,13 @@ export function createNestedEnforcement(
             responsePathFromInfo(info.path),
             abstractType.name,
             value,
-            () => originalResolveType(value, context, info, abstractType),
+            () =>
+              originalResolveType(
+                state.unwrapListOccurrence(als.getStore(), value) as never,
+                context,
+                info,
+                abstractType,
+              ),
           );
       }
       if (!isObjectType(type) || type.name.startsWith('__')) {
@@ -207,13 +249,21 @@ export function createNestedEnforcement(
           }
           const resolve = originalResolve ?? als.getStore()?.fieldResolver ?? defaultFieldResolver;
           const result = await resolve(parent, args, context, info);
+          const responsePath = responsePathFromInfo(info.path);
+          // Streamed lists stay lazy. Record each item when the executor pulls
+          // it, and leave cancellation on the original iterator.
+          if (returnsComposite && isAsyncIterable(result)) {
+            if (returnsInterface || isObjectType(namedReturn)) {
+              recordExecutedReturnedInterface(field, responsePath);
+            }
+            return wrapStreamedCompositeResult(schema, field, result, responsePath, context, info);
+          }
           // Iterable lists are single-pass. Materialize before recording so the
           // executor still sees every item, including promised elements.
           const prepared = returnsComposite
             ? await materializeCompositeResult(field.type, result)
             : result;
-          const responsePath = responsePathFromInfo(info.path);
-          if (returnsInterface) {
+          if (returnsInterface || isObjectType(namedReturn)) {
             recordExecutedReturnedInterface(field, responsePath);
           }
           if (returnsComposite) {
@@ -494,6 +544,17 @@ export function createNestedEnforcement(
       pending.push({ fieldName, options, data });
     }
     let sharedSucceeded = false;
+    const receipts: RateLimitChargeReceipt[] = [];
+    const refundReceipts = async () => {
+      for (const receipt of receipts) {
+        try {
+          await checkRateLimit.refund(receipt);
+        } catch {
+          // Keep refunding the other debits even if one cache write fails.
+        }
+      }
+      receipts.length = 0;
+    };
     try {
       // One ceiling keeps the consuming check, including rejected-attempt writes.
       if (pending.length === 1) {
@@ -515,7 +576,6 @@ export function createNestedEnforcement(
           return preview;
         }
       }
-      const receipts: RateLimitChargeReceipt[] = [];
       for (const ceiling of pending) {
         const error = await enforceOne(
           ceiling.fieldName,
@@ -529,9 +589,7 @@ export function createNestedEnforcement(
             : undefined,
         );
         if (error) {
-          for (const receipt of receipts) {
-            await checkRateLimit.refund(receipt);
-          }
+          await refundReceipts();
           // Finish only keys this item began. A later shared ceiling may already
           // be in use by another list item.
           return error;
@@ -539,6 +597,10 @@ export function createNestedEnforcement(
       }
       sharedSucceeded = true;
       return undefined;
+    } catch (error) {
+      // A thrown cache failure must undo earlier debits the same way a 429 does.
+      await refundReceipts();
+      throw error;
     } finally {
       await finishBegun(sharedSucceeded);
     }
@@ -547,6 +609,7 @@ export function createNestedEnforcement(
   return {
     effectiveRateLimitRules,
     hasConcreteFieldRule,
+    needsCeilingPreview,
     wrapNestedRateLimitedFields,
   };
 }

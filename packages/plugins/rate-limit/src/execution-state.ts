@@ -37,6 +37,10 @@ export type ContextOnlyState = {
   fieldResolver?: GraphQLFieldResolver<unknown, unknown>;
   typeResolver?: GraphQLTypeResolver<unknown, unknown>;
   resolvedTypes: Map<string, unknown>;
+  // Each abstract list occurrence is a distinct proxy. The executor calls
+  // resolveType with the list field path and no item index, so the proxy
+  // identity is what keeps two occurrences of the same object apart.
+  occurrenceTargets: WeakMap<object, object>;
   // Shared context-only charges. One list item must not refund a charge that
   // another item in the same execution still needs.
   shareUses: Map<string, { inflight: number; successes: number; receipt?: unknown }>;
@@ -67,6 +71,7 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
       executedReturnedInterfaceTypes: new Map(),
       executedRuntimeTypes: new Map(),
       resolvedTypes: new Map(),
+      occurrenceTargets: new WeakMap(),
       shareUses: new Map(),
     };
   }
@@ -96,15 +101,30 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
       return [];
     }
     // Keep parent list indices so rows[0].node and rows[1].node stay distinct.
-    // GraphQL 17 calls resolveType for a list item with the list field path and
-    // no item index, so also key that parent path by object.
+    // Do not also key the list field path: the same object can appear twice in
+    // one list, and each occurrence needs its own decision.
     const cleaned = occurrence.filter(part => part !== '@');
     const token = objectToken(value);
-    const keys = [`${JSON.stringify(cleaned)}:${abstractName}:${token}`];
-    if (typeof cleaned[cleaned.length - 1] === 'number') {
-      keys.push(`${JSON.stringify(cleaned.slice(0, -1))}:${abstractName}:${token}`);
+    return [`${JSON.stringify(cleaned)}:${abstractName}:${token}`];
+  }
+
+  function wrapListOccurrence(state: ContextOnlyState | undefined, value: unknown): unknown {
+    if (!state || value == null || typeof value !== 'object') {
+      return value;
     }
-    return keys;
+    if (state.occurrenceTargets.has(value)) {
+      return value;
+    }
+    const proxy = new Proxy(value, {});
+    state.occurrenceTargets.set(proxy, value);
+    return proxy;
+  }
+
+  function unwrapListOccurrence(state: ContextOnlyState | undefined, value: unknown): unknown {
+    if (!state || value == null || typeof value !== 'object') {
+      return value;
+    }
+    return state.occurrenceTargets.get(value) ?? value;
   }
 
   function storeResolvedType(
@@ -124,7 +144,13 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     value: unknown,
     resolve: () => T,
   ): T {
-    const keys = resolvedTypeKeys(occurrence, abstractName, value);
+    const occurrenceWrapped =
+      !!state && value != null && typeof value === 'object' && state.occurrenceTargets.has(value);
+    // A list occurrence proxy is unique even when the executor path has no
+    // item index, including when promised items finish out of order.
+    const keys = occurrenceWrapped
+      ? [`occ:${abstractName}:${objectToken(value)}`]
+      : resolvedTypeKeys(occurrence, abstractName, value);
     if (!state || keys.length === 0) {
       return resolve();
     }
@@ -272,14 +298,16 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     responsePath: ReadonlyArray<string | number>,
   ): void {
     const named = getNamedType(field.type);
-    if (!isInterfaceType(named)) {
-      return;
-    }
     const store = als.getStore()?.executedReturnedInterfaceTypes;
     if (!store) {
       return;
     }
-    store.set(indexedObjectPathKey(responsePath), new Map([[named.name, named]]));
+    // An empty record means a concrete producer ran. That occurrence must not
+    // fall back to an inactive interface candidate from another branch.
+    store.set(
+      indexedObjectPathKey(responsePath),
+      isInterfaceType(named) ? new Map([[named.name, named]]) : new Map(),
+    );
   }
 
   /**
@@ -333,6 +361,8 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     objectPathKey,
     recordReturnedInterface,
     recordExecutedReturnedInterface,
+    wrapListOccurrence,
+    unwrapListOccurrence,
     shareContextOnlyCheck,
   };
 }

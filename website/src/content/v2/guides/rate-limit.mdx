@@ -227,6 +227,7 @@ Map booleans onto the Generic Auth user from the same `scope` value `@requiresSc
 
 ```ts
 import { defineConfig } from '@graphql-hive/gateway'
+import useMeshRateLimit from '@graphql-mesh/plugin-rate-limit'
 
 function scopesFromUser(user) {
   const scope = user?.scope
@@ -252,7 +253,7 @@ export const gatewayConfig = defineConfig({
       }
     }
   },
-  rateLimiting: true
+  plugins: ctx => [useMeshRateLimit({ cache: ctx.cache })]
 })
 ```
 

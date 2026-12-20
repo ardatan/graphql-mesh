@@ -181,7 +181,21 @@ export function createSelectionHelpers(
   state: ExecutionStateHelpers,
 ) {
   const als = scope.als;
-  const { memoizeResolvedType, indexedObjectPathKey, objectPathKey } = state;
+  const {
+    memoizeResolvedType,
+    indexedObjectPathKey,
+    objectPathKey,
+    wrapListOccurrence,
+    unwrapListOccurrence,
+  } = state;
+
+  function wrapAbstractOccurrence(type: GraphQLOutputType, value: unknown): unknown {
+    const named = getNamedType(type);
+    if (!isInterfaceType(named) && !isUnionType(named)) {
+      return value;
+    }
+    return wrapListOccurrence(als.getStore(), value);
+  }
   async function resolveAbstractObjectType(
     schema: GraphQLSchema,
     named: GraphQLNamedType,
@@ -201,8 +215,9 @@ export function createSelectionHelpers(
       named.resolveType ??
       state?.typeResolver ??
       defaultTypeResolver;
+    const target = unwrapListOccurrence(state, value);
     const resolved = await memoizeResolvedType(state, occurrence, named.name, value, () =>
-      resolveType(value as never, context, info, named),
+      resolveType(target as never, context, info, named),
     );
     const resolvedName =
       typeof resolved === 'string'
@@ -219,12 +234,10 @@ export function createSelectionHelpers(
     if (Array.isArray(value)) {
       return value;
     }
+    // Leave async iterables intact. The executor streams them and closes the
+    // original iterator on abort.
     if (typeof (value as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function') {
-      const items: unknown[] = [];
-      for await (const item of value as AsyncIterable<unknown>) {
-        items.push(item);
-      }
-      return items;
+      return undefined;
     }
     if (typeof (value as Iterable<unknown>)[Symbol.iterator] === 'function') {
       return [...(value as Iterable<unknown>)];
@@ -244,26 +257,101 @@ export function createSelectionHelpers(
       current = current.ofType;
     }
     if (!isListType(current)) {
-      return value;
+      return wrapAbstractOccurrence(current, value);
     }
     const items = await listItems(value);
     if (!items) {
       return value;
     }
-    // Keep a rejected item as a rejected promise. Promise.all would fail the
-    // whole list and hide successful siblings.
+    // Visit sparse slots too. Array.map skips holes, and a missing entry then
+    // throws before the executor sees the list.
     const settled = await Promise.all(
-      items.map(async item => {
+      Array.from({ length: items.length }, async (_, index) => {
         try {
           return {
-            value: await materializeCompositeResult(current.ofType, await item),
+            value: await materializeCompositeResult(current.ofType, await items[index]),
           };
         } catch (error) {
           return { error };
         }
       }),
     );
-    return settled.map(entry => ('error' in entry ? Promise.reject(entry.error) : entry.value));
+    // Keep a rejected item as a rejected promise. Promise.all would fail the
+    // whole list and hide successful siblings. Attach a handler immediately so
+    // a delayed outer sibling cannot leave the rejection unhandled.
+    return settled.map(entry => {
+      if (!('error' in entry)) {
+        return entry.value;
+      }
+      const rejected = Promise.reject(entry.error);
+      rejected.catch(() => undefined);
+      return rejected;
+    });
+  }
+
+  function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> & {
+    initialCount?: number;
+  } {
+    return (
+      value != null &&
+      typeof value === 'object' &&
+      typeof (value as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function'
+    );
+  }
+
+  function wrapStreamedCompositeResult(
+    schema: GraphQLSchema,
+    field: GraphQLField<unknown, unknown>,
+    result: AsyncIterable<unknown> & { initialCount?: number },
+    responsePath: ReadonlyArray<string | number>,
+    context: unknown,
+    info: GraphQLResolveInfo,
+  ): AsyncIterable<unknown> & { initialCount?: number } {
+    const wrapped = {
+      initialCount: result.initialCount,
+      async *[Symbol.asyncIterator]() {
+        const iterator = result[Symbol.asyncIterator]();
+        let index = 0;
+        let finished = false;
+        try {
+          while (true) {
+            const next = await iterator.next();
+            if (next.done) {
+              finished = true;
+              return;
+            }
+            const item = await next.value;
+            const prepared = await materializeCompositeResult(getNamedOrList(field.type), item);
+            await recordRuntimeObjectTypes(
+              schema,
+              field,
+              prepared,
+              [...responsePath, index],
+              context,
+              info,
+              getNamedOrList(field.type),
+            );
+            index += 1;
+            yield prepared;
+          }
+        } finally {
+          // Forward cancellation only when the consumer stopped early. A
+          // completed iterator should keep its own normal shutdown.
+          if (!finished) {
+            await iterator.return?.();
+          }
+        }
+      },
+    };
+    return wrapped;
+  }
+
+  function getNamedOrList(type: GraphQLOutputType): GraphQLOutputType {
+    let current = type;
+    while (isNonNullType(current)) {
+      current = current.ofType;
+    }
+    return isListType(current) ? current.ofType : current;
   }
 
   async function recordRuntimeObjectTypes(
@@ -273,6 +361,7 @@ export function createSelectionHelpers(
     responsePath: ReadonlyArray<string | number>,
     context: unknown,
     info: GraphQLResolveInfo,
+    valueType: GraphQLOutputType = field.type,
   ): Promise<void> {
     const store = als.getStore()?.executedRuntimeTypes;
     if (!store || result == null) {
@@ -295,17 +384,15 @@ export function createSelectionHelpers(
         if (!items) {
           return;
         }
-        // One item's type error stays on that index. The executor reports it
-        // there and keeps successful siblings.
-        await Promise.all(
-          items.map(async (item, index) => {
-            try {
-              await recordValue(await item, [...path, index], current.ofType);
-            } catch {
-              // Leave this index unrecorded.
-            }
-          }),
-        );
+        // Record in list order so each occurrence keeps the decision the
+        // executor will replay. One item's type error stays on that index.
+        for (let index = 0; index < items.length; index++) {
+          try {
+            await recordValue(await items[index], [...path, index], current.ofType);
+          } catch {
+            // Leave this index unrecorded.
+          }
+        }
         return;
       }
       if (typeof value !== 'object') {
@@ -316,13 +403,18 @@ export function createSelectionHelpers(
       if (isObjectType(named)) {
         objectType = named;
       } else {
-        objectType = await resolveAbstractObjectType(schema, named, value, context, info, path);
+        try {
+          objectType = await resolveAbstractObjectType(schema, named, value, context, info, path);
+        } catch {
+          // Leave this occurrence unrecorded. The stored failure is replayed
+          // for the same occurrence proxy when the executor resolves it.
+        }
       }
       if (objectType) {
         store.set(indexedObjectPathKey(path), objectType);
       }
     };
-    await recordValue(result, responsePath, field.type);
+    await recordValue(result, responsePath, valueType);
   }
 
   function activeInterfaceConditions(
@@ -539,9 +631,11 @@ export function createSelectionHelpers(
   }
 
   return {
+    isAsyncIterable,
     materializeCompositeResult,
     recordRuntimeObjectTypes,
     selectedInterfaceTypes,
+    wrapStreamedCompositeResult,
   };
 }
 

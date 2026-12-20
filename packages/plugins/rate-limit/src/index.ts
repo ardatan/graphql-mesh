@@ -17,7 +17,13 @@ import {
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshPlugin } from '@graphql-mesh/types';
 import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
-import { createRateLimiter, getBucketKey, parseWindowMs, rateLimitCallCost } from './bucket.js';
+import {
+  createRateLimiter,
+  getBucketKey,
+  parseWindowMs,
+  rateLimitCallCost,
+  type RateLimitChargeReceipt,
+} from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
 import {
@@ -95,7 +101,13 @@ export default function useMeshRateLimit({
                 responsePathFromInfo(info.path),
                 abstractType.name,
                 value,
-                () => baseTypeResolver(value, context, info, abstractType),
+                () =>
+                  baseTypeResolver(
+                    state.unwrapListOccurrence(invocation, value),
+                    context,
+                    info,
+                    abstractType,
+                  ),
               );
             return scope.als.run(invocation, async () => {
               const stopped = await preflightExecute(execArgs);
@@ -279,14 +291,13 @@ export default function useMeshRateLimit({
               data,
             ),
           );
-          // A concrete rule can still refuse after this interface check. Preview
-          // that static interface quota and debit it in the resolver. When no
-          // concrete rule exists, debit here so a later alias can stop early.
-          const previewInterface =
+          // Preview when another ceiling can still refuse. A successful preview
+          // stays read-only and the resolver debits after every ceiling admits.
+          // A refused preview still records the rejected attempt.
+          const previewCeiling =
             nestedField &&
-            isInterfaceType(bucketType) &&
             !ruleUsesParent(options) &&
-            nested.hasConcreteFieldRule(schema, rateLimitParent, field.name);
+            nested.needsCeilingPreview(schema, rateLimitParent, field.name);
           checks.push(async () => {
             const error = await checkRateLimit(
               fieldName,
@@ -298,10 +309,32 @@ export default function useMeshRateLimit({
                 // default-viewer path appends identityArgs.
                 identityArgs,
                 message,
-                readOnly: previewInterface,
+                readOnly: previewCeiling,
               },
             );
             if (error) {
+              if (previewCeiling) {
+                let receipt: RateLimitChargeReceipt | undefined;
+                const consumed = await checkRateLimit(
+                  fieldName,
+                  { args: fieldArgs, context: identifier },
+                  {
+                    ...options,
+                    max: Number(options.max),
+                    identityArgs,
+                    message,
+                    readOnly: false,
+                    onCharge: charged => {
+                      receipt = charged;
+                    },
+                  },
+                );
+                // Capacity returned between the preview and this write. The
+                // request still returns the preview refusal, so undo the debit.
+                if (!consumed && receipt) {
+                  await checkRateLimit.refund(receipt);
+                }
+              }
               return new GraphQLError(error, {
                 nodes: [node],
                 path: responsePath,
@@ -313,7 +346,7 @@ export default function useMeshRateLimit({
                 },
               });
             }
-            if (nestedField && !ruleUsesParent(options) && !previewInterface) {
+            if (nestedField && !ruleUsesParent(options) && !previewCeiling) {
               state.markContextOnlyAdmitted(contextOnlyKey);
             }
           });
