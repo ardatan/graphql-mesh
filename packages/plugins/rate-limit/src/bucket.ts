@@ -43,14 +43,28 @@ export {
  * Mesh-owned limiter: RedisCache gets atomic Lua via the plugin adapter;
  * every other KeyValueCache uses get/set (+ pendingBuckets serialization).
  */
+// Limiters that share one cache object also share successful charges whose
+// finalization writes failed. A second limiter must not refund those charges
+// before a marker can be stored.
+const finalizationsByCache = new WeakMap<KeyValueCache, Map<string, number>>();
+
+function finalizationsFor(cache: KeyValueCache): Map<string, number> {
+  const existing = finalizationsByCache.get(cache);
+  if (existing) {
+    return existing;
+  }
+  const created = new Map<string, number>();
+  finalizationsByCache.set(cache, created);
+  return created;
+}
+
 export function createRateLimiter(
   cache: KeyValueCache,
   getStore?: (context: unknown) => { pendingReceipts: RateLimitChargeReceipt[] } | undefined,
 ): RateLimitLimiter {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
-  // Successful charges whose cache finalization failed. Recovery on this
-  // limiter must not refund them if the cache later accepts reads again.
-  const unpersistedFinalizations = new Map<string, number>();
+  const unpersistedFinalizations = finalizationsFor(cache);
+  let retryFinalization: ReturnType<typeof setInterval> | undefined;
   // One duck-type: Redis needs Lua for cross-instance atomicity; get/set over-admits there.
   const useRedis = isRedisCacheBackend(cache);
 
@@ -63,6 +77,37 @@ export function createRateLimiter(
         pendingCacheKey(receipt.cacheKey, receipt.pendingId),
         Date.now() + Math.max(receipt.windowMs, PENDING_LEASE_MS),
       );
+    }
+    if (retryFinalization || unpersistedFinalizations.size === 0) {
+      return;
+    }
+    // Keep trying the marker write. Another process can refund only while
+    // that write is still failing and this process has not stored the marker.
+    retryFinalization = setInterval(() => {
+      persistRememberedFinalizations().catch(() => undefined);
+    }, 1_000);
+    retryFinalization.unref?.();
+  };
+
+  const persistRememberedFinalizations = async () => {
+    const now = Date.now();
+    for (const [pendingKey, until] of unpersistedFinalizations) {
+      if (until <= now) {
+        unpersistedFinalizations.delete(pendingKey);
+        continue;
+      }
+      try {
+        await cache.set(`${pendingKey}:finalized`, true, {
+          ttl: Math.max((until - now) / 1000, PENDING_LEASE_MS / 1000),
+        });
+        unpersistedFinalizations.delete(pendingKey);
+      } catch {
+        // The shared memory record still protects limiters on this cache.
+      }
+    }
+    if (unpersistedFinalizations.size === 0 && retryFinalization) {
+      clearInterval(retryFinalization);
+      retryFinalization = undefined;
     }
   };
 
@@ -215,8 +260,9 @@ export function createRateLimiter(
                 PENDING_LEASE_MS / 1000,
               ),
             });
+            unpersistedFinalizations.delete(pendingKey);
           } catch {
-            // The local record still protects this limiter's next recovery.
+            // The shared memory record still protects limiters on this cache.
           }
           continue;
         }
