@@ -1,5 +1,5 @@
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import { templateUsesArgs, templateUsesParent } from './interpolation.js';
+import { templateArgumentNames, templateUsesArgs, templateUsesParent } from './interpolation.js';
 import type { RateLimitDirectiveArgs, RateLimitPredicate } from './options.js';
 
 /**
@@ -181,6 +181,48 @@ export function ruleReadsArguments(rule: RateLimitDirectiveArgs): boolean {
 
 export function rulesReadArguments(rules: readonly RateLimitDirectiveArgs[] | undefined): boolean {
   return Boolean(rules?.some(ruleReadsArguments));
+}
+
+/**
+ * True when an interface rule must wait for concrete argument defaults.
+ * A request that already supplies every argument the static rule reads can
+ * use those values during preflight. Functions can read any argument, so
+ * they still defer.
+ */
+export function rulesNeedConcreteArgumentDefaults(
+  rules: readonly RateLimitDirectiveArgs[] | undefined,
+  supplied: ReadonlySet<string>,
+): boolean {
+  if (!rules) {
+    return false;
+  }
+  for (const rule of rules) {
+    if (!ruleReadsArguments(rule)) {
+      continue;
+    }
+    if (rule.whenFn || rule.skipIfFn || rule.maxFn || rule.identifyFn) {
+      return true;
+    }
+    const names = new Set<string>(rule.identityArgs ?? []);
+    if (rule.arrayLengthField) {
+      names.add(rule.arrayLengthField.split('.')[0]!);
+    }
+    for (const template of [rule.identifier, rule.message, rule.when, rule.skipIf]) {
+      const templateNames = templateArgumentNames(template);
+      if (!templateNames) {
+        return true;
+      }
+      for (const name of templateNames) {
+        names.add(name);
+      }
+    }
+    for (const name of names) {
+      if (!supplied.has(name)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export type NestedPreflightDecision =

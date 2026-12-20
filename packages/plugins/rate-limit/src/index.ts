@@ -38,7 +38,7 @@ import type { RateLimitDirectiveArgs, RateLimitPluginOptions } from './options.j
 import { getResponsePath } from './response-path.js';
 import {
   decideNestedPreflight,
-  rulesReadArguments,
+  rulesNeedConcreteArgumentDefaults,
   ruleUsesParent,
   selectRateLimitRule,
 } from './rules.js';
@@ -69,9 +69,9 @@ export default function useMeshRateLimit({
 }: RateLimitPluginOptions): MeshPlugin<any> {
   // Mesh-owned limiter (Redis atomic adapter or get/set). Adapt Mesh templates
   // here so a synthetic identifier argument never reaches messages.
-  const checkRateLimit = createRateLimiter(cache);
   const getRateLimitRules = createRateLimitConfigGetter(config);
   const scope = createRateLimitExecutionScope();
+  const checkRateLimit = createRateLimiter(cache, () => scope.als.getStore());
   const state = createExecutionStateHelpers(scope);
   const selection = createSelectionHelpers(scope, state);
   const nested = createNestedEnforcement(
@@ -110,11 +110,20 @@ export default function useMeshRateLimit({
                   ),
               );
             return scope.als.run(invocation, async () => {
-              const stopped = await preflightExecute(execArgs);
-              if (stopped) {
-                return stopped;
+              const refresh = setInterval(() => {
+                checkRateLimit.refreshPending(invocation.pendingReceipts).catch(() => undefined);
+              }, 15_000);
+              refresh.unref?.();
+              try {
+                const stopped = await preflightExecute(execArgs);
+                if (stopped) {
+                  return stopped;
+                }
+                return await executeFn({ ...execArgs, typeResolver: invocation.typeResolver });
+              } finally {
+                clearInterval(refresh);
+                await checkRateLimit.releasePending(invocation.pendingReceipts);
               }
-              return executeFn({ ...execArgs, typeResolver: invocation.typeResolver });
             });
           });
         },
@@ -219,9 +228,17 @@ export default function useMeshRateLimit({
             return;
           }
           // Interface argument defaults can differ from the executed
-          // concrete defaults. Defer argument-dependent abstract rules and
-          // keep early-stop for argument-free interface quotas.
-          if (nestedField && isInterfaceType(rateLimitParent) && rulesReadArguments(rules)) {
+          // concrete defaults. Defer only when a static rule reads an
+          // argument the request did not supply, or when a function can
+          // read arguments that preflight cannot see yet.
+          if (
+            nestedField &&
+            isInterfaceType(rateLimitParent) &&
+            rulesNeedConcreteArgumentDefaults(
+              rules,
+              new Set((node.arguments ?? []).map(argument => argument.name.value)),
+            )
+          ) {
             return;
           }
           const interpolationType = isInterfaceType(bucketType) ? bucketType : rateLimitParent;
@@ -332,7 +349,12 @@ export default function useMeshRateLimit({
                 // Capacity returned between the preview and this write. The
                 // request still returns the preview refusal, so undo the debit.
                 if (!consumed && receipt) {
-                  await checkRateLimit.refund(receipt);
+                  try {
+                    await checkRateLimit.refund(receipt);
+                  } catch (error) {
+                    receipt.refundFailed = true;
+                    throw error;
+                  }
                 }
               }
               return new GraphQLError(error, {

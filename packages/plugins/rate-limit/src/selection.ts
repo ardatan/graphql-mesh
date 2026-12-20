@@ -269,27 +269,24 @@ export function createSelectionHelpers(
     }
     // Visit sparse slots too. Array.map skips holes, and a missing entry then
     // throws before the executor sees the list.
-    const settled = await Promise.all(
-      Array.from({ length: items.length }, async (_, index) => {
-        try {
-          return {
-            value: await materializeCompositeResult(current.ofType, await items[index]),
-          };
-        } catch (error) {
-          return { error };
-        }
-      }),
-    );
-    // Keep a rejected item as a rejected promise. Promise.all would fail the
-    // whole list and hide successful siblings. Attach a handler immediately so
-    // a delayed outer sibling cannot leave the rejection unhandled.
-    return settled.map(entry => {
-      if (!('error' in entry)) {
-        return entry.value;
+    // Do not wait for every item. A pending promise must not block a ready
+    // sibling whose nested resolver can already run.
+    return Array.from({ length: items.length }, (_, index) => {
+      const item = items[index];
+      if (item != null && typeof (item as { then?: unknown }).then === 'function') {
+        const pending = Promise.resolve(item).then(
+          value => materializeCompositeResult(current.ofType, value),
+          error => Promise.reject(error),
+        );
+        pending.catch(() => undefined);
+        return pending;
       }
-      const rejected = Promise.reject(entry.error);
-      rejected.catch(() => undefined);
-      return rejected;
+      const pending = materializeCompositeResult(current.ofType, item).catch(error => {
+        const rejected = Promise.reject(error);
+        rejected.catch(() => undefined);
+        return rejected;
+      });
+      return pending;
     });
   }
 
@@ -326,49 +323,72 @@ export function createSelectionHelpers(
             if (closed) {
               return { done: true, value: undefined };
             }
-            const next = await iterator.next();
-            if (next.done) {
-              closed = true;
-              return { done: true, value: undefined };
-            }
-            const itemIndex = index;
-            index += 1;
-            // A rejected item value is an item error. Awaiting it would reject
-            // next() and hide later valid items.
-            if (
-              next.value != null &&
-              typeof (next.value as { then?: unknown }).then === 'function'
-            ) {
-              try {
-                next.value = await next.value;
-              } catch (error) {
-                const rejected = Promise.reject(error);
-                rejected.catch(() => undefined);
-                return { done: false, value: rejected };
+            try {
+              const next = await iterator.next();
+              if (closed) {
+                return { done: true, value: undefined };
               }
+              if (next.done) {
+                closed = true;
+                return { done: true, value: undefined };
+              }
+              const itemIndex = index;
+              index += 1;
+              // A rejected item value is an item error. Awaiting it would reject
+              // next() and hide later valid items. Read the producer result
+              // without writing back, because that result may be frozen.
+              let value = next.value;
+              if (value != null && typeof (value as { then?: unknown }).then === 'function') {
+                try {
+                  value = await value;
+                } catch (error) {
+                  const rejected = Promise.reject(error);
+                  rejected.catch(() => undefined);
+                  return { done: false, value: rejected };
+                }
+              }
+              if (closed) {
+                return { done: true, value: undefined };
+              }
+              const materialized = await materializeCompositeResult(itemType, value);
+              const exposed = wrapNestedAsyncLists(
+                schema,
+                field,
+                materialized,
+                [...responsePath, itemIndex],
+                itemType,
+                context,
+                info,
+              );
+              await recordRuntimeObjectTypes(
+                schema,
+                field,
+                exposed,
+                [...responsePath, itemIndex],
+                context,
+                info,
+                itemType,
+              );
+              return { done: false, value: exposed };
+            } catch (error) {
+              // The executor stops after a rejected pull and does not call
+              // return(). Close the producer here, and keep this error if
+              // cleanup also fails.
+              if (!closed) {
+                closed = true;
+                try {
+                  await iterator.return?.();
+                } catch {
+                  // Preserve the pull or preparation error.
+                }
+              }
+              throw error;
             }
-            const materialized = await materializeCompositeResult(itemType, next.value);
-            const exposed = wrapNestedAsyncLists(
-              schema,
-              field,
-              materialized,
-              [...responsePath, itemIndex],
-              itemType,
-              context,
-              info,
-            );
-            await recordRuntimeObjectTypes(
-              schema,
-              field,
-              exposed,
-              [...responsePath, itemIndex],
-              context,
-              info,
-              itemType,
-            );
-            return { done: false, value: exposed };
           },
           async return() {
+            if (closed) {
+              return { done: true, value: undefined };
+            }
             closed = true;
             await iterator.return?.();
             return { done: true, value: undefined };
@@ -523,9 +543,26 @@ export function createSelectionHelpers(
     if (!fieldKey) {
       return [];
     }
+    const cacheKey = JSON.stringify([
+      responsePath.filter(part => part !== '@' && typeof part !== 'number'),
+      fieldKey,
+      runtimeType.name,
+      responsePath.map((_, index) => {
+        const prefix = responsePath.slice(0, index + 1);
+        return store?.executedRuntimeTypes.get(indexedObjectPathKey(prefix))?.name ?? '';
+      }),
+    ]);
+    const cached = store?.interfaceConditionCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const remember = (interfaces: GraphQLInterfaceType[]): GraphQLInterfaceType[] => {
+      store?.interfaceConditionCache.set(cacheKey, interfaces);
+      return interfaces;
+    };
     const rootType = info.schema.getRootType(info.operation.operation);
     if (!rootType) {
-      return [];
+      return remember([]);
     }
     const selected = new Map<string, GraphQLInterfaceType>();
     const fragments = info.fragments;
@@ -651,7 +688,7 @@ export function createSelectionHelpers(
         continue;
       }
       if (!currentType) {
-        return [...selected.values()];
+        return remember([...selected.values()]);
       }
       scopes = childScopesForField(scopes, part, path, currentType);
       path = [...path, part];
@@ -664,7 +701,7 @@ export function createSelectionHelpers(
           : store?.executedRuntimeTypes.get(indexedObjectPathKey(path));
     }
     if (!currentType || scopes.length === 0) {
-      return [...selected.values()];
+      return remember([...selected.values()]);
     }
     visitScopes(scopes, path, runtimeType, (selection, scope) => {
       if (selection.kind !== Kind.FIELD) {
@@ -678,7 +715,7 @@ export function createSelectionHelpers(
         selected.set(iface.name, iface);
       }
     });
-    return [...selected.values()];
+    return remember([...selected.values()]);
   }
 
   function executedReturnedInterfaces(
@@ -728,6 +765,7 @@ export function createSelectionHelpers(
   return {
     isAsyncIterable,
     materializeCompositeResult,
+    listItemType,
     recordRuntimeObjectTypes,
     selectedInterfaceTypes,
     wrapNestedAsyncLists,

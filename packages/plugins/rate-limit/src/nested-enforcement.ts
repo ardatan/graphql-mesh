@@ -60,6 +60,7 @@ export function createNestedEnforcement(
   const {
     isAsyncIterable,
     materializeCompositeResult,
+    listItemType,
     recordRuntimeObjectTypes,
     selectedInterfaceTypes,
     wrapNestedAsyncLists,
@@ -259,8 +260,8 @@ export function createNestedEnforcement(
           // Streamed lists stay lazy. Record each item when the executor pulls
           // it, and leave cancellation on the original iterator.
           if (returnsComposite && isAsyncIterable(result)) {
-            if (returnsInterface || isObjectType(namedReturn)) {
-              recordExecutedReturnedInterface(field, responsePath);
+            if (returnsInterface || isObjectType(namedReturn) || isUnionType(namedReturn)) {
+              recordExecutedReturnedInterface(field, responsePath, info.parentType);
             }
             return wrapStreamedCompositeResult(
               schema,
@@ -280,10 +281,33 @@ export function createNestedEnforcement(
           const exposed = returnsComposite
             ? wrapNestedAsyncLists(schema, field, prepared, responsePath, field.type, context, info)
             : prepared;
-          if (returnsInterface || isObjectType(namedReturn)) {
-            recordExecutedReturnedInterface(field, responsePath);
+          if (returnsInterface || isObjectType(namedReturn) || isUnionType(namedReturn)) {
+            recordExecutedReturnedInterface(field, responsePath, info.parentType);
           }
           if (returnsComposite) {
+            const pendingItems =
+              Array.isArray(exposed) &&
+              exposed.some(
+                item => item != null && typeof (item as { then?: unknown }).then === 'function',
+              );
+            if (pendingItems) {
+              return (exposed as unknown[]).map((item, index) => {
+                const pending = Promise.resolve(item).then(async value => {
+                  await recordRuntimeObjectTypes(
+                    schema,
+                    field,
+                    value,
+                    [...responsePath, index],
+                    context,
+                    info,
+                    listItemType(field.type),
+                  );
+                  return value;
+                });
+                pending.catch(() => undefined);
+                return pending;
+              });
+            }
             await recordRuntimeObjectTypes(schema, field, exposed, responsePath, context, info);
           }
           return exposed;
@@ -395,7 +419,12 @@ export function createNestedEnforcement(
         try {
           const receipt = finishShareUse(key, succeeded) as RateLimitChargeReceipt | undefined;
           if (receipt) {
-            await checkRateLimit.refund(receipt);
+            try {
+              await checkRateLimit.refund(receipt);
+            } catch (error) {
+              (receipt as RateLimitChargeReceipt).refundFailed = true;
+              throw error;
+            }
           }
         } catch {
           // Keep settling the other shared keys if one refund fails.
@@ -571,6 +600,7 @@ export function createNestedEnforcement(
         try {
           await checkRateLimit.refund(receipt);
         } catch {
+          receipt.refundFailed = true;
           // Keep refunding the other debits even if one cache write fails.
         }
       }

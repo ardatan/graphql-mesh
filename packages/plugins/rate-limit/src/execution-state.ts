@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   getNamedType,
   isInterfaceType,
+  isObjectType,
   type GraphQLAbstractType,
   type GraphQLError,
   type GraphQLField,
@@ -12,6 +13,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLTypeResolver,
 } from 'graphql';
+import type { RateLimitChargeReceipt } from './bucket.js';
 
 export type ContextOnlyState = {
   admitted: Set<string>;
@@ -30,6 +32,9 @@ export type ContextOnlyState = {
   // uses this so an inactive occurrence cannot lend its interface condition
   // to a field that ran through a different selection.
   executedRuntimeTypes: Map<string, GraphQLObjectType>;
+  // Reuse one fragment walk for nested fields that share a response ancestry
+  // and runtime type. List items otherwise repeat the same document walk.
+  interfaceConditionCache: Map<string, GraphQLInterfaceType[]>;
   // Execution fallbacks. Unconfigured fields must keep the caller's
   // fieldResolver, and abstract values must reuse one type decision per
   // field occurrence. resolveType can return different types for the same
@@ -44,6 +49,9 @@ export type ContextOnlyState = {
   // Shared context-only charges. One list item must not refund a charge that
   // another item in the same execution still needs.
   shareUses: Map<string, { inflight: number; successes: number; receipt?: unknown }>;
+  // Charges written by this invocation. A crashed worker leaves the pending
+  // record behind so a later request can refund the abandoned debit.
+  pendingReceipts: RateLimitChargeReceipt[];
 };
 
 export type RateLimitExecutionScope = {
@@ -70,9 +78,11 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
       returnedInterfaceTypes: new Map(),
       executedReturnedInterfaceTypes: new Map(),
       executedRuntimeTypes: new Map(),
+      interfaceConditionCache: new Map(),
       resolvedTypes: new Map(),
       occurrenceTargets: new WeakMap(),
       shareUses: new Map(),
+      pendingReceipts: [],
     };
   }
 
@@ -296,6 +306,7 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
   function recordExecutedReturnedInterface(
     field: GraphQLField<unknown, unknown>,
     responsePath: ReadonlyArray<string | number>,
+    parentType: GraphQLResolveInfo['parentType'],
   ): void {
     const named = getNamedType(field.type);
     const store = als.getStore()?.executedReturnedInterfaceTypes;
@@ -304,10 +315,40 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     }
     // An empty record means a concrete producer ran. That occurrence must not
     // fall back to an inactive interface candidate from another branch.
-    store.set(
-      indexedObjectPathKey(responsePath),
-      isInterfaceType(named) ? new Map([[named.name, named]]) : new Map(),
-    );
+    const returned = new Map<string, GraphQLInterfaceType>();
+    if (isInterfaceType(named)) {
+      returned.set(named.name, named);
+    } else if (isObjectType(named)) {
+      // A concrete field can narrow an interface return, for example
+      // Account.profile: Node implemented as UserAccount.profile: User.
+      // Keep the declared interface that preflight already saw on this path.
+      const declared = als.getStore()?.returnedInterfaceTypes.get(objectPathKey(responsePath));
+      if (declared && declared.size > 0) {
+        // GraphQL 17 intersects object and interface parents to never after a
+        // guard, so read interfaces through a widened value.
+        const parent = parentType as GraphQLObjectType | GraphQLInterfaceType;
+        const parents = isInterfaceType(parent)
+          ? [parent, ...parent.getInterfaces()]
+          : isObjectType(parent)
+            ? parent.getInterfaces()
+            : [];
+        for (const parent of parents) {
+          const parentField = parent.getFields()[field.name];
+          if (!parentField) {
+            continue;
+          }
+          const declaredReturn = getNamedType(parentField.type);
+          if (
+            isInterfaceType(declaredReturn) &&
+            declared.has(declaredReturn.name) &&
+            named.getInterfaces().some(iface => iface.name === declaredReturn.name)
+          ) {
+            returned.set(declaredReturn.name, declaredReturn);
+          }
+        }
+      }
+    }
+    store.set(indexedObjectPathKey(responsePath), returned);
   }
 
   /**

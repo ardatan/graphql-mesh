@@ -47,7 +47,8 @@ describe('Rate Limit Plugin', () => {
     const fallback = setTimeout(release, 5_000);
     try {
       const limited = await execute({}, {}, '{ foo bar }');
-      expect(readsAtRelease).toBe(2);
+      expect(readsAtRelease).toBeGreaterThanOrEqual(2);
+      expect(fooStarted && barStarted).toBe(true);
       expect(limited.errors?.map(error => error.path)).toEqual([['foo'], ['bar']]);
     } finally {
       clearTimeout(fallback);
