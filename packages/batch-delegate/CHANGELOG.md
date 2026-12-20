@@ -1,5 +1,17 @@
 # @graphql-tools/batch-delegate
 
+## 11.0.7
+
+### Patch Changes
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-tools/delegate@14.0.6`
+
 ## 11.0.6
 
 ### Patch Changes

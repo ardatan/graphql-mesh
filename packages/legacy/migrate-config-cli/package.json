@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/migrate-config-cli",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -39,11 +39,11 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "^0.104.2",
+    "@graphql-mesh/cli": "^0.104.5",
     "@graphql-mesh/compose-cli": "^2.0.0",
-    "@graphql-mesh/config": "^0.112.2",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/config": "^0.112.3",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
     "lodash.kebabcase": "^4.1.1",
     "prettier": "^3.10.3",
     "tslib": "^2.9.1"

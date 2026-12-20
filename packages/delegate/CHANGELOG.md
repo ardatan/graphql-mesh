@@ -1,5 +1,29 @@
 # @graphql-tools/delegate
 
+## 14.0.6
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-tools/executor@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.0)
+  (from `^4.1.10`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-tools/executor@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.0)
+  (from `^4.1.10`, in `dependencies`)
+
 ## 14.0.5
 
 ### Patch Changes

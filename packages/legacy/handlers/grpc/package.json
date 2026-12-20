@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/grpc",
-  "version": "0.113.1",
+  "version": "0.113.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -38,10 +38,10 @@
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-hive/pubsub": "^3.0.1",
-    "@graphql-mesh/store": "^0.108.1",
+    "@graphql-mesh/store": "^0.108.2",
     "@graphql-mesh/transport-protobuf": "^0.8.2",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
     "@omnigraph/protobuf": "^0.4.0",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",

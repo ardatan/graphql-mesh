@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-http-callback",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "type": "module",
   "description": "HTTP callback transport for GraphQL Mesh",
   "repository": {
@@ -55,7 +55,7 @@
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.4",
     "@graphql-mesh/transport-common": "workspace:*",
-    "@graphql-mesh/types": "^0.108.1",
+    "@graphql-mesh/types": "^0.108.2",
     "@graphql-tools/executor-common": "workspace:*",
     "@graphql-tools/utils": "^13.2.3",
     "@repeaterjs/repeater": "^3.1.0",

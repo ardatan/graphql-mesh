@@ -8,8 +8,8 @@
   },
   "dependencies": {
     "@graphql-mesh/cache-file": "0.108.1",
-    "@graphql-mesh/cli": "0.104.4",
-    "@graphql-mesh/neo4j": "0.111.1",
+    "@graphql-mesh/cli": "0.104.5",
+    "@graphql-mesh/neo4j": "0.111.2",
     "graphql": "17.1.0"
   },
   "resolutions": {

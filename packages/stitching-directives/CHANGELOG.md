@@ -1,5 +1,17 @@
 # @graphql-tools/stitching-directives
 
+## 5.0.7
+
+### Patch Changes
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-tools/delegate@14.0.6`
+
 ## 5.0.6
 
 ### Patch Changes
@@ -179,8 +191,8 @@
   `asGetArgumentValuesVariables` from `@graphql-tools/utils`, which works with both versions.
 
   ```ts
-  import { getArgumentValues } from 'graphql'
   import { asGetArgumentValuesVariables } from '@graphql-tools/utils'
+  import { getArgumentValues } from 'graphql'
 
   const args = getArgumentValues(field, fieldNode, asGetArgumentValuesVariables(variables))
   ```

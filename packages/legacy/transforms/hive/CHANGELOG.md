@@ -1,5 +1,32 @@
 # @graphql-mesh/transform-hive
 
+## 0.108.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10237](https://github.com/ardatan/graphql-mesh/pull/10237) ·
+[`d5c0005`](https://github.com/ardatan/graphql-mesh/commit/d5c00058ed1b22cd9bdc6f8cc16343855bf6275d)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency
+  [`@graphql-hive/core@^0.26.0` ↗︎](https://www.npmjs.com/package/@graphql-hive/core/v/0.26.0) (from
+  `^0.25.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-tools/delegate@14.0.6`
+
 ## 0.108.1
 
 ### Patch Changes
