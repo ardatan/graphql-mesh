@@ -347,10 +347,10 @@ describe('buildHTTPExecutor', () => {
     async method => {
       await using executor = buildHTTPExecutor({
         method,
-        useGETForQueries: true,
         useContentTypeForGETRequests: true,
         headers: { 'Content-Type': 'application/vnd.api+json' },
         fetch(_url, init) {
+          expect(init?.method).toBe(method);
           const headers = init?.headers as Record<string, string>;
           const matchingNames = Object.keys(headers).filter(
             name => name.toLowerCase() === 'content-type',
@@ -382,6 +382,60 @@ describe('buildHTTPExecutor', () => {
     const res = await executor({
       document: queryDoc,
       extensions: { headers: { ACCEPT: 'application/graphql' } },
+    });
+    expect(res).toEqual({ data: { hello: 'world' } });
+  });
+
+  it.each(['__PROTO__', '__proto__', '__Proto__'])(
+    'preserves a %s header as an own request header',
+    async headerName => {
+      const optionHeaders: Record<string, string> = {};
+      Object.defineProperty(optionHeaders, headerName, {
+        value: 'example',
+        enumerable: true,
+      });
+      await using executor = buildHTTPExecutor({
+        headers: optionHeaders,
+        fetch(_url, init) {
+          const headers = init?.headers as Record<string, string>;
+          const matchingNames = Object.keys(headers).filter(
+            name => name.toLowerCase() === '__proto__',
+          );
+          expect(matchingNames).toHaveLength(1);
+          expect(headers[matchingNames[0]]).toBe('example');
+          expect(new Headers(headers).get('__proto__')).toBe('example');
+          return Response.json({ data: { hello: 'world' } });
+        },
+      });
+
+      const res = await executor({ document: queryDoc });
+      expect(res).toEqual({ data: { hello: 'world' } });
+    },
+  );
+
+  it('lets extension headers replace a configured __PROTO__ header', async () => {
+    const extensionHeaders: Record<string, string> = {};
+    Object.defineProperty(extensionHeaders, '__proto__', {
+      value: 'from-extensions',
+      enumerable: true,
+    });
+    await using executor = buildHTTPExecutor({
+      headers: { __PROTO__: 'from-options' },
+      fetch(_url, init) {
+        const headers = init?.headers as Record<string, string>;
+        const matchingNames = Object.keys(headers).filter(
+          name => name.toLowerCase() === '__proto__',
+        );
+        expect(matchingNames).toHaveLength(1);
+        expect(headers[matchingNames[0]]).toBe('from-extensions');
+        expect(new Headers(headers).get('__proto__')).toBe('from-extensions');
+        return Response.json({ data: { hello: 'world' } });
+      },
+    });
+
+    const res = await executor({
+      document: queryDoc,
+      extensions: { headers: extensionHeaders },
     });
     expect(res).toEqual({ data: { hello: 'world' } });
   });
