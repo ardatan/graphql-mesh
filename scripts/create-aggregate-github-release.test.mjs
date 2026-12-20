@@ -13,6 +13,7 @@ import {
   isChangelogVersionHeading,
   isPublisherAggregateRelease,
   listReleases,
+  main,
   packageCanSupplyNotes,
   packagesMissingAggregateNotes,
   parseFenceLine,
@@ -728,22 +729,70 @@ test('pending drafts keep unavailable versions and union lookup-failure records'
   assert.deepEqual(parseRecoveryRecord('not json'), []);
 });
 
-test('recovery ref keeps a published batch when Releases lookup and draft creation fail', async () => {
-  const originalFetch = globalThis.fetch;
-  /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, ref: string | null }} */
-  const store = { blobs: new Map(), trees: new Map(), commits: new Map(), ref: null };
+/**
+ * In-memory Git Data API used by recovery-ref tests.
+ * @param {{ failMatchingRefs?: boolean, releases?: 'fail' | object[] }} [options]
+ */
+function createRecoveryGitMock(options = {}) {
+  /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, refs: Map<string, string>, createdReleases: object[] }} */
+  const store = {
+    blobs: new Map(),
+    trees: new Map(),
+    commits: new Map(),
+    refs: new Map(),
+    createdReleases: [],
+  };
   let nextId = 1;
+  let matchingRefReads = 0;
   const json = (status, body) =>
     new Response(body == null ? '' : JSON.stringify(body), {
       status,
       headers: { 'Content-Type': 'application/json' },
     });
+  const refNameFromPath = path => {
+    const match =
+      /\/git\/refs\/(heads\/[^/?]+)$/.exec(path) || /\/git\/ref\/(heads\/[^/?]+)$/.exec(path);
+    return match ? match[1] : null;
+  };
 
-  globalThis.fetch = async (url, init = {}) => {
+  const fetchImpl = async (url, init = {}) => {
     const path = String(url);
     const method = init.method || 'GET';
-    if (path.includes('/releases')) {
-      return new Response('releases unavailable', { status: 503 });
+    if (path.includes('/releases') && !path.includes('/git/')) {
+      if (options.releases === 'fail' || options.releases == null) {
+        if (method !== 'GET') return new Response('releases unavailable', { status: 503 });
+        return new Response('releases unavailable', { status: 503 });
+      }
+      if (method === 'GET') {
+        return json(200, options.releases);
+      }
+      if (method === 'POST') {
+        const payload = JSON.parse(String(init.body || '{}'));
+        const created = {
+          id: nextId++,
+          html_url: 'https://example.test/release',
+          tag_name: payload.tag_name,
+          body: payload.body,
+          draft: Boolean(payload.draft),
+        };
+        store.createdReleases.push(created);
+        options.releases.push(created);
+        return json(201, created);
+      }
+      const releaseId = /\/releases\/(\d+)$/.exec(path);
+      if (releaseId && method === 'PATCH') {
+        const payload = JSON.parse(String(init.body || '{}'));
+        const release = options.releases.find(item => item.id === Number(releaseId[1]));
+        if (!release) return json(404, { message: 'Not Found' });
+        Object.assign(release, payload);
+        return json(200, release);
+      }
+      if (releaseId && method === 'DELETE') {
+        const index = options.releases.findIndex(item => item.id === Number(releaseId[1]));
+        if (index >= 0) options.releases.splice(index, 1);
+        return new Response(null, { status: 204 });
+      }
+      return json(500, { message: `unexpected release ${method}` });
     }
     if (method === 'POST' && path.endsWith('/git/blobs')) {
       const payload = JSON.parse(String(init.body));
@@ -766,13 +815,38 @@ test('recovery ref keeps a published batch when Releases lookup and draft creati
       store.commits.set(sha, payload.tree);
       return json(201, { sha });
     }
-    if (method === 'GET' && path.includes('/git/ref/heads/mesh-aggregate-recovery')) {
-      if (!store.ref) return json(404, { message: 'Not Found' });
-      return json(200, { object: { sha: store.ref } });
+    if (method === 'GET' && path.includes('/git/matching-refs/heads/mesh-aggregate-recovery')) {
+      matchingRefReads += 1;
+      if (options.failMatchingRefs && matchingRefReads === 1) {
+        return new Response('recovery ref unavailable', { status: 503 });
+      }
+      return json(
+        200,
+        [...store.refs.entries()].map(([name, sha]) => ({
+          ref: `refs/${name}`,
+          object: { sha },
+        })),
+      );
+    }
+    const namedRef = refNameFromPath(path);
+    if (method === 'GET' && namedRef) {
+      const sha = store.refs.get(namedRef);
+      if (!sha) return json(404, { message: 'Not Found' });
+      return json(200, { object: { sha } });
+    }
+    if (method === 'PATCH' && namedRef) {
+      const payload = JSON.parse(String(init.body));
+      store.refs.set(namedRef, payload.sha);
+      return json(200, { ref: `refs/${namedRef}` });
+    }
+    if (method === 'DELETE' && namedRef) {
+      store.refs.delete(namedRef);
+      return new Response(null, { status: 204 });
     }
     if (method === 'POST' && path.endsWith('/git/refs')) {
       const payload = JSON.parse(String(init.body));
-      store.ref = payload.sha;
+      const name = String(payload.ref || '').replace(/^refs\//, '');
+      store.refs.set(name, payload.sha);
       return json(201, { ref: payload.ref });
     }
     const commitMatch = /\/git\/commits\/([^/?]+)$/.exec(path);
@@ -796,6 +870,14 @@ test('recovery ref keeps a published batch when Releases lookup and draft creati
     return json(500, { message: `unexpected ${method} ${path}` });
   };
 
+  return { store, fetchImpl };
+}
+
+test('recovery ref keeps a published batch when Releases lookup and draft creation fail', async () => {
+  const originalFetch = globalThis.fetch;
+  const { fetchImpl } = createRecoveryGitMock({ releases: 'fail' });
+  globalThis.fetch = fetchImpl;
+
   try {
     const batch = [{ name: '@a/pkg', version: '1.0.0' }];
     await writeRecoveryRecord('ardatan', 'graphql-mesh', 'token', batch);
@@ -811,6 +893,51 @@ test('recovery ref keeps a published batch when Releases lookup and draft creati
     assert.deepEqual(await readRecoveryRecord('ardatan', 'graphql-mesh', 'token'), batch);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('main keeps an unread recovery batch when a later publish cannot read it', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const releases = [];
+  const { store, fetchImpl } = createRecoveryGitMock({ failMatchingRefs: true, releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    const batchA = [{ name: '@a/pkg', version: '1.0.0' }];
+    await writeRecoveryRecord('ardatan', 'graphql-mesh', 'token', batchA);
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([
+      { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+    ]);
+    process.env.GITHUB_RELEASE_TAG = 'release-1';
+    process.env.GITHUB_RELEASE_NAME = 'Recovery test';
+    await main();
+    assert.equal(store.createdReleases.filter(release => !release.draft).length, 1);
+    assert.deepEqual(
+      (await readRecoveryRecord('ardatan', 'graphql-mesh', 'token'))
+        .map(pkg => `${pkg.name}@${pkg.version}`)
+        .sort(),
+      ['@a/pkg@1.0.0', '@graphql-mesh/compose-cli@2.0.0'],
+    );
+    assert.ok([...store.refs.keys()].some(name => name === 'heads/mesh-aggregate-recovery'));
+    assert.ok(
+      [...store.refs.keys()].some(name => name.startsWith('heads/mesh-aggregate-recovery-')),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 
