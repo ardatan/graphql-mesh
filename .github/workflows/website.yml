@@ -47,24 +47,26 @@ jobs:
         run: |
           published=false
           # Job success is not publication: a rerun can succeed after skipping an
-          # existing marker. Require a dated aggregate published during this attempt.
-          started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}" --jq .run_started_at) || {
-            echo "Could not read the triggering attempt start."
+          # existing marker. Accept a dated aggregate from any attempt of this run,
+          # so a retry can still refresh Pages after the original upload failed.
+          started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .created_at) || {
+            echo "Could not read the triggering run start."
             exit 1
           }
-          run_marker="<!-- mesh-aggregate-run:${RUN_ID}:${RUN_ATTEMPT} -->"
+          run_marker="<!-- mesh-aggregate-run:${RUN_ID}:"
           page=1
           while :; do
             if ! batch=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100&page=${page}"); then
               echo "Releases lookup failed; refusing to treat publication as absent."
               exit 1
             fi
-            if printf '%s\n' "$batch" | jq -e --arg started "$started" --arg ended "$RUN_UPDATED" --arg run "$run_marker" '
+            if printf '%s\n' "$batch" | jq -e --arg started "$started" --arg ended "$RUN_UPDATED" --arg run "$run_marker" --arg run_id "$RUN_ID" '
               any(.[];
                 .draft == false and
                 (.tag_name | test("^release-[0-9]+$")) and
                 (((.body // "") | test("^[[:space:]]*<!--[[:space:]]*mesh-aggregate:"))) and
                 (((.body // "") | contains($run))) and
+                (((.body // "") | test("mesh-aggregate-run:" + $run_id + ":[0-9]+"))) and
                 (.published_at != null) and
                 (.published_at >= $started) and
                 (.published_at <= $ended)

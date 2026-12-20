@@ -1052,6 +1052,117 @@ test('confirmed recovery record does not republish a withdrawn aggregate', async
   }
 });
 
+test('recovery cleanup leaves a matching branch whose record is invalid JSON', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+  };
+  const releases = [];
+  const { store, fetchImpl } = createRecoveryGitMock({ releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    store.blobs.set('blob-invalid', 'not json');
+    store.trees.set('tree-invalid', [{ path: 'pending-aggregate.json', sha: 'blob-invalid' }]);
+    store.commits.set('commit-invalid', 'tree-invalid');
+    store.refs.set('heads/mesh-aggregate-recovery-notes', 'commit-invalid');
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = '[]';
+    await main();
+    assert.equal(store.refs.get('heads/mesh-aggregate-recovery-notes'), 'commit-invalid');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('pending draft cleanup leaves an unrelated draft with the same tag', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+  };
+  const releases = [
+    {
+      id: 42,
+      tag_name: 'mesh-pending-aggregate',
+      draft: true,
+      body: 'Maintainer draft, not a recovery marker.\n',
+      html_url: 'https://example.test/draft',
+    },
+  ];
+  const { fetchImpl } = createRecoveryGitMock({ releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = '[]';
+    await main();
+    assert.equal(releases.length, 1);
+    assert.equal(releases[0].id, 42);
+    assert.equal(releases[0].body, 'Maintainer draft, not a recovery marker.\n');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('confirmed recovery record suppresses a leftover pending draft after withdrawal', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+  };
+  const releases = [
+    {
+      id: 7,
+      tag_name: 'mesh-pending-aggregate',
+      draft: true,
+      body: `${pendingAggregateMarker([{ name: '@graphql-mesh/compose-cli', version: '2.0.0' }])}\n`,
+      html_url: 'https://example.test/pending',
+    },
+  ];
+  const { store, fetchImpl } = createRecoveryGitMock({ releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    store.blobs.set(
+      'blob-confirmed',
+      recoveryRecordBody([{ name: '@graphql-mesh/compose-cli', version: '2.0.0' }], true),
+    );
+    store.trees.set('tree-confirmed', [{ path: 'pending-aggregate.json', sha: 'blob-confirmed' }]);
+    store.commits.set('commit-confirmed', 'tree-confirmed');
+    store.refs.set('heads/mesh-aggregate-recovery', 'commit-confirmed');
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = '[]';
+    await main();
+    assert.equal(releases.filter(release => !release.draft).length, 0);
+    assert.equal(store.refs.has('heads/mesh-aggregate-recovery'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('publishedPackagesMarker is stable regardless of input order', () => {
   assert.equal(
     publishedPackagesMarker([

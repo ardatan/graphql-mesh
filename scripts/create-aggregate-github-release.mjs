@@ -70,11 +70,21 @@ export function pendingAggregateMarker(published) {
 }
 
 /**
+ * @param {{ name: string, version: string }[]} published
+ */
+export function confirmedPendingAggregateMarker(published) {
+  return pendingAggregateMarker(published).replace(
+    'mesh-pending-aggregate:',
+    'mesh-pending-aggregate-confirmed:',
+  );
+}
+
+/**
  * @param {string | null | undefined} body
  * @returns {{ name: string, version: string }[] | null}
  */
 export function parsePendingAggregateMarker(body) {
-  const match = /^<!--\s*mesh-pending-aggregate:([^>]*?)\s*-->/.exec(
+  const match = /^<!--\s*mesh-pending-aggregate(?:-confirmed)?:([^>]*?)\s*-->/.exec(
     String(body || '').trimStart(),
   );
   if (!match) return null;
@@ -180,7 +190,24 @@ export function pendingPackagesStillOpen(pendingPackages, releases) {
  */
 export function pendingAggregateDrafts(releases) {
   return (releases || []).filter(
-    release => release.draft && release.tag_name === PENDING_AGGREGATE_TAG,
+    release =>
+      release.draft &&
+      release.tag_name === PENDING_AGGREGATE_TAG &&
+      parsePendingAggregateMarker(release.body) &&
+      !/^<!--\s*mesh-pending-aggregate-confirmed:/.test(String(release.body || '').trimStart()),
+  );
+}
+
+/**
+ * Drafts this publisher already marked confirmed after creating the aggregate.
+ * @param {{ tag_name: string, draft?: boolean, body?: string | null }[]} releases
+ */
+export function confirmedPendingAggregateDrafts(releases) {
+  return (releases || []).filter(
+    release =>
+      release.draft &&
+      release.tag_name === PENDING_AGGREGATE_TAG &&
+      /^<!--\s*mesh-pending-aggregate-confirmed:/.test(String(release.body || '').trimStart()),
   );
 }
 
@@ -215,26 +242,27 @@ export function recoveryRecordBody(packages, confirmed = false) {
 
 /**
  * @param {string | null | undefined} text
- * @returns {{ packages: { name: string, version: string }[], confirmed: boolean }}
+ * @returns {{ packages: { name: string, version: string }[], confirmed: boolean, valid: boolean }}
  */
 export function parseRecoveryRecordState(text) {
-  if (!text) return { packages: [], confirmed: false };
+  if (!text) return { packages: [], confirmed: false, valid: false };
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { packages: [], confirmed: false };
+    return { packages: [], confirmed: false, valid: false };
   }
   if (Array.isArray(parsed)) {
-    return { packages: unionPublishedPackages(parsed), confirmed: false };
+    return { packages: unionPublishedPackages(parsed), confirmed: false, valid: true };
   }
   if (parsed && Array.isArray(parsed.packages)) {
     return {
       packages: unionPublishedPackages(parsed.packages),
       confirmed: parsed.confirmed === true,
+      valid: true,
     };
   }
-  return { packages: [], confirmed: false };
+  return { packages: [], confirmed: false, valid: false };
 }
 
 /**
@@ -783,7 +811,7 @@ async function readRecoveryRecordFromCommit(owner, repoName, token, commitSha) {
       ? Buffer.from(blob.content || '', 'base64').toString('utf8')
       : String(blob?.content || '');
   const state = parseRecoveryRecordState(text);
-  return { owned: true, ...state };
+  return { owned: state.valid, packages: state.packages, confirmed: state.confirmed };
 }
 
 /**
@@ -1089,11 +1117,19 @@ export async function main() {
   // Record the just-published batch before the Releases lookup. The git ref
   // remains if both the lookup and pending-draft creation fail.
   let recorded = [];
+  /** @type {{ name: string, version: string }[]} */
+  let confirmedRecorded = [];
   let recoveryRecordReadable = true;
   /** @type {{ name: string, sha: string, packages: { name: string, version: string }[] } | null} */
   let additionalRecord = null;
   try {
-    recorded = await readRecoveryRecord(owner, repoName, token);
+    const records = await readRecoveryRecords(owner, repoName, token);
+    recorded = unionPublishedPackages(
+      ...records.filter(record => !record.confirmed).map(record => record.packages),
+    );
+    confirmedRecorded = unionPublishedPackages(
+      ...records.filter(record => record.confirmed).map(record => record.packages),
+    );
   } catch (err) {
     if (requested.length === 0) throw err;
     recoveryRecordReadable = false;
@@ -1156,7 +1192,11 @@ export async function main() {
   }
   const pendingDrafts = pendingAggregateDrafts(releases);
   const pending = pendingDrafts[0];
-  const pendingPackages = unionPublishedPackages(pendingPackagesFromReleases(releases), recorded);
+  const confirmedKeys = new Set(confirmedRecorded.map(pkg => `${pkg.name}@${pkg.version}`));
+  const pendingPackages = unionPublishedPackages(
+    pendingPackagesFromReleases(releases),
+    recorded,
+  ).filter(pkg => !confirmedKeys.has(`${pkg.name}@${pkg.version}`));
   const workspace = await getPackages(process.cwd());
   // Recover only the pending draft. Do not reconstruct withdrawn current
   // versions from the workspace changelog on a later no-op master run.
@@ -1183,8 +1223,8 @@ export async function main() {
   const published = unionPublishedPackages(requested, recoverablePending);
   if (published.length === 0) {
     console.log('No published packages; skipping aggregate GitHub Release.');
-    await syncPendingDrafts(owner, repoName, token, skippedPending);
     await syncRecordedRecovery(skippedPending, false);
+    await syncPendingDrafts(owner, repoName, token, skippedPending);
     return;
   }
 
@@ -1195,8 +1235,8 @@ export async function main() {
     console.log(
       `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
     );
-    await syncPendingDrafts(owner, repoName, token, skippedPending);
     await syncRecordedRecovery(skippedPending, true);
+    await syncPendingDrafts(owner, repoName, token, skippedPending);
     return;
   }
 
@@ -1258,8 +1298,8 @@ export async function main() {
   console.log(
     `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
   );
-  await syncPendingDrafts(owner, repoName, token, skippedPending);
   await syncRecordedRecovery(skippedPending, true);
+  await syncPendingDrafts(owner, repoName, token, skippedPending);
 }
 
 /**
@@ -1273,10 +1313,14 @@ export async function main() {
 async function syncPendingDrafts(owner, repoName, token, skippedPending) {
   const latest = await listReleases(owner, repoName, token);
   const drafts = pendingAggregateDrafts(latest);
+  const confirmedDrafts = confirmedPendingAggregateDrafts(latest);
   if (skippedPending.length === 0) {
-    for (const draft of drafts) await deleteRelease(owner, repoName, token, draft.id);
+    for (const draft of [...drafts, ...confirmedDrafts]) {
+      await deleteRelease(owner, repoName, token, draft.id);
+    }
     return;
   }
+  for (const draft of confirmedDrafts) await deleteRelease(owner, repoName, token, draft.id);
   const [keep, ...extra] = drafts;
   await upsertPendingAggregate(owner, repoName, token, keep, skippedPending);
   for (const draft of extra) await deleteRelease(owner, repoName, token, draft.id);
