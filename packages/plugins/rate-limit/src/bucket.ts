@@ -25,6 +25,8 @@ export type RateLimitCheckOptions = {
   readOnly?: boolean;
   uncountRejected?: boolean;
   onCharge?: (receipt: RateLimitChargeReceipt) => void;
+  // GraphQL execution context that owns this request's pending receipts.
+  executionContext?: unknown;
 };
 
 export type RateLimitLimiter = RateLimitCheckFn & {
@@ -246,7 +248,7 @@ function pendingCacheKey(cacheKey: string, pendingId: string): string {
 
 export function createRateLimiter(
   cache: KeyValueCache,
-  getStore?: () => { pendingReceipts: RateLimitChargeReceipt[] } | undefined,
+  getStore?: (context: unknown) => { pendingReceipts: RateLimitChargeReceipt[] } | undefined,
 ): RateLimitLimiter {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
   // One duck-type: Redis needs Lua for cross-instance atomicity; get/set over-admits there.
@@ -304,7 +306,7 @@ export function createRateLimiter(
         // still refund it if a later ceiling fails.
         receipt.pendingId = undefined;
       }
-      getStore?.()?.pendingReceipts.push(receipt);
+      getStore?.(options.executionContext)?.pendingReceipts.push(receipt);
       options.onCharge?.(receipt);
     };
 

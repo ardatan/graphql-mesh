@@ -27,8 +27,10 @@ import {
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
 import {
+  bindRateLimitContext,
   createExecutionStateHelpers,
   createRateLimitExecutionScope,
+  rateLimitStateFromContext,
   responsePathFromInfo,
 } from './execution-state.js';
 import { resolveBucketIdentity } from './identity.js';
@@ -71,7 +73,7 @@ export default function useMeshRateLimit({
   // here so a synthetic identifier argument never reaches messages.
   const getRateLimitRules = createRateLimitConfigGetter(config);
   const scope = createRateLimitExecutionScope();
-  const checkRateLimit = createRateLimiter(cache, () => scope.als.getStore());
+  const checkRateLimit = createRateLimiter(cache, rateLimitStateFromContext);
   const state = createExecutionStateHelpers(scope);
   const selection = createSelectionHelpers(scope, state);
   const nested = createNestedEnforcement(
@@ -109,22 +111,25 @@ export default function useMeshRateLimit({
                     abstractType,
                   ),
               );
-            return scope.als.run(invocation, async () => {
-              const refresh = setInterval(() => {
-                checkRateLimit.refreshPending(invocation.pendingReceipts).catch(() => undefined);
-              }, 15_000);
-              refresh.unref?.();
-              try {
-                const stopped = await preflightExecute(execArgs);
-                if (stopped) {
-                  return stopped;
-                }
-                return await executeFn({ ...execArgs, typeResolver: invocation.typeResolver });
-              } finally {
-                clearInterval(refresh);
-                await checkRateLimit.releasePending(invocation.pendingReceipts);
+            const boundArgs = {
+              ...execArgs,
+              contextValue: bindRateLimitContext(execArgs.contextValue, invocation),
+              typeResolver: invocation.typeResolver,
+            };
+            const refresh = setInterval(() => {
+              checkRateLimit.refreshPending(invocation.pendingReceipts).catch(() => undefined);
+            }, 15_000);
+            refresh.unref?.();
+            try {
+              const stopped = await preflightExecute(boundArgs);
+              if (stopped) {
+                return stopped;
               }
-            });
+              return await executeFn(boundArgs);
+            } finally {
+              clearInterval(refresh);
+              await checkRateLimit.releasePending(invocation.pendingReceipts);
+            }
           });
         },
       });
@@ -193,7 +198,7 @@ export default function useMeshRateLimit({
           const responsePath = getResponsePath(schema, executionDocument, path, args.operationName);
           // Record before the rules check: the interface-returning parent
           // field often has no quota of its own.
-          state.recordReturnedInterface(field, responsePath);
+          state.recordReturnedInterface(rateLimitStateFromContext(context), field, responsePath);
           const rateLimitParent =
             isObjectType(type) || isInterfaceType(type) ? (type as RateLimitParentType) : undefined;
           const effective = rateLimitParent
@@ -327,6 +332,7 @@ export default function useMeshRateLimit({
                 identityArgs,
                 message,
                 readOnly: previewCeiling,
+                executionContext: context,
               },
             );
             if (error) {
@@ -341,6 +347,7 @@ export default function useMeshRateLimit({
                     identityArgs,
                     message,
                     readOnly: false,
+                    executionContext: context,
                     onCharge: charged => {
                       receipt = charged;
                     },
@@ -369,7 +376,7 @@ export default function useMeshRateLimit({
               });
             }
             if (nestedField && !ruleUsesParent(options) && !previewCeiling) {
-              state.markContextOnlyAdmitted(contextOnlyKey);
+              state.markContextOnlyAdmitted(rateLimitStateFromContext(context), contextOnlyKey);
             }
           });
         },

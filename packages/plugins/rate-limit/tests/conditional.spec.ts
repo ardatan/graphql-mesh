@@ -669,6 +669,59 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     expect(secret).toHaveBeenCalledTimes(1);
   });
 
+  it('overlapping executes that share one context do not share rate-limit state', async () => {
+    using cache = new InMemoryLRUCache();
+    const seen: unknown[] = [];
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        interface Node { secret: String }
+        type Query { node: Node! }
+        type User implements Node { secret: String }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'User' },
+        Query: { node: () => ({ __typename: 'User' }) },
+        User: {
+          secret: (_parent, _args, context: { userId: string }) => {
+            seen.push(context.userId);
+            return context.userId;
+          },
+        },
+      },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache,
+          config: [
+            {
+              type: 'Node',
+              field: 'secret',
+              max: 1,
+              ttl: 60_000,
+              identifier: '{$context.userId}',
+              message: 'node denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const shared = { userId: 'shared-user' };
+    const { schema: s, execute } = getEnveloped(shared);
+    const run = () =>
+      execute({
+        schema: s,
+        document: parse('{ node { secret } }'),
+        contextValue: shared,
+      });
+    const results = await Promise.all([run(), run()]);
+    expect(seen).toEqual(['shared-user']);
+    expect(results.filter(result => result.data?.node?.secret === 'shared-user')).toHaveLength(1);
+    expect(results.filter(result => result.errors?.[0]?.message === 'node denied')).toHaveLength(1);
+  });
+
   it('aliased interface fields charge distinct context-only locations', async () => {
     using cache = new InMemoryLRUCache();
     const secret = jest.fn(() => 'secret');
@@ -3024,6 +3077,10 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     const secretGate = new Promise<void>(resolve => {
       releaseSecret = resolve;
     });
+    let releaseConcrete!: () => void;
+    const concreteGate = new Promise<void>(resolve => {
+      releaseConcrete = resolve;
+    });
     const wrapped = {
       get: async (key: string) => {
         if (key === nodeKeyA || key === nodeKeyB) {
@@ -3047,10 +3104,13 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
         return cache.get(key);
       },
       set: async (key: string, value: unknown, options?: { ttl?: number }) => {
-        await cache.set(key, value, options);
         if (key === concreteKey) {
+          // The node receipt is already recorded. Hold the successful item
+          // here, before its shared use can settle.
           resolveConcreteStarted();
+          await concreteGate;
         }
+        await cache.set(key, value, options);
         // The failed sibling writes a second Node timestamp after its commit
         // sees the filled bucket. Settlement runs after that write.
         if (
@@ -3131,6 +3191,12 @@ describe('Rate Limit Plugin (per-role / conditional)', () => {
     await cache.set(siblingKey, [Date.now()], { ttl: 60 });
     releaseSecondCommit();
     await siblingSettled;
+    // The rejection write finishes before the failed item settles its shared
+    // use. Let that settlement run while the successful item is still held.
+    await new Promise<void>(resolve => {
+      setImmediate(resolve);
+    });
+    releaseConcrete();
     releaseSecret();
     const first = await pending;
     expect(first.errors?.some(error => error.message === 'node denied')).toBe(true);

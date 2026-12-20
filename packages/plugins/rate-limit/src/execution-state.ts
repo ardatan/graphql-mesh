@@ -1,5 +1,3 @@
-// eslint-disable-next-line import/no-nodejs-modules
-import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   getNamedType,
   isInterfaceType,
@@ -55,21 +53,70 @@ export type ContextOnlyState = {
 };
 
 export type RateLimitExecutionScope = {
-  als: AsyncLocalStorage<ContextOnlyState>;
   // Schema resolveType wrappers key by the executor info path. Recording must
   // call the original resolver and key by the list-item occurrence instead.
   originalResolveTypes: WeakMap<GraphQLAbstractType, GraphQLTypeResolver<unknown, unknown>>;
 };
 
+// Per-request state lives on the execution context. A symbol keeps it off the
+// enumerable context that identifiers and user resolvers read.
+const rateLimitStateKey = Symbol('graphql-mesh.rate-limit.state');
+
 export function createRateLimitExecutionScope(): RateLimitExecutionScope {
   return {
-    als: new AsyncLocalStorage<ContextOnlyState>(),
     originalResolveTypes: new WeakMap(),
   };
 }
 
-export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
-  const als = scope.als;
+/**
+ * Give this execute its own context object. Resolvers still read the caller's
+ * context fields, and two overlapping executes can share one caller context
+ * without sharing rate-limit state.
+ */
+export function bindRateLimitContext(contextValue: unknown, state: ContextOnlyState): object {
+  const target =
+    contextValue != null && (typeof contextValue === 'object' || typeof contextValue === 'function')
+      ? (contextValue as object)
+      : Object.create(null);
+  return new Proxy(target, {
+    get(obj, prop, receiver) {
+      if (prop === rateLimitStateKey) {
+        return state;
+      }
+      return Reflect.get(obj, prop, receiver);
+    },
+    set(obj, prop, value, receiver) {
+      return Reflect.set(obj, prop, value, receiver);
+    },
+    has(obj, prop) {
+      return prop === rateLimitStateKey || Reflect.has(obj, prop);
+    },
+    deleteProperty(obj, prop) {
+      return Reflect.deleteProperty(obj, prop);
+    },
+    ownKeys(obj) {
+      return Reflect.ownKeys(obj);
+    },
+    getOwnPropertyDescriptor(obj, prop) {
+      return Reflect.getOwnPropertyDescriptor(obj, prop);
+    },
+    defineProperty(obj, prop, descriptor) {
+      return Reflect.defineProperty(obj, prop, descriptor);
+    },
+    getPrototypeOf(obj) {
+      return Reflect.getPrototypeOf(obj);
+    },
+  });
+}
+
+export function rateLimitStateFromContext(context: unknown): ContextOnlyState | undefined {
+  if (context == null || (typeof context !== 'object' && typeof context !== 'function')) {
+    return undefined;
+  }
+  return (context as { [rateLimitStateKey]?: ContextOnlyState })[rateLimitStateKey];
+}
+
+export function createExecutionStateHelpers(_scope: RateLimitExecutionScope) {
   function createContextOnlyState(): ContextOnlyState {
     return {
       admitted: new Set(),
@@ -200,8 +247,7 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     return resolved;
   }
 
-  function beginShareUse(key: string): void {
-    const state = als.getStore();
+  function beginShareUse(state: ContextOnlyState | undefined, key: string): void {
     if (!state) {
       return;
     }
@@ -210,8 +256,11 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     state.shareUses.set(key, current);
   }
 
-  function noteShareReceipt(key: string, receipt: unknown): void {
-    const state = als.getStore();
+  function noteShareReceipt(
+    state: ContextOnlyState | undefined,
+    key: string,
+    receipt: unknown,
+  ): void {
     const current = state?.shareUses.get(key);
     if (current && current.receipt == null) {
       current.receipt = receipt;
@@ -219,8 +268,11 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
   }
 
   /** Finish one consumer. Returns the receipt when no consumer succeeded. */
-  function finishShareUse(key: string, succeeded: boolean): unknown {
-    const state = als.getStore();
+  function finishShareUse(
+    state: ContextOnlyState | undefined,
+    key: string,
+    succeeded: boolean,
+  ): unknown {
     const current = state?.shareUses.get(key);
     if (!state || !current) {
       return undefined;
@@ -238,8 +290,8 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
     return receipt;
   }
 
-  function markContextOnlyAdmitted(key: string): void {
-    als.getStore()?.admitted.add(key);
+  function markContextOnlyAdmitted(state: ContextOnlyState | undefined, key: string): void {
+    state?.admitted.add(key);
   }
 
   /**
@@ -294,22 +346,24 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
   }
 
   function recordReturnedInterface(
+    state: ContextOnlyState | undefined,
     field: GraphQLField<unknown, unknown>,
     responsePath: ReadonlyArray<string | number>,
   ): void {
     const named = getNamedType(field.type);
     if (isInterfaceType(named)) {
-      interfaceMap(als.getStore()?.returnedInterfaceTypes, responsePath).set(named.name, named);
+      interfaceMap(state?.returnedInterfaceTypes, responsePath).set(named.name, named);
     }
   }
 
   function recordExecutedReturnedInterface(
+    state: ContextOnlyState | undefined,
     field: GraphQLField<unknown, unknown>,
     responsePath: ReadonlyArray<string | number>,
     parentType: GraphQLResolveInfo['parentType'],
   ): void {
     const named = getNamedType(field.type);
-    const store = als.getStore()?.executedReturnedInterfaceTypes;
+    const store = state?.executedReturnedInterfaceTypes;
     if (!store) {
       return;
     }
@@ -322,7 +376,7 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
       // A concrete field can narrow an interface return, for example
       // Account.profile: Node implemented as UserAccount.profile: User.
       // Keep the declared interface that preflight already saw on this path.
-      const declared = als.getStore()?.returnedInterfaceTypes.get(objectPathKey(responsePath));
+      const declared = state?.returnedInterfaceTypes.get(objectPathKey(responsePath));
       if (declared && declared.size > 0) {
         // GraphQL 17 intersects object and interface parents to never after a
         // guard, so read interfaces through a widened value.
@@ -356,10 +410,10 @@ export function createExecutionStateHelpers(scope: RateLimitExecutionScope) {
    * results propagate to every sibling path; admitted keys skip re-check.
    */
   async function shareContextOnlyCheck(
+    state: ContextOnlyState | undefined,
     key: string,
     run: () => Promise<GraphQLError | undefined>,
   ): Promise<GraphQLError | undefined> {
-    const state = als.getStore();
     if (!state) {
       return run();
     }

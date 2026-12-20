@@ -20,6 +20,7 @@ import {
   type RateLimitLimiter,
 } from './bucket.js';
 import {
+  rateLimitStateFromContext,
   responsePathFromInfo,
   type ExecutionStateHelpers,
   type RateLimitExecutionScope,
@@ -45,7 +46,6 @@ export function createNestedEnforcement(
   checkRateLimit: RateLimitLimiter,
   getRateLimitRules: RateLimitRuleGetter,
 ) {
-  const als = scope.als;
   const originalResolveTypes = scope.originalResolveTypes;
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
   const {
@@ -212,25 +212,31 @@ export function createNestedEnforcement(
       if ((isInterfaceType(type) || isUnionType(type)) && type.resolveType) {
         const originalResolveType = type.resolveType;
         originalResolveTypes.set(type, originalResolveType);
-        type.resolveType = (value, context, info, abstractType) =>
-          memoizeResolvedType(
-            als.getStore(),
+        type.resolveType = (value, context, info, abstractType) => {
+          const invocation = rateLimitStateFromContext(context);
+          return memoizeResolvedType(
+            invocation,
             responsePathFromInfo(info.path),
             abstractType.name,
             value,
             () =>
               originalResolveType(
-                state.unwrapListOccurrence(als.getStore(), value) as never,
+                state.unwrapListOccurrence(invocation, value) as never,
                 context,
                 info,
                 abstractType,
               ),
           );
+        };
       }
       if (isObjectType(type) && type.isTypeOf) {
         const originalIsTypeOf = type.isTypeOf;
         type.isTypeOf = (value, context, info) =>
-          originalIsTypeOf(state.unwrapListOccurrence(als.getStore(), value), context, info);
+          originalIsTypeOf(
+            state.unwrapListOccurrence(rateLimitStateFromContext(context), value),
+            context,
+            info,
+          );
       }
       if (!isObjectType(type) || type.name.startsWith('__')) {
         continue;
@@ -245,7 +251,8 @@ export function createNestedEnforcement(
         field.resolve = async (parent, args, context, info) => {
           // Occurrence proxies stay internal. Application resolvers, including
           // private-field getters, receive the original source object.
-          const source = state.unwrapListOccurrence(als.getStore(), parent);
+          const invocation = rateLimitStateFromContext(context);
+          const source = state.unwrapListOccurrence(invocation, parent);
           // Root fields are checked before execution, where the parent is the
           // operation root value. Nested fields only know their parent here.
           if (enforce && info.path.prev != null) {
@@ -254,14 +261,14 @@ export function createNestedEnforcement(
               throw error;
             }
           }
-          const resolve = originalResolve ?? als.getStore()?.fieldResolver ?? defaultFieldResolver;
+          const resolve = originalResolve ?? invocation?.fieldResolver ?? defaultFieldResolver;
           const result = await resolve(source, args, context, info);
           const responsePath = responsePathFromInfo(info.path);
           // Streamed lists stay lazy. Record each item when the executor pulls
           // it, and leave cancellation on the original iterator.
           if (returnsComposite && isAsyncIterable(result)) {
             if (returnsInterface || isObjectType(namedReturn) || isUnionType(namedReturn)) {
-              recordExecutedReturnedInterface(field, responsePath, info.parentType);
+              recordExecutedReturnedInterface(invocation, field, responsePath, info.parentType);
             }
             return wrapStreamedCompositeResult(
               schema,
@@ -276,13 +283,13 @@ export function createNestedEnforcement(
           // Iterable lists are single-pass. Materialize before recording so the
           // executor still sees every item, including promised elements.
           const prepared = returnsComposite
-            ? await materializeCompositeResult(field.type, result)
+            ? await materializeCompositeResult(field.type, result, context)
             : result;
           const exposed = returnsComposite
             ? wrapNestedAsyncLists(schema, field, prepared, responsePath, field.type, context, info)
             : prepared;
           if (returnsInterface || isObjectType(namedReturn) || isUnionType(namedReturn)) {
-            recordExecutedReturnedInterface(field, responsePath, info.parentType);
+            recordExecutedReturnedInterface(invocation, field, responsePath, info.parentType);
           }
           if (returnsComposite) {
             const pendingItems =
@@ -417,7 +424,11 @@ export function createNestedEnforcement(
       sharedSettled = true;
       for (const key of begunShared) {
         try {
-          const receipt = finishShareUse(key, succeeded) as RateLimitChargeReceipt | undefined;
+          const receipt = finishShareUse(
+            rateLimitStateFromContext(context),
+            key,
+            succeeded,
+          ) as RateLimitChargeReceipt | undefined;
           if (receipt) {
             try {
               await checkRateLimit.refund(receipt);
@@ -466,6 +477,7 @@ export function createNestedEnforcement(
             message: ceilingMessage,
             readOnly,
             onCharge,
+            executionContext: context,
           },
         );
         if (!error) {
@@ -499,8 +511,8 @@ export function createNestedEnforcement(
           ceilingOptions.max,
         );
         if (readOnly) {
-          const state = als.getStore();
-          const denied = state?.denied.get(shareKey);
+          const sharedState = rateLimitStateFromContext(context);
+          const denied = sharedState?.denied.get(shareKey);
           if (denied) {
             return new GraphQLError(denied.message, {
               nodes: info.fieldNodes,
@@ -508,16 +520,17 @@ export function createNestedEnforcement(
               extensions: denied.extensions,
             });
           }
-          if (state?.admitted.has(shareKey)) {
+          if (sharedState?.admitted.has(shareKey)) {
             return undefined;
           }
           return runCheck(true);
         }
-        beginShareUse(shareKey);
+        const sharedState = rateLimitStateFromContext(context);
+        beginShareUse(sharedState, shareKey);
         begunShared.add(shareKey);
-        const shared = await shareContextOnlyCheck(shareKey, () =>
+        const shared = await shareContextOnlyCheck(sharedState, shareKey, () =>
           runCheck(false, receipt => {
-            noteShareReceipt(shareKey, receipt);
+            noteShareReceipt(sharedState, shareKey, receipt);
             onCharge?.(receipt);
           }),
         );
@@ -542,7 +555,7 @@ export function createNestedEnforcement(
       data: Record<string, unknown>;
     }> = [];
     const selectedInterfaces = isObjectType(resolved.type)
-      ? selectedInterfaceTypes(info, resolved.type)
+      ? selectedInterfaceTypes(info, resolved.type, context)
       : [];
     if (selectedInterfaces.length > 0 && isObjectType(resolved.type)) {
       const selectedNames = new Set(selectedInterfaces.map(iface => iface.name));

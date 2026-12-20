@@ -24,6 +24,7 @@ import {
 import { RateLimitExpansionError } from './execution-document.js';
 import type { getExecutionDocument } from './execution-document.js';
 import {
+  rateLimitStateFromContext,
   responsePathFromInfo,
   type ExecutionStateHelpers,
   type RateLimitExecutionScope,
@@ -180,7 +181,6 @@ export function createSelectionHelpers(
   scope: RateLimitExecutionScope,
   state: ExecutionStateHelpers,
 ) {
-  const als = scope.als;
   const {
     memoizeResolvedType,
     indexedObjectPathKey,
@@ -189,12 +189,16 @@ export function createSelectionHelpers(
     unwrapListOccurrence,
   } = state;
 
-  function wrapAbstractOccurrence(type: GraphQLOutputType, value: unknown): unknown {
+  function wrapAbstractOccurrence(
+    type: GraphQLOutputType,
+    value: unknown,
+    context: unknown,
+  ): unknown {
     const named = getNamedType(type);
     if (!isInterfaceType(named) && !isUnionType(named)) {
       return value;
     }
-    return wrapListOccurrence(als.getStore(), value);
+    return wrapListOccurrence(rateLimitStateFromContext(context), value);
   }
   async function resolveAbstractObjectType(
     schema: GraphQLSchema,
@@ -207,7 +211,7 @@ export function createSelectionHelpers(
     if (!isInterfaceType(named) && !isUnionType(named)) {
       return undefined;
     }
-    const state = als.getStore();
+    const state = rateLimitStateFromContext(context);
     // Call the original resolver. The schema wrapper keys by info.path, which
     // is the list field while recording items, not the item occurrence.
     const originalResolveType = scope.originalResolveTypes.get(named) ?? named.resolveType;
@@ -252,6 +256,7 @@ export function createSelectionHelpers(
   async function materializeCompositeResult(
     type: GraphQLOutputType,
     value: unknown,
+    context: unknown,
   ): Promise<unknown> {
     if (value == null) {
       return value;
@@ -261,7 +266,7 @@ export function createSelectionHelpers(
       current = current.ofType;
     }
     if (!isListType(current)) {
-      return wrapAbstractOccurrence(current, value);
+      return wrapAbstractOccurrence(current, value, context);
     }
     const items = await listItems(value);
     if (!items) {
@@ -275,13 +280,13 @@ export function createSelectionHelpers(
       const item = items[index];
       if (item != null && typeof (item as { then?: unknown }).then === 'function') {
         const pending = Promise.resolve(item).then(
-          value => materializeCompositeResult(current.ofType, value),
+          value => materializeCompositeResult(current.ofType, value, context),
           error => Promise.reject(error),
         );
         pending.catch(() => undefined);
         return pending;
       }
-      const pending = materializeCompositeResult(current.ofType, item).catch(error => {
+      const pending = materializeCompositeResult(current.ofType, item, context).catch(error => {
         const rejected = Promise.reject(error);
         rejected.catch(() => undefined);
         return rejected;
@@ -350,7 +355,7 @@ export function createSelectionHelpers(
               if (closed) {
                 return { done: true, value: undefined };
               }
-              const materialized = await materializeCompositeResult(itemType, value);
+              const materialized = await materializeCompositeResult(itemType, value, context);
               const exposed = wrapNestedAsyncLists(
                 schema,
                 field,
@@ -478,7 +483,7 @@ export function createSelectionHelpers(
     info: GraphQLResolveInfo,
     valueType: GraphQLOutputType = field.type,
   ): Promise<void> {
-    const store = als.getStore()?.executedRuntimeTypes;
+    const store = rateLimitStateFromContext(context)?.executedRuntimeTypes;
     if (!store || result == null) {
       return;
     }
@@ -535,8 +540,9 @@ export function createSelectionHelpers(
   function activeInterfaceConditions(
     info: GraphQLResolveInfo,
     runtimeType: GraphQLObjectType,
+    context: unknown,
   ): GraphQLInterfaceType[] {
-    const store = als.getStore();
+    const store = rateLimitStateFromContext(context);
     const responsePath = responsePathFromInfo(info.path);
     const parentKeys = responsePath.filter((part): part is string => typeof part === 'string');
     const fieldKey = parentKeys.pop();
@@ -720,8 +726,9 @@ export function createSelectionHelpers(
 
   function executedReturnedInterfaces(
     parentPath: ReadonlyArray<string | number>,
+    context: unknown,
   ): Map<string, GraphQLInterfaceType> | undefined {
-    const store = als.getStore();
+    const store = rateLimitStateFromContext(context);
     if (!store) {
       return undefined;
     }
@@ -742,6 +749,7 @@ export function createSelectionHelpers(
   function selectedInterfaceTypes(
     info: GraphQLResolveInfo,
     runtimeType: GraphQLObjectType,
+    context: unknown,
   ): GraphQLInterfaceType[] {
     const selected = new Map<string, GraphQLInterfaceType>();
     // GraphQL 17 intersects object and interface parents to never after this
@@ -751,10 +759,10 @@ export function createSelectionHelpers(
       selected.set(parentInterface.name, parentInterface);
     }
     const parentPath = responsePathFromInfo(info.path).slice(0, -1);
-    for (const iface of executedReturnedInterfaces(parentPath)?.values() ?? []) {
+    for (const iface of executedReturnedInterfaces(parentPath, context)?.values() ?? []) {
       selected.set(iface.name, iface);
     }
-    for (const iface of activeInterfaceConditions(info, runtimeType)) {
+    for (const iface of activeInterfaceConditions(info, runtimeType, context)) {
       selected.set(iface.name, iface);
     }
     return [...selected.values()].filter(iface =>

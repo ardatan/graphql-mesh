@@ -28,6 +28,8 @@ types, merged field selections keep every active interface ceiling, and a
 concrete refusal does not debit an interface ceiling that was only previewed.
 Unconfigured composite fields keep the execution `fieldResolver`. Abstract type
 resolution is shared with the executor. Runtime fragment walks reuse spreads and
-stay within the preflight selection bound.
+stay within the preflight selection bound. Per-request rate-limit state lives on
+the GraphQL execution context, so overlapping executes stay isolated without
+`node:async_hooks`.
 
 Fixes #7551.
