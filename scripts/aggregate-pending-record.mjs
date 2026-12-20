@@ -5,7 +5,10 @@ import {
   getChangelogEntry,
   leadingIndentColumns,
 } from './aggregate-changelog.mjs';
-import { parsePendingAggregateMarker } from './aggregate-release-body.mjs';
+import {
+  parseAttemptedPendingAggregate,
+  parsePendingAggregateMarker,
+} from './aggregate-release-body.mjs';
 
 /** Draft tag that records a batch before the dated Release is created. */
 export const PENDING_AGGREGATE_TAG = 'mesh-pending-aggregate';
@@ -157,6 +160,31 @@ export function packagesFromConfirmedDrafts(releases) {
   return unionPublishedPackages(
     ...confirmedPendingAggregateDrafts(releases).map(
       draft => parsePendingAggregateMarker(draft.body) || [],
+    ),
+  );
+}
+
+/**
+ * Drafts whose create request was sent and whose outcome is not yet confirmed.
+ * @param {{ tag_name: string, draft?: boolean, body?: string | null }[]} releases
+ */
+export function attemptedPendingAggregateDrafts(releases) {
+  return (releases || []).filter(
+    release =>
+      release.draft &&
+      release.tag_name === PENDING_AGGREGATE_TAG &&
+      parseAttemptedPendingAggregate(release.body),
+  );
+}
+
+/**
+ * Package versions recorded on an attempted publication draft.
+ * @param {{ tag_name: string, draft?: boolean, body?: string | null }[]} releases
+ */
+export function packagesFromAttemptedDrafts(releases) {
+  return unionPublishedPackages(
+    ...attemptedPendingAggregateDrafts(releases).map(
+      draft => parseAttemptedPendingAggregate(draft.body)?.packages || [],
     ),
   );
 }

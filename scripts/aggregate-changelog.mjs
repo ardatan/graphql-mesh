@@ -80,7 +80,26 @@ export function listItemMarker(line, currentListIndent = null) {
   // current list content indent + 3. Four-space indented code is not a list.
   const maxMarkerIndent = currentListIndent == null ? 3 : currentListIndent + 3;
   if (markerIndent > maxMarkerIndent) return null;
-  return { markerIndent, contentIndent: indentColumns(m[0]) };
+  const markerEndCols = indentColumns(line.slice(0, m[1].length + m[2].length));
+  const paddedCols = indentColumns(m[0]);
+  // CommonMark: padding wider than four columns is code indentation. Only one
+  // column belongs to the list marker.
+  const contentIndent = paddedCols - markerEndCols > 4 ? markerEndCols + 1 : paddedCols;
+  return { markerIndent, contentIndent };
+}
+
+/**
+ * Text of a line starting at a CommonMark column.
+ * @param {string} line
+ * @param {number} column
+ */
+function sliceFromColumn(line, column) {
+  let cols = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (cols >= column) return line.slice(i);
+    cols += line[i] === '\t' ? 4 - (cols % 4) : 1;
+  }
+  return '';
 }
 
 /**
@@ -165,15 +184,17 @@ export function advanceChangelogScan(state, line) {
   }
 
   // Top-level fences: 0-3 spaces. List-item fences: up to content indent + 3.
+  // A fence can also start on the list marker line, as in "- ```js".
   const maxIndent = state.listIndent == null ? 3 : state.listIndent + 3;
-  const fence = parseFenceLine(line, maxIndent);
+  const fenceLine = item != null ? sliceFromColumn(line, item.contentIndent) : line;
+  const fence = parseFenceLine(fenceLine, item != null ? 3 : maxIndent);
   if (!fence) return;
   state.openFence = {
     char: fence.char,
     len: fence.len,
     maxCloseIndent: maxIndent,
     listIndent: state.listIndent,
-    indentText: /^[ \t]*/.exec(line)?.[0] ?? '',
+    indentText: item != null ? ' '.repeat(item.contentIndent) : (/^[ \t]*/.exec(line)?.[0] ?? ''),
   };
 }
 

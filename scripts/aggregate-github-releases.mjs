@@ -1,9 +1,11 @@
 import {
+  attemptedPendingAggregateDrafts,
   confirmedPendingAggregateDrafts,
   PENDING_AGGREGATE_TAG,
   pendingAggregateDrafts,
 } from './aggregate-pending-record.mjs';
 import {
+  attemptedPendingAggregateMarker,
   confirmedPendingAggregateMarker,
   isPublisherAggregateRelease,
   pendingAggregateMarker,
@@ -185,42 +187,101 @@ export async function deleteConfirmedPendingDrafts(owner, repoName, token) {
 }
 
 /**
- * Record publication on the pending draft when the recovery ref cannot be confirmed.
+ * Mark the pending draft as an unresolved create attempt before the request.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {string} tag
+ * @param {{ name: string, version: string }[]} published
+ */
+export async function markPublicationAttempted(owner, repoName, token, tag, published) {
+  const body = `${attemptedPendingAggregateMarker(tag, published)}\n`;
+  const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases`, {
+    method: 'POST',
+    headers: githubHeaders(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      tag_name: PENDING_AGGREGATE_TAG,
+      name: 'Pending Mesh aggregate Release',
+      body,
+      draft: true,
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`GitHub create attempted pending Release ${res.status}: ${text.slice(0, 200)}`);
+  }
+}
+
+/**
+ * Drop attempted drafts after the publication outcome is recorded.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ */
+export async function deleteAttemptedPendingDrafts(owner, repoName, token) {
+  const latest = await listReleases(owner, repoName, token);
+  for (const draft of attemptedPendingAggregateDrafts(latest)) {
+    await deleteRelease(owner, repoName, token, draft.id);
+  }
+}
+
+/**
+ * Record publication when the recovery ref cannot be confirmed.
+ * Skipped versions stay on a pending draft instead of being replaced.
  * @param {string} owner
  * @param {string} repoName
  * @param {string} token
  * @param {{ name: string, version: string }[]} published
+ * @param {{ name: string, version: string }[]} [skippedPending]
  */
-export async function markPublicationConfirmed(owner, repoName, token, published) {
+export async function markPublicationConfirmed(
+  owner,
+  repoName,
+  token,
+  published,
+  skippedPending = [],
+) {
   const latest = await listReleases(owner, repoName, token);
-  const drafts = pendingAggregateDrafts(latest);
-  const body = `${confirmedPendingAggregateMarker(published)}\n`;
-  if (drafts.length === 0) {
-    const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases`, {
-      method: 'POST',
-      headers: githubHeaders(token, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        tag_name: PENDING_AGGREGATE_TAG,
-        name: 'Pending Mesh aggregate Release',
-        body,
-        draft: true,
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(
-        `GitHub create confirmed pending Release ${res.status}: ${text.slice(0, 200)}`,
-      );
+  const confirmedBody = `${confirmedPendingAggregateMarker(published)}\n`;
+  for (const draft of attemptedPendingAggregateDrafts(latest)) {
+    await deleteRelease(owner, repoName, token, draft.id);
+  }
+  if (skippedPending.length > 0) {
+    const [keep, ...extra] = pendingAggregateDrafts(latest);
+    await upsertPendingAggregate(owner, repoName, token, keep, skippedPending);
+    for (const draft of extra) await deleteRelease(owner, repoName, token, draft.id);
+  }
+  const afterAttempted = await listReleases(owner, repoName, token);
+  const confirmedDrafts = confirmedPendingAggregateDrafts(afterAttempted);
+  const pendingDrafts = pendingAggregateDrafts(afterAttempted);
+  if (skippedPending.length > 0 || pendingDrafts.length === 0) {
+    if (confirmedDrafts.length === 0) {
+      const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/releases`, {
+        method: 'POST',
+        headers: githubHeaders(token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          tag_name: PENDING_AGGREGATE_TAG,
+          name: 'Pending Mesh aggregate Release',
+          body: confirmedBody,
+          draft: true,
+        }),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(
+          `GitHub create confirmed pending Release ${res.status}: ${text.slice(0, 200)}`,
+        );
+      }
     }
     return;
   }
-  for (const draft of drafts) {
+  for (const draft of pendingDrafts) {
     const res = await fetch(
       `https://api.github.com/repos/${owner}/${repoName}/releases/${draft.id}`,
       {
         method: 'PATCH',
         headers: githubHeaders(token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ body, draft: true, tag_name: PENDING_AGGREGATE_TAG }),
+        body: JSON.stringify({ body: confirmedBody, draft: true, tag_name: PENDING_AGGREGATE_TAG }),
       },
     );
     if (!res.ok) {

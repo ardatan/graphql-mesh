@@ -174,6 +174,27 @@ test('getChangelogEntry ignores indented list-like lines inside indented code', 
   assert.doesNotMatch(entry.content, /older notes/);
 });
 
+test('getChangelogEntry treats list padding wider than four columns as code indent', () => {
+  const md = [
+    '## 2.0.0',
+    '',
+    '-     code',
+    '',
+    '  ```md',
+    '  example',
+    '',
+    '## 1.0.0',
+    '',
+    'Older notes.',
+    '',
+  ].join('\n');
+  const entry = getChangelogEntry(md, '2.0.0');
+  assert.ok(entry);
+  assert.match(entry.content, /code/);
+  assert.doesNotMatch(entry.content, /Older notes/);
+  assert.doesNotMatch(entry.content, /## 1\.0\.0/);
+});
+
 test('getChangelogEntry ends an unclosed list fence when the list ends', () => {
   const md = [
     '## 2.0.0',

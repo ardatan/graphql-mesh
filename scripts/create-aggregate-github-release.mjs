@@ -19,9 +19,10 @@
 import { fileURLToPath } from 'node:url';
 import { getPackages } from '@manypkg/get-packages';
 import {
-  deleteConfirmedPendingDrafts,
+  deleteAttemptedPendingDrafts,
   deleteRelease,
   listReleases,
+  markPublicationAttempted,
   markPublicationConfirmed,
   syncPendingDrafts,
   upsertPendingAggregate,
@@ -29,6 +30,7 @@ import {
 import {
   aggregateRunMarker,
   packageCanSupplyNotes,
+  packagesFromAttemptedDrafts,
   packagesFromConfirmedDrafts,
   pendingAggregateDrafts,
   pendingPackagesFromReleases,
@@ -39,6 +41,7 @@ import {
 import { writeAdditionalRecoveryRecord, writeRecoveryRecord } from './aggregate-recovery-refs.mjs';
 import {
   deleteRecoveryRecordsPendingFirst,
+  deleteSettledConfirmedDrafts,
   readRecoveryRecords,
   settleRecoveryAfterPublish,
   syncRecoveryRecord,
@@ -141,7 +144,7 @@ export async function main() {
       await confirmPublishedRecovery(publishedPackages, skippedPending);
     } catch (err) {
       console.error(err);
-      await markPublicationConfirmed(owner, repoName, token, publishedPackages);
+      await markPublicationConfirmed(owner, repoName, token, publishedPackages, skippedPending);
       throw err;
     }
   };
@@ -172,6 +175,15 @@ export async function main() {
       pkg => `${pkg.name}@${pkg.version}`,
     ),
   );
+  const attemptedPackages = packagesFromAttemptedDrafts(releases);
+  const openAttempted = pendingPackagesStillOpen(attemptedPackages, releases);
+  if (openAttempted.length > 0) {
+    throw new Error(
+      `Aggregate publication was attempted and the Release is absent for ${openAttempted
+        .map(pkg => `${pkg.name}@${pkg.version}`)
+        .join(', ')}. Reconcile before republishing.`,
+    );
+  }
   const pendingPackages = unionPublishedPackages(
     pendingPackagesFromReleases(releases),
     recorded,
@@ -204,7 +216,8 @@ export async function main() {
     console.log('No published packages; skipping aggregate GitHub Release.');
     await syncPendingDrafts(owner, repoName, token, skippedPending);
     await cleanupRecoveryAfterDrafts(skippedPending);
-    await deleteConfirmedPendingDrafts(owner, repoName, token);
+    await deleteSettledConfirmedDrafts(owner, repoName, token);
+    await deleteAttemptedPendingDrafts(owner, repoName, token);
     return;
   }
 
@@ -216,9 +229,11 @@ export async function main() {
       `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
     );
     await acknowledgePublication(published, skippedPending);
+    await deleteAttemptedPendingDrafts(owner, repoName, token);
     await syncPendingDrafts(owner, repoName, token, skippedPending);
     await cleanupRecoveryAfterDrafts(skippedPending);
-    await deleteConfirmedPendingDrafts(owner, repoName, token);
+    await deleteSettledConfirmedDrafts(owner, repoName, token);
+    await deleteAttemptedPendingDrafts(owner, repoName, token);
     return;
   }
 
@@ -246,6 +261,7 @@ export async function main() {
   }
   const name = process.env.GITHUB_RELEASE_NAME || defaultReleaseName();
   const tag_name = resolveReleaseTag(process.env.GITHUB_RELEASE_TAG);
+  await markPublicationAttempted(owner, repoName, token, tag_name, published);
   const prerelease = published.every(p => String(p.version).includes('-'));
   const target_commitish = process.env.GITHUB_SHA || undefined;
 
@@ -281,9 +297,11 @@ export async function main() {
     `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
   );
   await acknowledgePublication(published, skippedPending);
+  await deleteAttemptedPendingDrafts(owner, repoName, token);
   await syncPendingDrafts(owner, repoName, token, skippedPending);
   await cleanupRecoveryAfterDrafts(skippedPending);
-  await deleteConfirmedPendingDrafts(owner, repoName, token);
+  await deleteSettledConfirmedDrafts(owner, repoName, token);
+  await deleteAttemptedPendingDrafts(owner, repoName, token);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

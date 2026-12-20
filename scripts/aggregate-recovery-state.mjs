@@ -1,5 +1,6 @@
-import { githubJson } from './aggregate-github-releases.mjs';
+import { deleteRelease, githubJson, listReleases } from './aggregate-github-releases.mjs';
 import {
+  confirmedPendingAggregateDrafts,
   isRecoveryRef,
   RECOVERY_REF,
   unionPublishedPackages,
@@ -10,6 +11,7 @@ import {
   writeAdditionalRecoveryRecord,
   writeRecoveryRecord,
 } from './aggregate-recovery-refs.mjs';
+import { parsePendingAggregateMarker } from './aggregate-release-body.mjs';
 
 /**
  * @param {string} owner
@@ -117,12 +119,17 @@ export async function deleteRecoveryRecordsPendingFirst(
     ) {
       continue;
     }
-    const pendingHeldElsewhere = (record.packages || []).every(pkg =>
-      afterConfirmations.some(
-        other =>
-          (other.name !== record.name || other.sha !== record.sha) &&
-          (other.packages || []).some(item => packageKey(item) === packageKey(pkg)),
-      ),
+    const confirmedKeys = new Set(
+      afterConfirmations.flatMap(other => (other.confirmedPackages || []).map(packageKey)),
+    );
+    const pendingHeldElsewhere = (record.packages || []).every(
+      pkg =>
+        confirmedKeys.has(packageKey(pkg)) ||
+        afterConfirmations.some(
+          other =>
+            (other.name !== record.name || other.sha !== record.sha) &&
+            (other.packages || []).some(item => packageKey(item) === packageKey(pkg)),
+        ),
     );
     if (!pendingHeldElsewhere) continue;
     const confirmationHeldElsewhere = (record.confirmedPackages || []).every(
@@ -138,6 +145,30 @@ export async function deleteRecoveryRecordsPendingFirst(
     );
     if (!confirmationHeldElsewhere) continue;
     await deleteOwnedRecoveryRef(owner, repoName, token, record.name, record.sha);
+  }
+}
+
+/**
+ * Delete confirmed drafts only when no pending recovery copy still needs them.
+ * If recovery refs cannot be read, keep every confirmation.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ */
+export async function deleteSettledConfirmedDrafts(owner, repoName, token) {
+  let records;
+  try {
+    records = await readRecoveryRecords(owner, repoName, token);
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  const pendingKeys = new Set(records.flatMap(record => (record.packages || []).map(packageKey)));
+  const releases = await listReleases(owner, repoName, token);
+  for (const draft of confirmedPendingAggregateDrafts(releases)) {
+    const packages = parsePendingAggregateMarker(draft.body) || [];
+    if (packages.some(pkg => pendingKeys.has(packageKey(pkg)))) continue;
+    await deleteRelease(owner, repoName, token, draft.id);
   }
 }
 

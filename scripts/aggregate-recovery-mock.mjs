@@ -1,6 +1,6 @@
 /**
  * In-memory Git Data API used by recovery-ref tests.
- * @param {{ failMatchingRefs?: boolean, failMatchingRefsAfter?: number, failGitWrites?: boolean, failReleaseDelete?: boolean, failDeleteRef?: string, releases?: 'fail' | object[] }} [options]
+ * @param {{ failMatchingRefs?: boolean, failMatchingRefsAfter?: number, failGitWrites?: boolean, loseCreateResponse?: boolean, failReleaseDelete?: boolean, failDeleteRef?: string, releases?: 'fail' | object[] }} [options]
  */
 export function createRecoveryGitMock(options = {}) {
   /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, refs: Map<string, string>, createdReleases: object[] }} */
@@ -46,6 +46,9 @@ export function createRecoveryGitMock(options = {}) {
         };
         store.createdReleases.push(created);
         options.releases.push(created);
+        if (options.loseCreateResponse && !payload.draft) {
+          return new Response('not json', { status: 201 });
+        }
         return json(201, created);
       }
       const releaseId = /\/releases\/(\d+)$/.exec(path);

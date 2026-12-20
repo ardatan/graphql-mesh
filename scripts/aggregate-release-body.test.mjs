@@ -134,6 +134,11 @@ test('clipReleaseBody closes a list-item fence at the opener indent', () => {
   assert.doesNotMatch(beforeNotice, /\n```\n/);
 });
 
+test('closeOpenFence does not reopen a fence that started on the list marker line', () => {
+  const content = ['- ```js', '  const x = 1;', '  ```'].join('\n');
+  assert.equal(closeOpenFence(content), content);
+});
+
 test('closeOpenFence closes a fence left open at the end of a changelog entry', () => {
   assert.equal(closeOpenFence('note\n\n```js\nconst x = 1;'), 'note\n\n```js\nconst x = 1;\n```');
   assert.equal(

@@ -200,6 +200,40 @@ export function confirmedPendingAggregateMarker(published) {
 }
 
 /**
+ * Record that a create request was sent for this tag and package set.
+ * @param {string} tag
+ * @param {{ name: string, version: string }[]} published
+ */
+export function attemptedPendingAggregateMarker(tag, published) {
+  const key = pendingAggregateMarker(published).slice(
+    '<!-- mesh-pending-aggregate:'.length,
+    -' -->'.length,
+  );
+  return `<!-- mesh-pending-aggregate-attempted:${tag}:${key} -->`;
+}
+
+/**
+ * @param {string | null | undefined} body
+ * @returns {{ tag: string, packages: { name: string, version: string }[] } | null}
+ */
+export function parseAttemptedPendingAggregate(body) {
+  const match = /^<!--\s*mesh-pending-aggregate-attempted:(release-\d+):([^>]*?)\s*-->/.exec(
+    String(body || '').trimStart(),
+  );
+  if (!match) return null;
+  const packages = match[2]
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean)
+    .map(key => {
+      const at = key.lastIndexOf('@');
+      return { name: key.slice(0, at), version: key.slice(at + 1) };
+    })
+    .filter(pkg => pkg.name && pkg.version);
+  return { tag: match[1], packages };
+}
+
+/**
  * @param {string | null | undefined} body
  * @returns {{ name: string, version: string }[] | null}
  */
