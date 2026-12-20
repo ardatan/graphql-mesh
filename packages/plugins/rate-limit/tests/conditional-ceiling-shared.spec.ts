@@ -97,6 +97,7 @@ describe('Rate Limit Plugin (shared ceiling charges)', () => {
     const siblingSettled = new Promise<void>(resolve => {
       resolveSiblingSettled = resolve;
     });
+    let failedSettlements = 0;
     let releaseSecret!: () => void;
     const secretGate = new Promise<void>(resolve => {
       releaseSecret = resolve;
@@ -135,17 +136,6 @@ describe('Rate Limit Plugin (shared ceiling charges)', () => {
           await concreteGate;
         }
         await cache.set(key, value, options);
-        // The failed sibling writes a second Node timestamp after its commit
-        // sees the filled bucket. Settlement runs after that write.
-        if (
-          firstCommitKey &&
-          key !== firstCommitKey &&
-          (key === nodeKeyA || key === nodeKeyB) &&
-          Array.isArray(value) &&
-          value.length >= 2
-        ) {
-          resolveSiblingSettled();
-        }
       },
       delete: cache.delete.bind(cache),
       getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
@@ -203,6 +193,25 @@ describe('Rate Limit Plugin (shared ceiling charges)', () => {
       ],
     });
     const { schema: s, execute, contextFactory } = getEnveloped({});
+    const secretField = (
+      s.getType('A') as {
+        getFields: () => Record<string, { resolve?: (...args: never[]) => unknown }>;
+      }
+    ).getFields().secret;
+    const enforceSecret = secretField.resolve!;
+    secretField.resolve = async (...args: never[]) => {
+      try {
+        return await enforceSecret(...args);
+      } catch (error) {
+        // The nested wrapper throws only after the failed item finishes
+        // settling its shared use.
+        if ((error as { message?: string }).message === 'node denied') {
+          failedSettlements += 1;
+          resolveSiblingSettled();
+        }
+        throw error;
+      }
+    };
     const pending = execute({
       schema: s,
       document: parse('{ nodes { secret } }'),
@@ -215,11 +224,7 @@ describe('Rate Limit Plugin (shared ceiling charges)', () => {
     await cache.set(siblingKey, [Date.now()], { ttl: 60 });
     releaseSecondCommit();
     await siblingSettled;
-    // The rejection write finishes before the failed item settles its shared
-    // use. Let that settlement run while the successful item is still held.
-    await new Promise<void>(resolve => {
-      setImmediate(resolve);
-    });
+    expect(failedSettlements).toBe(1);
     releaseConcrete();
     releaseSecret();
     const first = await pending;

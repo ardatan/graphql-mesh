@@ -101,7 +101,8 @@ export async function dropPendingIndex(cache: KeyValueCache, cacheKey: string, p
     await cache.removeSetMembers(indexKey, [pendingId]);
     const remaining = await cache.getSetMembers(indexKey);
     if (remaining.length === 0) {
-      await cache.delete(indexKey);
+      // Do not delete the set. Another instance can add a pending id after
+      // this empty read, and a delete would drop that id.
       return;
     }
     // Keep the set until every remaining pending record can still expire.

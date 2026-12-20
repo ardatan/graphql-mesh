@@ -103,6 +103,122 @@ describe('Rate Limit Plugin (pending index)', () => {
     expect(await wrapped.getSetMembers(`${nodeKey}:pending-index`)).toHaveLength(0);
   });
 
+  it('keeps a pending id added while another instance drops the last index member', async () => {
+    using cache = new InMemoryLRUCache();
+    const nodeKey = await rateLimitCacheKey('drop-race', 'Query.foo');
+    const members = new Map<string, Set<string>>();
+    let releaseEmptyRead!: () => void;
+    const emptyReadGate = new Promise<void>(resolve => {
+      releaseEmptyRead = resolve;
+    });
+    let sawEmptyRead!: () => void;
+    const emptyRead = new Promise<void>(resolve => {
+      sawEmptyRead = resolve;
+    });
+    let pauseEmptyRead = false;
+    let removedMember = false;
+    const wrapped = {
+      get: cache.get.bind(cache),
+      set: cache.set.bind(cache),
+      delete: async (key: string) => {
+        members.delete(key);
+        return cache.delete(key);
+      },
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+      addSetMembers: async (key: string, next: Iterable<string>) => {
+        const current = members.get(key) ?? new Set<string>();
+        for (const member of next) {
+          current.add(member);
+        }
+        members.set(key, current);
+      },
+      getSetMembers: async (key: string) => {
+        const current = [...(members.get(key) ?? [])];
+        if (
+          pauseEmptyRead &&
+          removedMember &&
+          key === `${nodeKey}:pending-index` &&
+          current.length === 0
+        ) {
+          pauseEmptyRead = false;
+          sawEmptyRead();
+          await emptyReadGate;
+        }
+        return current;
+      },
+      removeSetMembers: async (key: string, next: Iterable<string>) => {
+        const current = members.get(key);
+        if (!current) {
+          return;
+        }
+        for (const member of next) {
+          current.delete(member);
+        }
+        removedMember = true;
+      },
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as unknown as InMemoryLRUCache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'drop-race',
+              message: 'foo denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    pauseEmptyRead = true;
+    const first = execute({
+      schema: s,
+      document: parse('{ foo }'),
+      contextValue: await contextFactory(),
+    });
+    await emptyRead;
+    const stamp = Date.now();
+    await cache.set(nodeKey, [stamp, stamp + 1], { ttl: 60 });
+    await cache.set(
+      `${nodeKey}:pending:peer`,
+      {
+        receipt: {
+          cacheKey: nodeKey,
+          bucket: 'drop-race',
+          windowMs: 60_000,
+          timestamp: stamp + 1,
+          cost: 1,
+          pendingId: 'peer',
+        },
+        expiresAt: Date.now() - 1,
+      },
+      { ttl: 60 },
+    );
+    members.set(`${nodeKey}:pending-index`, new Set(['peer']));
+    releaseEmptyRead();
+    expect(await first).toEqual({ data: { foo: 'bar' } });
+    expect(await wrapped.getSetMembers(`${nodeKey}:pending-index`)).toEqual(['peer']);
+    const recovered = await execute({
+      schema: s,
+      document: parse('{ foo }'),
+      contextValue: await contextFactory(),
+    });
+    expect(recovered.errors?.[0]?.message).toBe('foo denied');
+    expect(await cache.get(`${nodeKey}:pending:peer`)).toBeUndefined();
+    expect(await effectiveBucket(cache, nodeKey)).toHaveLength(2);
+  });
+
   it('keeps a failed refund recoverable after the request ends', async () => {
     using cache = new InMemoryLRUCache();
     const aKey = await rateLimitCacheKey('a-bucket', 'A.secret');

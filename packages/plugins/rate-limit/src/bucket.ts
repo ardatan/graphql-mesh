@@ -48,8 +48,23 @@ export function createRateLimiter(
   getStore?: (context: unknown) => { pendingReceipts: RateLimitChargeReceipt[] } | undefined,
 ): RateLimitLimiter {
   const pendingBuckets = new Map<string, Promise<string | undefined>>();
+  // Successful charges whose cache finalization failed. Recovery on this
+  // limiter must not refund them if the cache later accepts reads again.
+  const unpersistedFinalizations = new Map<string, number>();
   // One duck-type: Redis needs Lua for cross-instance atomicity; get/set over-admits there.
   const useRedis = isRedisCacheBackend(cache);
+
+  const rememberUnpersistedFinalization = (receipts: readonly RateLimitChargeReceipt[]) => {
+    for (const receipt of receipts) {
+      if (!receipt.pendingId || receipt.refunded || receipt.refundFailed || !receipt.finalized) {
+        continue;
+      }
+      unpersistedFinalizations.set(
+        pendingCacheKey(receipt.cacheKey, receipt.pendingId),
+        Date.now() + Math.max(receipt.windowMs, PENDING_LEASE_MS),
+      );
+    }
+  };
 
   function enqueue<T>(bucket: string, run: () => Promise<T>): Promise<T> {
     const previous = pendingBuckets.get(bucket) ?? Promise.resolve(undefined);
@@ -186,6 +201,25 @@ export function createRateLimiter(
             }
           | undefined;
         const finalizedMarker = await cache.get(pendingFinalizedKey(key, pendingId));
+        const rememberedUntil = unpersistedFinalizations.get(pendingKey);
+        if (rememberedUntil != null && rememberedUntil <= Date.now()) {
+          unpersistedFinalizations.delete(pendingKey);
+        }
+        if (rememberedUntil != null && rememberedUntil > Date.now()) {
+          // The cache could not record finalization. Persist the marker now
+          // that reads work again, and keep the successful charge either way.
+          try {
+            await cache.set(pendingFinalizedKey(key, pendingId), true, {
+              ttl: Math.max(
+                (stored?.receipt?.windowMs ?? PENDING_LEASE_MS) / 1000,
+                PENDING_LEASE_MS / 1000,
+              ),
+            });
+          } catch {
+            // The local record still protects this limiter's next recovery.
+          }
+          continue;
+        }
         if (
           !stored?.receipt ||
           stored.finalized ||
@@ -312,9 +346,23 @@ export function createRateLimiter(
   checkRateLimit.refund = receipt =>
     enqueue(receipt.bucket, () => refundSettledCharge(cache, useRedis, receipt));
 
-  checkRateLimit.releasePending = receipts => releasePendingReceipts(cache, receipts);
+  checkRateLimit.releasePending = async receipts => {
+    try {
+      await releasePendingReceipts(cache, receipts);
+    } catch (error) {
+      rememberUnpersistedFinalization(receipts);
+      throw error;
+    }
+  };
 
-  checkRateLimit.finalizePending = receipts => finalizePendingReceipts(cache, receipts);
+  checkRateLimit.finalizePending = async receipts => {
+    try {
+      await finalizePendingReceipts(cache, receipts);
+    } catch (error) {
+      rememberUnpersistedFinalization(receipts);
+      throw error;
+    }
+  };
 
   checkRateLimit.refreshPending = async receipts => {
     for (const receipt of receipts) {

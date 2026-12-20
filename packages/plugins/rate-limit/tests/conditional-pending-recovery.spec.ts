@@ -352,4 +352,80 @@ describe('Rate Limit Plugin (pending recovery)', () => {
       consoleError.mockRestore();
     }
   });
+
+  it('does not refund a successful charge after every finalization write failed', async () => {
+    using cache = new InMemoryLRUCache();
+    const windowMs = 120_000;
+    const fooKey = await rateLimitCacheKey('finalize-all-failed', 'Query.foo', windowMs);
+    const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+    let writesBlocked = true;
+    const wrapped = {
+      get: async (key: string) => {
+        const value = await cache.get(key);
+        return value == null ? value : clone(value);
+      },
+      set: async (key: string, value: unknown, options?: { ttl?: number }) => {
+        if (
+          writesBlocked &&
+          key.startsWith(`${fooKey}:pending:`) &&
+          (key.endsWith(':finalized') || (value as { finalized?: boolean } | undefined)?.finalized)
+        ) {
+          throw new Error('finalize failed');
+        }
+        await cache.set(key, clone(value), options);
+      },
+      delete: async (key: string) => {
+        if (writesBlocked && key.startsWith(`${fooKey}:pending:`)) {
+          return false;
+        }
+        return cache.delete(key);
+      },
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'foo' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as unknown as InMemoryLRUCache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: windowMs,
+              identifier: 'finalize-all-failed',
+              message: 'foo denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ foo }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({ data: { foo: 'foo' } });
+    const pending = (await cache.getKeysByPrefix(`${fooKey}:pending:`)).filter(
+      pendingKey => !pendingKey.endsWith(':finalized'),
+    );
+    expect(pending).toHaveLength(1);
+    const stored = (await cache.get(pending[0]!)) as { expiresAt: number; finalized?: boolean };
+    expect(stored.finalized).toBeUndefined();
+    await cache.set(pending[0]!, { ...stored, expiresAt: Date.now() - 1 }, { ttl: 120 });
+    writesBlocked = false;
+    const recovered = await execute({
+      schema: s,
+      document: parse('{ foo }'),
+      contextValue: await contextFactory(),
+    });
+    expect(recovered.errors?.[0]?.message).toBe('foo denied');
+    expect(await cache.get(`${fooKey}:refunds`)).toBeUndefined();
+  });
 });
