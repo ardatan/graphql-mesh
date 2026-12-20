@@ -11,7 +11,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLTypeResolver,
 } from 'graphql';
-import type { RateLimitChargeReceipt } from './bucket.js';
+import type { RateLimitChargeReceipt } from './bucket-types.js';
 
 export type ContextOnlyState = {
   admitted: Set<string>;

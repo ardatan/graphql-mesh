@@ -13,13 +13,8 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
-import {
-  getBucketKey,
-  parseWindowMs,
-  rateLimitCallCost,
-  type RateLimitChargeReceipt,
-  type RateLimitLimiter,
-} from './bucket.js';
+import { getBucketKey, parseWindowMs, rateLimitCallCost } from './bucket-identity.js';
+import type { RateLimitChargeReceipt, RateLimitLimiter } from './bucket-types.js';
 import {
   rateLimitStateFromContext,
   responsePathFromInfo,

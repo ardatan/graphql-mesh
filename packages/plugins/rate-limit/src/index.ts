@@ -19,13 +19,9 @@ import {
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
 import type { MeshPlugin } from '@graphql-mesh/types';
 import { coerceGetVariableValuesResult } from '@graphql-tools/utils';
-import {
-  createRateLimiter,
-  getBucketKey,
-  parseWindowMs,
-  rateLimitCallCost,
-  type RateLimitChargeReceipt,
-} from './bucket.js';
+import { getBucketKey, parseWindowMs, rateLimitCallCost } from './bucket-identity.js';
+import type { RateLimitChargeReceipt } from './bucket-types.js';
+import { createRateLimiter } from './bucket.js';
 import { createRateLimitConfigGetter } from './directive-adapter.js';
 import { getExecutionDocument, RateLimitExpansionError } from './execution-document.js';
 import {
