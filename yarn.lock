@@ -9523,13 +9523,13 @@ __metadata:
     "@graphql-tools/stitch": "npm:10.3.2"
     "@graphql-tools/stitching-directives": "npm:4.1.1"
     "@graphql-tools/utils": "npm:12.0.4"
-    graphql: "npm:16.14.0"
+    graphql: "npm:17.1.0"
     ioredis: "npm:5.11.1"
     tslib: "npm:2.8.1"
   peerDependencies:
     "@graphql-hive/gateway-runtime": ^2.10.7
     "@graphql-tools/utils": ^12.0.4
-    graphql: ^16.0.0
+    graphql: ^16.0.0 || ^17.0.0
     ioredis: ^5.11.1
   peerDependenciesMeta:
     ioredis:

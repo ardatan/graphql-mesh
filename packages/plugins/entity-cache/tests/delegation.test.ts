@@ -1,5 +1,5 @@
 import { execute, parse, type GraphQLSchema } from 'graphql';
-import { LegacyLogger, Logger } from '@graphql-hive/logger';
+import { Logger } from '@graphql-hive/logger';
 import { handleResolveToDirectives, wrapExecutorWithHooks } from '@graphql-mesh/fusion-runtime';
 import { getInContextSDK } from '@graphql-mesh/utils';
 import { makeExecutableSchema } from '@graphql-tools/schema';
@@ -10,7 +10,6 @@ import { createEntityCache, type EntityRule } from '../src/index.js';
 import { createMemoryEntityStore } from '../src/memory-store.js';
 
 const log = new Logger({ level: false });
-const logger = LegacyLogger.from(log);
 function hook(
   executor: any,
   schema: GraphQLSchema,
@@ -23,7 +22,7 @@ function hook(
     onSubgraphExecuteHooks: [cache.plugin.onSubgraphExecute!],
     getSubgraphSchema: () => schema,
     transportEntryMap: {},
-    transportContext: { log, logger },
+    transportContext: { log },
     instrumentation: () => undefined,
   });
 }
@@ -88,10 +87,9 @@ describe('entity cache through Mesh and Hive delegation', () => {
     const typeDefs = handleResolveToDirectives(
       '',
       `extend type Offer { metadata: Equipment @resolveTo(sourceName: "Assets", sourceTypeName: "Query", sourceFieldName: "equipmentMetadata", keyField: "assetTag", keysArg: "tags") }`,
-      resolvers,
     );
     const unified = stitchSchemas({ subschemas: sources, typeDefs, resolvers });
-    const sdk = getInContextSDK(unified, sources as any, logger, []);
+    const sdk = getInContextSDK(unified, sources as any, log, []);
     const document = parse(
       'query($vendor:ID!){ offers(vendor:$vendor){ price stock metadata { description } } }',
     );
@@ -120,7 +118,7 @@ describe('entity cache through Mesh and Hive delegation', () => {
   it('reuses entity rows through real stitching @merge directive batching', async () => {
     const directives = stitchingDirectives();
     const inventory = makeExecutableSchema({
-      typeDefs: `${directives.stitchingDirectivesTypeDefs} type Equipment @key(selectionSet: "{ assetTag }") { assetTag: ID! stock: Int } type Query { equipment: [Equipment!]! }`,
+      typeDefs: `${directives.allStitchingDirectivesTypeDefs} type Equipment @key(selectionSet: "{ assetTag }") { assetTag: ID! stock: Int } type Query { equipment: [Equipment!]! }`,
       resolvers: {
         Query: {
           equipment: () => [
@@ -131,7 +129,7 @@ describe('entity cache through Mesh and Hive delegation', () => {
       },
     });
     const metadata = makeExecutableSchema({
-      typeDefs: `${directives.stitchingDirectivesTypeDefs} type Equipment @key(selectionSet: "{ assetTag }") { assetTag: ID! description: String } type Query { equipmentMetadata(tags: [ID!]!): [Equipment] @merge(keyField: "assetTag") }`,
+      typeDefs: `${directives.allStitchingDirectivesTypeDefs} type Equipment @key(selectionSet: "{ assetTag }") { assetTag: ID! description: String } type Query { equipmentMetadata(tags: [ID!]!): [Equipment] @merge(keyField: "assetTag") }`,
       resolvers: {
         Query: {
           equipmentMetadata: (_r, { tags }) =>

@@ -62,7 +62,7 @@
   "peerDependencies": {
     "@graphql-hive/gateway-runtime": "^2.10.7",
     "@graphql-tools/utils": "^12.0.4",
-    "graphql": "^16.0.0",
+    "graphql": "^16.0.0 || ^17.0.0",
     "ioredis": "^5.11.1"
   },
   "peerDependenciesMeta": {
@@ -83,7 +83,7 @@
     "@graphql-tools/stitch": "10.3.2",
     "@graphql-tools/stitching-directives": "4.1.1",
     "@graphql-tools/utils": "12.0.4",
-    "graphql": "16.14.0",
+    "graphql": "17.1.0",
     "ioredis": "5.11.1"
   },
   "publishConfig": {

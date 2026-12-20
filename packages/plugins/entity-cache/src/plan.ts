@@ -114,10 +114,15 @@ export function planEntityBatch(
     request.variables ?? {},
   );
   if (coerced.errors) return null;
-  const variables = coerced.coerced;
+  // graphql 16 returns the coerced map as `coerced`. graphql 17 returns an object as
+  // `variableValues` whose `coerced` is that map and which getArgumentValues takes whole.
+  const result = coerced as any;
+  const isV17 = 'variableValues' in result;
+  const variableValues = isV17 ? result.variableValues : result.coerced;
+  const variables: Record<string, unknown> = isV17 ? variableValues.coerced : variableValues;
   let args: Record<string, unknown>;
   try {
-    args = getArgumentValues(definition, field, variables);
+    args = getArgumentValues(definition, field, variableValues);
   } catch {
     return null;
   }

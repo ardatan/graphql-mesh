@@ -673,7 +673,10 @@ describe('generic delegated entity cache', () => {
     const dated = buildSchema(
       'scalar Instant type Person { id: ID! label: String } type Query { people(ids:[ID!]!,asOf:Instant!): [Person] }',
     );
-    (dated.getType('Instant') as GraphQLScalarType).parseValue = value => new Date(String(value));
+    Object.assign(dated.getType('Instant') as GraphQLScalarType, {
+      parseValue: (value: unknown) => new Date(String(value)),
+      coerceInputValue: (value: unknown) => new Date(String(value)),
+    });
     const rule: EntityRule = {
       source: 'Directory',
       field: 'people',
@@ -715,9 +718,15 @@ describe('generic delegated entity cache', () => {
         'scalar Token type Person { id: ID! label(style:Token): String } type Query { people(ids:[ID!]!,style:Token): [Person] }',
       );
       const scalar = token.getType('Token') as GraphQLScalarType;
-      scalar.parseValue = value => `variable:${value}`;
+      Object.assign(scalar, {
+        parseValue: (value: unknown) => `variable:${value}`,
+        coerceInputValue: (value: unknown) => `variable:${value}`,
+      });
       scalar.serialize = value => `output:${value}`;
-      scalar.parseLiteral = node => `literal:${(node as any).value}`;
+      Object.assign(scalar, {
+        parseLiteral: (node: any) => `literal:${node.value}`,
+        coerceInputLiteral: (node: any) => `literal:${node.value}`,
+      });
       const rule: EntityRule = {
         source: 'Directory',
         field: 'people',

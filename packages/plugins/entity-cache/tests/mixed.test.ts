@@ -30,7 +30,10 @@ function fixture() {
       userProfiles(id:ID!,token:PrivateToken):[Profile] criticalProfile:Profile!
     } type Mutation { updateProduct:Product }`);
   const scalar = schema.getType('PrivateToken') as any;
-  scalar.parseValue = (value: string) => 'private:' + value;
+  Object.assign(scalar, {
+    parseValue: (value: string) => 'private:' + value,
+    coerceInputValue: (value: string) => 'private:' + value,
+  });
   scalar.parseLiteral = (node: any) => 'literal:' + node.value;
   const db = new Map([
     ['a', 'Apple'],
