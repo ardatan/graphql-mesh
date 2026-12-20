@@ -19,6 +19,7 @@ import {
   parseFenceLine,
   parsePendingAggregateMarker,
   parseRecoveryRecord,
+  parseRecoveryRecordState,
   pendingAggregateDrafts,
   pendingAggregateMarker,
   pendingPackagesFromReleases,
@@ -727,11 +728,20 @@ test('pending drafts keep unavailable versions and union lookup-failure records'
     { name: '@a/pkg', version: '1.0.0' },
   ]);
   assert.deepEqual(parseRecoveryRecord('not json'), []);
+  const mixed = parseRecoveryRecordState(
+    recoveryRecordBody([{ name: '@missing/pkg', version: '9.9.9' }], false, [
+      { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+    ]),
+  );
+  assert.deepEqual(mixed.packages, [{ name: '@missing/pkg', version: '9.9.9' }]);
+  assert.deepEqual(mixed.confirmedPackages, [
+    { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+  ]);
 });
 
 /**
  * In-memory Git Data API used by recovery-ref tests.
- * @param {{ failMatchingRefs?: boolean, failGitWrites?: boolean, releases?: 'fail' | object[] }} [options]
+ * @param {{ failMatchingRefs?: boolean, failMatchingRefsAfter?: number, failGitWrites?: boolean, failReleaseDelete?: boolean, releases?: 'fail' | object[] }} [options]
  */
 function createRecoveryGitMock(options = {}) {
   /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, refs: Map<string, string>, createdReleases: object[] }} */
@@ -788,6 +798,9 @@ function createRecoveryGitMock(options = {}) {
         return json(200, release);
       }
       if (releaseId && method === 'DELETE') {
+        if (options.failReleaseDelete) {
+          return new Response('draft delete unavailable', { status: 503 });
+        }
         const index = options.releases.findIndex(item => item.id === Number(releaseId[1]));
         if (index >= 0) options.releases.splice(index, 1);
         return new Response(null, { status: 204 });
@@ -823,6 +836,12 @@ function createRecoveryGitMock(options = {}) {
       if (options.failMatchingRefs && matchingRefReads === 1) {
         return new Response('recovery ref unavailable', { status: 503 });
       }
+      if (
+        options.failMatchingRefsAfter != null &&
+        matchingRefReads > options.failMatchingRefsAfter
+      ) {
+        return new Response('recovery ref unavailable', { status: 503 });
+      }
       return json(
         200,
         [...store.refs.entries()].map(([name, sha]) => ({
@@ -849,6 +868,7 @@ function createRecoveryGitMock(options = {}) {
     if (method === 'POST' && path.endsWith('/git/refs')) {
       const payload = JSON.parse(String(init.body));
       const name = String(payload.ref || '').replace(/^refs\//, '');
+      if (store.refs.has(name)) return json(422, { message: 'Reference already exists' });
       store.refs.set(name, payload.sha);
       return json(201, { ref: payload.ref });
     }
@@ -1160,6 +1180,127 @@ test('confirmed recovery record suppresses a leftover pending draft after withdr
       if (value == null) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+function seedRecoveryRecord(store, refName, sha, body) {
+  store.blobs.set(`blob-${sha}`, body);
+  store.trees.set(`tree-${sha}`, [{ path: 'pending-aggregate.json', sha: `blob-${sha}` }]);
+  store.commits.set(sha, `tree-${sha}`);
+  store.refs.set(refName, sha);
+}
+
+test('skipped version stays pending after confirmation sync fails', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const releases = [];
+  const options = { releases, failMatchingRefsAfter: 1 };
+  const { fetchImpl } = createRecoveryGitMock(options);
+  globalThis.fetch = fetchImpl;
+  const published = { name: '@graphql-mesh/compose-cli', version: '2.0.0' };
+  const skipped = { name: '@mesh-test/missing-notes', version: '9.9.9' };
+
+  try {
+    await writeRecoveryRecord('ardatan', 'graphql-mesh', 'token', [published, skipped]);
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = '[]';
+    process.env.GITHUB_RELEASE_TAG = 'release-4';
+    process.env.GITHUB_RELEASE_NAME = 'Skipped recovery';
+    await assert.rejects(() => main(), /recovery ref unavailable|GitHub .* 503/);
+    assert.equal(releases.filter(release => !release.draft).length, 1);
+    options.failMatchingRefsAfter = undefined;
+    await main();
+    const pending = releases.find(
+      release => release.draft && release.tag_name === 'mesh-pending-aggregate',
+    );
+    assert.deepEqual(parsePendingAggregateMarker(pending?.body), [skipped]);
+    assert.deepEqual(await readRecoveryRecord('ardatan', 'graphql-mesh', 'token'), [skipped]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('no-op cleanup keeps a confirmed recovery ref when draft deletion fails', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+  };
+  const releases = [
+    {
+      id: 9,
+      tag_name: 'mesh-pending-aggregate',
+      draft: true,
+      body: `${pendingAggregateMarker([{ name: '@graphql-mesh/compose-cli', version: '2.0.0' }])}\n`,
+      html_url: 'https://example.test/pending',
+    },
+  ];
+  const options = { releases, failReleaseDelete: true };
+  const { store, fetchImpl } = createRecoveryGitMock(options);
+  globalThis.fetch = fetchImpl;
+
+  try {
+    seedRecoveryRecord(
+      store,
+      'heads/mesh-aggregate-recovery',
+      'commit-confirmed',
+      recoveryRecordBody([{ name: '@graphql-mesh/compose-cli', version: '2.0.0' }], true),
+    );
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = '[]';
+    await assert.rejects(() => main(), /delete pending Release 503/);
+    assert.equal(store.refs.get('heads/mesh-aggregate-recovery'), 'commit-confirmed');
+    assert.equal(releases.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('recovery write does not replace a recovery ref that already moved', async () => {
+  const originalFetch = globalThis.fetch;
+  const { store, fetchImpl } = createRecoveryGitMock({ releases: [] });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    const batchA = [{ name: '@a/pkg', version: '1.0.0' }];
+    const batchB = [{ name: '@b/pkg', version: '2.0.0' }];
+    const batchC = [{ name: '@c/pkg', version: '3.0.0' }];
+    await writeRecoveryRecord('ardatan', 'graphql-mesh', 'token', batchA);
+    seedRecoveryRecord(
+      store,
+      'heads/mesh-aggregate-recovery',
+      'commit-concurrent',
+      recoveryRecordBody(batchC),
+    );
+    await writeRecoveryRecord('ardatan', 'graphql-mesh', 'token', batchB);
+    assert.equal(store.refs.get('heads/mesh-aggregate-recovery'), 'commit-concurrent');
+    assert.deepEqual(
+      (await readRecoveryRecord('ardatan', 'graphql-mesh', 'token'))
+        .map(pkg => `${pkg.name}@${pkg.version}`)
+        .sort(),
+      ['@b/pkg@2.0.0', '@c/pkg@3.0.0'],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
