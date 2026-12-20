@@ -731,7 +731,7 @@ test('pending drafts keep unavailable versions and union lookup-failure records'
 
 /**
  * In-memory Git Data API used by recovery-ref tests.
- * @param {{ failMatchingRefs?: boolean, releases?: 'fail' | object[] }} [options]
+ * @param {{ failMatchingRefs?: boolean, failGitWrites?: boolean, releases?: 'fail' | object[] }} [options]
  */
 function createRecoveryGitMock(options = {}) {
   /** @type {{ blobs: Map<string, string>, trees: Map<string, { path: string, sha: string }[]>, commits: Map<string, string>, refs: Map<string, string>, createdReleases: object[] }} */
@@ -795,6 +795,9 @@ function createRecoveryGitMock(options = {}) {
       return json(500, { message: `unexpected release ${method}` });
     }
     if (method === 'POST' && path.endsWith('/git/blobs')) {
+      if (options.failGitWrites) {
+        return new Response('git data unavailable', { status: 503 });
+      }
       const payload = JSON.parse(String(init.body));
       const sha = `blob-${nextId++}`;
       store.blobs.set(sha, payload.content);
@@ -922,16 +925,124 @@ test('main keeps an unread recovery batch when a later publish cannot read it', 
     process.env.GITHUB_RELEASE_NAME = 'Recovery test';
     await main();
     assert.equal(store.createdReleases.filter(release => !release.draft).length, 1);
-    assert.deepEqual(
-      (await readRecoveryRecord('ardatan', 'graphql-mesh', 'token'))
-        .map(pkg => `${pkg.name}@${pkg.version}`)
-        .sort(),
-      ['@a/pkg@1.0.0', '@graphql-mesh/compose-cli@2.0.0'],
-    );
+    assert.deepEqual(await readRecoveryRecord('ardatan', 'graphql-mesh', 'token'), batchA);
     assert.ok([...store.refs.keys()].some(name => name === 'heads/mesh-aggregate-recovery'));
-    assert.ok(
+    assert.equal(
       [...store.refs.keys()].some(name => name.startsWith('heads/mesh-aggregate-recovery-')),
+      false,
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('main publishes when recovery-ref writes fail and pending drafts still work', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const releases = [];
+  const { store, fetchImpl } = createRecoveryGitMock({ failGitWrites: true, releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([
+      { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+    ]);
+    process.env.GITHUB_RELEASE_TAG = 'release-2';
+    process.env.GITHUB_RELEASE_NAME = 'Recovery write failure';
+    await main();
+    assert.equal(store.createdReleases.filter(release => release.draft).length, 1);
+    assert.equal(store.createdReleases.filter(release => !release.draft).length, 1);
+    assert.equal(store.refs.size, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('recovery cleanup leaves a matching branch that has no recovery record', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+  };
+  const releases = [];
+  const { store, fetchImpl } = createRecoveryGitMock({ releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    store.blobs.set('blob-foreign', 'not a recovery record');
+    store.trees.set('tree-foreign', [{ path: 'README.md', sha: 'blob-foreign' }]);
+    store.commits.set('commit-foreign', 'tree-foreign');
+    store.refs.set('heads/mesh-aggregate-recovery-notes', 'commit-foreign');
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = '[]';
+    await main();
+    assert.equal(store.refs.get('heads/mesh-aggregate-recovery-notes'), 'commit-foreign');
+    assert.equal(store.createdReleases.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('confirmed recovery record does not republish a withdrawn aggregate', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_TOKEN: process.env.GH_TOKEN,
+    PUBLISHED_PACKAGES: process.env.PUBLISHED_PACKAGES,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RELEASE_TAG: process.env.GITHUB_RELEASE_TAG,
+    GITHUB_RELEASE_NAME: process.env.GITHUB_RELEASE_NAME,
+  };
+  const releases = [];
+  const { store, fetchImpl } = createRecoveryGitMock({ releases });
+  globalThis.fetch = fetchImpl;
+
+  try {
+    process.env.GITHUB_TOKEN = 'token';
+    process.env.GITHUB_REPOSITORY = 'ardatan/graphql-mesh';
+    process.env.PUBLISHED_PACKAGES = JSON.stringify([
+      { name: '@graphql-mesh/compose-cli', version: '2.0.0' },
+    ]);
+    process.env.GITHUB_RELEASE_TAG = 'release-3';
+    process.env.GITHUB_RELEASE_NAME = 'Confirmed recovery';
+    await main();
+    assert.equal(releases.filter(release => !release.draft).length, 1);
+    releases.length = 0;
+    store.blobs.set(
+      'blob-confirmed',
+      recoveryRecordBody([{ name: '@graphql-mesh/compose-cli', version: '2.0.0' }], true),
+    );
+    store.trees.set('tree-confirmed', [{ path: 'pending-aggregate.json', sha: 'blob-confirmed' }]);
+    store.commits.set('commit-confirmed', 'tree-confirmed');
+    store.refs.set('heads/mesh-aggregate-recovery', 'commit-confirmed');
+    process.env.PUBLISHED_PACKAGES = '[]';
+    await main();
+    assert.equal(releases.filter(release => !release.draft).length, 0);
+    assert.equal(store.refs.has('heads/mesh-aggregate-recovery'), false);
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of Object.entries(previous)) {

@@ -205,9 +205,36 @@ export function retainedPendingPackages(published, skippedPending) {
 
 /**
  * @param {{ name: string, version: string }[]} packages
+ * @param {boolean} [confirmed]
  */
-export function recoveryRecordBody(packages) {
-  return `${JSON.stringify(unionPublishedPackages(packages), null, 2)}\n`;
+export function recoveryRecordBody(packages, confirmed = false) {
+  const normalized = unionPublishedPackages(packages);
+  if (!confirmed) return `${JSON.stringify(normalized, null, 2)}\n`;
+  return `${JSON.stringify({ packages: normalized, confirmed: true }, null, 2)}\n`;
+}
+
+/**
+ * @param {string | null | undefined} text
+ * @returns {{ packages: { name: string, version: string }[], confirmed: boolean }}
+ */
+export function parseRecoveryRecordState(text) {
+  if (!text) return { packages: [], confirmed: false };
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { packages: [], confirmed: false };
+  }
+  if (Array.isArray(parsed)) {
+    return { packages: unionPublishedPackages(parsed), confirmed: false };
+  }
+  if (parsed && Array.isArray(parsed.packages)) {
+    return {
+      packages: unionPublishedPackages(parsed.packages),
+      confirmed: parsed.confirmed === true,
+    };
+  }
+  return { packages: [], confirmed: false };
 }
 
 /**
@@ -215,15 +242,7 @@ export function recoveryRecordBody(packages) {
  * @returns {{ name: string, version: string }[]}
  */
 export function parseRecoveryRecord(text) {
-  if (!text) return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  return unionPublishedPackages(parsed);
+  return parseRecoveryRecordState(text).packages;
 }
 
 /**
@@ -749,35 +768,55 @@ async function listRecoveryRefs(owner, repoName, token) {
  * @param {string} repoName
  * @param {string} token
  * @param {string} commitSha
+ * @returns {Promise<{ owned: boolean, packages: { name: string, version: string }[], confirmed: boolean }>}
  */
 async function readRecoveryRecordFromCommit(owner, repoName, token, commitSha) {
   const commit = await githubJson(owner, repoName, token, `/git/commits/${commitSha}`);
   const treeSha = commit?.tree?.sha;
-  if (!treeSha) return [];
+  if (!treeSha) return { owned: false, packages: [], confirmed: false };
   const tree = await githubJson(owner, repoName, token, `/git/trees/${treeSha}`);
   const entry = (tree?.tree || []).find(item => item.path === 'pending-aggregate.json');
-  if (!entry?.sha) return [];
+  if (!entry?.sha) return { owned: false, packages: [], confirmed: false };
   const blob = await githubJson(owner, repoName, token, `/git/blobs/${entry.sha}`);
   const text =
     blob?.encoding === 'base64'
       ? Buffer.from(blob.content || '', 'base64').toString('utf8')
       : String(blob?.content || '');
-  return parseRecoveryRecord(text);
+  const state = parseRecoveryRecordState(text);
+  return { owned: true, ...state };
 }
 
 /**
- * Read every batch recorded outside the Releases API.
+ * Recovery refs whose commit contains a pending aggregate record.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ */
+export async function readRecoveryRecords(owner, repoName, token) {
+  const refs = await listRecoveryRefs(owner, repoName, token);
+  const records = [];
+  for (const ref of refs) {
+    const name = ref.ref.replace(/^refs\//, '');
+    const sha = ref.object.sha;
+    const state = await readRecoveryRecordFromCommit(owner, repoName, token, sha);
+    if (!state.owned) continue;
+    records.push({ name, sha, packages: state.packages, confirmed: state.confirmed });
+  }
+  return records;
+}
+
+/**
+ * Read every unconfirmed batch recorded outside the Releases API.
+ * Confirmed records are batches whose aggregate Release was already created.
  * @param {string} owner
  * @param {string} repoName
  * @param {string} token
  */
 export async function readRecoveryRecord(owner, repoName, token) {
-  const refs = await listRecoveryRefs(owner, repoName, token);
-  const groups = [];
-  for (const ref of refs) {
-    groups.push(await readRecoveryRecordFromCommit(owner, repoName, token, ref.object.sha));
-  }
-  return unionPublishedPackages(...groups);
+  const records = await readRecoveryRecords(owner, repoName, token);
+  return unionPublishedPackages(
+    ...records.filter(record => !record.confirmed).map(record => record.packages),
+  );
 }
 
 /**
@@ -786,10 +825,13 @@ export async function readRecoveryRecord(owner, repoName, token) {
  * @param {string} token
  * @param {{ name: string, version: string }[]} packages
  */
-async function createRecoveryCommit(owner, repoName, token, packages) {
+async function createRecoveryCommit(owner, repoName, token, packages, confirmed = false) {
   const blob = await githubJson(owner, repoName, token, '/git/blobs', {
     method: 'POST',
-    body: JSON.stringify({ content: recoveryRecordBody(packages), encoding: 'utf-8' }),
+    body: JSON.stringify({
+      content: recoveryRecordBody(packages, confirmed),
+      encoding: 'utf-8',
+    }),
   });
   const tree = await githubJson(owner, repoName, token, '/git/trees', {
     method: 'POST',
@@ -815,20 +857,65 @@ async function createRecoveryCommit(owner, repoName, token, packages) {
  * @param {string} refName
  * @param {{ name: string, version: string }[]} packages
  */
-async function writeRecoveryRecordToRef(owner, repoName, token, refName, packages) {
-  const sha = await createRecoveryCommit(owner, repoName, token, packages);
+async function writeRecoveryRecordToRef(
+  owner,
+  repoName,
+  token,
+  refName,
+  packages,
+  confirmed = false,
+) {
   const existing = await githubJson(owner, repoName, token, `/git/ref/${refName}`);
+  if (existing?.object?.sha) {
+    const current = await readRecoveryRecordFromCommit(owner, repoName, token, existing.object.sha);
+    if (!current.owned) {
+      throw new Error(`Ref ${refName} is not an aggregate recovery record`);
+    }
+  }
+  const sha = await createRecoveryCommit(owner, repoName, token, packages, confirmed);
   if (existing) {
     await githubJson(owner, repoName, token, `/git/refs/${refName}`, {
       method: 'PATCH',
       body: JSON.stringify({ sha, force: true }),
     });
-    return;
+    return sha;
   }
   await githubJson(owner, repoName, token, '/git/refs', {
     method: 'POST',
     body: JSON.stringify({ ref: `refs/${refName}`, sha }),
   });
+  return sha;
+}
+
+/**
+ * Delete a recovery ref only when it still points at the commit that was read
+ * and that commit still contains a recovery record.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {string} refName
+ * @param {string} expectedSha
+ */
+async function deleteOwnedRecoveryRef(owner, repoName, token, refName, expectedSha) {
+  const current = await githubJson(owner, repoName, token, `/git/ref/${refName}`);
+  if (!current?.object?.sha || current.object.sha !== expectedSha) return;
+  const state = await readRecoveryRecordFromCommit(owner, repoName, token, expectedSha);
+  if (!state.owned) return;
+  await githubJson(owner, repoName, token, `/git/refs/${refName}`, { method: 'DELETE' });
+}
+
+/**
+ * Mark an owned recovery ref confirmed when it still points at the commit read.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {{ name: string, sha: string, packages: { name: string, version: string }[], confirmed: boolean }} record
+ */
+async function confirmOwnedRecoveryRef(owner, repoName, token, record) {
+  if (record.confirmed) return record.sha;
+  const current = await githubJson(owner, repoName, token, `/git/ref/${record.name}`);
+  if (!current?.object?.sha || current.object.sha !== record.sha) return null;
+  return writeRecoveryRecordToRef(owner, repoName, token, record.name, record.packages, true);
 }
 
 /**
@@ -854,8 +941,8 @@ export async function writeAdditionalRecoveryRecord(owner, repoName, token, pack
       .toString(36)
       .slice(2, 10)}`;
     try {
-      await writeRecoveryRecordToRef(owner, repoName, token, refName, packages);
-      return refName;
+      const sha = await writeRecoveryRecordToRef(owner, repoName, token, refName, packages);
+      return { name: refName, sha };
     } catch (err) {
       if (attempt === 4) throw err;
     }
@@ -870,22 +957,61 @@ export async function writeAdditionalRecoveryRecord(owner, repoName, token, pack
  * @param {{ name: string, version: string }[]} packages
  */
 async function syncRecoveryRecord(owner, repoName, token, packages) {
-  const refs = await listRecoveryRefs(owner, repoName, token);
+  const records = await readRecoveryRecords(owner, repoName, token);
   if (packages.length === 0) {
-    for (const ref of refs) {
-      await githubJson(owner, repoName, token, `/git/refs/${ref.ref.replace(/^refs\//, '')}`, {
-        method: 'DELETE',
-      });
+    for (const record of records) {
+      await deleteOwnedRecoveryRef(owner, repoName, token, record.name, record.sha);
     }
     return;
   }
   await writeRecoveryRecord(owner, repoName, token, packages);
-  for (const ref of refs) {
-    const name = ref.ref.replace(/^refs\//, '');
-    if (name !== RECOVERY_REF) {
-      await githubJson(owner, repoName, token, `/git/refs/${name}`, { method: 'DELETE' });
+  for (const record of records) {
+    if (record.name !== RECOVERY_REF) {
+      await deleteOwnedRecoveryRef(owner, repoName, token, record.name, record.sha);
     }
   }
+}
+
+/**
+ * After a public aggregate is confirmed, mark recovery records so a later
+ * withdrawal is not republished, then keep only versions that still need notes.
+ * @param {string} owner
+ * @param {string} repoName
+ * @param {string} token
+ * @param {{ name: string, version: string }[]} skippedPending
+ * @param {{ name: string, sha: string } | null} additionalRecord
+ * @param {boolean} recoveryRecordReadable
+ */
+async function settleRecoveryAfterPublish(
+  owner,
+  repoName,
+  token,
+  skippedPending,
+  additionalRecord,
+  recoveryRecordReadable,
+) {
+  if (recoveryRecordReadable) {
+    const records = await readRecoveryRecords(owner, repoName, token);
+    for (const record of records) {
+      await confirmOwnedRecoveryRef(owner, repoName, token, record);
+    }
+    await syncRecoveryRecord(owner, repoName, token, skippedPending);
+    return;
+  }
+  if (!additionalRecord) return;
+  const remaining = skippedPending;
+  const confirmedSha = await confirmOwnedRecoveryRef(owner, repoName, token, {
+    name: additionalRecord.name,
+    sha: additionalRecord.sha,
+    packages: additionalRecord.packages,
+    confirmed: false,
+  });
+  if (!confirmedSha) return;
+  if (remaining.length === 0) {
+    await deleteOwnedRecoveryRef(owner, repoName, token, additionalRecord.name, confirmedSha);
+    return;
+  }
+  await writeRecoveryRecordToRef(owner, repoName, token, additionalRecord.name, remaining, false);
 }
 
 /**
@@ -964,6 +1090,8 @@ export async function main() {
   // remains if both the lookup and pending-draft creation fail.
   let recorded = [];
   let recoveryRecordReadable = true;
+  /** @type {{ name: string, sha: string, packages: { name: string, version: string }[] } | null} */
+  let additionalRecord = null;
   try {
     recorded = await readRecoveryRecord(owner, repoName, token);
   } catch (err) {
@@ -972,19 +1100,37 @@ export async function main() {
     console.error(err);
   }
   if (requested.length > 0) {
-    if (recoveryRecordReadable) {
-      await writeRecoveryRecord(
+    try {
+      if (recoveryRecordReadable) {
+        await writeRecoveryRecord(
+          owner,
+          repoName,
+          token,
+          unionPublishedPackages(requested, recorded),
+        );
+      } else {
+        // Keep the unread batch on its existing ref. Record this publish beside it.
+        const written = await writeAdditionalRecoveryRecord(owner, repoName, token, requested);
+        additionalRecord = { ...written, packages: requested };
+      }
+    } catch (err) {
+      // Git Data can fail after npm publish. Keep existing recovery refs and
+      // still attempt the Releases path and pending-draft persistence.
+      console.error(err);
+    }
+  }
+  const syncRecordedRecovery = async (packages, publishedConfirmed) => {
+    if (publishedConfirmed) {
+      await settleRecoveryAfterPublish(
         owner,
         repoName,
         token,
-        unionPublishedPackages(requested, recorded),
+        packages,
+        additionalRecord,
+        recoveryRecordReadable,
       );
-    } else {
-      // Keep the unread batch on its existing ref. Record this publish beside it.
-      await writeAdditionalRecoveryRecord(owner, repoName, token, requested);
+      return;
     }
-  }
-  const syncRecordedRecovery = async packages => {
     if (!recoveryRecordReadable) return;
     await syncRecoveryRecord(owner, repoName, token, packages);
   };
@@ -1038,7 +1184,7 @@ export async function main() {
   if (published.length === 0) {
     console.log('No published packages; skipping aggregate GitHub Release.');
     await syncPendingDrafts(owner, repoName, token, skippedPending);
-    await syncRecordedRecovery(skippedPending);
+    await syncRecordedRecovery(skippedPending, false);
     return;
   }
 
@@ -1050,7 +1196,7 @@ export async function main() {
       `Skipping aggregate Release; already published as ${existing.tag_name} (${existing.html_url})`,
     );
     await syncPendingDrafts(owner, repoName, token, skippedPending);
-    await syncRecordedRecovery(skippedPending);
+    await syncRecordedRecovery(skippedPending, true);
     return;
   }
 
@@ -1113,7 +1259,7 @@ export async function main() {
     `Created aggregate Release ${created.html_url} (${body.length} chars${clipped ? ', clipped' : ''})`,
   );
   await syncPendingDrafts(owner, repoName, token, skippedPending);
-  await syncRecordedRecovery(skippedPending);
+  await syncRecordedRecovery(skippedPending, true);
 }
 
 /**
