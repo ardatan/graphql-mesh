@@ -25,6 +25,7 @@ export default withGuildDocs({
       '/docs/api/interfaces/:path*': '/docs',
       '/docs/api/modules/:path*': '/docs',
       '/docs/cache': '/docs/cache/cache-introduction',
+      '/docs/features/persisted-operations': '/docs/guides/persisted-operations',
       '/docs/getting-started': '/docs/getting-started/overview',
       '/docs/getting-started/basic-example': '/docs/getting-started/your-first-mesh-gateway',
       '/docs/getting-started/combine-many-sources':
