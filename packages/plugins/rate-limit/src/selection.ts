@@ -362,7 +362,9 @@ export function createSelectionHelpers(
                   context,
                   info,
                 );
-                await recordRuntimeObjectTypes(
+                // Record each nested item on its own. Waiting for every inner
+                // item would hide a ready sibling that releases a slow one.
+                return exposeRecordedComposite(
                   schema,
                   field,
                   exposed,
@@ -371,7 +373,6 @@ export function createSelectionHelpers(
                   info,
                   itemType,
                 );
-                return exposed;
               };
               // Return the item promise itself. Awaiting it here would stop the
               // executor from pulling a later item that the first item needs.
@@ -483,6 +484,54 @@ export function createSelectionHelpers(
       current = current.ofType;
     }
     return isListType(current) ? current.ofType : current;
+  }
+
+  function exposeRecordedComposite(
+    schema: GraphQLSchema,
+    field: GraphQLField<unknown, unknown>,
+    value: unknown,
+    responsePath: ReadonlyArray<string | number>,
+    context: unknown,
+    info: GraphQLResolveInfo,
+    valueType: GraphQLOutputType,
+  ): unknown {
+    if (value != null && typeof (value as { then?: unknown }).then === 'function') {
+      const pending = Promise.resolve(value).then(
+        resolved =>
+          exposeRecordedComposite(schema, field, resolved, responsePath, context, info, valueType),
+        error => Promise.reject(error),
+      );
+      pending.catch(() => undefined);
+      return pending;
+    }
+    let current = valueType;
+    while (isNonNullType(current)) {
+      current = current.ofType;
+    }
+    if (Array.isArray(value) && isListType(current)) {
+      return value.map((item, index) =>
+        exposeRecordedComposite(
+          schema,
+          field,
+          item,
+          [...responsePath, index],
+          context,
+          info,
+          current.ofType,
+        ),
+      );
+    }
+    const pending = recordRuntimeObjectTypes(
+      schema,
+      field,
+      value,
+      responsePath,
+      context,
+      info,
+      valueType,
+    ).then(() => value);
+    pending.catch(() => undefined);
+    return pending;
   }
 
   async function recordRuntimeObjectTypes(

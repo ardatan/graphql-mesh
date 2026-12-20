@@ -163,12 +163,15 @@ export default function useMeshRateLimit({
               await refreshInFlight;
               try {
                 await checkRateLimit.releasePending(invocation.pendingReceipts);
-              } catch {
+              } catch (releaseError) {
                 // Keep the execution result. A failed delete must not leave a
                 // successful charge recoverable as an abandoned debit.
-                await checkRateLimit
-                  .finalizePending(invocation.pendingReceipts)
-                  .catch(() => undefined);
+                try {
+                  await checkRateLimit.finalizePending(invocation.pendingReceipts);
+                } catch (finalizeError) {
+                  console.error('rate-limit pending finalization failed', finalizeError);
+                }
+                console.error('rate-limit pending release failed', releaseError);
               }
             }
             if (failed) {

@@ -8,6 +8,10 @@ export function pendingCacheKey(cacheKey: string, pendingId: string): string {
   return `${cacheKey}:pending:${pendingId}`;
 }
 
+export function pendingFinalizedKey(cacheKey: string, pendingId: string): string {
+  return `${pendingCacheKey(cacheKey, pendingId)}:finalized`;
+}
+
 function pendingIndexKey(key: string): string {
   return `${key}:pending-index`;
 }

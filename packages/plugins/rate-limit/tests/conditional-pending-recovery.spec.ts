@@ -203,4 +203,153 @@ describe('Rate Limit Plugin (pending recovery)', () => {
     expect(await first).toEqual({ data: { foo: 'bar' } });
     expect(await second).toEqual({ data: { foo: 'bar' } });
   });
+
+  it('keeps successful charges when pending finalization cannot rewrite the record', async () => {
+    using cache = new InMemoryLRUCache();
+    const fooKey = await rateLimitCacheKey('finalize-foo', 'Query.foo');
+    const barKey = await rateLimitCacheKey('finalize-bar', 'Query.bar');
+    const wrapped = {
+      get: cache.get.bind(cache),
+      set: async (key: string, value: unknown, options?: { ttl?: number }) => {
+        if (
+          (key.startsWith(`${fooKey}:pending:`) || key.startsWith(`${barKey}:pending:`)) &&
+          !key.endsWith(':finalized') &&
+          (value as { finalized?: boolean } | undefined)?.finalized
+        ) {
+          throw new Error('finalize failed');
+        }
+        await cache.set(key, value, options);
+      },
+      delete: async (key: string) => {
+        if (key.startsWith(`${fooKey}:pending:`) || key.startsWith(`${barKey}:pending:`)) {
+          return false;
+        }
+        return cache.delete(key);
+      },
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String, bar: String }',
+      resolvers: { Query: { foo: () => 'foo', bar: () => 'bar' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as unknown as InMemoryLRUCache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'finalize-foo',
+              message: 'foo denied',
+            },
+            {
+              type: 'Query',
+              field: 'bar',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'finalize-bar',
+              message: 'bar denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    const result = await execute({
+      schema: s,
+      document: parse('{ foo bar }'),
+      contextValue: await contextFactory(),
+    });
+    expect(result).toEqual({ data: { foo: 'foo', bar: 'bar' } });
+    for (const key of [fooKey, barKey]) {
+      const pending = (await cache.getKeysByPrefix(`${key}:pending:`)).filter(
+        pendingKey => !pendingKey.endsWith(':finalized'),
+      );
+      expect(pending).toHaveLength(1);
+      expect(await cache.get(`${pending[0]}:finalized`)).toBe(true);
+      const stored = (await cache.get(pending[0]!)) as { expiresAt: number; finalized?: boolean };
+      expect(stored.finalized).toBeUndefined();
+      await cache.set(pending[0]!, { ...stored, expiresAt: Date.now() - 1 }, { ttl: 60 });
+    }
+    const recovered = await execute({
+      schema: s,
+      document: parse('{ foo bar }'),
+      contextValue: await contextFactory(),
+    });
+    expect(recovered.errors?.map(error => error.message)).toEqual(['foo denied', 'bar denied']);
+    expect(await cache.get(`${fooKey}:refunds`)).toBeUndefined();
+    expect(await cache.get(`${barKey}:refunds`)).toBeUndefined();
+    expect(await effectiveBucket(cache, fooKey)).toHaveLength(2);
+    expect(await effectiveBucket(cache, barKey)).toHaveLength(2);
+  });
+
+  it('reports a pending finalization failure without refunding a successful charge', async () => {
+    using cache = new InMemoryLRUCache();
+    const fooKey = await rateLimitCacheKey('finalize-report', 'Query.foo');
+    const errors: unknown[] = [];
+    const consoleError = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args[0]);
+    });
+    const wrapped = {
+      get: cache.get.bind(cache),
+      set: async (key: string, value: unknown, options?: { ttl?: number }) => {
+        if (
+          key.startsWith(`${fooKey}:pending:`) &&
+          (key.endsWith(':finalized') || (value as { finalized?: boolean } | undefined)?.finalized)
+        ) {
+          throw new Error('finalize failed');
+        }
+        await cache.set(key, value, options);
+      },
+      delete: async (key: string) => {
+        if (key.startsWith(`${fooKey}:pending:`)) {
+          return false;
+        }
+        return cache.delete(key);
+      },
+      getKeysByPrefix: cache.getKeysByPrefix.bind(cache),
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: 'type Query { foo: String }',
+      resolvers: { Query: { foo: () => 'foo' } },
+    });
+    const getEnveloped = envelop({
+      plugins: [
+        graphQLEnginePlugin,
+        useSchema(schema),
+        useMeshRateLimit({
+          cache: wrapped as unknown as InMemoryLRUCache,
+          config: [
+            {
+              type: 'Query',
+              field: 'foo',
+              max: 1,
+              ttl: 60_000,
+              identifier: 'finalize-report',
+              message: 'foo denied',
+            },
+          ],
+        }),
+      ],
+    });
+    const { schema: s, execute, contextFactory } = getEnveloped({});
+    try {
+      const result = await execute({
+        schema: s,
+        document: parse('{ foo }'),
+        contextValue: await contextFactory(),
+      });
+      expect(result).toEqual({ data: { foo: 'foo' } });
+      expect(errors).toContain('rate-limit pending finalization failed');
+      expect(errors).toContain('rate-limit pending release failed');
+      expect(await effectiveBucket(cache, fooKey)).toHaveLength(1);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
 });

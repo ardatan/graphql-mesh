@@ -13,6 +13,7 @@ import {
   dropPendingIndex,
   PENDING_LEASE_MS,
   pendingCacheKey,
+  pendingFinalizedKey,
   readPendingIndex,
   rememberPendingIndex,
 } from './pending-index.js';
@@ -184,7 +185,13 @@ export function createRateLimiter(
               finalized?: boolean;
             }
           | undefined;
-        if (!stored?.receipt || stored.finalized || (stored.expiresAt ?? 0) > Date.now()) {
+        const finalizedMarker = await cache.get(pendingFinalizedKey(key, pendingId));
+        if (
+          !stored?.receipt ||
+          stored.finalized ||
+          finalizedMarker ||
+          (stored.expiresAt ?? 0) > Date.now()
+        ) {
           continue;
         }
         // Claim the record before refunding so a later request does not
