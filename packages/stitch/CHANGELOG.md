@@ -1,5 +1,51 @@
 # @graphql-tools/stitch
 
+## 12.0.15
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-tools/executor@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.0)
+  (from `^4.1.10`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-tools/executor@^4.2.0` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.0)
+  (from `^4.1.10`, in `dependencies`)
+
+#### Fetch entity fields from another subgraph when the parent selection only has an aliased `__typename`
+
+[#10249](https://github.com/ardatan/graphql-mesh/pull/10249) ·
+[`4e7148f`](https://github.com/ardatan/graphql-mesh/commit/4e7148f29e4e094ffe2dfbdf2ac89d2529fde913)
+· Thanks [@mario-jerkovic](https://github.com/mario-jerkovic)
+
+#### When a client field already owns the `__typename` response key, plan-compile marked `__stitch_typename` injects and promote them onto `RUNTIME_TYPENAME` at execute time without walking selection ASTs, so entity match/merge keeps the client value. Dependency partitions keep local sibling reservations together with client reservations. Abstract projection applies the possible-type set to stored runtime stamps, client-owned list merges keep the first concrete list element on a type mismatch, and interface or union completion reads the runtime stamp when `__typename` is a client-owned alias. A configured `resolveType` still sees an ordinary enumerable `__typename`. Abstract types without a schema `resolveType` keep the execution `typeResolver`. Nested client-owned `__typename` values survive a canonical name from the other merge side. Gated typename stubs use the same sibling reservation as other injects. Wire union projection reads the stored runtime stamp before choosing a member plan.
+
+[#10252](https://github.com/ardatan/graphql-mesh/pull/10252) ·
+[`1181d4f`](https://github.com/ardatan/graphql-mesh/commit/1181d4f7a41adf1a5ac7e0025a944075cc91f8be)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-tools/delegate@14.0.6`
+- `@graphql-tools/batch-delegate@11.0.7`
+- `@graphql-tools/wrap@12.0.7`
+
 ## 12.0.14
 
 ### Patch Changes

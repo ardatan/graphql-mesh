@@ -1,5 +1,33 @@
 # @graphql-mesh/transport-connect
 
+## 0.14.2
+
+### Patch Changes
+
+#### multipart OData `$batch` GET parts now keep a blank line after embedded HTTP headers once RFC 2046 MIME framing consumes the CRLF before the next boundary (SAP Gateway 400 without it)
+
+[#10253](https://github.com/ardatan/graphql-mesh/pull/10253) ·
+[`6812da0`](https://github.com/ardatan/graphql-mesh/commit/6812da0c48b4dfcbe1e50e44396277829f9a8d09)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/transport-common@2.0.6`
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+
 ## 0.14.1
 
 ### Patch Changes

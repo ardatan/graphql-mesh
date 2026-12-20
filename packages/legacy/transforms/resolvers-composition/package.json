@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transform-resolvers-composition",
-  "version": "0.108.1",
+  "version": "0.108.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,8 +37,8 @@
   },
   "dependencies": {
     "@graphql-hive/pubsub": "^3.0.1",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
     "@graphql-tools/resolvers-composition": "^8.0.12",
     "@graphql-tools/schema": "^11.0.10",
     "tslib": "^2.9.1"

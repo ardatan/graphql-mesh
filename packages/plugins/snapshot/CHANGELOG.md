@@ -1,5 +1,40 @@
 # @graphql-mesh/plugin-snapshot
 
+## 0.108.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency [`minimatch@^11.0.13` ↗︎](https://www.npmjs.com/package/minimatch/v/11.0.13)
+  (from `^11.0.12`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency [`minimatch@^11.0.13` ↗︎](https://www.npmjs.com/package/minimatch/v/11.0.13)
+  (from `^11.0.12`, in `dependencies`)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+
 ## 0.108.1
 
 ### Patch Changes

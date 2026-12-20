@@ -1,5 +1,53 @@
 # @graphql-mesh/incontext-sdk-codegen
 
+## 0.4.16
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-codegen/typescript@^7.0.2` ↗︎](https://www.npmjs.com/package/@graphql-codegen/typescript/v/7.0.2)
+  (from `^7.0.1`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10267](https://github.com/ardatan/graphql-mesh/pull/10267) ·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency
+  [`@graphql-codegen/typescript@^7.0.2` ↗︎](https://www.npmjs.com/package/@graphql-codegen/typescript/v/7.0.2)
+  (from `^7.0.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/fusion-runtime@3.0.16`
+- `@graphql-mesh/transport-common@2.0.6`
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+- `@graphql-tools/wrap@12.0.7`
+
 ## 0.4.15
 
 ### Patch Changes

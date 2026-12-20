@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/fusion-runtime",
-  "version": "3.0.15",
+  "version": "3.0.16",
   "type": "module",
   "description": "Runtime for GraphQL Mesh Fusion Supergraph",
   "repository": {
@@ -58,8 +58,8 @@
     "@graphql-mesh/json-selection": "workspace:*",
     "@graphql-mesh/string-interpolation": "workspace:*",
     "@graphql-mesh/transport-common": "workspace:*",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.5",
+    "@graphql-mesh/types": "^0.108.2",
+    "@graphql-mesh/utils": "^0.108.6",
     "@graphql-tools/batch-execute": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
     "@graphql-tools/executor": "^4.2.0",

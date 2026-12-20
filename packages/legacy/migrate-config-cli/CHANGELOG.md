@@ -1,5 +1,43 @@
 # @graphql-mesh/migrate-config-cli
 
+## 2.0.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10245](https://github.com/ardatan/graphql-mesh/pull/10245) ·
+[`4f86288`](https://github.com/ardatan/graphql-mesh/commit/4f86288ccb8dae7d1e5b0db504af8befa97db0ab)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`prettier@^3.10.3` ↗︎](https://www.npmjs.com/package/prettier/v/3.10.3) (from
+  `^3.10.2`, in `dependencies`)
+
+#### Updated dependencies
+
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+·
+[`b4d2735`](https://github.com/ardatan/graphql-mesh/commit/b4d27356372daffff1a64d5f412c0c53dea05bec)
+
+- `@graphql-mesh/cli@0.104.5`
+- `@graphql-mesh/config@0.112.3`
+- `@graphql-mesh/types@0.108.2`
+- `@graphql-mesh/utils@0.108.6`
+
 ## 2.0.1
 
 ### Patch Changes
