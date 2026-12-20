@@ -344,8 +344,7 @@ export function createRateLimiter(
       const keys = await cache.getKeysByPrefix(`${key}:pending:`);
       for (const pendingKey of keys) {
         const stored = (await cache.get(pendingKey)) as
-          | { receipt?: RateLimitChargeReceipt; expiresAt?: number }
-          | undefined;
+          { receipt?: RateLimitChargeReceipt; expiresAt?: number } | undefined;
         if (!stored?.receipt || (stored.expiresAt ?? 0) > Date.now()) {
           continue;
         }
@@ -378,65 +377,65 @@ export function createRateLimiter(
     };
 
     const admitAfterRecovery = (key: string): MaybePromise<boolean> => {
-          if (useRedis) {
+      if (useRedis) {
+        return handleMaybePromise(
+          () =>
+            atomicConsumeDetailed(cache, {
+              key,
+              windowMs,
+              max: maxCalls,
+              cost: callCount,
+              uncountRejected: options.uncountRejected,
+              readOnly: options.readOnly,
+              timestamp,
+            }),
+          result => {
+            if (result.admitted && !options.readOnly) {
+              return handleMaybePromise(
+                () =>
+                  rememberCharge({
+                    cacheKey: key,
+                    bucket,
+                    windowMs,
+                    timestamp,
+                    cost: callCount,
+                    members: result.members,
+                    idempotencyKey: result.idempotencyKey,
+                  }),
+                () => true,
+              );
+            }
+            return result.admitted;
+          },
+        );
+      }
+      return handleMaybePromise(
+        () =>
+          consumeViaGetSet(cache, key, {
+            windowMs,
+            max: maxCalls,
+            cost: callCount,
+            readOnly: options.readOnly,
+            uncountRejected: options.uncountRejected,
+            timestamp,
+          }),
+        admitted => {
+          if (admitted && !options.readOnly) {
             return handleMaybePromise(
               () =>
-                atomicConsumeDetailed(cache, {
-                  key,
+                rememberCharge({
+                  cacheKey: key,
+                  bucket,
                   windowMs,
-                  max: maxCalls,
-                  cost: callCount,
-                  uncountRejected: options.uncountRejected,
-                  readOnly: options.readOnly,
                   timestamp,
+                  cost: callCount,
                 }),
-              result => {
-                if (result.admitted && !options.readOnly) {
-                  return handleMaybePromise(
-                    () =>
-                      rememberCharge({
-                        cacheKey: key,
-                        bucket,
-                        windowMs,
-                        timestamp,
-                        cost: callCount,
-                        members: result.members,
-                        idempotencyKey: result.idempotencyKey,
-                      }),
-                    () => true,
-                  );
-                }
-                return result.admitted;
-              },
+              () => true,
             );
           }
-          return handleMaybePromise(
-            () =>
-              consumeViaGetSet(cache, key, {
-                windowMs,
-                max: maxCalls,
-                cost: callCount,
-                readOnly: options.readOnly,
-                uncountRejected: options.uncountRejected,
-                timestamp,
-              }),
-            admitted => {
-              if (admitted && !options.readOnly) {
-                return handleMaybePromise(
-                  () =>
-                    rememberCharge({
-                      cacheKey: key,
-                      bucket,
-                      windowMs,
-                      timestamp,
-                      cost: callCount,
-                    }),
-                  () => true,
-                );
-              }
-              return admitted;
-            },
-          );
+          return admitted;
+        },
+      );
     };
 
     return handleMaybePromise(admit, admitted => (admitted ? undefined : limitedMessage));

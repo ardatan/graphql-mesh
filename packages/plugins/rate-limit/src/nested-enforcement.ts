@@ -424,11 +424,8 @@ export function createNestedEnforcement(
       sharedSettled = true;
       for (const key of begunShared) {
         try {
-          const receipt = finishShareUse(
-            rateLimitStateFromContext(context),
-            key,
-            succeeded,
-          ) as RateLimitChargeReceipt | undefined;
+          const receipt = finishShareUse(rateLimitStateFromContext(context), key, succeeded) as
+            RateLimitChargeReceipt | undefined;
           if (receipt) {
             try {
               await checkRateLimit.refund(receipt);
