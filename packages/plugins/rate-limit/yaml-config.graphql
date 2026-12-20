@@ -6,5 +6,44 @@ extend type Plugin {
 }
 
 type RateLimitPluginConfig @md {
-  config: [RateLimitTransformConfig!]!
+  config: [RateLimitPluginRuleConfig!]!
+}
+
+"""
+Programmatic field rule for `@graphql-mesh/plugin-rate-limit`.
+Supports first-match `when` / `skipIf` (legacy Mesh `transforms.rateLimit` does not).
+"""
+type RateLimitPluginRuleConfig @md {
+  """
+  The type name that the following field belongs to
+  """
+  type: String!
+  """
+  The field of the type that the rate limit is applied to
+  """
+  field: String!
+  """
+  The maximum number of requests that can be made in a given time period
+  """
+  max: Int!
+  """
+  The time period in which the rate limit is applied (milliseconds)
+  """
+  ttl: Int!
+  """
+  The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
+  """
+  identifier: String!
+  """
+  Error message when the limit is exceeded (Mesh string interpolator)
+  """
+  message: String
+  """
+  Boolean predicate path (prefer a boolean mapped from Generic Auth `context.currentUser`, such as `$context.currentUser.premium`; braced form also works). `currentUser.scope` is not a boolean and never matches. Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
+  """
+  when: String
+  """
+  Boolean predicate path (prefer `$context.currentUser.admin` after mapping scopes from the same Generic Auth user `@requiresScopes` reads). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
+  """
+  skipIf: String
 }
