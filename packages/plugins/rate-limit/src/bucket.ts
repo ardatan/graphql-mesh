@@ -13,7 +13,10 @@ export type RateLimitChargeReceipt = {
   members?: string[];
   idempotencyKey?: string;
   pendingId?: string;
+  chargeId?: string;
   refundFailed?: boolean;
+  refunded?: boolean;
+  finalized?: boolean;
 };
 
 export type RateLimitCheckOptions = {
@@ -33,6 +36,7 @@ export type RateLimitLimiter = RateLimitCheckFn & {
   refund: (receipt: RateLimitChargeReceipt) => Promise<void>;
   releasePending: (receipts: readonly RateLimitChargeReceipt[]) => Promise<void>;
   refreshPending: (receipts: readonly RateLimitChargeReceipt[]) => Promise<void>;
+  finalizePending: (receipts: readonly RateLimitChargeReceipt[]) => Promise<void>;
 };
 
 export type RateLimitCheckFn = (
@@ -172,15 +176,48 @@ function refundCacheKey(key: string): string {
   return `${key}:refunds`;
 }
 
-function applyRefundTombstones(timestamps: number[], tombstones: number[]): number[] {
+function pendingIndexKey(key: string): string {
+  return `${key}:pending-index`;
+}
+
+type BucketEntry = number | { t: number; id: string };
+type RefundEntry = number | { t: number; id: string };
+
+function entryStamp(entry: BucketEntry | RefundEntry): number {
+  return typeof entry === 'number' ? entry : entry.t;
+}
+
+function entryId(entry: BucketEntry | RefundEntry): string | undefined {
+  return typeof entry === 'number' ? undefined : entry.id;
+}
+
+function applyRefundTombstones(entries: BucketEntry[], tombstones: RefundEntry[]): BucketEntry[] {
   const remaining = [...tombstones];
-  return timestamps.filter(stamp => {
-    const index = remaining.indexOf(stamp);
+  return entries.filter(entry => {
+    const id = entryId(entry);
+    const index = remaining.findIndex(tombstone => {
+      const tombstoneId = entryId(tombstone);
+      if (id && tombstoneId) {
+        return id === tombstoneId;
+      }
+      return entryStamp(tombstone) === entryStamp(entry);
+    });
     if (index === -1) {
       return true;
     }
     remaining.splice(index, 1);
     return false;
+  });
+}
+
+function refundWasApplied(tombstone: RefundEntry, applied: RefundEntry[]): boolean {
+  const id = entryId(tombstone);
+  return applied.some(entry => {
+    const appliedId = entryId(entry);
+    if (id && appliedId) {
+      return id === appliedId;
+    }
+    return entryStamp(entry) === entryStamp(tombstone);
   });
 }
 
@@ -195,26 +232,30 @@ function consumeViaGetSet(
     readOnly?: boolean;
     uncountRejected?: boolean;
     timestamp: number;
+    chargeId: string;
   },
 ): MaybePromise<boolean> {
   return handleMaybePromise(
-    () => cache.get(key) as MaybePromise<number[] | undefined>,
+    () => cache.get(key) as MaybePromise<BucketEntry[] | undefined>,
     accessTimestamps =>
       handleMaybePromise(
-        () => cache.get(refundCacheKey(key)) as MaybePromise<number[] | undefined>,
+        () => cache.get(refundCacheKey(key)) as MaybePromise<RefundEntry[] | undefined>,
         tombstones => {
           const activeRefunds = (tombstones ?? []).filter(
-            stamp => stamp + options.windowMs > options.timestamp,
+            stamp => entryStamp(stamp) + options.windowMs > options.timestamp,
           );
-          const filtered = applyRefundTombstones(
-            (accessTimestamps ?? []).filter(t => t + options.windowMs > options.timestamp),
-            activeRefunds,
+          const live = (accessTimestamps ?? []).filter(
+            entry => entryStamp(entry) + options.windowMs > options.timestamp,
           );
+          const filtered = applyRefundTombstones(live, activeRefunds);
           const limitReached = filtered.length + options.cost > options.max;
           const toStore = [
             ...filtered,
             ...(!options.uncountRejected || !limitReached
-              ? Array.from({ length: options.cost }, () => options.timestamp)
+              ? Array.from({ length: options.cost }, () => ({
+                  t: options.timestamp,
+                  id: options.chargeId,
+                }))
               : []),
           ];
           return handleMaybePromise(
@@ -224,10 +265,26 @@ function consumeViaGetSet(
                 : cache.set(key, toStore, { ttl: options.windowMs / 1000 }),
             () =>
               handleMaybePromise(
-                () =>
-                  options.readOnly || activeRefunds.length === 0
-                    ? undefined
-                    : cache.set(refundCacheKey(key), [], { ttl: options.windowMs / 1000 }),
+                () => {
+                  if (options.readOnly || activeRefunds.length === 0) {
+                    return undefined;
+                  }
+                  // Remove only the tombstones this write applied. A peer
+                  // refund that landed after the read must stay recorded.
+                  return handleMaybePromise(
+                    () => cache.get(refundCacheKey(key)) as MaybePromise<RefundEntry[] | undefined>,
+                    latest => {
+                      const kept = (latest ?? []).filter(
+                        stamp =>
+                          entryStamp(stamp) + options.windowMs > options.timestamp &&
+                          !refundWasApplied(stamp, activeRefunds),
+                      );
+                      return cache.set(refundCacheKey(key), kept, {
+                        ttl: options.windowMs / 1000,
+                      });
+                    },
+                  );
+                },
                 () => !limitReached,
               ),
           );
@@ -292,67 +349,135 @@ export function createRateLimiter(
       windowMs,
     );
 
+    const storePending = getStore?.(options.executionContext);
+
     const rememberCharge = async (receipt: RateLimitChargeReceipt) => {
+      // A helper call with no execution owner is a completed charge. A pending
+      // lease with nobody to release it would later refund successful work.
+      if (!storePending) {
+        receipt.finalized = true;
+        options.onCharge?.(receipt);
+        return;
+      }
       const pendingId = `${receipt.timestamp}-${Math.random().toString(16).slice(2)}`;
       receipt.pendingId = pendingId;
+      receipt.chargeId ??= pendingId;
       try {
         await cache.set(
           pendingCacheKey(receipt.cacheKey, pendingId),
           { receipt, expiresAt: Date.now() + PENDING_LEASE_MS },
           { ttl: Math.max(receipt.windowMs / 1000, PENDING_LEASE_MS / 1000) },
         );
+        const indexKey = pendingIndexKey(receipt.cacheKey);
+        const indexed = ((await cache.get(indexKey)) as string[] | undefined) ?? [];
+        if (!indexed.includes(pendingId)) {
+          await cache.set(indexKey, [...indexed, pendingId], {
+            ttl: Math.max(receipt.windowMs / 1000, PENDING_LEASE_MS / 1000),
+          });
+        }
       } catch {
         // The debit already landed. Keep the receipt so this invocation can
         // still refund it if a later ceiling fails.
         receipt.pendingId = undefined;
       }
-      getStore?.(options.executionContext)?.pendingReceipts.push(receipt);
+      storePending.pendingReceipts.push(receipt);
       options.onCharge?.(receipt);
     };
 
+    const deletePendingRecord = async (
+      pendingKey: string,
+    ): Promise<'deleted' | 'missing' | 'failed'> => {
+      const deleted = await cache.delete(pendingKey);
+      const remaining = await cache.get(pendingKey);
+      if (remaining != null) {
+        return 'failed';
+      }
+      // Redis returns false when this caller did not remove the key. Treat
+      // that as a lost claim so a peer's delete is not refunded twice.
+      if (deleted === false) {
+        return 'missing';
+      }
+      return 'deleted';
+    };
+
     const refundReceipt = async (receipt: RateLimitChargeReceipt) => {
+      if (receipt.refunded) {
+        return;
+      }
+      receipt.refunded = true;
       if (useRedis && receipt.members && receipt.idempotencyKey) {
         await refundRedisCharge(cache, receipt.cacheKey, receipt.members, receipt.idempotencyKey);
       } else {
         const refundKey = refundCacheKey(receipt.cacheKey);
+        const chargeId = receipt.chargeId ?? receipt.pendingId;
         let lastError: unknown;
         let wrote = false;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const stored = ((await cache.get(refundKey)) as number[] | undefined) ?? [];
-            const next = [
-              ...stored,
-              ...Array.from({ length: receipt.cost }, () => receipt.timestamp),
-            ];
-            await cache.set(refundKey, next, { ttl: receipt.windowMs / 1000 });
+            const stored = ((await cache.get(refundKey)) as RefundEntry[] | undefined) ?? [];
+            const already = chargeId ? stored.some(entry => entryId(entry) === chargeId) : false;
+            if (!already) {
+              const next = [
+                ...stored,
+                ...Array.from({ length: receipt.cost }, () =>
+                  chargeId ? { t: receipt.timestamp, id: chargeId } : receipt.timestamp,
+                ),
+              ];
+              await cache.set(refundKey, next, { ttl: receipt.windowMs / 1000 });
+            }
             wrote = true;
             break;
           } catch (error) {
             lastError = error;
+            receipt.refunded = false;
           }
         }
         if (!wrote) {
+          receipt.refunded = false;
           throw lastError;
         }
       }
       if (receipt.pendingId) {
-        await cache.delete(pendingCacheKey(receipt.cacheKey, receipt.pendingId));
+        const outcome = await deletePendingRecord(
+          pendingCacheKey(receipt.cacheKey, receipt.pendingId),
+        );
+        if (outcome === 'failed') {
+          throw new Error('pending rate-limit record delete failed');
+        }
+        await dropPendingIndex(receipt.cacheKey, receipt.pendingId);
       }
     };
 
     const recoverExpired = async (key: string) => {
-      const keys = await cache.getKeysByPrefix(`${key}:pending:`);
-      for (const pendingKey of keys) {
+      let pendingIds: string[] = [];
+      try {
+        pendingIds = ((await cache.get(pendingIndexKey(key))) as string[] | undefined) ?? [];
+      } catch {
+        // Recovery is best-effort. A failed index read must not block the
+        // quota decision that the merge-base limiter could still make.
+        return;
+      }
+      for (const pendingId of pendingIds) {
+        const pendingKey = pendingCacheKey(key, pendingId);
         const stored = (await cache.get(pendingKey)) as
-          { receipt?: RateLimitChargeReceipt; expiresAt?: number } | undefined;
-        if (!stored?.receipt || (stored.expiresAt ?? 0) > Date.now()) {
+          | {
+              receipt?: RateLimitChargeReceipt;
+              expiresAt?: number;
+              finalized?: boolean;
+            }
+          | undefined;
+        if (!stored?.receipt || stored.finalized || (stored.expiresAt ?? 0) > Date.now()) {
           continue;
         }
         // Claim the record before refunding so a later request does not
         // apply the same tombstone twice. Restore it if the refund fails.
-        await cache.delete(pendingKey);
+        const claimed = await deletePendingRecord(pendingKey);
+        if (claimed !== 'deleted') {
+          continue;
+        }
         try {
           await refundReceipt(stored.receipt);
+          await dropPendingIndex(key, pendingId);
         } catch (error) {
           await cache.set(pendingKey, stored, {
             ttl: Math.max(stored.receipt.windowMs / 1000, PENDING_LEASE_MS / 1000),
@@ -401,6 +526,7 @@ export function createRateLimiter(
                     cost: callCount,
                     members: result.members,
                     idempotencyKey: result.idempotencyKey,
+                    chargeId: result.idempotencyKey,
                   }),
                 () => true,
               );
@@ -409,6 +535,7 @@ export function createRateLimiter(
           },
         );
       }
+      const chargeId = `${timestamp}-${Math.random().toString(16).slice(2)}`;
       return handleMaybePromise(
         () =>
           consumeViaGetSet(cache, key, {
@@ -418,6 +545,7 @@ export function createRateLimiter(
             readOnly: options.readOnly,
             uncountRejected: options.uncountRejected,
             timestamp,
+            chargeId,
           }),
         admitted => {
           if (admitted && !options.readOnly) {
@@ -429,6 +557,7 @@ export function createRateLimiter(
                   windowMs,
                   timestamp,
                   cost: callCount,
+                  chargeId,
                 }),
               () => true,
             );
@@ -455,23 +584,58 @@ export function createRateLimiter(
     return enqueue(bucket, () => Promise.resolve(runCheck(fieldName, params, options)));
   }) as RateLimitLimiter;
 
+  const dropPendingIndex = async (cacheKey: string, pendingId: string) => {
+    const indexKey = pendingIndexKey(cacheKey);
+    const indexed = ((await cache.get(indexKey)) as string[] | undefined) ?? [];
+    const next = indexed.filter(id => id !== pendingId);
+    if (next.length === 0) {
+      await cache.delete(indexKey);
+      return;
+    }
+    await cache.set(indexKey, next, { ttl: PENDING_LEASE_MS / 1000 });
+  };
+
+  const deletePendingRecord = async (
+    pendingKey: string,
+  ): Promise<'deleted' | 'missing' | 'failed'> => {
+    const deleted = await cache.delete(pendingKey);
+    const remaining = await cache.get(pendingKey);
+    if (remaining != null) {
+      return 'failed';
+    }
+    if (deleted === false) {
+      return 'missing';
+    }
+    return 'deleted';
+  };
+
   const refundReceipt = async (receipt: RateLimitChargeReceipt) => {
+    if (receipt.refunded) {
+      return;
+    }
+    receipt.refunded = true;
     if (useRedis && receipt.members && receipt.idempotencyKey) {
       await refundRedisCharge(cache, receipt.cacheKey, receipt.members, receipt.idempotencyKey);
     } else {
       // Record the refund beside the bucket. Rewriting the timestamp array
       // can drop a peer replica's admission that landed after this read.
       const refundKey = refundCacheKey(receipt.cacheKey);
+      const chargeId = receipt.chargeId ?? receipt.pendingId;
       let lastError: unknown;
       let wrote = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const stored = ((await cache.get(refundKey)) as number[] | undefined) ?? [];
-          const next = [
-            ...stored,
-            ...Array.from({ length: receipt.cost }, () => receipt.timestamp),
-          ];
-          await cache.set(refundKey, next, { ttl: receipt.windowMs / 1000 });
+          const stored = ((await cache.get(refundKey)) as RefundEntry[] | undefined) ?? [];
+          const already = chargeId ? stored.some(entry => entryId(entry) === chargeId) : false;
+          if (!already) {
+            const next = [
+              ...stored,
+              ...Array.from({ length: receipt.cost }, () =>
+                chargeId ? { t: receipt.timestamp, id: chargeId } : receipt.timestamp,
+              ),
+            ];
+            await cache.set(refundKey, next, { ttl: receipt.windowMs / 1000 });
+          }
           wrote = true;
           break;
         } catch (error) {
@@ -479,11 +643,18 @@ export function createRateLimiter(
         }
       }
       if (!wrote) {
+        receipt.refunded = false;
         throw lastError;
       }
     }
     if (receipt.pendingId) {
-      await cache.delete(pendingCacheKey(receipt.cacheKey, receipt.pendingId));
+      const outcome = await deletePendingRecord(
+        pendingCacheKey(receipt.cacheKey, receipt.pendingId),
+      );
+      if (outcome === 'failed') {
+        throw new Error('pending rate-limit record delete failed');
+      }
+      await dropPendingIndex(receipt.cacheKey, receipt.pendingId);
     }
   };
 
@@ -493,21 +664,51 @@ export function createRateLimiter(
     for (const receipt of receipts) {
       // A failed refund stays recoverable. Deleting its record would leave
       // the abandoned debit in the bucket until the window expires.
-      if (receipt.pendingId && !receipt.refundFailed) {
-        await cache.delete(pendingCacheKey(receipt.cacheKey, receipt.pendingId));
+      if (!receipt.pendingId || receipt.refundFailed || receipt.refunded) {
+        continue;
       }
+      receipt.finalized = true;
+      const pendingKey = pendingCacheKey(receipt.cacheKey, receipt.pendingId);
+      const outcome = await deletePendingRecord(pendingKey);
+      if (outcome === 'failed') {
+        await cache.set(
+          pendingKey,
+          { receipt, expiresAt: Date.now() + PENDING_LEASE_MS, finalized: true },
+          { ttl: Math.max(receipt.windowMs / 1000, PENDING_LEASE_MS / 1000) },
+        );
+        continue;
+      }
+      await dropPendingIndex(receipt.cacheKey, receipt.pendingId);
+    }
+  };
+
+  checkRateLimit.finalizePending = async receipts => {
+    for (const receipt of receipts) {
+      if (!receipt.pendingId || receipt.refundFailed || receipt.refunded) {
+        continue;
+      }
+      receipt.finalized = true;
+      await cache.set(
+        pendingCacheKey(receipt.cacheKey, receipt.pendingId),
+        { receipt, expiresAt: Date.now() + PENDING_LEASE_MS, finalized: true },
+        { ttl: Math.max(receipt.windowMs / 1000, PENDING_LEASE_MS / 1000) },
+      );
     }
   };
 
   checkRateLimit.refreshPending = async receipts => {
     for (const receipt of receipts) {
-      if (!receipt.pendingId) {
+      if (!receipt.pendingId || receipt.refunded || receipt.finalized) {
         continue;
       }
-      await cache.set(
-        pendingCacheKey(receipt.cacheKey, receipt.pendingId),
-        { receipt, expiresAt: Date.now() + PENDING_LEASE_MS },
-        { ttl: Math.max(receipt.windowMs / 1000, PENDING_LEASE_MS / 1000) },
+      await enqueue(receipt.bucket, () =>
+        Promise.resolve(
+          cache.set(
+            pendingCacheKey(receipt.cacheKey, receipt.pendingId!),
+            { receipt, expiresAt: Date.now() + PENDING_LEASE_MS },
+            { ttl: Math.max(receipt.windowMs / 1000, PENDING_LEASE_MS / 1000) },
+          ),
+        ),
       );
     }
   };

@@ -7,10 +7,12 @@ import {
   GraphQLError,
   isInterfaceType,
   isObjectType,
+  Kind,
   TypeInfo,
   versionInfo,
   visit,
   visitWithTypeInfo,
+  type ArgumentNode,
   type ExecutionArgs,
   type GraphQLSchema,
 } from 'graphql';
@@ -30,6 +32,7 @@ import {
   bindRateLimitContext,
   createExecutionStateHelpers,
   createRateLimitExecutionScope,
+  createRateLimitStateKey,
   rateLimitStateFromContext,
   responsePathFromInfo,
 } from './execution-state.js';
@@ -65,6 +68,28 @@ export {
   selectRateLimitRule,
 } from './rules.js';
 
+function suppliedArgumentNames(
+  args: readonly ArgumentNode[] | undefined,
+  variableValues: Parameters<typeof getArgumentValues>[2],
+): Set<string> {
+  const supplied = new Set<string>();
+  for (const argument of args ?? []) {
+    if (argument.value.kind !== Kind.VARIABLE) {
+      supplied.add(argument.name.value);
+      continue;
+    }
+    // An omitted variable is not a supplied value. Preflight must defer so the
+    // concrete default, not the interface default, owns the bucket.
+    if (
+      variableValues != null &&
+      Object.prototype.hasOwnProperty.call(variableValues, argument.value.name.value)
+    ) {
+      supplied.add(argument.name.value);
+    }
+  }
+  return supplied;
+}
+
 export default function useMeshRateLimit({
   config = [],
   cache,
@@ -73,15 +98,18 @@ export default function useMeshRateLimit({
   // here so a synthetic identifier argument never reaches messages.
   const getRateLimitRules = createRateLimitConfigGetter(config);
   const scope = createRateLimitExecutionScope();
-  const checkRateLimit = createRateLimiter(cache, rateLimitStateFromContext);
+  const stateKey = createRateLimitStateKey();
+  const stateFromContext = (context: unknown) => rateLimitStateFromContext(context, stateKey);
+  const checkRateLimit = createRateLimiter(cache, stateFromContext);
   const state = createExecutionStateHelpers(scope);
-  const selection = createSelectionHelpers(scope, state);
+  const selection = createSelectionHelpers(scope, state, stateKey);
   const nested = createNestedEnforcement(
     scope,
     state,
     selection,
     checkRateLimit,
     getRateLimitRules,
+    stateKey,
   );
 
   return {
@@ -113,23 +141,44 @@ export default function useMeshRateLimit({
               );
             const boundArgs = {
               ...execArgs,
-              contextValue: bindRateLimitContext(execArgs.contextValue, invocation),
+              contextValue: bindRateLimitContext(execArgs.contextValue, invocation, stateKey),
               typeResolver: invocation.typeResolver,
             };
+            let refreshInFlight: Promise<void> | undefined;
             const refresh = setInterval(() => {
-              checkRateLimit.refreshPending(invocation.pendingReceipts).catch(() => undefined);
+              refreshInFlight = checkRateLimit
+                .refreshPending(invocation.pendingReceipts)
+                .catch(() => undefined);
             }, 15_000);
             refresh.unref?.();
+            let result: unknown;
+            let failure: unknown;
+            let failed = false;
             try {
               const stopped = await preflightExecute(boundArgs);
-              if (stopped) {
-                return stopped;
-              }
-              return await executeFn(boundArgs);
+              result = stopped ?? (await executeFn(boundArgs));
+            } catch (error) {
+              failed = true;
+              failure = error;
             } finally {
               clearInterval(refresh);
-              await checkRateLimit.releasePending(invocation.pendingReceipts);
+              // A refresh write that lands after the pending delete can revive
+              // the lease. Wait for that write before settling the receipts.
+              await refreshInFlight;
+              try {
+                await checkRateLimit.releasePending(invocation.pendingReceipts);
+              } catch {
+                // Keep the execution result. A failed delete must not leave a
+                // successful charge recoverable as an abandoned debit.
+                await checkRateLimit
+                  .finalizePending(invocation.pendingReceipts)
+                  .catch(() => undefined);
+              }
             }
+            if (failed) {
+              throw failure;
+            }
+            return result;
           });
         },
       });
@@ -146,7 +195,7 @@ export default function useMeshRateLimit({
           checkRateLimit(
             fieldName,
             { ...params, context: String(defaultIdentify(params.context)) },
-            options,
+            { ...options, executionContext: params.context },
           ),
       });
     },
@@ -198,7 +247,7 @@ export default function useMeshRateLimit({
           const responsePath = getResponsePath(schema, executionDocument, path, args.operationName);
           // Record before the rules check: the interface-returning parent
           // field often has no quota of its own.
-          state.recordReturnedInterface(rateLimitStateFromContext(context), field, responsePath);
+          state.recordReturnedInterface(stateFromContext(context), field, responsePath);
           const rateLimitParent =
             isObjectType(type) || isInterfaceType(type) ? (type as RateLimitParentType) : undefined;
           const effective = rateLimitParent
@@ -241,7 +290,7 @@ export default function useMeshRateLimit({
             isInterfaceType(rateLimitParent) &&
             rulesNeedConcreteArgumentDefaults(
               rules,
-              new Set((node.arguments ?? []).map(argument => argument.name.value)),
+              suppliedArgumentNames(node.arguments, argumentVariables),
             )
           ) {
             return;
@@ -376,7 +425,7 @@ export default function useMeshRateLimit({
               });
             }
             if (nestedField && !ruleUsesParent(options) && !previewCeiling) {
-              state.markContextOnlyAdmitted(rateLimitStateFromContext(context), contextOnlyKey);
+              state.markContextOnlyAdmitted(stateFromContext(context), contextOnlyKey);
             }
           });
         },

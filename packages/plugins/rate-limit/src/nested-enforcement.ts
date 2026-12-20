@@ -8,6 +8,7 @@ import {
   type GraphQLField,
   type GraphQLInterfaceType,
   type GraphQLObjectType,
+  type GraphQLOutputType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
@@ -45,7 +46,9 @@ export function createNestedEnforcement(
   selection: SelectionHelpers,
   checkRateLimit: RateLimitLimiter,
   getRateLimitRules: RateLimitRuleGetter,
+  stateKey: symbol,
 ) {
+  const stateFromContext = (context: unknown) => rateLimitStateFromContext(context, stateKey);
   const originalResolveTypes = scope.originalResolveTypes;
   const wrappedSchemas = new WeakSet<GraphQLSchema>();
   const {
@@ -213,7 +216,7 @@ export function createNestedEnforcement(
         const originalResolveType = type.resolveType;
         originalResolveTypes.set(type, originalResolveType);
         type.resolveType = (value, context, info, abstractType) => {
-          const invocation = rateLimitStateFromContext(context);
+          const invocation = stateFromContext(context);
           return memoizeResolvedType(
             invocation,
             responsePathFromInfo(info.path),
@@ -233,7 +236,7 @@ export function createNestedEnforcement(
         const originalIsTypeOf = type.isTypeOf;
         type.isTypeOf = (value, context, info) =>
           originalIsTypeOf(
-            state.unwrapListOccurrence(rateLimitStateFromContext(context), value),
+            state.unwrapListOccurrence(stateFromContext(context), value),
             context,
             info,
           );
@@ -251,7 +254,7 @@ export function createNestedEnforcement(
         field.resolve = async (parent, args, context, info) => {
           // Occurrence proxies stay internal. Application resolvers, including
           // private-field getters, receive the original source object.
-          const invocation = rateLimitStateFromContext(context);
+          const invocation = stateFromContext(context);
           const source = state.unwrapListOccurrence(invocation, parent);
           // Root fields are checked before execution, where the parent is the
           // operation root value. Nested fields only know their parent here.
@@ -292,28 +295,36 @@ export function createNestedEnforcement(
             recordExecutedReturnedInterface(invocation, field, responsePath, info.parentType);
           }
           if (returnsComposite) {
-            const pendingItems =
-              Array.isArray(exposed) &&
-              exposed.some(
-                item => item != null && typeof (item as { then?: unknown }).then === 'function',
-              );
-            if (pendingItems) {
-              return (exposed as unknown[]).map((item, index) => {
-                const pending = Promise.resolve(item).then(async value => {
-                  await recordRuntimeObjectTypes(
-                    schema,
-                    field,
-                    value,
-                    [...responsePath, index],
-                    context,
-                    info,
-                    listItemType(field.type),
-                  );
-                  return value;
-                });
+            const exposeItem = (
+              item: unknown,
+              path: ReadonlyArray<string | number>,
+              type: GraphQLOutputType,
+            ): unknown => {
+              if (item != null && typeof (item as { then?: unknown }).then === 'function') {
+                const pending = Promise.resolve(item).then(value => exposeItem(value, path, type));
                 pending.catch(() => undefined);
                 return pending;
-              });
+              }
+              if (Array.isArray(item)) {
+                const itemType = listItemType(type);
+                return item.map((child, index) => exposeItem(child, [...path, index], itemType));
+              }
+              const pending = recordRuntimeObjectTypes(
+                schema,
+                field,
+                item,
+                path,
+                context,
+                info,
+                type,
+              ).then(() => item);
+              pending.catch(() => undefined);
+              return pending;
+            };
+            if (Array.isArray(exposed)) {
+              return (exposed as unknown[]).map((item, index) =>
+                exposeItem(item, [...responsePath, index], listItemType(field.type)),
+              );
             }
             await recordRuntimeObjectTypes(schema, field, exposed, responsePath, context, info);
           }
@@ -390,6 +401,16 @@ export function createNestedEnforcement(
     if (!resolved) {
       return undefined;
     }
+    // Inherited interface rules apply only when this occurrence selected the
+    // field through an interface. A concrete return must not pick up a quota
+    // recorded from an inactive branch.
+    if (
+      isObjectType(resolved.type) &&
+      isInterfaceType(resolved.bucketType) &&
+      selectedInterfaceTypes(info, resolved.type, context).length === 0
+    ) {
+      return undefined;
+    }
     const interpolationType = isInterfaceType(resolved.bucketType)
       ? resolved.bucketType
       : resolved.type;
@@ -424,7 +445,7 @@ export function createNestedEnforcement(
       sharedSettled = true;
       for (const key of begunShared) {
         try {
-          const receipt = finishShareUse(rateLimitStateFromContext(context), key, succeeded) as
+          const receipt = finishShareUse(stateFromContext(context), key, succeeded) as
             RateLimitChargeReceipt | undefined;
           if (receipt) {
             try {
@@ -508,7 +529,7 @@ export function createNestedEnforcement(
           ceilingOptions.max,
         );
         if (readOnly) {
-          const sharedState = rateLimitStateFromContext(context);
+          const sharedState = stateFromContext(context);
           const denied = sharedState?.denied.get(shareKey);
           if (denied) {
             return new GraphQLError(denied.message, {
@@ -522,7 +543,7 @@ export function createNestedEnforcement(
           }
           return runCheck(true);
         }
-        const sharedState = rateLimitStateFromContext(context);
+        const sharedState = stateFromContext(context);
         beginShareUse(sharedState, shareKey);
         begunShared.add(shareKey);
         const shared = await shareContextOnlyCheck(sharedState, shareKey, () =>

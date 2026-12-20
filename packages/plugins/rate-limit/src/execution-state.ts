@@ -59,8 +59,13 @@ export type RateLimitExecutionScope = {
 };
 
 // Per-request state lives on the execution context. A symbol keeps it off the
-// enumerable context that identifiers and user resolvers read.
-const rateLimitStateKey = Symbol('graphql-mesh.rate-limit.state');
+// enumerable context that identifiers and user resolvers read. Each limiter
+// instance uses its own key so two plugins do not share one admission.
+export function createRateLimitStateKey(): symbol {
+  return Symbol('graphql-mesh.rate-limit.state');
+}
+
+const originalContexts = new WeakMap<object, object>();
 
 export function createRateLimitExecutionScope(): RateLimitExecutionScope {
   return {
@@ -73,47 +78,64 @@ export function createRateLimitExecutionScope(): RateLimitExecutionScope {
  * context fields, and two overlapping executes can share one caller context
  * without sharing rate-limit state.
  */
-export function bindRateLimitContext(contextValue: unknown, state: ContextOnlyState): object {
-  const target =
+export function bindRateLimitContext(
+  contextValue: unknown,
+  state: ContextOnlyState,
+  stateKey: symbol,
+): object {
+  const source =
     contextValue != null && (typeof contextValue === 'object' || typeof contextValue === 'function')
       ? (contextValue as object)
       : Object.create(null);
-  return new Proxy(target, {
-    get(obj, prop, receiver) {
-      if (prop === rateLimitStateKey) {
+  // Getters and methods that touch private fields must run on the application
+  // object. The proxy is only the lookup surface for this execute's state.
+  const original = originalContexts.get(source) ?? source;
+  const proxy = new Proxy(source, {
+    get(_obj, prop) {
+      if (prop === stateKey) {
         return state;
       }
-      return Reflect.get(obj, prop, receiver);
+      const value = Reflect.get(source, prop, original);
+      if (typeof value === 'function') {
+        return (...args: unknown[]) =>
+          (value as (...inner: unknown[]) => unknown).apply(original, args);
+      }
+      return value;
     },
-    set(obj, prop, value, receiver) {
-      return Reflect.set(obj, prop, value, receiver);
+    set(_obj, prop, value) {
+      return Reflect.set(original, prop, value, original);
     },
-    has(obj, prop) {
-      return prop === rateLimitStateKey || Reflect.has(obj, prop);
+    has(_obj, prop) {
+      return prop === stateKey || Reflect.has(source, prop);
     },
-    deleteProperty(obj, prop) {
-      return Reflect.deleteProperty(obj, prop);
+    deleteProperty(_obj, prop) {
+      return Reflect.deleteProperty(original, prop);
     },
-    ownKeys(obj) {
-      return Reflect.ownKeys(obj);
+    ownKeys() {
+      return Reflect.ownKeys(source);
     },
-    getOwnPropertyDescriptor(obj, prop) {
-      return Reflect.getOwnPropertyDescriptor(obj, prop);
+    getOwnPropertyDescriptor(_obj, prop) {
+      return Reflect.getOwnPropertyDescriptor(source, prop);
     },
-    defineProperty(obj, prop, descriptor) {
-      return Reflect.defineProperty(obj, prop, descriptor);
+    defineProperty(_obj, prop, descriptor) {
+      return Reflect.defineProperty(original, prop, descriptor);
     },
-    getPrototypeOf(obj) {
-      return Reflect.getPrototypeOf(obj);
+    getPrototypeOf() {
+      return Reflect.getPrototypeOf(original);
     },
   });
+  originalContexts.set(proxy, original);
+  return proxy;
 }
 
-export function rateLimitStateFromContext(context: unknown): ContextOnlyState | undefined {
+export function rateLimitStateFromContext(
+  context: unknown,
+  stateKey: symbol,
+): ContextOnlyState | undefined {
   if (context == null || (typeof context !== 'object' && typeof context !== 'function')) {
     return undefined;
   }
-  return (context as { [rateLimitStateKey]?: ContextOnlyState })[rateLimitStateKey];
+  return (context as Record<symbol, ContextOnlyState | undefined>)[stateKey];
 }
 
 export function createExecutionStateHelpers(_scope: RateLimitExecutionScope) {
@@ -381,13 +403,25 @@ export function createExecutionStateHelpers(_scope: RateLimitExecutionScope) {
         // GraphQL 17 intersects object and interface parents to never after a
         // guard, so read interfaces through a widened value.
         const parent = parentType as GraphQLObjectType | GraphQLInterfaceType;
+        const parentPath = responsePath.slice(0, -1);
+        const executedParent = state?.executedReturnedInterfaceTypes.get(
+          indexedObjectPathKey(parentPath),
+        );
         const parents = isInterfaceType(parent)
           ? [parent, ...parent.getInterfaces()]
           : isObjectType(parent)
             ? parent.getInterfaces()
             : [];
-        for (const parent of parents) {
-          const parentField = parent.getFields()[field.name];
+        for (const owner of parents) {
+          // A concrete parent implements many interfaces. Keep a declared
+          // return only when this occurrence actually selected through that
+          // owner, not merely because the runtime type implements it.
+          const ownerSelected =
+            parent.name === owner.name || executedParent?.has(owner.name) === true;
+          if (!ownerSelected) {
+            continue;
+          }
+          const parentField = owner.getFields()[field.name];
           if (!parentField) {
             continue;
           }

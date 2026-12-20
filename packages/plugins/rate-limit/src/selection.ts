@@ -180,7 +180,9 @@ export function fragmentConditionsCanExclude(
 export function createSelectionHelpers(
   scope: RateLimitExecutionScope,
   state: ExecutionStateHelpers,
+  stateKey: symbol,
 ) {
+  const stateFromContext = (context: unknown) => rateLimitStateFromContext(context, stateKey);
   const {
     memoizeResolvedType,
     indexedObjectPathKey,
@@ -198,7 +200,7 @@ export function createSelectionHelpers(
     if (!isInterfaceType(named) && !isUnionType(named)) {
       return value;
     }
-    return wrapListOccurrence(rateLimitStateFromContext(context), value);
+    return wrapListOccurrence(stateFromContext(context), value);
   }
   async function resolveAbstractObjectType(
     schema: GraphQLSchema,
@@ -211,7 +213,7 @@ export function createSelectionHelpers(
     if (!isInterfaceType(named) && !isUnionType(named)) {
       return undefined;
     }
-    const state = rateLimitStateFromContext(context);
+    const state = stateFromContext(context);
     // Call the original resolver. The schema wrapper keys by info.path, which
     // is the list field while recording items, not the item occurrence.
     const originalResolveType = scope.originalResolveTypes.get(named) ?? named.resolveType;
@@ -342,39 +344,48 @@ export function createSelectionHelpers(
               // A rejected item value is an item error. Awaiting it would reject
               // next() and hide later valid items. Read the producer result
               // without writing back, because that result may be frozen.
-              let value = next.value;
-              if (value != null && typeof (value as { then?: unknown }).then === 'function') {
-                try {
+              const prepareItem = async (raw: unknown) => {
+                let value = raw;
+                if (value != null && typeof (value as { then?: unknown }).then === 'function') {
                   value = await value;
-                } catch (error) {
-                  const rejected = Promise.reject(error);
-                  rejected.catch(() => undefined);
-                  return { done: false, value: rejected };
                 }
+                if (closed) {
+                  return value;
+                }
+                const materialized = await materializeCompositeResult(itemType, value, context);
+                const exposed = wrapNestedAsyncLists(
+                  schema,
+                  field,
+                  materialized,
+                  [...responsePath, itemIndex],
+                  itemType,
+                  context,
+                  info,
+                );
+                await recordRuntimeObjectTypes(
+                  schema,
+                  field,
+                  exposed,
+                  [...responsePath, itemIndex],
+                  context,
+                  info,
+                  itemType,
+                );
+                return exposed;
+              };
+              // Return the item promise itself. Awaiting it here would stop the
+              // executor from pulling a later item that the first item needs.
+              if (
+                next.value != null &&
+                typeof (next.value as { then?: unknown }).then === 'function'
+              ) {
+                const pending = Promise.resolve(next.value).then(prepareItem, error =>
+                  Promise.reject(error),
+                );
+                pending.catch(() => undefined);
+                return { done: false, value: pending };
               }
-              if (closed) {
-                return { done: true, value: undefined };
-              }
-              const materialized = await materializeCompositeResult(itemType, value, context);
-              const exposed = wrapNestedAsyncLists(
-                schema,
-                field,
-                materialized,
-                [...responsePath, itemIndex],
-                itemType,
-                context,
-                info,
-              );
-              await recordRuntimeObjectTypes(
-                schema,
-                field,
-                exposed,
-                [...responsePath, itemIndex],
-                context,
-                info,
-                itemType,
-              );
-              return { done: false, value: exposed };
+              return { done: false, value: await prepareItem(next.value) };
             } catch (error) {
               // The executor stops after a rejected pull and does not call
               // return(). Close the producer here, and keep this error if
@@ -483,7 +494,7 @@ export function createSelectionHelpers(
     info: GraphQLResolveInfo,
     valueType: GraphQLOutputType = field.type,
   ): Promise<void> {
-    const store = rateLimitStateFromContext(context)?.executedRuntimeTypes;
+    const store = stateFromContext(context)?.executedRuntimeTypes;
     if (!store || result == null) {
       return;
     }
@@ -506,13 +517,17 @@ export function createSelectionHelpers(
         }
         // Record in list order so each occurrence keeps the decision the
         // executor will replay. One item's type error stays on that index.
-        for (let index = 0; index < items.length; index++) {
-          try {
-            await recordValue(await items[index], [...path, index], current.ofType);
-          } catch {
-            // Leave this index unrecorded.
-          }
-        }
+        // Record each item as it settles. A slow sibling must not hold back a
+        // ready item whose nested resolver can already run.
+        await Promise.all(
+          items.map(async (item, index) => {
+            try {
+              await recordValue(await item, [...path, index], current.ofType);
+            } catch {
+              // Leave this index unrecorded.
+            }
+          }),
+        );
         return;
       }
       if (typeof value !== 'object') {
@@ -542,7 +557,7 @@ export function createSelectionHelpers(
     runtimeType: GraphQLObjectType,
     context: unknown,
   ): GraphQLInterfaceType[] {
-    const store = rateLimitStateFromContext(context);
+    const store = stateFromContext(context);
     const responsePath = responsePathFromInfo(info.path);
     const parentKeys = responsePath.filter((part): part is string => typeof part === 'string');
     const fieldKey = parentKeys.pop();
@@ -728,7 +743,7 @@ export function createSelectionHelpers(
     parentPath: ReadonlyArray<string | number>,
     context: unknown,
   ): Map<string, GraphQLInterfaceType> | undefined {
-    const store = rateLimitStateFromContext(context);
+    const store = stateFromContext(context);
     if (!store) {
       return undefined;
     }
