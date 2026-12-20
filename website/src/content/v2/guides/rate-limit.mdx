@@ -70,7 +70,9 @@ directive @rateLimit(
   message: String
   identifier: String
   arrayLengthField: String
-) on FIELD_DEFINITION
+  when: String
+  skipIf: String
+) repeatable on FIELD_DEFINITION
 
 type Query {
   searchProducts(query: String!): [Product!]!
@@ -101,28 +103,258 @@ Set `identifier` as the full bucket key, including viewer identity and any field
 [`@rateLimit.identifier`](https://specs.graphql-mesh.dev/rate-limit/v0.1#@rateLimit.identifier).
 Shared syntax: [Variables and methods](/v2/guides/interpolation). When `identifier` is omitted, Mesh
 buckets by the default viewer identity (authorization header, then client IP, forwarded-for, or
-host). Select explicit safe fields in `message`. Do not copy secret headers or the resolved bucket
-key into client-facing text.
+host). That default does not read `context.currentUser`. Set `identifier` when the bucket should use
+the Generic Auth user. Select explicit safe fields in `message`. Do not copy secret headers or the
+resolved bucket key into client-facing text.
+
+`when` and `skipIf` are **boolean** predicates (only `true` matches / bypasses). Prefer an unbraced
+Connect-style path to a boolean derived from the Generic Auth user, such as
+`$context.currentUser.admin`. Braced `{$context.currentUser.admin}` is accepted for consistency with
+other Mesh templates. `@requiresScopes` reads scopes from that same user. The default extractor uses
+`currentUser.scope`, which is a string or list, so that path never matches a boolean predicate. Map
+the scope to a boolean, or use `whenFn` / `skipIfFn`. See
+[Per-role limits](#per-role-and-conditional-limits).
 
 `@rateLimit` is **not** Mesh `core`. It comes from the **rate-limit** family
 (`https://specs.graphql-mesh.dev/rate-limit/v0.1`), not from `core/v0.1`.
 
-| Arg                | Role                                                                                                                                                                                                                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `window`           | Human duration. Mesh plugin (and post-cutover Gateway): simple units, compounds, clock, ISO periods (`"1m"`, `"1h 30m"`, `"P1D"`). Current Gateway built-in programmatic/`ms` path is narrower until cutover. Prefer simple units unless a compound window is intentional. |
-| `max`              | Max calls in that window                                                                                                                                                                                                                                                   |
-| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                                                                      |
-| `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                                                                             |
-| `arrayLengthField` | Count array length as N calls (bulk mutations). Bound request rate and array size at ingress; Redis Lua expands one member per item and keeps an idempotency key per attempt.                                                                                              |
+### Interface and implementation quotas
+
+When a field is selected through an interface, Mesh still consumes the interface quota. That
+includes `... on User` fragments under an interface field. An implementation rule on the concrete
+field is an extra ceiling: it can tighten the limit, and it cannot loosen the interface cap.
+
+If a concrete field has no rule of its own, the interface rule is inherited. Inherited quotas use
+the interface coordinate (`Node.secret`), so every implementing type that shares the same identity
+draws from one bucket. That pooling is intentional and tighter than charging each implementation
+separately.
+
+Type-conditioned fragments (`... on Dog`) are not treated as a runtime match during preflight. Mesh
+waits until the concrete type is known, so a nonmatching fragment does not spend or refuse the
+inherited quota.
+
+| Arg                | Role                                                                                                                                                                                                                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `window`           | Human duration. Mesh plugin (and post-cutover Gateway): simple units, compounds, clock, ISO periods (`"1m"`, `"1h 30m"`, `"P1D"`). Current Gateway built-in programmatic/`ms` path is narrower until cutover. Prefer simple units unless a compound window is intentional.                     |
+| `max`              | Max calls in that window                                                                                                                                                                                                                                                                       |
+| `identifier`       | Full bucket key as a Mesh template (viewer identity and `{$args.id}`)                                                                                                                                                                                                                          |
+| `message`          | Error message when exceeded. Same interpolator as `identifier`                                                                                                                                                                                                                                 |
+| `arrayLengthField` | Count array length as N calls (bulk mutations). Bound request rate and array size at ingress; Redis Lua expands one member per item and keeps an idempotency key per attempt.                                                                                                                  |
+| `when`             | Optional boolean predicate. Prefer unbraced `$context.currentUser.premium` after mapping `currentUser.scope` (must be boolean `true`). Braced form also works. First matching `@rateLimit` wins; omit for one unconditional fallback. See [Per-role limits](#per-role-and-conditional-limits). |
+| `skipIf`           | Optional boolean predicate. Prefer unbraced `$context.currentUser.admin` after the same scope mapping. After the rule matches, skip limiting when the value is `true` (admin bypass). Does not try later rules.                                                                                |
 
 Hand-written and loader-emitted subgraphs share this path: `@rateLimit` lives on the SDL you publish
 (or edit after generate).
 
+## Per-role and conditional limits
+
+A single static `max` is not enough when free users, paid tiers, and operators share a field.
+`@rateLimit` is **repeatable**: stack rules with first-match semantics and at most one unconditional
+fallback.
+
+| Arg      | Role                                                                                                                    |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `when`   | **Which rule applies.** Only when the predicate is boolean `true`. First matching rule wins. Omit on the fallback rule. |
+| `skipIf` | **Exempt after a rule matches.** When `true`, do not charge a bucket (bypass). Does not fall through to later rules.    |
+
+Use different predicates for each: `when` selects a tier, `skipIf` exempts operators. Do not set
+`when` and `skipIf` to the same path on one rule. That reads as "match admins, then skip admins" and
+is hard to follow.
+
+### Identity source shared with `@requiresScopes`
+
+Role and scope for rate limits come from the same place `@requiresScopes` reads. Hive Gateway
+Generic Auth calls `resolveUserFn` and stores the result on the execution context. The default field
+is `currentUser`. `contextFieldName` can rename that field. `@requiresScopes` then reads
+`context.currentUser` and extracts scopes from the user. The default extractor reads `scope`: a
+space-separated string such as `premium admin`, or an array of those strings. A custom
+`extractScopes` can read another property on the same user.
+
+The v2 [authentication](/v2/guides/auth) guide uses Federation `@requiresScopes`, and Hive Gateway
+wires it with Generic Auth. The documented JWT setup returns the verified payload from
+`resolveUserFn`:
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+
+export const gatewayConfig = defineConfig({
+  jwt: {
+    reject: { missingToken: false, invalidToken: false }
+  },
+  genericAuth: {
+    mode: 'protect-granular',
+    // JWT claims land on context.jwt.payload. Generic Auth stores that payload at
+    // context.currentUser. @requiresScopes reads scopes from context.currentUser.scope.
+    resolveUserFn: ctx => ctx.jwt?.payload
+  }
+})
+```
+
+So the paths are:
+
+| What                          | Context path                |
+| ----------------------------- | --------------------------- |
+| User `@requiresScopes` reads  | `context.currentUser`       |
+| Default scopes                | `context.currentUser.scope` |
+| Viewer id on that JWT payload | `context.currentUser.sub`   |
+
+JWT also keeps the payload at `context.jwt.payload`. `@requiresScopes` does not read that field. It
+reads the Generic Auth user. With the setup above, `context.currentUser` is that payload.
+
+`when` and `skipIf` match only boolean `true`. `$context.currentUser.scope` is a string or list, so
+it never selects a rule. Map booleans from that same user for SDL predicates, or read
+`context.currentUser.scope` in `whenFn` / `skipIfFn`.
+
+`@requiresScopes` decides whether a field may run. Rate-limit only chooses the budget from the same
+user. A scope check that bypasses a quota does not authorize the field, and a field that passes
+`@requiresScopes` still draws from its budget.
+
+Write predicates unbraced (`$context.currentUser.admin`). Braced `{$context.currentUser.admin}`
+still works.
+
+### Use case: catalog search by plan
+
+An e-commerce catalog exposes `Query.searchProducts`. Product wants:
+
+| Caller             | Budget               |
+| ------------------ | -------------------- |
+| Free / anonymous   | 10 searches / minute |
+| Premium subscriber | 100 / minute         |
+| Support admin      | Unlimited (bypass)   |
+
+Map booleans onto the Generic Auth user from the same `scope` value `@requiresScopes` reads. Keep
+`scope` on the returned user so authorization still sees the original scopes:
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+import useMeshRateLimit from '@graphql-mesh/plugin-rate-limit'
+
+function scopesFromUser(user) {
+  const scope = user?.scope
+  if (typeof scope === 'string') return scope.split(' ')
+  if (Array.isArray(scope)) return scope
+  return []
+}
+
+export const gatewayConfig = defineConfig({
+  jwt: {
+    reject: { missingToken: false, invalidToken: false }
+  },
+  genericAuth: {
+    mode: 'protect-granular',
+    resolveUserFn: ctx => {
+      const payload = ctx.jwt?.payload
+      if (payload == null) return null
+      const scopes = scopesFromUser(payload)
+      return {
+        ...payload,
+        premium: scopes.includes('premium'),
+        admin: scopes.includes('admin')
+      }
+    }
+  },
+  plugins: ctx => [useMeshRateLimit({ cache: ctx.cache })]
+})
+```
+
+Put `skipIf: "$context.currentUser.admin"` on **every** quota rule so admins stay unlimited even
+when they also match a tier `when` (for example premium and admin):
+
+```graphql
+type Query {
+  searchProducts(query: String!): [Product!]!
+    @rateLimit(
+      window: "1m"
+      max: 100
+      when: "$context.currentUser.premium"
+      skipIf: "$context.currentUser.admin"
+      identifier: "{$context.currentUser.sub ?? $request.headers['x-forwarded-for']->first}:{$args.query}"
+      message: "Premium search budget exceeded for {$args.query}"
+    )
+    @rateLimit(
+      window: "1m"
+      max: 10
+      skipIf: "$context.currentUser.admin"
+      identifier: "{$context.currentUser.sub ?? $request.headers['x-forwarded-for']->first}:{$args.query}"
+      message: "Too many searches for {$args.query}. Upgrade for a higher limit."
+    )
+}
+```
+
+Runtime:
+
+1. Premium (not admin): first rule matches, 100/min per `currentUser.sub` and query string.
+2. Admin (with or without premium): matching rule's `skipIf`, no limit.
+3. Everyone else: fallback, 10/min per viewer and query string.
+
+Budgets are scoped by `identifier` (here `currentUser.sub` plus `args.query`), so distinct search
+strings do not share one counter. Anonymous callers have no `currentUser.sub`, so the identifier
+falls back to the forwarded-for header. At most one rule without `when` is allowed (the free-tier
+fallback).
+
+If `Query.searchProducts` also has `@requiresScopes`, that directive still only authorizes access.
+The budgets above only read the mapped booleans and `sub` from the same `currentUser`.
+
+### Programmatic equivalent
+
+When ops owns budgets in code instead of SDL, configure `@graphql-mesh/plugin-rate-limit` with the
+same first-match model using JS predicates (`whenFn` / `skipIfFn`) or a single rule with `maxFn`.
+These functions can read `context.currentUser.scope` directly, so the boolean mapping is optional:
+
+```ts
+import useMeshRateLimit from '@graphql-mesh/plugin-rate-limit'
+import InMemoryLRUCache from '@graphql-mesh/cache-inmemory-lru'
+
+const cache = new InMemoryLRUCache()
+
+type AuthContext = {
+  currentUser?: { sub?: string; scope?: string | string[] }
+}
+
+function userScopes(context: AuthContext): string[] {
+  const scope = context.currentUser?.scope
+  if (typeof scope === 'string') return scope.split(' ')
+  if (Array.isArray(scope)) return scope
+  return []
+}
+
+useMeshRateLimit({
+  cache,
+  config: [
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 100,
+      ttl: 60_000,
+      whenFn: context => userScopes(context as AuthContext).includes('premium'),
+      skipIfFn: context => userScopes(context as AuthContext).includes('admin'),
+      identifier:
+        '{$context.currentUser.sub ?? $request.headers["x-forwarded-for"]->first}:{args.query}'
+    },
+    {
+      type: 'Query',
+      field: 'searchProducts',
+      max: 10,
+      ttl: 60_000,
+      skipIfFn: context => userScopes(context as AuthContext).includes('admin'),
+      identifier:
+        '{$context.currentUser.sub ?? $request.headers["x-forwarded-for"]->first}:{args.query}',
+      message: 'Too many searches for {args.query}'
+    }
+  ]
+})
+```
+
+`whenFn` / `skipIfFn` take `(context, args)` and win over `when` / `skipIf` templates when both are
+set. `maxFn: (context, args) => number | null` overrides static `max`; return `null` for unlimited
+(handy for a one-rule "admin or 10" policy without a separate `skipIfFn`).
+
 <Callout type="info">
-  Programmatic `rateLimiting.config` fits when limits are ops-owned and should not live in subgraph
-  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field. Programmatic
-  rules today use Gateway built-in identity (`identifier` / `identifyFn` / `identityArgs`); after
-  cutover they share the Mesh plugin admit path.
+  Programmatic Mesh plugin config fits when limits are ops-owned and should not live in subgraph
+  SDL. `@rateLimit` fits when the subgraph author owns the budget next to the field. Today’s Hive
+  Gateway `rateLimiting.config` built-in only documents `identifier` / `identifyFn` / `identityArgs`
+  (plus `type` / `field` / `max` / `ttl`); after Gateway cuts over to this plugin, the same `whenFn`
+  / `skipIfFn` / `maxFn` shape applies there too.
 </Callout>
 
 ## Related

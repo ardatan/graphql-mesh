@@ -1,4 +1,4 @@
-import { getFieldIdentity, parseWindowMs } from '../src/bucket.js';
+import { getFieldIdentity, parseWindowMs } from '../src/bucket-identity.js';
 
 describe('getFieldIdentity path lookup', () => {
   it('resolves numeric and quoted bracket paths like envelop lodash get', () => {

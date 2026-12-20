@@ -2399,7 +2399,41 @@ export interface OperationFieldPermission {
  * RateLimit plugin
  */
 export interface RateLimitPluginConfig {
-  config: RateLimitTransformConfig[];
+  config: RateLimitPluginRuleConfig[];
+}
+export interface RateLimitPluginRuleConfig {
+  /**
+   * The type name that the following field belongs to
+   */
+  type: string;
+  /**
+   * The field of the type that the rate limit is applied to
+   */
+  field: string;
+  /**
+   * The maximum number of requests that can be made in a given time period
+   */
+  max: number;
+  /**
+   * The time period in which the rate limit is applied (milliseconds)
+   */
+  ttl: number;
+  /**
+   * The identifier expression that determines the identity of the request (e.g. `{context.req.socket.remoteAddress}`)
+   */
+  identifier: string;
+  /**
+   * Error message when the limit is exceeded (Mesh string interpolator)
+   */
+  message?: string;
+  /**
+   * Boolean predicate path (prefer a boolean mapped from Generic Auth `context.currentUser`, such as `$context.currentUser.premium`; braced form also works). `currentUser.scope` is not a boolean and never matches. Apply this rule only when the value is boolean true (first match wins). Omit for an unconditional fallback (at most one per field).
+   */
+  when?: string;
+  /**
+   * Boolean predicate path (prefer `$context.currentUser.admin` after mapping scopes from the same Generic Auth user `@requiresScopes` reads). After the rule matches, skip limiting when the value is boolean true (e.g. admin bypass).
+   */
+  skipIf?: string;
 }
 export interface ResponseCacheConfig {
   /**
