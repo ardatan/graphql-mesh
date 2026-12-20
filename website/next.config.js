@@ -19,6 +19,8 @@ export default withGuildDocs({
       '/api': '/docs',
       '/api/enums/store_src.PredefinedProxyOptionsName':
         '/docs/getting-started/customize-mesh-server',
+      '/changelog': '/changelogs',
+
       '/docs/api/classes/:path*': '/docs',
       '/docs/api/interfaces/:path*': '/docs',
       '/docs/api/modules/:path*': '/docs',

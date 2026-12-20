@@ -45,7 +45,7 @@ export function V2FlowDiagram({ steps, ariaLabel, caption, footnote, className }
           className="mx-auto h-auto w-full max-w-4xl text-neutral-800 dark:text-neutral-100"
           style={{ minWidth: Math.min(width, 680) }}
         >
-          <title>{ariaLabel}</title>
+          {/* Prefer aria-label only — an SVG <title> can pollute document title scrapes. */}
           <defs>
             <marker
               id={markerId}
