@@ -25,6 +25,7 @@ export default withGuildDocs({
       '/docs/api/interfaces/:path*': '/docs',
       '/docs/api/modules/:path*': '/docs',
       '/docs/cache': '/docs/cache/cache-introduction',
+      '/docs/features/persisted-operations': '/docs/guides/persisted-operations',
       '/docs/getting-started': '/docs/getting-started/overview',
       '/docs/getting-started/basic-example': '/docs/getting-started/your-first-mesh-gateway',
       '/docs/getting-started/combine-many-sources':
@@ -50,6 +51,7 @@ export default withGuildDocs({
       '/docs/transforms/cache': '/docs/cache/cache-introduction',
       '/docs/transforms/mock': '/docs/plugins/mock',
       '/openapi': '/docs/handlers/openapi',
+      '/partners': 'https://the-guild.dev/graphql/hive/partners',
       '/v1/serve': 'https://the-guild.dev/graphql/hive/docs/gateway',
       '/v1/serve/:path*': 'https://the-guild.dev/graphql/hive/docs/gateway/:path*',
       '/v1/introduction': '/v1',
