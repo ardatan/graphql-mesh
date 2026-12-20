@@ -1,13 +1,14 @@
 {
   "name": "@examples/odata-trippin",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {
     "start": "mesh dev"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/odata": "0.110.1",
+    "@graphql-mesh/cli": "0.104.4",
+    "@graphql-mesh/odata": "0.110.2",
     "graphql": "17.1.0"
   }
 }

@@ -1,5 +1,8 @@
 # rate-limit v0.1
 # @link(url: "https://specs.graphql-mesh.dev/rate-limit/v0.1", import: ["@rateLimit"])
+# window: human duration (1s/1m/1h/1d, compounds like 1h 30m, clock 1:30:00, ISO P1D / P1DT2H).
+# See v0.1.docs.json for the full grammar.
+# repeatable: stack when-clauses (first match wins) plus an optional unconditional fallback.
 
 directive @rateLimit(
   max: Int
@@ -8,4 +11,6 @@ directive @rateLimit(
   identifier: String
   identityArgs: [String]
   arrayLengthField: String
-) on FIELD_DEFINITION
+  when: String
+  skipIf: String
+) repeatable on FIELD_DEFINITION

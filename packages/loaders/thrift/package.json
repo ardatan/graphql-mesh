@@ -1,12 +1,13 @@
 {
   "name": "@omnigraph/thrift",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/loaders/thrift"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -40,7 +41,7 @@
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.0",
-    "@graphql-mesh/transport-connect": "^0.13.0",
+    "@graphql-mesh/transport-connect": "^0.14.0",
     "@graphql-mesh/transport-thrift": "^0.13.0",
     "@graphql-mesh/types": "^0.108.0",
     "@graphql-mesh/utils": "^0.108.0",

@@ -1,5 +1,6 @@
 {
   "name": "@examples/graphql-file-upload-example-frontend",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "build": "react-scripts build",
@@ -8,7 +9,7 @@
     "test": "react-scripts test"
   },
   "dependencies": {
-    "@apollo/client": "4.3.10",
+    "@apollo/client": "4.3.11",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",

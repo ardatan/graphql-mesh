@@ -1,12 +1,13 @@
 {
   "name": "@examples/hive-example-gateway",
   "description": "Gateway Example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "start": "mesh dev"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
+    "@graphql-mesh/cli": "0.104.4",
     "@graphql-mesh/openapi": "0.113.1",
     "@graphql-mesh/plugin-hive": "0.109.1",
     "@graphql-mesh/transform-hive": "0.108.1",

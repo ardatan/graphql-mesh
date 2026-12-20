@@ -6,6 +6,31 @@ const queryDoc = parse('{ hello }');
 const mutationDoc = parse('mutation { doWrite }');
 
 describe('buildHTTPExecutor', () => {
+  it('skips the upload scan when request.noFiles is true', async () => {
+    const representation = { __typename: 'User', id: '1' };
+    Object.defineProperty(representation, 'then', {
+      get() {
+        throw new Error('the noFiles request was scanned');
+      },
+    });
+    let body: string | undefined;
+    const executor = buildHTTPExecutor({
+      endpoint: 'http://localhost/graphql',
+      fetch: async (_url, init) => {
+        body = String(init?.body);
+        return new Response(JSON.stringify({ data: { hello: 'world' } }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    await executor({
+      document: queryDoc,
+      variables: { representations: [representation] },
+      noFiles: true,
+    } as Parameters<typeof executor>[0]);
+    expect(JSON.parse(body!).variables.representations).toEqual([{ __typename: 'User', id: '1' }]);
+  });
+
   it('does not enable APQ when apq is false', async () => {
     const fetches: Array<{ body: string }> = [];
     const executor = buildHTTPExecutor({

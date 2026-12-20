@@ -1,5 +1,6 @@
 {
   "name": "@examples/federation-example",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "workspaces": [
@@ -22,7 +23,7 @@
     "test": "jest"
   },
   "devDependencies": {
-    "@apollo/server": "5.5.4",
+    "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch",
     "@types/node": "^26.6.12",
     "apollo-server-caching": "3.3.0",
     "concurrently": "10.1.0",

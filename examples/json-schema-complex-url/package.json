@@ -1,5 +1,6 @@
 {
   "name": "@examples/json-schema-complex-url",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -9,13 +10,13 @@
     "start:mesh": "mesh start"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
-    "@graphql-mesh/json-schema": "0.113.1",
+    "@graphql-mesh/cli": "0.104.4",
+    "@graphql-mesh/json-schema": "0.113.2",
     "graphql": "17.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "concurrently": "10.1.0",
-    "tsx": "4.23.15"
+    "tsx": "4.23.16"
   }
 }

@@ -57,6 +57,18 @@ describe('raw execution results', () => {
     expect(result.data).toEqual({ a: 2 });
   });
 
+  it('does not forward stale bytes after a plugin sets errors or extensions', () => {
+    const first = create('{"data":{"a":1}}');
+    const second = create('{"data":{"a":1}}');
+    first.result.errors = [new GraphQLError('blocked')];
+    second.result.extensions = { trace: 'updated' };
+    expect(getRawResponseBytes(first.result)).toBeUndefined();
+    expect(getRawResponseBytes(second.result)).toBeUndefined();
+    expect(cloneRawExecutionResult(first.result)).toBeUndefined();
+    expect(first.result.errors?.[0]?.message).toBe('blocked');
+    expect(second.result.extensions).toEqual({ trace: 'updated' });
+  });
+
   it('looks like a parsed result', () => {
     const { result } = create('{"data":{"a":1},"extensions":{"b":2}}');
     expect(result).toEqual({ data: { a: 1 }, extensions: { b: 2 } });

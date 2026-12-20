@@ -99,12 +99,19 @@ export function createFormDataFromVariables(
   {
     File: FileCtor = DefaultFile,
     FormData: FormDataCtor = DefaultFormData,
+    noFiles = false,
   }: {
     File?: typeof File;
     FormData?: typeof DefaultFormData;
+    /**
+     * When true, skip the upload scan and send JSON. Set by the HTTP executor when
+     * `ExecutionRequest.noFiles` is true.
+     */
+    noFiles?: boolean;
   },
 ) {
-  if (!body.variables) {
+  // Caller already knows these variables have no files (see ExecutionRequest.noFiles).
+  if (!body.variables || noFiles) {
     return JSON.stringify(body);
   }
   const vars = Object.assign({}, body.variables);

@@ -1,5 +1,16 @@
 # @graphql-mesh/json-schema
 
+## 0.113.2
+
+### Patch Changes
+
+- Updated dependencies
+  [[`e6e0cfb`](https://github.com/ardatan/graphql-mesh/commit/e6e0cfb6e94f79494829b719c7242307f1098bbb),
+  [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-mesh/utils@0.108.4
+  - @omnigraph/json-schema@0.114.0
+  - @graphql-mesh/string-interpolation@0.6.4
+
 ## 0.113.1
 
 ### Patch Changes

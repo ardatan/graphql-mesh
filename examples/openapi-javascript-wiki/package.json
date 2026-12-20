@@ -1,5 +1,6 @@
 {
   "name": "@examples/openapi-javascript-wiki",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -7,7 +8,7 @@
     "start": "mesh dev"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
+    "@graphql-mesh/cli": "0.104.4",
     "@graphql-mesh/openapi": "0.113.1",
     "graphql": "17.1.0",
     "moment": "2.31.0",

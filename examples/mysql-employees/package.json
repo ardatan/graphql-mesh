@@ -1,12 +1,13 @@
 {
   "name": "@examples/mysql-employees",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "scripts": {
     "start": "mesh dev"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
+    "@graphql-mesh/cli": "0.104.4",
     "@graphql-mesh/mysql": "workspace:*",
     "graphql": "17.1.0"
   }

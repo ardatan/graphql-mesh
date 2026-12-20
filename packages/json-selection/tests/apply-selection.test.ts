@@ -141,6 +141,103 @@ describe('TJSON @connect selection (Hive Mesh eval)', () => {
     expect(applySelection('$($args.user) { id }', {}, userExtras)).toEqual({ id: 1 });
   });
 
+  it('missing nested object is omitted (GraphQL yields null; not an object of null leaves) (#10198)', () => {
+    expect(applySelection('id\naddress { city }', { id: 'bare' }, extras)).toEqual({
+      id: 'bare',
+    });
+    expect(applySelection('$.address { city }', { id: 'bare' }, extras)).toBeNull();
+    expect(
+      applySelection('address { city }', { id: 'x', address: { city: 'Haifa' } }, extras),
+    ).toEqual({ address: { city: 'Haifa' } });
+  });
+
+  it('enum match fallback [@, @] passes through null / omits missing left (#10198)', () => {
+    const sel = 'terms: terms->match([0, "_0"], [30, "_30"], [60, "_60"], [@, @])';
+    expect(applySelection(sel, { id: 'bare' }, extras)).toStrictEqual({});
+    expect(applySelection(sel, { terms: 30 }, extras)).toEqual({ terms: '_30' });
+    expect(applySelection(sel, { terms: null }, extras)).toEqual({ terms: null });
+  });
+
+  it('nullable remapped nested object: null stays, missing omits, populated projects', () => {
+    const sel = 'settings: settings->match([null, null], [@, {\n  "postal-code": postal_code\n}])';
+    expect(applySelection(sel, { settings: { postal_code: '123' } }, extras)).toEqual({
+      settings: { 'postal-code': '123' },
+    });
+    expect(applySelection(sel, { settings: null }, extras)).toEqual({ settings: null });
+    expect(applySelection(sel, {}, extras)).toStrictEqual({});
+  });
+
+  it('object match arms keep $ on the enclosing root while bare fields use left', () => {
+    const sel = 'out: item->match([@, { sibling: $.sibling, id }])';
+    expect(applySelection(sel, { item: { id: 1 }, sibling: 2 }, extras)).toEqual({
+      out: { sibling: 2, id: 1 },
+    });
+  });
+
+  it('clears objectLitRoot when a match arm enters a lone child path', () => {
+    // `$.child { id }` must read id from child, not from the match-arm left (`item`).
+    const sel = 'out: item->match([@, { $.child { id } }])';
+    expect(applySelection(sel, { item: { id: 1 }, child: { id: 2 } }, extras)).toEqual({
+      out: { id: 2 },
+    });
+  });
+
+  it('keeps explicit match defaults when the left value is missing', () => {
+    const sel = 'label: missing->match([null, null], [@, $("fallback")])';
+    expect(applySelection(sel, {}, extras)).toEqual({ label: 'fallback' });
+    // Constant object defaults still evaluate; operand projections / `@` omit.
+    expect(
+      applySelection('out: missing->match([@, { label: $("fallback") }])', {}, extras),
+    ).toEqual({ out: { label: 'fallback' } });
+    // Enclosing-root paths in object defaults remain when left is missing.
+    expect(
+      applySelection(
+        'out: missing->match([@, { label: $("fallback"), name: $.name }])',
+        { name: 'from-root' },
+        extras,
+      ),
+    ).toEqual({ out: { label: 'fallback', name: 'from-root' } });
+    expect(
+      applySelection('out: missing->match([@, { name: $.name }])', { name: 'from-root' }, extras),
+    ).toEqual({ out: { name: 'from-root' } });
+    expect(
+      applySelection(
+        'out: missing->match([@, { name: $["name"] }])',
+        { name: 'from-root' },
+        extras,
+      ),
+    ).toEqual({ out: { name: 'from-root' } });
+    // Quoted field shorthands are operand projections (omit when left is missing).
+    expect(
+      applySelection(
+        'out: missing->match([@, { name: $.name, "id" }])',
+        { name: 'root-name', id: 99 },
+        extras,
+      ),
+    ).toStrictEqual({});
+    expect(applySelection('n: missing->match([@, @])', {}, extras)).toStrictEqual({});
+    expect(applySelection('n: missing->match([@, { id }])', {}, extras)).toStrictEqual({});
+  });
+
+  it('enum match with [@,@] passthrough remaps JSON enum and keeps sibling Int', () => {
+    const sel = 'code: code->match([30, "_30"], [@, @])';
+    expect(applySelection(sel, { code: 30 }, extras)).toEqual({ code: '_30' });
+    expect(applySelection(sel, { code: 7 }, extras)).toEqual({ code: 7 });
+  });
+
+  it('match null arm does not treat string "null" as JSON null', () => {
+    const sel =
+      '... $(id ?? null)->match([null, { __typename: $("Error"), errorCode }], [@, { __typename: $("Customer"), id }])';
+    expect(applySelection(sel, { id: 'null' }, extras)).toEqual({
+      __typename: 'Customer',
+      id: 'null',
+    });
+    expect(applySelection(sel, { errorCode: 400 }, extras)).toEqual({
+      __typename: 'Error',
+      errorCode: 400,
+    });
+  });
+
   it('preserves match @ wildcard inside map element rewrite', () => {
     const items = [{ code: 2 }];
     expect(
@@ -444,12 +541,111 @@ describe('toPubSubTopicKey', () => {
 });
 
 describe('applyPubSubSelection', () => {
-  it('maps payload with shared pubsub vars ($args / $this)', () => {
-    const extras = pubSubSelectionExtras({ id: '1', name: 'Lamp' }, { args: { id: '1' } });
+  it('maps payload with bare paths and $args; $this is GraphQL parent not payload', () => {
+    const payload = { id: '1', name: 'Lamp' };
+    const parent = { tenantId: 'acme', role: 'admin' };
+    const extras = pubSubSelectionExtras({
+      thisValue: parent,
+      args: { id: '1' },
+    });
     expect(extras.vars?.args).toEqual({ id: '1' });
-    expect(extras.vars?.thisValue).toEqual({ id: '1', name: 'Lamp' });
+    expect(extras.vars?.thisValue).toEqual(parent);
     expect(
-      applyPubSubSelection('{ id title: name }', { id: '1', name: 'Lamp' }, { args: { id: '1' } }),
+      applyPubSubSelection('id title: name', payload, {
+        thisValue: parent,
+        args: { id: '1' },
+      }),
     ).toEqual({ id: '1', title: 'Lamp' });
+    expect(
+      applyPubSubSelection('id tenant: $this.tenantId argId: $args.id', payload, {
+        thisValue: parent,
+        args: { id: '1' },
+      }),
+    ).toEqual({ id: '1', tenant: 'acme', argId: '1' });
+  });
+
+  it('defaults $this to {} when GraphQL parent is omitted', () => {
+    const extras = pubSubSelectionExtras({ args: { id: '1' } });
+    expect(extras.vars?.thisValue).toEqual({});
+    expect(applyPubSubSelection('id missing: $this.x', { id: '1' }, { args: { id: '1' } })).toEqual(
+      { id: '1', missing: undefined },
+    );
+  });
+
+  it('preserves legacy pubSubSelectionExtras(payload, opts) env override', () => {
+    const payload = { id: '1' };
+    const allowlist = { ONLY: 'yes' };
+    const extras = pubSubSelectionExtras(payload, { env: allowlist, args: { id: '1' } });
+    expect(extras.vars?.thisValue).toEqual(payload);
+    expect(extras.vars?.env).toEqual(allowlist);
+    expect(extras.vars?.env).not.toBe(process.env);
+  });
+
+  it('treats one-arg payload objects as payload, not as opts', () => {
+    const payload = { id: '1', env: 'prod', args: 'nope' };
+    const extras = pubSubSelectionExtras(payload);
+    expect(extras.vars?.thisValue).toEqual(payload);
+    expect(extras.vars?.args).toEqual({});
+    expect(extras.vars?.env).not.toBe('prod');
+  });
+
+  it('applyPubSubSelection keeps typed opts with extra metadata keys', () => {
+    const payload = { id: '1', name: 'Lamp' };
+    const parent = { tenantId: 'acme' };
+    const allowlist = { ONLY: 'yes' };
+    expect(
+      applyPubSubSelection(
+        'id tenant: $this.tenantId argId: $args.id',
+        payload,
+        // Extra own key must not trigger legacy payload classification.
+        {
+          thisValue: parent,
+          args: { id: '1' },
+          env: allowlist,
+          info: {},
+        } as Parameters<typeof applyPubSubSelection>[2],
+      ),
+    ).toEqual({ id: '1', tenant: 'acme', argId: '1' });
+  });
+});
+
+describe('match-arm path + object subselection', () => {
+  it('applies renamed nests on $.path { alias: raw } match arms', () => {
+    const sel =
+      'detail: $status->match([200, $.detail { id: raw }], [500, $.detail], [@, $.detail])';
+    expect(applySelection(sel, { detail: { raw: 'a' } }, { ...extras, status: 200 })).toEqual({
+      detail: { id: 'a' },
+    });
+    expect(applySelection(sel, { detail: 'boom' }, { ...extras, status: 500 })).toEqual({
+      detail: 'boom',
+    });
+  });
+
+  it('applies $args.input { remap } inside match present arms', () => {
+    const sel =
+      'body: $args.input->match([null, null], [@, $args.input { terms: terms->match(["_30", 30], [@, @]) }])';
+    expect(applySelection(sel, {}, extrasWithArgs({ input: { terms: '_30' } }))).toEqual({
+      body: { terms: 30 },
+    });
+    expect(applySelection(sel, {}, extrasWithArgs({ input: null }))).toEqual({ body: null });
+  });
+
+  it('applies $->get("key") { nest } object getter arms', () => {
+    const sel =
+      'detail: $status->match([200, $->get("detail-key") { id: raw }], [500, $->get("detail-key")], [@, $->get("detail-key")])';
+    expect(applySelection(sel, { 'detail-key': { raw: 'a' } }, { ...extras, status: 200 })).toEqual(
+      { detail: { id: 'a' } },
+    );
+    expect(applySelection(sel, { 'detail-key': 'boom' }, { ...extras, status: 500 })).toEqual({
+      detail: 'boom',
+    });
+  });
+
+  it('match arms keep quoted keys that contain brackets', () => {
+    const expr = 'status->match(["[pending", "PENDING"], ["ok", "OK"], [@, @])';
+    expect(applySelection(`v: ${expr}`, { status: '[pending' }, extras)).toEqual({
+      v: 'PENDING',
+    });
+    expect(applySelection(`v: ${expr}`, { status: 'ok' }, extras)).toEqual({ v: 'OK' });
   });
 });

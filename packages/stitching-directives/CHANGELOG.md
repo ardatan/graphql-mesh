@@ -1,5 +1,21 @@
 # @graphql-tools/stitching-directives
 
+## 5.0.6
+
+### Patch Changes
+
+- Updated dependencies
+  [[`bedcda1`](https://github.com/ardatan/graphql-mesh/commit/bedcda1447b0dd9190609334535598fa7077b554)]:
+  - @graphql-tools/delegate@14.0.5
+
+## 5.0.5
+
+### Patch Changes
+
+- Updated dependencies
+  [[`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-tools/delegate@14.0.4
+
 ## 5.0.4
 
 ### Patch Changes

@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/cache-inmemory-lru",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/cache/inmemory-lru"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"

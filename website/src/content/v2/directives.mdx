@@ -633,12 +633,13 @@ extend schema
 
 directive @pubsubOperation(
   pubsubTopic: String!
+  selection: String
   filterBy: String
   result: String
   subgraph: String
 ) on FIELD_DEFINITION
 
-directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
 ```
 
 | Directive          | Location           | Role                                                              |
@@ -646,12 +647,13 @@ directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
 | `@pubsubOperation` | `FIELD_DEFINITION` | Subscribe this field to `pubsubTopic` (usually on `Subscription`) |
 | `@pubsubPublish`   | `FIELD_DEFINITION` | After the field resolves, publish its payload to `pubsubTopic`    |
 
-| Arg           | On                 | Meaning                                                            |
-| ------------- | ------------------ | ------------------------------------------------------------------ |
-| `pubsubTopic` | both               | Topic string (e.g. `new_product`, or `webhook:post:/webhooks/...`) |
-| `filterBy`    | `@pubsubOperation` | Optional filter expression over the payload (`root` / `args`)      |
-| `result`      | `@pubsubOperation` | Optional path into the payload before returning it                 |
-| `subgraph`    | `@pubsubOperation` | Optional stamp when a loader emits the directive                   |
+| Arg           | On                 | Meaning                                                                                                                                                                                                                                                                                                    |
+| ------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pubsubTopic` | both               | Topic string (e.g. `new_product`, or `webhook:post:/webhooks/...`)                                                                                                                                                                                                                                         |
+| `selection`   | both               | Optional Connect JSONSelection (same unbraced top-level form as `@connect`, e.g. `id title: name`; `$.product` for a single-path value projection). Root = payload/result; `$this` = GraphQL parent. See [EDFS: selection](/v2/guides/subscriptions/edfs#jsonselection-selection-same-language-as-connect) |
+| `filterBy`    | `@pubsubOperation` | Optional filter expression over the payload (`root` / `args`)                                                                                                                                                                                                                                              |
+| `result`      | `@pubsubOperation` | Optional path into the payload before returning it                                                                                                                                                                                                                                                         |
+| `subgraph`    | `@pubsubOperation` | Optional stamp when a loader emits the directive                                                                                                                                                                                                                                                           |
 
 ### Scenario: EDFS subscribe + publish on one subgraph
 
@@ -672,12 +674,13 @@ extend schema
 
 directive @pubsubOperation(
   pubsubTopic: String!
+  selection: String
   filterBy: String
   result: String
   subgraph: String
 ) on FIELD_DEFINITION
 
-directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+directive @pubsubPublish(pubsubTopic: String!, selection: String) on FIELD_DEFINITION
 
 type Product @key(fields: "id") {
   id: ID!
@@ -700,16 +703,29 @@ Guide with key inject, hydration, and dynamic topics:
 ### Scenario: dynamic topic without `filterBy`
 
 Interpolate `{$args.id}` into `pubsubTopic` on both sides. The topic already filters, so omit
-`filterBy`:
+`filterBy`. Optional `selection` uses the same unbraced Connect top-level form as `@connect`:
 
 ```graphql
 type Mutation {
   updateProduct(id: ID!, name: String!): Product!
-    @pubsubPublish(pubsubTopic: "product_updated.{$args.id}")
+    @pubsubPublish(
+      pubsubTopic: "product_updated.{$args.id}"
+      selection: """
+      id
+      title: name
+      """
+    )
 }
 
 type Subscription {
-  productUpdated(id: ID!): Product! @pubsubOperation(pubsubTopic: "product_updated.{$args.id}")
+  productUpdated(id: ID!): Product!
+    @pubsubOperation(
+      pubsubTopic: "product_updated.{$args.id}"
+      selection: """
+      id
+      title
+      """
+    )
 }
 ```
 

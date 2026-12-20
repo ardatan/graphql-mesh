@@ -5,15 +5,9 @@
   "access": "restricted",
   "baseBranch": "master",
   "updateInternalDependencies": "patch",
-  "ignore": [
-    "website",
-    "@e2e/*",
-    "@examples/*",
-    "@examples-v1-next/*",
-    "example-*"
-  ],
+  "ignore": ["website", "@e2e/*", "@examples/*", "@examples-v1-next/*", "example-*"],
   "changelog": [
-    "@changesets/changelog-github",
+    "../scripts/changelog-github-mesh.mjs",
     {
       "repo": "ardatan/graphql-mesh"
     }

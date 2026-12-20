@@ -81,6 +81,9 @@ export function mergeRequests(
   let context;
   let info: ExecutionRequest['info'];
   let rootValue;
+  // Keep noFiles only when every input request opted in. Hive Gateway batches
+  // same-tick subgraph hops; dropping the flag would re-walk entity representations.
+  let noFiles = true;
 
   for (let index = 0; index < requestCount; index++) {
     const request = requests[index];
@@ -91,6 +94,9 @@ export function mergeRequests(
       context ??= request.context;
       info ??= request.info;
       rootValue ??= request.rootValue;
+      if ((request as ExecutionRequest & { noFiles?: boolean }).noFiles !== true) {
+        noFiles = false;
+      }
 
       const prefixedRequests = prefixRequest(createPrefix(index), request);
 
@@ -141,7 +147,7 @@ export function mergeRequests(
       : undefined,
   };
 
-  return {
+  const merged: ExecutionRequest & { noFiles?: boolean } = {
     subgraphName,
     document: {
       kind: Kind.DOCUMENT,
@@ -156,6 +162,10 @@ export function mergeRequests(
     operationName,
     signal: abortSignalAll(Array.from(signals)),
   };
+  if (noFiles) {
+    merged.noFiles = true;
+  }
+  return merged;
 }
 
 function prefixRequest(prefix: string, request: ExecutionRequest): ExecutionRequest {

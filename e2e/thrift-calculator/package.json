@@ -1,6 +1,7 @@
 {
   "name": "@e2e/thrift-calculator",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "codegen": "node -e \"const path=require('path');const {generate}=require('@creditkarma/thrift-typescript');const root=process.cwd();generate({rootDir:root,sourceDir:path.join(root,'services/calculator'),outDir:path.join(root,'services/calculator/__generated__'),target:'thrift-server',files:[path.join(root,'services/calculator/calculator.thrift')]}).then(()=>console.log('codegen ok'))\" && node ../../scripts/patch-thrift-oneway-zip.mjs services/calculator/__generated__/Calculator.ts",
@@ -11,7 +12,7 @@
     "@creditkarma/thrift-server-express": "^1.0.4",
     "@creditkarma/thrift-typescript": "^3.7.6",
     "@graphql-hive/gateway": "^3.1.0",
-    "@omnigraph/thrift": "^0.13.0",
+    "@omnigraph/thrift": "^0.13.1",
     "@types/express": "^5.0.6",
     "express": "^5.3.0",
     "graphql": "^17.1.0",

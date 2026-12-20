@@ -1,5 +1,6 @@
 {
   "name": "@e2e/json-schema-fhir",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "download-fhir-schema": "tsx scripts/download-fhir-schema.ts"
@@ -14,6 +15,6 @@
   },
   "devDependencies": {
     "@types/unzip-stream": "0.3.4",
-    "tsx": "^4.20.3"
+    "tsx": "^4.23.16"
   }
 }

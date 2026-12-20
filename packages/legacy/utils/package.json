@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/utils",
-  "version": "0.108.3",
+  "version": "0.108.5",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/legacy/utils"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -37,15 +38,15 @@
   "dependencies": {
     "@envelop/instrumentation": "^2.0.1",
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/json-selection": "workspace:*",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
+    "@graphql-mesh/string-interpolation": "^0.6.4",
     "@graphql-mesh/types": "^0.108.1",
-    "@graphql-tools/batch-delegate": "^11.0.4",
-    "@graphql-tools/delegate": "^14.0.3",
+    "@graphql-tools/batch-delegate": "^11.0.5",
+    "@graphql-tools/delegate": "^14.0.4",
     "@graphql-tools/utils": "^13.2.3",
-    "@graphql-tools/wrap": "^12.0.4",
+    "@graphql-tools/wrap": "^12.0.5",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
@@ -57,7 +58,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@apollo/server": "5.5.4",
+    "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch",
     "@types/lodash.topath": "4.5.9",
     "@types/object-hash": "3.0.6",
     "graphql": "17.1.0"

@@ -1,0 +1,56 @@
+{
+  "name": "@graphql-mesh/plugin-sap-odata-csrf",
+  "version": "0.0.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "ardatan/graphql-mesh",
+    "directory": "packages/plugins/sap-odata-csrf"
+  },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "main": "dist/cjs/index.js",
+  "module": "dist/esm/index.js",
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/typings/index.d.cts",
+        "default": "./dist/cjs/index.js"
+      },
+      "import": {
+        "types": "./dist/typings/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "default": {
+        "types": "./dist/typings/index.d.ts",
+        "default": "./dist/esm/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "typings": "dist/typings/index.d.ts",
+  "peerDependencies": {
+    "@graphql-hive/gateway": "^3.1.0",
+    "graphql": "^16.0.0 || ^17.0.0"
+  },
+  "dependencies": {
+    "@whatwg-node/fetch": "^0.12.1",
+    "tslib": "^2.9.1"
+  },
+  "devDependencies": {
+    "@graphql-hive/gateway": "^3.1.0",
+    "@graphql-mesh/utils": "workspace:*",
+    "graphql": "17.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "directory": "dist"
+  },
+  "sideEffects": false,
+  "typescript": {
+    "definition": "dist/typings/index.d.ts"
+  }
+}

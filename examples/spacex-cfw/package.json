@@ -1,13 +1,14 @@
 {
   "name": "@examples/spacex-cfw",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@envelop/core": "^6.0.1",
     "@envelop/depth-limit": "^8.0.2",
     "@graphql-mesh/cache-cfw-kv": "0.109.1",
-    "@graphql-mesh/cli": "0.104.2",
+    "@graphql-mesh/cli": "0.104.4",
     "@graphql-mesh/graphql": "0.108.1",
-    "@graphql-mesh/plugin-rate-limit": "0.110.2",
+    "@graphql-mesh/plugin-rate-limit": "0.111.0",
     "@graphql-mesh/plugin-response-cache": "0.108.1",
     "graphql": "17.1.0"
   },

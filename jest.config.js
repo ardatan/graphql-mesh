@@ -10,7 +10,7 @@ const TSCONFIG = resolve(ROOT_DIR, 'tsconfig.json');
 const tsconfigStr = readFileSync(TSCONFIG, 'utf8');
 const tsconfig = JSON5.parse(tsconfigStr);
 
-process.env.LC_ALL = 'en_US';
+process.env.LC_ALL = 'en_US.UTF-8';
 
 const platformName = platform();
 const isLinux = platformName === 'linux';
@@ -42,6 +42,8 @@ const LEAK_EXCLUSIONS = [
   '!**/packages/federation/tests/optimizations.test.ts',
   // createRequest stubs retain process-lifetime handles under detectLeaks (gql17 CI).
   '!**/packages/delegate/tests/createRequest.test.ts',
+  // ioredis-mock + fengari luaopen_io leaves a process-lifetime PIPEWRAP after EVAL.
+  '!**/packages/plugins/rate-limit/tests/consume-redis.spec.ts',
 ];
 
 const E2E_TEST_PATTERN = '**/e2e/**/?(*.)+(spec|test).[jt]s?(x)';
@@ -147,6 +149,10 @@ const ESM_PACKAGES = [
   'wrap-ansi',
   'ansi-styles',
   'yargs-parser',
+  // @apollo/server@6 is ESM-only (no CJS dual build)
+  '@apollo/server',
+  // rate-limit window parser (ESM-only from v2)
+  'parse-duration',
 ];
 
 const sharedProjectConfig = {

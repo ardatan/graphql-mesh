@@ -86,7 +86,7 @@ export function executeCompiledBatchFetch(
   compiled: CompiledBatchFetch,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  const { node, entries, selections, fieldName } = compiled;
+  const { node, entries, fieldName } = compiled;
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   const prepared: Array<{
     aliasIndex: number;
@@ -206,7 +206,8 @@ export function executeCompiledBatchFetch(
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-      } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+        noFiles: !node.variableNames?.length,
+      } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
         ctx.errors.push(...result.errors);
@@ -223,7 +224,6 @@ export function executeCompiledBatchFetch(
         if (!prep.keyCount) {
           continue;
         }
-        const aliasSelection = selections[prep.aliasIndex]!;
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) {
@@ -252,8 +252,8 @@ export function executeCompiledBatchFetch(
             ctx.schema,
             nodeSubschema,
             ctx,
-            aliasSelection,
             node.aliases[prep.aliasIndex]?.stitchKeyInjects,
+            node.aliases[prep.aliasIndex]?.stitchTypenameInjects,
           );
           if (prep.rememberEntities) {
             rememberEntityForReuse(ctx, nodeSubschema, prep.entityTypeName, prep.parents[i]!);

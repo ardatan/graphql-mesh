@@ -5,61 +5,162 @@ on:
     branches:
       - master
   pull_request:
+  # Re-collect changelogs after stable Releases publish (push can race ahead).
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [master]
 
 env:
   YARN_ENABLE_HARDENED_MODE: 0
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # collect-changelogs fetches GitHub Releases for /changelogs pages
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # Read the same repository the release workflow writes.
+  MESH_CHANGELOG_GITHUB_REPO: ${{ github.repository }}
 
 permissions: write-all
 
 jobs:
-  deployment:
+  publication:
+    # Evidence lookup stays outside the production deploy slot so a release
+    # that published nothing cannot delay a master push.
+    if: |
+      github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.conclusion == 'success' ||
+        github.event.workflow_run.conclusion == 'failure' ||
+        github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-    # Skip for forks, dependabot PRs and the release PR
-    if:
-      github.event.pull_request.head.repo.full_name == github.repository || github.event_name ==
-      'push' && github.event.pull_request.head.repo.fork != true && github.actor !=
-      'dependabot[bot]'
+    concurrency:
+      group: ${{ github.workflow }}-publication-${{ github.run_id }}
+    outputs:
+      published: ${{ steps.refresh.outputs.published }}
+    steps:
+      - name: refresh only after aggregate notes publish
+        id: refresh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_UPDATED: ${{ github.event.workflow_run.updated_at }}
+        run: |
+          published=false
+          # Job success is not publication: a rerun can succeed after skipping an
+          # existing marker. Accept a dated aggregate from any attempt of this run,
+          # so a retry can still refresh Pages after the original upload failed.
+          started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .created_at) || {
+            echo "Could not read the triggering run start."
+            exit 1
+          }
+          run_marker="<!-- mesh-aggregate-run:${RUN_ID}:"
+          page=1
+          while :; do
+            if ! batch=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100&page=${page}"); then
+              echo "Releases lookup failed; refusing to treat publication as absent."
+              exit 1
+            fi
+            if printf '%s\n' "$batch" | jq -e --arg started "$started" --arg ended "$RUN_UPDATED" --arg run "$run_marker" --arg run_id "$RUN_ID" '
+              any(.[];
+                .draft == false and
+                (.tag_name | test("^release-[0-9]+$")) and
+                (((.body // "") | test("^[[:space:]]*<!--[[:space:]]*mesh-aggregate:"))) and
+                (((.body // "") | contains($run))) and
+                (((.body // "") | test("mesh-aggregate-run:" + $run_id + ":[0-9]+"))) and
+                (.published_at != null) and
+                (.published_at >= $started) and
+                (.published_at <= $ended)
+              )
+            ' >/dev/null; then
+              published=true
+              break
+            fi
+            count=$(printf '%s\n' "$batch" | jq 'length')
+            if [ "$count" -lt 100 ]; then
+              break
+            fi
+            page=$((page + 1))
+          done
+          echo "published=${published}" >> "$GITHUB_OUTPUT"
+          if [ "$published" != "true" ]; then
+            echo "Release workflow did not publish a dated aggregate Release; skipping website refresh."
+          fi
+
+  deployment:
+    needs: [publication]
+    runs-on: ubuntu-latest
+    # PR: same-repo only, skip dependabot. Push: master. workflow_run: only
+    # after publication confirms this attempt wrote a dated aggregate.
+    if: |
+      always() && !cancelled() && (
+        (github.event_name == 'workflow_run' &&
+          needs.publication.result == 'success' &&
+          needs.publication.outputs.published == 'true') ||
+        (github.event_name == 'push') ||
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]')
+      )
+    concurrency:
+      # Push and eligible release-refresh share one production group so an earlier
+      # push cannot upload an older changelog snapshot after the refresh deploys.
+      group:
+        ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) ||
+        format('{0}-production', github.workflow) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
+          # workflow_run always takes current master so a delayed older release
+          # completion cannot redeploy stale site code. Changelog bodies still
+          # come from live GitHub Releases at build time.
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'master' }}
 
-      - uses: the-guild-org/shared-config/setup@v1
-        name: set up env
+      # shared-config/setup cancels earlier runs of this workflow. Production
+      # deploys queue, so install without that cancellation step.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        name: set up node
         with:
-          # node-version-file: .node-version
-          # Website build fails on Node.js 22.7.0, use `node-version-file` later
+          # Website build fails on Node.js 22.7.0, use `.node-version` later
           node-version: 22.6.0
+
+      - name: install dependencies
+        run: |
+          npm i -g --force corepack
+          corepack enable
+          yarn install --immutable
 
       - name: install browsers
         run: npx playwright install
 
       - name: run website e2e tests before deploy for PRs
         run: npm run test:website -- --fail-on-flaky-tests
-        if: ${{ github.ref != 'refs/heads/master' }}
+        if: ${{ github.event_name == 'pull_request' }}
 
       - uses: the-guild-org/shared-config/website-cf@v1
         name: build and deploy website
         env:
           NEXT_BASE_PATH: ''
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Canonical origin for sitemap/metadata. Master assumes graphql-mesh.dev is a
           # live custom domain on CF Pages project `graphql-mesh`. The temporary old-host
           # browser redirect (website/src/components/old-host-redirect.tsx) is
           # hostname-gated; set NEXT_PUBLIC_MESH_OLD_HOST_REDIRECT=0 to disable it at
           # build time.
           SITE_URL:
-            ${{ github.ref == 'refs/heads/master' && 'https://graphql-mesh.dev' ||
-            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number) }}
+            ${{ (github.event_name == 'pull_request' &&
+            format('https://pr-{0}.graphql-mesh-ai3.pages.dev', github.event.pull_request.number))
+            || 'https://graphql-mesh.dev' }}
         with:
           cloudflareAccountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflareApiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           projectName: graphql-mesh
+          # Detached SHA checkout reports HEAD; pin CF Pages production branch.
+          mainBranch: master
           prId: ${{ github.event.pull_request.number }}
           websiteDirectory: ./
           buildScript: yarn build:website
@@ -67,7 +168,7 @@ jobs:
 
       - name: run website e2e tests on master against prod
         run: npm run test:website
-        if: ${{ github.ref == 'refs/heads/master' }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_run' }}
         env:
           AGAINST_PROD: '1'
 

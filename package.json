@@ -1,5 +1,6 @@
 {
   "name": "graphql-mesh",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "private": true,
   "workspaces": {
@@ -74,6 +75,17 @@
     "test:website": "playwright test --config ./website/playwright.config.ts --retries 3",
     "typecheck": "yarn generate-config-schema && tsc -p tsconfig.json --noEmit"
   },
+  "dependenciesMeta": {
+    "cpu-features": {
+      "built": false
+    },
+    "ssh2": {
+      "built": false
+    },
+    "unix-dgram": {
+      "built": false
+    }
+  },
   "devDependencies": {
     "@apollo/gateway": "2.14.5",
     "@apollo/subgraph": "2.17.1",
@@ -101,7 +113,7 @@
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@typescript-eslint/eslint-plugin": "8.75.0",
+    "@typescript-eslint/eslint-plugin": "8.76.0",
     "@typescript-eslint/parser": "8.75.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "babel-jest": "30.4.1",
@@ -124,12 +136,12 @@
     "jest": "30.4.2",
     "lint-staged": "17.7.0",
     "lru-cache": "11.2.6",
-    "minimatch": "11.0.12",
+    "minimatch": "11.0.13",
     "node-gyp": "^13.2.0",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "threads": "^1.7.0",
     "ts-jest": "29.4.12",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "8.4.2",
     "vitest": "5.1.2",
@@ -215,12 +227,12 @@
     "lodash-es": "4.18.0",
     "lru-cache": "patch:lru-cache@npm%3A11.2.6#~/.yarn/patches/lru-cache-npm-11.2.6-acb7d4323e.patch",
     "mermaid": "11.16.1",
-    "minimatch": "11.0.12",
+    "minimatch": "11.0.13",
     "moment": "2.31.0",
     "nextra-theme-docs@npm:4.0.5": "patch:nextra-theme-docs@npm%3A4.0.5#~/.yarn/patches/nextra-theme-docs-npm-4.0.5-d939b8d520.patch",
     "nextra@npm:4.0.5": "patch:nextra@npm%3A4.0.5#~/.yarn/patches/nextra-npm-4.0.5-aee325cc66.patch",
     "node-fetch": "^2.6.7",
-    "node-gyp": "^12.0.0",
+    "node-gyp": "^13.2.0",
     "nth-check": "^2.0.1",
     "on-headers": "1.1.0",
     "postcss": "^8.4.31",
@@ -232,7 +244,7 @@
     "postcss-selector-parser@npm:^6.1.2": "npm:6.1.4",
     "postcss-selector-parser@npm:^7.0.0": "npm:7.1.6",
     "protobufjs": "8.8.1",
-    "qs": "6.17.1",
+    "qs": "6.17.2",
     "rollup": "4.59.0",
     "sequelize": "6.37.8",
     "serialize-javascript": "7.0.5",
@@ -244,7 +256,7 @@
     "tar": "8.0.2",
     "tar-fs": "3.1.1",
     "tmp": "0.2.7",
-    "tslib": "2.8.1",
+    "tslib": "2.9.1",
     "underscore": "^1.12.1",
     "undici": "7.30.1",
     "uuid": "11.1.1",

@@ -1,9 +1,10 @@
 {
   "name": "@e2e/sqlite-chinook",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@graphql-hive/gateway": "^3.1.0",
-    "@omnigraph/sql": "0.2.4",
+    "@omnigraph/sql": "0.2.5",
     "graphql": "^17.1.0"
   }
 }

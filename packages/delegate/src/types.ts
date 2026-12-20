@@ -77,6 +77,12 @@ export interface IDelegateToSchemaOptions<
   targetSchema?: GraphQLSchema;
   validateRequest?: boolean;
   skipTypeMerging?: boolean;
+  /**
+   * When true, the finalized request sets `ExecutionRequest.noFiles` so HTTP
+   * executors skip the upload scan. Use for merge hops whose variables the
+   * gateway built (for example entity `representations`).
+   */
+  noFiles?: boolean;
 }
 
 export interface IDelegateRequestOptions<

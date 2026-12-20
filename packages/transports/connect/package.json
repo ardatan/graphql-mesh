@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/transport-connect",
-  "version": "0.13.4",
+  "version": "0.14.1",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/transports/connect"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -54,10 +55,10 @@
     "@graphql-hive/signal": "^3.1.0",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/json-selection": "workspace:*",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/transport-common": "^2.0.4",
+    "@graphql-mesh/string-interpolation": "^0.6.4",
+    "@graphql-mesh/transport-common": "^2.0.5",
     "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.4",
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
@@ -69,7 +70,7 @@
     "http-string-parser": "^0.0.6",
     "json-machete": "^0.98.1",
     "pascal-case": "^3.1.2",
-    "qs": "^6.17.1",
+    "qs": "^6.17.2",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

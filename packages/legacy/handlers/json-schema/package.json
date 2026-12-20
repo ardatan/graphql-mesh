@@ -1,12 +1,13 @@
 {
   "name": "@graphql-mesh/json-schema",
-  "version": "0.113.1",
+  "version": "0.113.2",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "ardatan/graphql-mesh",
     "directory": "packages/legacy/handlers/json-schema"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -36,14 +37,14 @@
   },
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-hive/pubsub": "^3.0.0",
+    "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/store": "^0.108.1",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
+    "@graphql-mesh/string-interpolation": "^0.6.4",
     "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.4",
     "@json-schema-tools/meta-schema": "^1.8.3",
-    "@omnigraph/json-schema": "^0.113.1",
+    "@omnigraph/json-schema": "^0.114.0",
     "graphql-compose": "^9.3.1",
     "graphql-scalars": "^2.0.1",
     "json-machete": "^0.98.1",

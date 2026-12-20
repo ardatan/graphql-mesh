@@ -7,6 +7,7 @@
     "url": "ardatan/graphql-mesh",
     "directory": "packages/plugins/hive"
   },
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
@@ -35,8 +36,8 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-hive/pubsub": "^3.0.0",
-    "@graphql-hive/yoga": "^0.52.0",
+    "@graphql-hive/pubsub": "^3.0.1",
+    "@graphql-hive/yoga": "^0.52.1",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.3",
     "@graphql-mesh/types": "^0.108.1",

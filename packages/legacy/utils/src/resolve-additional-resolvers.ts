@@ -305,11 +305,54 @@ export interface PubSubOperationOptions extends PubSubOperationDirectiveArgs {
  * Map a pubsub bus payload with optional JSONSelection (`selection`) or legacy
  * dotted `result` path (`valuesFromResults`). `selection` wins when both are set.
  */
+/**
+ * Flatten a delivery view for resolve/publish:
+ * - Keep the delivery view on the prototype so getters, non-enumerable fields,
+ *   and nearer-layer masks stay readable for `result` / valuesFromResults
+ *   mappers (no eager accessor evaluation while building the snapshot).
+ * - Own-copy inherited enumerable data properties so JSON.stringify (Gateway
+ *   Router Runtime `_entities` representations) keeps key fields that lived
+ *   only on the prototype of `Object.create(event)`.
+ * - Treat every nearer own name as shadowed even when not copied, so a
+ *   non-enumerable mask on a republished delivery is not overwritten by an
+ *   enumerable field farther up the chain (filter and mapper stay aligned).
+ */
+function snapshotDeliveryData(view: object): Record<string, unknown> {
+  const out: Record<string, unknown> = Object.create(view) as Record<string, unknown>;
+  const shadowed = new Set<string>();
+  let current: object | null = view;
+  while (current && current !== Object.prototype) {
+    for (const key of Object.getOwnPropertyNames(current)) {
+      if (shadowed.has(key) || Object.prototype.hasOwnProperty.call(out, key)) {
+        continue;
+      }
+      // Nearer descriptor wins for lookup even when we do not own-copy it.
+      shadowed.add(key);
+      const desc = Object.getOwnPropertyDescriptor(current, key);
+      // Enumerable data only — leave getters / non-enumerable on the chain.
+      // defineProperty: assignment throws when the inherited event property is
+      // non-writable (e.g. Object.freeze on a plain-object bus event).
+      if (desc && desc.enumerable && 'value' in desc) {
+        Object.defineProperty(out, key, {
+          value: desc.value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      }
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  return out;
+}
+
 export function mapPubSubPayload(
   payload: unknown,
   opts: {
     selection?: string;
     valuesFromResults?: (result: any) => any;
+    /** GraphQL parent for `$this` (same as `@connect`). Defaults to `{}`. */
+    thisValue?: unknown;
     args?: Record<string, any>;
     context?: unknown;
     env?: Record<string, string | undefined>;
@@ -317,27 +360,260 @@ export function mapPubSubPayload(
 ): unknown {
   if (opts.selection) {
     return applyPubSubSelection(opts.selection, payload, {
+      thisValue: opts.thisValue,
       args: opts.args,
       context: opts.context,
       env: opts.env ?? process.env,
     });
   }
+  // Flatten delivery views before mappers and bare returns. `createObjectDelivery`
+  // uses `Object.create(event)` so keys live on the prototype; callers that wrap
+  // then `JSON.stringify` (Gateway Router Runtime `_entities` representations)
+  // would otherwise drop inherited key fields.
+  const data =
+    payload !== null &&
+    typeof payload === 'object' &&
+    getPubSubDeliveryRegistry().objectParent.has(payload)
+      ? snapshotDeliveryData(payload)
+      : payload;
   if (opts.valuesFromResults) {
-    return opts.valuesFromResults(payload);
+    return opts.valuesFromResults(data);
+  }
+  return data;
+}
+
+/**
+ * Subscribe deliveries carry setup parent without shared context/operation slots
+ * for ordinary plain objects, and without spoofable event markers:
+ * - Primitives: privately provenance-tracked bag (WeakSet on globalThis so CJS/ESM
+ *   share one registry).
+ * - Plain objects: per-delivery `Object.create(event)` view (no property copy, so
+ *   non-enumerable metadata and getters stay on the original; no eager getter
+ *   evaluation). Parent is stored in the shared registry for that view.
+ * - Class instances: yielded raw (private-field getters); parent is queued per
+ *   event for this delivery and falls back to context / `info.operation` after a
+ *   successful subscribe.
+ * Only primitive bags are normalized before `filterBy`. Object delivery views are
+ * left as published so edits/redactions on a republished view are preserved.
+ */
+export type PubSubEventBag = {
+  readonly parent: unknown;
+  readonly payload: unknown;
+};
+
+type PubSubDeliveryRegistry = {
+  /** Primitive bags and plain-object delivery views created by this package. */
+  readonly created: WeakSet<object>;
+  /** Setup parent for plain-object delivery views. */
+  readonly objectParent: WeakMap<object, unknown>;
+  /** Per-event FIFO of setup parents for raw class-instance deliveries. */
+  readonly classParentQueues: WeakMap<object, unknown[]>;
+  /** Class-instance fallback after successful subscribe. */
+  readonly parentByContext: WeakMap<object, unknown>;
+  readonly parentByOperation: WeakMap<object, unknown>;
+};
+
+const PUBSUB_DELIVERY_REGISTRY = Symbol.for('@graphql-mesh/utils.pubsubDeliveryRegistry');
+
+function getPubSubDeliveryRegistry(): PubSubDeliveryRegistry {
+  const globalStore = globalThis as typeof globalThis & {
+    [PUBSUB_DELIVERY_REGISTRY]?: PubSubDeliveryRegistry;
+  };
+  let registry = globalStore[PUBSUB_DELIVERY_REGISTRY];
+  if (!registry) {
+    registry = {
+      created: new WeakSet(),
+      objectParent: new WeakMap(),
+      classParentQueues: new WeakMap(),
+      parentByContext: new WeakMap(),
+      parentByOperation: new WeakMap(),
+    };
+    globalStore[PUBSUB_DELIVERY_REGISTRY] = registry;
+  }
+  return registry;
+}
+
+export function isPubSubEventBag(value: unknown): value is PubSubEventBag {
+  if (value == null || typeof value !== 'object') {
+    return false;
+  }
+  const registry = getPubSubDeliveryRegistry();
+  if (!registry.created.has(value) || registry.objectParent.has(value)) {
+    return false;
+  }
+  return 'parent' in value && 'payload' in value;
+}
+
+function isPlainObjectEvent(value: object): boolean {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function createPubSubEventBag(parent: unknown, payload: unknown): PubSubEventBag {
+  const bag: PubSubEventBag = {
+    parent: parent ?? {},
+    payload,
+  };
+  getPubSubDeliveryRegistry().created.add(bag);
+  return bag;
+}
+
+function createObjectDelivery(parent: unknown, event: object): object {
+  // Distinct view per subscriber: original stays the prototype (non-enumerable
+  // props and getters remain there; constructing the view does not read them).
+  const delivery = Object.create(event) as object;
+  const registry = getPubSubDeliveryRegistry();
+  registry.created.add(delivery);
+  registry.objectParent.set(delivery, parent ?? {});
+  return delivery;
+}
+
+function normalizeBusPayload(payload: unknown): unknown {
+  // Only primitive bags are expanded for filterBy. Object delivery views stay as
+  // published so a republished/edited view is not replaced by the original event.
+  if (isPubSubEventBag(payload)) {
+    return payload.payload;
   }
   return payload;
 }
 
+function pushClassInstanceParent(event: object, parent: unknown) {
+  const registry = getPubSubDeliveryRegistry();
+  let queue = registry.classParentQueues.get(event);
+  if (!queue) {
+    queue = [];
+    registry.classParentQueues.set(event, queue);
+  }
+  queue.push(parent);
+}
+
+function takeClassInstanceParent(
+  event: object,
+  context: unknown,
+  info?: GraphQLResolveInfo,
+): unknown {
+  const queue = getPubSubDeliveryRegistry().classParentQueues.get(event);
+  if (queue?.length) {
+    return queue.shift();
+  }
+  return lookupSetupParent(context, info);
+}
+
+function wrapBusDelivery(setupParent: unknown, event: unknown): unknown {
+  if (event !== null && typeof event === 'object') {
+    const registry = getPubSubDeliveryRegistry();
+    if (registry.objectParent.has(event) || isPlainObjectEvent(event)) {
+      // New view for first-time plain objects and for republished delivery views.
+      return createObjectDelivery(setupParent, event);
+    }
+    pushClassInstanceParent(event, setupParent);
+    return event;
+  }
+  return createPubSubEventBag(setupParent, event);
+}
+
+function rememberSetupParent(
+  context: unknown,
+  info: GraphQLResolveInfo | undefined,
+  setupParent: unknown,
+) {
+  const registry = getPubSubDeliveryRegistry();
+  if (context !== null && typeof context === 'object') {
+    registry.parentByContext.set(context, setupParent);
+  }
+  const operation = info?.operation;
+  if (operation != null && typeof operation === 'object') {
+    registry.parentByOperation.set(operation, setupParent);
+  }
+}
+
+function lookupSetupParent(context: unknown, info?: GraphQLResolveInfo): unknown {
+  const registry = getPubSubDeliveryRegistry();
+  if (context !== null && typeof context === 'object' && registry.parentByContext.has(context)) {
+    return registry.parentByContext.get(context);
+  }
+  const operation = info?.operation;
+  if (
+    operation != null &&
+    typeof operation === 'object' &&
+    registry.parentByOperation.has(operation)
+  ) {
+    return registry.parentByOperation.get(operation);
+  }
+  return {};
+}
+
+export type PubSubResolveSource = {
+  payload: unknown;
+  thisValue: unknown;
+  topicRoot: unknown;
+};
+
+/**
+ * Split a subscription-root `@pubsubOperation` resolve source into bus payload /
+ * setup parent / topic root. Ordinary nested fields must not call this — use the
+ * GraphQL parent argument as `$this` instead.
+ *
+ * Plain-object delivery views carry their own setup parent. Class instances take
+ * the next queued parent for that event (fallback: success-time context/operation).
+ */
+export function getPubSubResolveSource(
+  event: unknown,
+  context?: unknown,
+  info?: GraphQLResolveInfo,
+): PubSubResolveSource {
+  if (isPubSubEventBag(event)) {
+    return {
+      payload: event.payload,
+      thisValue: event.parent,
+      topicRoot: event.payload,
+    };
+  }
+  if (event !== null && typeof event === 'object') {
+    const registry = getPubSubDeliveryRegistry();
+    if (registry.objectParent.has(event)) {
+      return {
+        // Use the yielded view so own-property edits on a republished delivery stick.
+        payload: event,
+        thisValue: registry.objectParent.get(event),
+        topicRoot: event,
+      };
+    }
+    if (!isPlainObjectEvent(event)) {
+      return {
+        payload: event,
+        thisValue: takeClassInstanceParent(event, context, info),
+        topicRoot: event,
+      };
+    }
+  }
+  return {
+    payload: event,
+    thisValue: lookupSetupParent(context, info),
+    topicRoot: event,
+  };
+}
+
+export type PubSubOperationResolverOptions = PubSubOperationOptions & {
+  /**
+   * When true (Subscription-root fields), `$this` is the subscribe-time setup
+   * parent. When false (ordinary object fields), `$this` is the immediate GraphQL
+   * parent and subscribe-parent maps are ignored.
+   */
+  useSubscribeParent?: boolean;
+};
+
 export function getResolverForPubSubOperation(
-  opts: PubSubOperationOptions,
+  opts: PubSubOperationResolverOptions,
   valuesFromResults?: (result: any) => any,
 ) {
   const pubsubTopic = opts.pubsubTopic;
+  const useSubscribeParent = opts.useSubscribeParent !== false;
   // Prefer an explicit mapper; otherwise build the legacy dotted `result` path
   // so Connect / subgraph callers that only set `opts.result` still project.
   const resolveFromResults =
     valuesFromResults ?? (opts.result ? generateValuesFromResults(opts.result) : undefined);
-  let subscribeFn = function subscriber(
+  const subscribeFromBus = function subscriber(
     root: any,
     args: Record<string, any>,
     context: MeshContext,
@@ -353,6 +629,12 @@ export function getResolverForPubSubOperation(
     const ps = context?.pubsub || opts?.pubsub;
     return ps.subscribe(topic)[Symbol.asyncIterator]();
   };
+  // Normalize republished bags/copies to their payload before filterBy; wrap after.
+  let subscribeFn: typeof subscribeFromBus = (root, args, context, info) =>
+    handleMaybePromise(
+      () => subscribeFromBus(root, args, context, info),
+      iterator => mapAsyncIterator(iterator, normalizeBusPayload),
+    );
   if (opts.filterBy) {
     let filterFunction: any;
     try {
@@ -367,15 +649,45 @@ export function getResolverForPubSubOperation(
   }
 
   return {
-    subscribe: subscribeFn,
-    resolve: (payload: any, args?: Record<string, any>, context?: unknown) =>
-      mapPubSubPayload(payload, {
+    // Plain-object deliveries are per-subscriber copies with private parent meta.
+    // Class instances stay raw. Primitives use privately tracked bags. filterBy runs
+    // on normalized payloads; wrapping happens after a successful subscribe.
+    subscribe: (
+      root: any,
+      args: Record<string, any>,
+      context: MeshContext,
+      info: GraphQLResolveInfo,
+    ) => {
+      const setupParent = root ?? {};
+      return handleMaybePromise(
+        () => subscribeFn(root, args, context, info),
+        iterator => {
+          // Only a successful bus subscribe may own the class-instance parent slot.
+          rememberSetupParent(context, info, setupParent);
+          return mapAsyncIterator(iterator, (payload: unknown) =>
+            wrapBusDelivery(setupParent, payload),
+          );
+        },
+      );
+    },
+    resolve: (
+      event: unknown,
+      args?: Record<string, any>,
+      context?: unknown,
+      info?: GraphQLResolveInfo,
+    ) => {
+      const { payload, thisValue } = useSubscribeParent
+        ? getPubSubResolveSource(event, context, info)
+        : { payload: event, thisValue: event ?? {} };
+      return mapPubSubPayload(payload, {
         selection: opts.selection,
         valuesFromResults: resolveFromResults,
+        thisValue,
         args,
         context,
         env: process.env,
-      }),
+      });
+    },
   };
 }
 
@@ -454,11 +766,7 @@ export function resolveAdditionalResolversWithoutImport(
             );
           },
           resolve: (payload, ...args) =>
-            resolve(
-              payload[additionalResolver.targetFieldName],
-              // @ts-expect-error in case the resolver args expand, we're ready to pass
-              ...args,
-            ),
+            resolve(payload[additionalResolver.targetFieldName], ...args),
         },
       },
     };

@@ -1,5 +1,25 @@
 # @omnigraph/sql
 
+## 0.2.5
+
+### Patch Changes
+
+- [#10173](https://github.com/ardatan/graphql-mesh/pull/10173)
+  [`cf3e866`](https://github.com/ardatan/graphql-mesh/commit/cf3e866af96eda52e95fbfb4a354d0b6a73a925f)
+  Thanks [@dependabot](https://github.com/apps/dependabot)! - dependencies updates:
+  - Updated dependency [`mysql2@^3.26.6` ↗︎](https://www.npmjs.com/package/mysql2/v/3.26.6) (from
+    `^3.26.4`, in `dependencies`)
+- Updated dependencies
+  [[`cf3e866`](https://github.com/ardatan/graphql-mesh/commit/cf3e866af96eda52e95fbfb4a354d0b6a73a925f),
+  [`49a1281`](https://github.com/ardatan/graphql-mesh/commit/49a1281248b8f2f96c0234690e96397c2811e296),
+  [`49a1281`](https://github.com/ardatan/graphql-mesh/commit/49a1281248b8f2f96c0234690e96397c2811e296),
+  [`49a1281`](https://github.com/ardatan/graphql-mesh/commit/49a1281248b8f2f96c0234690e96397c2811e296),
+  [`e6e0cfb`](https://github.com/ardatan/graphql-mesh/commit/e6e0cfb6e94f79494829b719c7242307f1098bbb),
+  [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-mesh/transport-sql@0.3.0
+  - @graphql-mesh/utils@0.108.4
+  - @graphql-mesh/string-interpolation@0.6.4
+
 ## 0.2.4
 
 ### Patch Changes

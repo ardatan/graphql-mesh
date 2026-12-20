@@ -1,5 +1,6 @@
 {
   "name": "@examples/openapi-react-weatherbit",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "build": "vite build",
@@ -15,7 +16,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@graphql-mesh/cli": "0.104.2",
+    "@graphql-mesh/cli": "0.104.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",

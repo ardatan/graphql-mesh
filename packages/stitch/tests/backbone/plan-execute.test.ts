@@ -9612,5 +9612,269 @@ describe('backbone plan quality', () => {
       expect(seenVariables).toEqual({ n: 1 });
       expect(seenVariables).not.toHaveProperty('unused');
     });
+
+    it('locates thrown hop errors at each root field path', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+            ping: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+            ping: () => 'pong',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async () => {
+              throw new GraphQLError('The operation was aborted due to timeout', {
+                extensions: {
+                  code: 'GATEWAY_TIMEOUT',
+                  http: { status: 504 },
+                },
+              });
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          hello
+          alias: ping
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect(result.data).toEqual({ hello: null, alias: null });
+      expect(result.errors).toHaveLength(2);
+      expect(result.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            message: 'The operation was aborted due to timeout',
+            path: ['hello'],
+            extensions: expect.objectContaining({ code: 'GATEWAY_TIMEOUT' }),
+            locations: [
+              expect.objectContaining({ line: expect.any(Number), column: expect.any(Number) }),
+            ],
+          }),
+          expect.objectContaining({
+            message: 'The operation was aborted due to timeout',
+            path: ['alias'],
+            extensions: expect.objectContaining({ code: 'GATEWAY_TIMEOUT' }),
+          }),
+        ]),
+      );
+    });
+
+    it('skips inactive @skip roots and keeps a pre-pathed throw once', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+            ping: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+            ping: () => 'pong',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async () => {
+              throw new GraphQLError('failed', { path: ['hello'] });
+            },
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query ($s: Boolean!) {
+          hello
+          alias: ping @skip(if: $s)
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const skipped = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { s: true },
+        context: {},
+      });
+      expect(skipped.data).toEqual({ hello: null });
+      expect(skipped.data).not.toHaveProperty('alias');
+      expect(skipped.errors).toHaveLength(1);
+      expect(skipped.errors?.[0]).toMatchObject({
+        message: 'failed',
+        path: ['hello'],
+      });
+
+      const both = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: { s: false },
+        context: {},
+      });
+      // Pre-pathed throw is kept once; both active roots are still nulled.
+      expect(both.data).toEqual({ hello: null, alias: null });
+      expect(both.errors).toHaveLength(1);
+      expect(both.errors?.[0]).toMatchObject({
+        message: 'failed',
+        path: ['hello'],
+      });
+
+      const schemaAliasPath = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async () => {
+              throw new GraphQLError('failed', { path: ['alias'] });
+            },
+          },
+        ],
+      });
+      const aliasPathed = await exec(getBackboneExecutorBySchema(schemaAliasPath), {
+        document,
+        variables: { s: false },
+        context: {},
+      });
+      expect(aliasPathed.data).toEqual({ hello: null, alias: null });
+      expect(aliasPathed.errors).toHaveLength(1);
+      expect(aliasPathed.errors?.[0]).toMatchObject({
+        message: 'failed',
+        path: ['alias'],
+      });
+      // Location comes from the alias field AST, not the first root (hello).
+      expect(aliasPathed.errors?.[0]?.locations?.[0]?.line).toBeGreaterThan(
+        both.errors?.[0]?.locations?.[0]?.line ?? 0,
+      );
+    });
+
+    // Gateway upstream-retry / empty-body HTTP: hop returns a GraphQL result
+    // (not a throw) with pathless errors. Passthrough must locate like lean
+    // pushResultErrors so clients still see path + field nulls.
+    it('locates pathless hop result errors onto root fields (gateway retry parity)', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'upstream',
+            schema: remote,
+            executor: async () => ({
+              errors: [
+                new GraphQLError('Error in attempt 3', {
+                  extensions: {
+                    code: 'DOWNSTREAM_SERVICE_ERROR',
+                    serviceName: 'upstream',
+                  },
+                }),
+              ],
+            }),
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        {
+          hello
+        }
+      `);
+      const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+      expect(plan.passthrough).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect(result).toEqual(
+        expect.objectContaining({
+          data: { hello: null },
+          errors: [
+            expect.objectContaining({
+              message: 'Error in attempt 3',
+              path: ['hello'],
+              extensions: expect.objectContaining({
+                code: 'DOWNSTREAM_SERVICE_ERROR',
+                serviceName: 'upstream',
+              }),
+            }),
+          ],
+        }),
+      );
+    });
+
+    it('locates empty-body RESPONSE_VALIDATION_FAILED onto roots (gateway OTEL parity)', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            hello: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            hello: () => 'world',
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            name: 'upstream',
+            schema: remote,
+            executor: async () => ({
+              errors: [
+                new GraphQLError('No response returned', {
+                  extensions: { code: 'RESPONSE_VALIDATION_FAILED' },
+                }),
+              ],
+            }),
+          },
+        ],
+      });
+      const document = parse(/* GraphQL */ `
+        query testOperation {
+          hello
+        }
+      `);
+      expect(
+        buildQueryPlan(schema, document.definitions[0] as any, {}, undefined).passthrough,
+      ).toBeDefined();
+      const result = await exec(getBackboneExecutorBySchema(schema), {
+        document,
+        variables: {},
+        context: {},
+      });
+      expect(result.data).toEqual({ hello: null });
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          message: 'No response returned',
+          path: ['hello'],
+          extensions: expect.objectContaining({ code: 'RESPONSE_VALIDATION_FAILED' }),
+        }),
+      ]);
+    });
   });
 });

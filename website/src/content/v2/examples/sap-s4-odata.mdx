@@ -1,0 +1,102 @@
+---
+description:
+  S/4HANA-like OData V4 product service -- parentheses entity keys, multipart batch, and a CSRF
+  onFetch plugin example (e2e against live mock-sap)
+---
+
+import { Callout } from '@theguild/components'
+import { ConceptRef } from '../../../components/v2-directive-ref'
+
+# S/4HANA-like OData product service
+
+<Callout type="info">
+  Supporting how-we-built narrative for strict OData V4 / SAP Gateway product APIs. The runnable
+  fixture lives under **`e2e/odata-sap-products`** in the Mesh repo (not `examples/`). TripPin
+  primer: [HTTP / REST](/v2/protocols/http-rest#odata-trippin). Microsoft Graph: [Microsoft
+  Graph](/v2/examples/microsoft-graph).
+</Callout>
+
+How we wire Mesh Compose + Hive Gateway to an S/4-style **API_PRODUCT** OData V4 service:
+
+| Concern                                       | Where                                                   |
+| --------------------------------------------- | ------------------------------------------------------- |
+| Parentheses entity keys (`Product('…')`)      | `entityKeyFormat: 'parentheses'` on `loadODataSubgraph` |
+| Multipart `$batch` (CRLF, path-relative URLs) | `batch: 'multipart'` + `transport-connect`              |
+| CSRF for POST / `$batch`                      | `@graphql-mesh/plugin-sap-odata-csrf` on Hive Gateway   |
+
+CSRF handling belongs in the gateway (or Mesh runtime), not in `@omnigraph/odata` /
+`transport-connect`.
+
+## Compose
+
+`$metadata` is loaded from the live service (`{endpoint}/$metadata`). Do not pin a checked-in
+metadata file for this flow.
+
+```ts
+import { defineConfig } from '@graphql-mesh/compose-cli'
+import { loadODataSubgraph } from '@omnigraph/odata'
+
+export const composeConfig = defineConfig({
+  subgraphs: [
+    {
+      sourceHandler: loadODataSubgraph('ProductService', {
+        endpoint: 'https://host/sap/opu/odata4/sap/api_product/srvd_a2x/sap/api_product/0001/',
+        // no `source:` - fetch $metadata from the endpoint
+        entityKeyFormat: 'parentheses',
+        batch: 'multipart',
+        expandNavProps: true
+      })
+    }
+  ]
+})
+```
+
+Emitted entity lookup paths look like `/Product('{$args.Product}')` instead of the historical
+`/Product/{$args.Product}/` key-as-segment form.
+
+## Gateway CSRF (`onFetch` plugin)
+
+SAP Gateway expects an `X-CSRF-Token` on modifying OData calls (including `POST /$batch`). See SAP's
+[Cross-Site Request Forgery Protection](https://help.sap.com/docs/abap_platform/68bf513362174d54b58cddec28794093/b35c22518bc72214e10000000a44176d.html)
+for the official handshake (`X-CSRF-Token: Fetch` on a non-modifying request, then send the token
+and session cookies on writes).
+
+A naive forever-cache of the token fails after SAP session expiry: mutating calls keep getting `403`
+with `X-CSRF-Token: Required` until process restart. The plugin clears the cache on that challenge,
+fetches a fresh token, and retries the upstream request **once** (request body buffered so the retry
+can resend). Scope one plugin instance to one SAP service root and one credential context. Do not
+share an instance across SAP sessions on a multi-tenant Gateway. Hive Gateway `onFetch` sees every
+upstream fetch. `endpoint` is the token Fetch URL and the traffic scope: mutating requests whose URL
+is not under that SAP root are left unchanged.
+
+```sh
+npm i @graphql-mesh/plugin-sap-odata-csrf
+```
+
+```ts
+import { defineConfig } from '@graphql-hive/gateway'
+import { useSapODataCsrf } from '@graphql-mesh/plugin-sap-odata-csrf'
+
+export const gatewayConfig = defineConfig({
+  plugins: () => [
+    useSapODataCsrf({
+      endpoint: 'https://host/sap/opu/odata4/sap/api_product/srvd_a2x/sap/api_product/0001'
+    })
+  ]
+})
+```
+
+## Local mock / e2e
+
+No published Docker Hub image for mock-sap. The e2e spins up **`python:3.12-slim`**,
+`pip install mock-sap==0.23.0`, and composes against that container's live `$metadata`.
+
+```sh
+yarn test:e2e e2e/odata-sap-products
+```
+
+Source:
+[`e2e/odata-sap-products`](https://github.com/ardatan/graphql-mesh/tree/master/e2e/odata-sap-products).
+
+Protocol background: <ConceptRef name="connectors">HTTP/REST Connectors</ConceptRef> on
+[HTTP / REST](/v2/protocols/http-rest).

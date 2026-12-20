@@ -153,6 +153,9 @@ export function ForAgentsMenu({ className }: { className?: string }) {
           <Anchor href="/llms.txt" className={itemClass}>
             llms.txt
           </Anchor>
+          <Anchor href="/llms-full.txt" className={itemClass}>
+            llms-full.txt
+          </Anchor>
           {fallbackText ? (
             <textarea
               readOnly

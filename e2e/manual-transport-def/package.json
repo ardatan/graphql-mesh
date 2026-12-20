@@ -1,6 +1,7 @@
 {
   "name": "@e2e/manual-transport-def",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@graphql-hive/gateway": "^3.1.0",

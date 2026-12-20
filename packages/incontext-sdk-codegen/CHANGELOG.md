@@ -1,5 +1,63 @@
 # @graphql-mesh/incontext-sdk-codegen
 
+## 0.4.15
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-mesh/fusion-runtime@3.0.15
+
+## 0.4.14
+
+### Patch Changes
+
+- Updated dependencies
+  [[`546909f`](https://github.com/ardatan/graphql-mesh/commit/546909f9d2ab0ab63c7c90ddf29e6d68c4bd959f)]:
+  - @graphql-mesh/utils@0.108.5
+  - @graphql-mesh/fusion-runtime@3.0.14
+
+## 0.4.13
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-mesh/fusion-runtime@3.0.13
+
+## 0.4.12
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-mesh/fusion-runtime@3.0.12
+
+## 0.4.11
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @graphql-mesh/fusion-runtime@3.0.11
+
+## 0.4.10
+
+### Patch Changes
+
+- Updated dependencies
+  [[`bedcda1`](https://github.com/ardatan/graphql-mesh/commit/bedcda1447b0dd9190609334535598fa7077b554)]:
+  - @graphql-tools/wrap@12.0.6
+  - @graphql-mesh/fusion-runtime@3.0.10
+
+## 0.4.9
+
+### Patch Changes
+
+- Updated dependencies
+  [[`e6e0cfb`](https://github.com/ardatan/graphql-mesh/commit/e6e0cfb6e94f79494829b719c7242307f1098bbb),
+  [`b2f2a0e`](https://github.com/ardatan/graphql-mesh/commit/b2f2a0e28f2935e42c5681b5ffea0023cca83991)]:
+  - @graphql-mesh/utils@0.108.4
+  - @graphql-mesh/fusion-runtime@3.0.9
+  - @graphql-tools/wrap@12.0.5
+  - @graphql-mesh/transport-common@2.0.5
+
 ## 0.4.8
 
 ### Patch Changes

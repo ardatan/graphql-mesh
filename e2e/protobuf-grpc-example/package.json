@@ -1,6 +1,7 @@
 {
   "name": "@e2e/protobuf-grpc-example",
   "type": "module",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
     "@graphql-hive/gateway": "^3.1.0",
@@ -13,7 +14,7 @@
     "json-bigint-patch": "0.0.9"
   },
   "devDependencies": {
-    "@graphql-tools/executor-http": "^4.1.1",
+    "@graphql-tools/executor-http": "^4.1.2",
     "@graphql-tools/utils": "^13.2.3"
   }
 }

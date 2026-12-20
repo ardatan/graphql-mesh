@@ -28,6 +28,7 @@ import { executeFetchNode } from './fetchNode.js';
 import { compileFlattenCollector } from './flattenProgram.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
+import { readRuntimeTypename } from './runtimeTypename.js';
 import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
@@ -54,7 +55,8 @@ export function matchEntityParent(
   if (parent == null) {
     return false;
   }
-  if (parent.__typename === entityTypeName) {
+  const parentTypename = readRuntimeTypename(parent);
+  if (parentTypename === entityTypeName) {
     return true;
   }
   const entityType = schema.getType(entityTypeName);
@@ -67,13 +69,13 @@ export function matchEntityParent(
   }
   // Typeless parents: only valid for @interfaceObject interface nodes.
   // Concrete Cast (Cat vs Dog) must not claim every typeless list item.
-  if (parent.__typename == null) {
+  if (parentTypename == null) {
     return isInterfaceType(entityType);
   }
   if (!isInterfaceType(entityType)) {
     return false;
   }
-  const runtime = schema.getType(parent.__typename);
+  const runtime = schema.getType(parentTypename);
   return isObjectType(runtime) && runtime.getInterfaces().some(i => i.name === entityTypeName);
 }
 
@@ -119,7 +121,7 @@ export function clientFieldHasDifferentResolveToSource(
   nodeSubschema: Subschema,
   nodeOperation?: OperationTypeNode,
 ): boolean {
-  const tn = parent.__typename;
+  const tn = readRuntimeTypename(parent);
   if (tn == null || tn === declaringType.name) {
     return false;
   }
@@ -500,7 +502,9 @@ export function executeBatchFetchNode(
             operationType: OperationTypeNode.QUERY,
             signal: ctx.signal,
             subgraphName: node.subschema.name,
-          } satisfies ExecutionRequest) as MaybePromise<ExecutionResult>,
+            // Entity-merge hop: skip upload scan when no client vars are bound.
+            noFiles: !node.variableNames?.length,
+          } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
             ctx.errors.push(...result.errors);
@@ -545,8 +549,8 @@ export function executeBatchFetchNode(
                 ctx.schema,
                 node.subschema,
                 ctx,
-                aliasMeta?.selectionSet,
                 aliasMeta?.stitchKeyInjects,
+                aliasMeta?.stitchTypenameInjects,
               );
               if (prep.rememberEntities !== false) {
                 rememberEntityForReuse(ctx, node.subschema, prep.entityTypeName, prep.parents[i]!);
@@ -582,6 +586,7 @@ export function executeBatchFetchNode(
         leafKeySelection: a.leafKeySelection,
         reuseSelection: a.reuseSelection,
         stitchKeyInjects: a.stitchKeyInjects,
+        stitchTypenameInjects: a.stitchTypenameInjects,
         nullEntityLeafNames: a.nullEntityLeafNames,
         mergeKeyNames: a.mergeKeyNames,
         allMergeKeyNames: a.allMergeKeyNames,

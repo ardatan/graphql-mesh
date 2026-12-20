@@ -1,12 +1,13 @@
 {
   "name": "@examples/fastify",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "scripts": {
     "build": "mesh build",
     "start": "ts-node-dev src/index.ts"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.2",
+    "@graphql-mesh/cli": "0.104.4",
     "@graphql-mesh/graphql": "0.108.1",
     "@types/node": "^26.6.12",
     "fastify": "5.12.9",

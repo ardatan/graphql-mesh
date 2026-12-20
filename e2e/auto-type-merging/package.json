@@ -1,5 +1,6 @@
 {
   "name": "@e2e/auto-type-merging",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "devDependencies": {
     "@graphql-hive/gateway": "^3.1.0",

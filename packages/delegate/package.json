@@ -1,6 +1,6 @@
 {
   "name": "@graphql-tools/delegate",
-  "version": "14.0.3",
+  "version": "14.0.5",
   "type": "module",
   "description": "Schema delegation utilities for GraphQL tools",
   "repository": {
@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "@graphql-tools/batch-execute": "workspace:*",
-    "@graphql-tools/executor": "^4.1.10",
+    "@graphql-tools/executor": "^4.2.0",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/promise-helpers": "^2.0.2",

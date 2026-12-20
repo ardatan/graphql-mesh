@@ -1,0 +1,12 @@
+{
+  "name": "@e2e/odata-sap-products",
+  "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "@graphql-hive/gateway": "^3.1.0",
+    "@graphql-mesh/plugin-sap-odata-csrf": "workspace:*",
+    "@graphql-mesh/utils": "workspace:*",
+    "graphql": "^17.1.0"
+  }
+}
