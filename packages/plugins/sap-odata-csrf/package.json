@@ -33,7 +33,7 @@
   },
   "typings": "dist/typings/index.d.ts",
   "peerDependencies": {
-    "@graphql-hive/gateway": "^3.1.0",
+    "@graphql-hive/gateway": "^3.3.0",
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
@@ -41,7 +41,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-hive/gateway": "^3.1.0",
+    "@graphql-hive/gateway": "^3.3.0",
     "@graphql-mesh/utils": "workspace:*",
     "graphql": "17.1.0"
   },

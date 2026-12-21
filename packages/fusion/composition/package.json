@@ -66,7 +66,7 @@
     "tslib": "^2.9.1"
   },
   "devDependencies": {
-    "@graphql-hive/gateway-runtime": "^3.1.1",
+    "@graphql-hive/gateway-runtime": "^3.1.2",
     "@graphql-mesh/fusion-runtime": "workspace:*",
     "@graphql-tools/delegate": "workspace:*",
     "@graphql-tools/executor": "4.2.0",
