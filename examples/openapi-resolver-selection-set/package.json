@@ -12,7 +12,7 @@
     "@graphql-mesh/openapi": "0.113.2",
     "@graphql-mesh/runtime": "0.110.2",
     "@graphql-mesh/transform-extend": "0.108.1",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "graphql": "17.1.0"
   },
   "devDependencies": {

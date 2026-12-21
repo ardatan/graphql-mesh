@@ -47,7 +47,7 @@
     "@graphql-tools/federation": "^6.0.16",
     "@graphql-tools/merge": "^10.0.10",
     "@graphql-tools/url-loader": "^10.1.0",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "lodash.get": "^4.4.2",
     "tslib": "^2.9.1"

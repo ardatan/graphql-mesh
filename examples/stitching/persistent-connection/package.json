@@ -13,7 +13,7 @@
     "@graphql-tools/executor-graphql-ws": "workspace:*",
     "@graphql-tools/stitch": "workspace:*",
     "@graphql-tools/stitching-directives": "workspace:*",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.5.4",
     "concurrently": "^10.0.0",

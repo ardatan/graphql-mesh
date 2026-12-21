@@ -57,7 +57,7 @@
     "@graphql-mesh/types": "^0.108.2",
     "@graphql-mesh/utils": "^0.108.6",
     "@graphql-tools/executor-graphql-ws": "workspace:*",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "graphql-ws": "^6.4.3",
     "tslib": "^2.9.1"
   },

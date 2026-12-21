@@ -14,7 +14,7 @@
   "dependencies": {
     "@graphql-tools/executor-http": "workspace:*",
     "@graphql-tools/stitch": "workspace:*",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@graphql-tools/wrap": "workspace:*",
     "@types/node": "^26.6.12",
     "@types/wait-on": "^5.3.1",
