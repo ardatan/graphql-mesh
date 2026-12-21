@@ -45,7 +45,7 @@
     "@graphql-mesh/utils": "^0.108.6",
     "@graphql-tools/delegate": "^14.0.6",
     "@graphql-tools/utils": "^13.2.3",
-    "@neo4j/graphql": "^7.6.8",
+    "@neo4j/graphql": "^7.6.9",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "neo4j-driver": "^6.3.2",

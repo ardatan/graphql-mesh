@@ -10218,7 +10218,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.108.6"
     "@graphql-tools/delegate": "npm:^14.0.6"
     "@graphql-tools/utils": "npm:^13.2.3"
-    "@neo4j/graphql": "npm:^7.6.8"
+    "@neo4j/graphql": "npm:^7.6.9"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
@@ -13543,9 +13543,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@neo4j/graphql@npm:^7.6.8":
-  version: 7.6.8
-  resolution: "@neo4j/graphql@npm:7.6.8"
+"@neo4j/graphql@npm:^7.6.9":
+  version: 7.6.9
+  resolution: "@neo4j/graphql@npm:7.6.9"
   dependencies:
     "@apollo/subgraph": "npm:^2.2.3"
     "@graphql-tools/merge": "npm:^9.0.0"
@@ -13567,7 +13567,7 @@ __metadata:
   peerDependencies:
     graphql: ^16.0.0
     neo4j-driver: ^5.8.0 || ^6.0.0
-  checksum: 10c0/671f67aa32cfaaa4a7e0f39c1082317dbd8ba8f448f77e9c22c692304cf9bdd4aa4fa6df58025a6044dc244fc538f3ea76fa25b5673ecd609be308d5a6a750dc
+  checksum: 10c0/51fbe028fc010d4edd84d7064fe1e9448fcd8c06215ef5edef3b43dda4c091c7adae611ebbb92f4b8bf35f6ed77ef82d89adf628c749c077772b0f6b85127874
   languageName: node
   linkType: hard
 
