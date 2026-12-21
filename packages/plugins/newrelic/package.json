@@ -54,7 +54,7 @@
     "@types/newrelic": "9.14.8",
     "graphql": "17.1.0",
     "graphql-yoga": "^6.1.1",
-    "newrelic": "14.15.0"
+    "newrelic": "14.16.0"
   },
   "publishConfig": {
     "access": "public",
