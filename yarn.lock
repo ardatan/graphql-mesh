@@ -5450,7 +5450,7 @@ __metadata:
     fets: "npm:^0.8.14"
     graphql: "npm:17.1.0"
     graphql-sse: "npm:^2.6.4"
-    url-join: "npm:^6.0.0"
+    url-join: "npm:^6.0.1"
   languageName: unknown
   linkType: soft
 
@@ -33128,7 +33128,7 @@ __metadata:
     json-pointer: "npm:^0.6.2"
     to-json-schema: "npm:^0.2.5"
     tslib: "npm:^2.9.1"
-    url-join: "npm:^6.0.0"
+    url-join: "npm:^6.0.1"
   languageName: unknown
   linkType: soft
 
@@ -44140,10 +44140,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"url-join@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "url-join@npm:6.0.0"
-  checksum: 10c0/671c8501119b632e3ed3e84afe7fa2e21f558069ad287261a20be5d42add9387dfa1960e9e841e123ed6887e0774b8f1508c94643815670c4e05c5d0d9eeea17
+"url-join@npm:^6.0.1":
+  version: 6.0.1
+  resolution: "url-join@npm:6.0.1"
+  checksum: 10c0/1ee747e8d147842a865c0d80b659a43f8d42bf45aa9d5cc3cda1d7d78a65e07aa04c02121cd664bed0c1d365e506e544c7f585d764eb5d17c3129895376946b3
   languageName: node
   linkType: hard
 

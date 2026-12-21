@@ -7,6 +7,6 @@
     "fets": "^0.8.14",
     "graphql": "17.1.0",
     "graphql-sse": "^2.6.4",
-    "url-join": "^6.0.0"
+    "url-join": "^6.0.1"
   }
 }
