@@ -886,14 +886,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@aws-crypto/sha256-js@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "@aws-crypto/sha256-js@npm:6.0.0"
+"@aws-crypto/sha256-js@npm:^6.0.1":
+  version: 6.0.1
+  resolution: "@aws-crypto/sha256-js@npm:6.0.1"
   dependencies:
-    "@aws-crypto/util": "npm:^6.0.0"
+    "@aws-crypto/util": "npm:^6.0.1"
     "@aws-sdk/types": "npm:~3.413.0"
     tslib: "npm:~2.6.2"
-  checksum: 10c0/e3c6ee63b97e2960dcf7a63b5a87353fd702058857f541d4b2d8f5516318e00a031ff7250a9f74ee045016ff46f8410929aca03b0e189028d849abf6c7172f77
+  checksum: 10c0/b1497873eacbd13ad8ad324e774cddcb935d0dd6cc3ec65d139883c6e9ae18974210f3ab6373413b54407fae6bbbff78091b3cd667ab1bc1b368cbafc61f4522
   languageName: node
   linkType: hard
 
@@ -908,14 +908,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@aws-crypto/util@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "@aws-crypto/util@npm:6.0.0"
+"@aws-crypto/util@npm:^6.0.1":
+  version: 6.0.1
+  resolution: "@aws-crypto/util@npm:6.0.1"
   dependencies:
     "@aws-sdk/types": "npm:~3.413.0"
     "@smithy/util-utf8": "npm:^4.5.2"
     tslib: "npm:~2.6.2"
-  checksum: 10c0/f4b559d1089cae8405fa1ea25b68383f5d15bfdf198c790330108dc2bae1ca0b58c9db541d33367768818a4ccab348b19f2f8151c693cc3d2d41e591539e9040
+  checksum: 10c0/6e1df4efff09fcdd243059e7279d34a9b8b230748adafed59238c80620a5cb73ed50a4535479155286653b3f61fc800e7252400fff97f22405d14335c2a6a1ba
   languageName: node
   linkType: hard
 
@@ -8736,7 +8736,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/cache-redis@workspace:packages/cache/redis"
   dependencies:
-    "@aws-crypto/sha256-js": "npm:^6.0.0"
+    "@aws-crypto/sha256-js": "npm:^6.0.1"
     "@aws-sdk/credential-providers": "npm:^3.1190.0"
     "@aws-sdk/util-format-url": "npm:^3.972.65"
     "@graphql-hive/logger": "npm:^2.0.0"
