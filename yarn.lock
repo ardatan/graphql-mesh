@@ -9497,7 +9497,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
     graphql-yoga: "npm:^6.1.1"
-    newrelic: "npm:14.15.0"
+    newrelic: "npm:14.16.0"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -35902,9 +35902,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"newrelic@npm:14.15.0":
-  version: 14.15.0
-  resolution: "newrelic@npm:14.15.0"
+"newrelic@npm:14.16.0":
+  version: 14.16.0
+  resolution: "newrelic@npm:14.16.0"
   dependencies:
     "@apm-js-collab/tracing-hooks": "npm:^0.14.0"
     "@datadog/pprof": "npm:^5.14.2"
@@ -35937,7 +35937,7 @@ __metadata:
   bin:
     newrelic: cli/index.mjs
     newrelic-naming-rules: bin/test-naming-rules.js
-  checksum: 10c0/84fc358a385614edab066317a3a7880308e8cf17e0eab854143d419a42c2f605f2f41f14aaff2b7cfda4e50713999ce38c40e107666974abc3d1e8d72bcf60ac
+  checksum: 10c0/7c9bc62ab554465eb52a5df2eb28e58410747e17cf9e41b87754c41d2dfec8eca7b27c3ba5ced4e6fe8f82d40f827539ea6b5df9e4fed7df1383120036fe885c
   languageName: node
   linkType: hard
 
