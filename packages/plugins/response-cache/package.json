@@ -43,7 +43,7 @@
     "@graphql-mesh/string-interpolation": "^0.6.3",
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.3",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@graphql-yoga/plugin-response-cache": "^4.2.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "cache-control-parser": "^2.2.0",

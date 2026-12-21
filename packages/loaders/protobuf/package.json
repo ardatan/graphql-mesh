@@ -43,7 +43,7 @@
     "@graphql-mesh/transport-common": "^2.0.1",
     "@graphql-mesh/utils": "^0.108.0",
     "@graphql-tools/load-files": "^8.0.10",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@grpc/grpc-js": "^1.14.7",
     "@whatwg-node/disposablestack": "^0.1.0",
     "graphql-compose": "^9.3.1",

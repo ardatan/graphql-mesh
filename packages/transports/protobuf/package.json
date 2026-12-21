@@ -45,7 +45,7 @@
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.4",
     "@graphql-tools/executor-common": "^2.1.1",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@grpc/grpc-js": "^1.14.7",
     "@grpc/proto-loader": "^0.8.1",
     "@whatwg-node/disposablestack": "^0.1.0",

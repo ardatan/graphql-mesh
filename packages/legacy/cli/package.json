@@ -58,7 +58,7 @@
     "@graphql-mesh/store": "^0.108.2",
     "@graphql-mesh/types": "^0.108.2",
     "@graphql-mesh/utils": "^0.108.6",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@graphql-yoga/render-graphiql": "^6.2.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "ajv": "^8.20.0",

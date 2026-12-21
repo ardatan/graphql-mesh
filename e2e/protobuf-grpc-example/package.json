@@ -15,6 +15,6 @@
   },
   "devDependencies": {
     "@graphql-tools/executor-http": "^4.1.2",
-    "@graphql-tools/utils": "^13.2.3"
+    "@graphql-tools/utils": "^13.2.4"
   }
 }

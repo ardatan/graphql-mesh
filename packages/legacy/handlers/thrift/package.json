@@ -41,7 +41,7 @@
     "@graphql-mesh/store": "^0.108.1",
     "@graphql-mesh/types": "^0.108.1",
     "@graphql-mesh/utils": "^0.108.3",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@omnigraph/thrift": "^0.13.0",
     "tslib": "^2.9.1"
   },

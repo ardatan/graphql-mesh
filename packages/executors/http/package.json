@@ -54,7 +54,7 @@
     "@graphql-hive/signal": "^3.1.0",
     "@graphql-mesh/hash-sha256": "^0.0.1",
     "@graphql-tools/executor-common": "workspace:*",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@repeaterjs/repeater": "^3.1.0",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/fetch": "^0.12.1",

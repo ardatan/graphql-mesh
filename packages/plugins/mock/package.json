@@ -43,7 +43,7 @@
     "@graphql-tools/executor": "^4.2.0",
     "@graphql-tools/mock": "^10.1.5",
     "@graphql-tools/schema": "^11.0.10",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "faker": "5.5.3",
     "graphql-scalars": "^2.0.1",

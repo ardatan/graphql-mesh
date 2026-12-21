@@ -56,7 +56,7 @@
     "@graphql-mesh/utils": "^0.108.6",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/stitching-directives": "workspace:*",
-    "@graphql-tools/utils": "^13.2.3",
+    "@graphql-tools/utils": "^13.2.4",
     "@theguild/federation-composition": "^0.28.0",
     "change-case": "^4.1.2",
     "graphql-scalars": "^2.0.1",
