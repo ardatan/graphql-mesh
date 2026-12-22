@@ -41,7 +41,7 @@
     "@graphql-mesh/types": "^0.108.2",
     "@graphql-mesh/utils": "^0.108.6",
     "@whatwg-node/fetch": "^0.12.1",
-    "minimatch": "^11.0.13",
+    "minimatch": "^11.0.19",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

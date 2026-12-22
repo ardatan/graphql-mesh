@@ -41,7 +41,7 @@
     "@graphql-tools/delegate": "^14.0.6",
     "@graphql-tools/utils": "^13.2.4",
     "@graphql-tools/wrap": "^12.0.7",
-    "minimatch": "^11.0.13",
+    "minimatch": "^11.0.19",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
