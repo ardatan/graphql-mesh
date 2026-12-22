@@ -10331,7 +10331,7 @@ __metadata:
     "@graphql-tools/batch-delegate": "npm:^11.0.7"
     "@graphql-tools/delegate": "npm:^14.0.6"
     "@graphql-tools/utils": "npm:^13.2.4"
-    "@graphql-typed-document-node/core": "npm:^3.2.0"
+    "@graphql-typed-document-node/core": "npm:^3.3.0"
     "@repeaterjs/repeater": "npm:^3.1.0"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
@@ -11142,6 +11142,15 @@ __metadata:
   peerDependencies:
     graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
   checksum: 10c0/94e9d75c1f178bbae8d874f5a9361708a3350c8def7eaeb6920f2c820e82403b7d4f55b3735856d68e145e86c85cbfe2adc444fdc25519cd51f108697e99346c
+  languageName: node
+  linkType: hard
+
+"@graphql-typed-document-node/core@npm:^3.3.0":
+  version: 3.3.0
+  resolution: "@graphql-typed-document-node/core@npm:3.3.0"
+  peerDependencies:
+    graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
+  checksum: 10c0/6f08525abad8bb0a69b9abdf5377d234ed90edceeeebcd8113f41d843b9ffce6d611a656b1f0bfad7012907e4845369de026f37fc46218e1f8d553fffbff2da8
   languageName: node
   linkType: hard
 
