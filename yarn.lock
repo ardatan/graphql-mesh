@@ -8869,7 +8869,7 @@ __metadata:
     "@graphql-tools/stitching-directives": "workspace:*"
     "@graphql-tools/utils": "npm:^13.2.4"
     "@repeaterjs/repeater": "npm:3.1.0"
-    "@theguild/federation-composition": "npm:^0.28.0"
+    "@theguild/federation-composition": "npm:^0.30.0"
     "@types/minimatch": "npm:6.0.0"
     "@types/pluralize": "npm:^0.0.33"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
@@ -8984,7 +8984,7 @@ __metadata:
     "@graphql-mesh/hash-sha256": "npm:^0.0.1"
     "@graphql-mesh/utils": "npm:^0.108.3"
     "@graphql-tools/utils": "npm:^13.2.4"
-    "@theguild/federation-composition": "npm:^0.28.0"
+    "@theguild/federation-composition": "npm:^0.30.0"
     "@whatwg-node/server": "npm:^0.13.3"
     esbuild: "npm:^0.28.2"
     fets: "npm:^0.8.14"
@@ -10617,7 +10617,7 @@ __metadata:
     "@graphql-tools/wrap": "workspace:*"
     "@graphql-yoga/plugin-defer-stream": "npm:^4.2.0"
     "@graphql-yoga/typed-event-target": "npm:^4.0.0"
-    "@theguild/federation-composition": "npm:^0.28.0"
+    "@theguild/federation-composition": "npm:^0.30.0"
     "@types/lodash": "npm:4.17.28"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/events": "npm:^0.1.2"
@@ -18842,9 +18842,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@theguild/federation-composition@npm:^0.28.0":
-  version: 0.28.0
-  resolution: "@theguild/federation-composition@npm:0.28.0"
+"@theguild/federation-composition@npm:^0.30.0":
+  version: 0.30.0
+  resolution: "@theguild/federation-composition@npm:0.30.0"
   dependencies:
     constant-case: "npm:^3.0.4"
     debug: "npm:4.4.3"
@@ -18852,7 +18852,7 @@ __metadata:
     lodash.sortby: "npm:^4.7.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-  checksum: 10c0/fc741ffe3a24142b854d81b96b414f64de198e0e8e750bf3e30594c6e034083f11b22f560095bfde623dbd675629d02fbf3c8085be460e1411f794221f615092
+  checksum: 10c0/adc6c8565ea9cace51f5f39dd164357b60c1d7e5b27e377c9bf54104be46e65c952aab3a0346f46f632a4d682f39fbf3798fe323831a62a499e2601ca028bca8
   languageName: node
   linkType: hard
 
