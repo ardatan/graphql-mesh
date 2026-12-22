@@ -14246,7 +14246,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
-    soap: "npm:1.14.2"
+    soap: "npm:1.15.0"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   languageName: unknown
@@ -22704,15 +22704,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"axios-ntlm@npm:^1.4.6":
-  version: 1.4.6
-  resolution: "axios-ntlm@npm:1.4.6"
+"axios-ntlm2@npm:^1.5.4":
+  version: 1.5.4
+  resolution: "axios-ntlm2@npm:1.5.4"
   dependencies:
-    axios: "npm:^1.12.2"
+    axios: "npm:^1.22.0"
     des.js: "npm:^1.1.0"
-    dev-null: "npm:^0.1.1"
-    js-md4: "npm:^0.3.2"
-  checksum: 10c0/6cd6a14fbd067561eeea93679da5552c99135d806f595b22c144cd3f5a13812acc73c80d01ff16debfd25b5493a6054e72a43ad847a0d85d5a94252637ffebf7
+    js-md4: "npm:^0.5.0"
+  checksum: 10c0/9998b8992cb03383bf2c745d8abea27d972c4deb5748c372b072a0fad63ec7c769a959c6fc50024117f41fea7c86c7ddea8910e6a6ee392074eccee466cb78c8
   languageName: node
   linkType: hard
 
@@ -25780,13 +25779,6 @@ __metadata:
     detect: dist/commonjs/bin/detect-port.js
     detect-port: dist/commonjs/bin/detect-port.js
   checksum: 10c0/06236ff1197ffea038d4a1c0ab60200ece1ac234eb00a507f93e986483c06989b9efd424cc2bbb8e9556c3984ce906e8a663799797e415626eefb26f040bd5d8
-  languageName: node
-  linkType: hard
-
-"dev-null@npm:^0.1.1":
-  version: 0.1.1
-  resolution: "dev-null@npm:0.1.1"
-  checksum: 10c0/189223075b837c36adb05663ff16991a206cd85aaf3fb44e34be91c0858787c583b18683b581446dc40101989d9aaaf5a49c02bc2200c0955b07d833252ef86e
   languageName: node
   linkType: hard
 
@@ -32913,10 +32905,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"js-md4@npm:^0.3.2":
-  version: 0.3.2
-  resolution: "js-md4@npm:0.3.2"
-  checksum: 10c0/8313e00c45f710a53bdadc199c095b48ebaf54ea7b8cdb67a3f1863c270a5e9d0f89f204436b73866002af8c7ac4cacc872fdf271fc70e26614e424c7685b577
+"js-md4@npm:^0.5.0":
+  version: 0.5.0
+  resolution: "js-md4@npm:0.5.0"
+  checksum: 10c0/5569c98b9953cc8428c2b8439627bf9460ee0252f746855aee2bd4ffadb24179cd15d08004f37ee87680b1ddda86b97e488a752afdd9188a7bd74e31c185fbc2
   languageName: node
   linkType: hard
 
@@ -41316,19 +41308,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"soap@npm:1.14.2":
-  version: 1.14.2
-  resolution: "soap@npm:1.14.2"
+"soap@npm:1.15.0":
+  version: 1.15.0
+  resolution: "soap@npm:1.15.0"
   dependencies:
-    axios: "npm:^1.18.1"
-    axios-ntlm: "npm:^1.4.6"
+    axios: "npm:^1.22.0"
+    axios-ntlm2: "npm:^1.5.4"
     debug: "npm:^4.4.3"
     follow-redirects: "npm:^1.15.11"
     formidable: "npm:^3.5.4"
     sax: "npm:^1.6.0"
     whatwg-mimetype: "npm:5.0.0"
     xml-crypto: "npm:^6.1.2"
-  checksum: 10c0/8190c4ebd6d9e114b630b89ec6ba1063cfdc1dd527f52a6cf812f4d71c6042a3841d0e20c6632bd7b4d6a792e74ec4ca9e0d9effa64ac5f8e6ade06399a06a3d
+  checksum: 10c0/02526fc14c4e26d8a419753a8b36db07fe32878f6fa7c2dfabd86b7a0a0d949ad0959d0fb52d7677c01af348a3df7f08014eb3b29c309cc74064268c46fc9997
   languageName: node
   linkType: hard
 

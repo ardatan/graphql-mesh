@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "graphql": "17.1.0",
-    "soap": "1.14.2"
+    "soap": "1.15.0"
   },
   "publishConfig": {
     "access": "public",
