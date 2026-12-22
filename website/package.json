@@ -28,7 +28,7 @@
     "@playwright/test": "^1.66.0",
     "@theguild/tailwind-config": "0.6.4",
     "@types/node": "^26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/sanitize-html": "^2",
     "cross-env": "10.1.0",
     "eslint": "10.16.0",

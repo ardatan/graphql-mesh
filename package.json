@@ -111,7 +111,7 @@
     "@tsconfig/recommended": "^1.0.14",
     "@types/jest": "30.0.0",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@typescript-eslint/eslint-plugin": "8.76.0",
     "@typescript-eslint/parser": "8.76.0",
