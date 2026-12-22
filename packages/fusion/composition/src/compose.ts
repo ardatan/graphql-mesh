@@ -57,6 +57,8 @@ import {
   collectSchemaDirectivesBeforeGuild,
   stampSchemaDirectivesOnSupergraph,
 } from './schema-directives.js';
+import { stampConnectorsOnSupergraph } from './stamp-connectors-on-supergraph.js';
+import { stripConnectorsBeforeGuild } from './strip-connectors-before-guild.js';
 import { validateFederationLookupDirectives } from './validate-federation-lookup.js';
 import {
   assertValidTransportArgs,
@@ -1091,11 +1093,12 @@ export function composeAnnotatedSubgraphs(
   // them back onto the composed supergraph schema node before finalization.
   const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
     collectSchemaDirectivesBeforeGuild(cacheTagPreparedSubgraphs);
-  // Federation composition needs `@composeDirective(name: "@connect")` (+ connect def if missing).
-  // Loaders already print connect defs; composeDirective is composition-input only.
-  const guildSubgraphs = clampFederationLinkVersions(
-    prepareConnectorsBeforeGuild(strippedSubgraphs),
-  );
+  // Canonicalize Connectors aliases and fill missing defs, then strip the
+  // connect feature. Guild 0.30 rejects `@link(connect)` on Federation v2.10+.
+  const preparedConnectors = prepareConnectorsBeforeGuild(strippedSubgraphs);
+  const { subgraphs: connectorsStripped, collectedBySubgraph: collectedConnectors } =
+    stripConnectorsBeforeGuild(preparedConnectors);
+  const guildSubgraphs = clampFederationLinkVersions(connectorsStripped);
   const composedSupergraphSdl = composeServices(guildSubgraphs);
   const rawSupergraphSdl = composedSupergraphSdl.supergraphSdl?.trim();
   if (composedSupergraphSdl.errors?.length || !rawSupergraphSdl) {
@@ -1105,7 +1108,8 @@ export function composeAnnotatedSubgraphs(
     };
   }
   const stamped = stampSchemaDirectivesOnSupergraph(rawSupergraphSdl, collectedBySubgraph);
-  const withConnectors = finalizeConnectorsSupergraph(stamped);
+  const withNativeConnectors = stampConnectorsOnSupergraph(stamped, collectedConnectors);
+  const withConnectors = finalizeConnectorsSupergraph(withNativeConnectors);
   const withMeshJoins = finalizeMeshJoinDirectives(withConnectors);
   const cacheTagStamped = stampCacheTagsOnSupergraph(withMeshJoins, collectedCacheTags);
   if (cacheTagStamped.errors.length) {

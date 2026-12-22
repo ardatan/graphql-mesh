@@ -2,10 +2,7 @@ import type { ConstDirectiveNode, DocumentNode, GraphQLError } from 'graphql';
 import { Kind, parse, visit } from 'graphql';
 import { isMeshSpecLinkUrl, parseMeshSpecUrl } from '@graphql-mesh/utils';
 import type { ServiceDefinition } from '@theguild/federation-composition';
-import {
-  getMaxSupportedFederationVersion,
-  MAX_ACCEPTED_FEDERATION_LINK_VERSION,
-} from '../clamp-federation-link-version.js';
+import { MAX_ACCEPTED_FEDERATION_LINK_VERSION } from '../clamp-federation-link-version.js';
 import {
   CACHE_TAG_MIN_FEDERATION_VERSION,
   cacheTagError,
@@ -21,12 +18,12 @@ import { validateSubgraphCacheTags } from './validate.js';
 
 /**
  * Collect and validate Federation v2.12+ `@cacheTag` directives before running
- * Guild composition (which currently supports up to Federation v2.9).
+ * Guild composition.
  *
- * Subgraphs linking `federation/v2.12` through `MAX_ACCEPTED_FEDERATION_LINK_VERSION`
- * have `@cacheTag` validated, recorded per subgraph, and stripped from the copy
- * handed to Guild so `clampFederationLinkVersions` can downgrade the link to Guild's
- * maximum without failing on the unknown `@cacheTag` import. Subgraphs below v2.12
+ * Guild 0.30 accepts `federation/v2.12` through `v2.14` links, but still rejects
+ * `@cacheTag` applications with `UNSUPPORTED_FEATURE`. Mesh therefore always
+ * validates, records, and strips `@cacheTag` from the copy handed to Guild, then
+ * stamps the collected tags onto the composed supergraph. Subgraphs below v2.12
  * or above the Mesh ceiling are left untouched so Guild reports its usual errors.
  *
  * Also rejects `@cacheTag` imported from Mesh `cache/v0.1` or `core/v0.1` links so
@@ -39,8 +36,6 @@ export function collectCacheTagsBeforeGuild(annotatedSubgraphs: ServiceDefinitio
 } {
   const errors: GraphQLError[] = [];
   const collectedBySubgraph = new Map<string, CollectedSubgraphCacheTags>();
-  const guildMax = getMaxSupportedFederationVersion();
-  const guildSupportsV212 = isAtLeastVersion(guildMax, CACHE_TAG_MIN_FEDERATION_VERSION);
 
   const subgraphs = annotatedSubgraphs.map(subgraph => {
     const doc =
@@ -76,10 +71,6 @@ export function collectCacheTagsBeforeGuild(annotatedSubgraphs: ServiceDefinitio
       }
     }
 
-    if (guildSupportsV212) {
-      return subgraph;
-    }
-
     const cacheTagLocalNames = new Set<string>();
     const keyLocalNames = new Set<string>();
     let hasEligibleFederationLink = false;
@@ -110,6 +101,15 @@ export function collectCacheTagsBeforeGuild(annotatedSubgraphs: ServiceDefinitio
         cacheTagLocalNames.add(`${ns}__cacheTag`);
         keyLocalNames.add(`${ns}__key`);
 
+        const malformedCacheTagImport = findMalformedCacheTagImport(dir);
+        if (malformedCacheTagImport) {
+          errors.push(
+            cacheTagError(
+              subgraph.name,
+              `Invalid @cacheTag import ${malformedCacheTagImport}: Federation @link imports must use "@cacheTag" and aliases must start with "@"`,
+            ),
+          );
+        }
         const importedCacheTag = findImportedLocalName(dir, '@cacheTag');
         if (importedCacheTag) {
           hasCacheTagImport = true;
@@ -166,6 +166,46 @@ export function collectCacheTagsBeforeGuild(annotatedSubgraphs: ServiceDefinitio
   });
 
   return { subgraphs, collectedBySubgraph, errors };
+}
+
+function findMalformedCacheTagImport(linkDirective: ConstDirectiveNode): string | undefined {
+  const importArg = linkDirective.arguments?.find(arg => arg.name.value === 'import');
+  if (!importArg) {
+    return undefined;
+  }
+  const values = importArg.value.kind === Kind.LIST ? importArg.value.values : [importArg.value];
+  for (const item of values) {
+    if (item.kind === Kind.STRING && item.value === 'cacheTag') {
+      return '"cacheTag"';
+    }
+    if (item.kind !== Kind.OBJECT) {
+      continue;
+    }
+    const nameField = item.fields.find(f => f.name.value === 'name');
+    if (nameField?.value.kind !== Kind.STRING) {
+      continue;
+    }
+    const importedName = nameField.value.value;
+    if (importedName === 'cacheTag') {
+      return '{ name: "cacheTag" }';
+    }
+    if (importedName !== '@cacheTag') {
+      continue;
+    }
+    const asField = item.fields.find(f => f.name.value === 'as');
+    if (!asField) {
+      continue;
+    }
+    if (
+      asField.value.kind !== Kind.STRING ||
+      !asField.value.value.startsWith('@') ||
+      asField.value.value.length === 1
+    ) {
+      const alias = asField.value.kind === Kind.STRING ? asField.value.value : '';
+      return `{ name: "@cacheTag", as: "${alias}" }`;
+    }
+  }
+  return undefined;
 }
 
 function stripCacheTagFromSubgraphDoc(

@@ -53,7 +53,7 @@ describe('clampFederationLinkVersion', () => {
   });
 
   it.each(['v2.10', 'v2.11', 'v2.12', 'v2.13', 'v2.14'])(
-    'clamps %s to the Guild max and keeps imports and other args',
+    'clamps %s to the Guild max only when Guild does not accept that version',
     version => {
       const out = clampSdl(`
         schema
@@ -62,18 +62,19 @@ describe('clampFederationLinkVersion', () => {
           query: Query
         }
       `);
-      expect(fedLinks(out)).toEqual([guildMax]);
+      const minor = Number(version.slice(3));
+      expect(fedLinks(out)).toEqual([minor > max.minor ? guildMax : version]);
       expect(out).toContain('import: ["@key", "@composeDirective"]');
       expect(out).toContain('as: "fed"');
       expect(out).toContain('https://specs.apollo.dev/connect/v0.4');
     },
   );
 
-  it('clamps schema extensions as well', () => {
+  it('clamps schema extensions only when the version is above Guild max', () => {
     const out = clampSdl(`
       extend schema @link(url: "https://specs.apollo.dev/federation/v2.14", import: ["@key"])
     `);
-    expect(fedLinks(out)).toEqual([guildMax]);
+    expect(fedLinks(out)).toEqual([max.minor < 14 ? guildMax : 'v2.14']);
     expect(out).toContain('import: ["@key"]');
   });
 
@@ -93,7 +94,12 @@ describe('clampFederationLinkVersion', () => {
     const [a, b, c] = clampFederationLinkVersions([unchanged, low, high]);
     expect(a).toBe(unchanged);
     expect(b).toBe(low);
-    expect(fedLinks(print(c.typeDefs))).toEqual([guildMax]);
+    if (max.minor < 14) {
+      expect(fedLinks(print(c.typeDefs))).toEqual([guildMax]);
+    } else {
+      expect(c).toBe(high);
+      expect(fedLinks(print(c.typeDefs))).toEqual(['v2.14']);
+    }
     expect(fedLinks(print(high.typeDefs))).toEqual(['v2.14']);
   });
 });
@@ -123,7 +129,7 @@ describe('composeAnnotatedSubgraphs federation link clamp', () => {
     const result = composeAnnotatedSubgraphs([connectSubgraph('v2.14')]);
     expect(result.errors ?? []).toEqual([]);
     expect(result.supergraphSdl).toBeTruthy();
-    expect(result.supergraphSdl).not.toContain('federation/v2.14');
+    expect(result.supergraphSdl).toContain('name: "connect"');
   });
 
   it('still composes a v2.6 link unchanged', () => {
