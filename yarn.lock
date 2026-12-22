@@ -10247,7 +10247,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
-    mongodb: "npm:^7.10.0"
+    mongodb: "npm:^7.10.1"
     mongoose: "npm:^9.13.6"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -14157,7 +14157,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
-    mongodb: "npm:^7.10.0"
+    mongodb: "npm:^7.10.1"
     mongoose: "npm:^9.13.6"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -35531,9 +35531,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mongodb@npm:^7.10.0":
-  version: 7.10.0
-  resolution: "mongodb@npm:7.10.0"
+"mongodb@npm:^7.10.1":
+  version: 7.10.1
+  resolution: "mongodb@npm:7.10.1"
   dependencies:
     "@mongodb-js/saslprep": "npm:^1.5.0"
     bson: "npm:^7.3.4"
@@ -35561,7 +35561,7 @@ __metadata:
       optional: true
     socks:
       optional: true
-  checksum: 10c0/8095acb7ffa15c3a1046544d9f224c97a0e62cad3ae54e0f7ea563e428b7b0d21a04e40554b76a1e3b36388d9f94b0085be946faef62feab6d61db0cf876661b
+  checksum: 10c0/c337adea41e3d83913d3d2093bfb731bc7e03fb11f6ab12c8e2b1afa753e3be09aad1c1d178cf5c092f231ce20b91c19dfa07a3bdaf55d20e12f7d3fe2fd8eb4
   languageName: node
   linkType: hard
 
