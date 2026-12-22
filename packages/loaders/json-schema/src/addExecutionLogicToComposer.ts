@@ -764,8 +764,8 @@ ${operationConfig.description || ''}
   }
 
   // Full Connectors defs so `printSchemaWithDirectives` / GraphQL.js see a valid
-  // schema (apps + definitions). `@composeDirective(name: "@connect")` stays
-  // Guild-only via `prepareConnectorsBeforeGuild`.
+  // schema (apps + definitions). `@composeDirective(name: "@connect")` is stamped
+  // later by Mesh Compose, then stripped before Guild and restored after.
   schemaComposer.addDirective(ConnectDirective);
   schemaComposer.addDirective(SourceDirective);
   schemaComposer.addDirective(LinkDirective);

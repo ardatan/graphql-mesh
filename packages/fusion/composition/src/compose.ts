@@ -649,8 +649,10 @@ export function getAnnotatedSubgraphs(
     });
     // Core Mesh directives (`@merge`, `@hoist`, `@source`, …) under `core/v0.1`.
     // Connectors: loaders keep `directive @connect` defs (GraphQL.js-valid print)
-    // but omit `@composeDirective(name: "@connect")`; Guild gets that stamp via
-    // `prepareConnectorsBeforeGuild` only.
+    // but omit `@composeDirective(name: "@connect")`. Compose stamps that in
+    // `prepareConnectorsBeforeGuild`, then strips Connectors before Guild and
+    // restores them after composition. Guild 0.30 accepts Federation links up
+    // to v2.14 and still rejects `@link(connect)` on v2.10+.
     const importedCoreDirectives: MeshDirectiveImport[] = [];
     // `@merge` for list/batch entity entry (and any hand-authored / legacy apps).
     if (mergeDirectiveUsed) {
@@ -1076,6 +1078,8 @@ export function composeAnnotatedSubgraphs(
   }
   // Validate and collect Federation v2.12+ @cacheTag before lifting SCHEMA directives
   // so an invalid schema-level @cacheTag application cannot bypass validation.
+  // Guild 0.30 accepts Federation links up to v2.14, but still rejects @cacheTag
+  // applications, so Mesh always strips them here and stamps them back later.
   const {
     subgraphs: cacheTagPreparedSubgraphs,
     collectedBySubgraph: collectedCacheTags,
@@ -1094,7 +1098,8 @@ export function composeAnnotatedSubgraphs(
   const { subgraphs: strippedSubgraphs, collectedBySubgraph } =
     collectSchemaDirectivesBeforeGuild(cacheTagPreparedSubgraphs);
   // Canonicalize Connectors aliases and fill missing defs, then strip the
-  // connect feature. Guild 0.30 rejects `@link(connect)` on Federation v2.10+.
+  // connect feature. Guild 0.30 accepts Federation links up to v2.14, but still
+  // rejects `@link(connect)` on Federation v2.10+.
   const preparedConnectors = prepareConnectorsBeforeGuild(strippedSubgraphs);
   const { subgraphs: connectorsStripped, collectedBySubgraph: collectedConnectors } =
     stripConnectorsBeforeGuild(preparedConnectors);

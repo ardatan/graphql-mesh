@@ -333,7 +333,7 @@ export class SOAPLoader {
     this.subgraphName = options.subgraphName;
     this.loadXMLSchemaNamespace();
     // Full `@connect` / `@source` defs for GraphQL.js-valid printed subgraph SDL.
-    // `@composeDirective(name: "@connect")` stays Guild-only.
+    // `@composeDirective(name: "@connect")` is stamped later by Mesh Compose.
     this.schemaComposer.addDirective(ConnectDirective);
     this.schemaComposer.addDirective(SourceDirective);
     this.schemaComposer.addDirective(LinkDirective);

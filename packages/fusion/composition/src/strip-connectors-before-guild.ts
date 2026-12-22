@@ -17,8 +17,9 @@ export interface CollectedSubgraphConnectors {
 }
 
 /**
- * Guild 0.30 rejects Connectors `@link` on Federation v2.10+. Collect `@connect`
- * applications, then strip the connect feature from the copy handed to Guild.
+ * Guild 0.30 accepts Federation `@link` versions up to v2.14, but still rejects
+ * Connectors `@link` on Federation v2.10+. Collect `@connect` applications, then
+ * strip the connect feature from the copy handed to Guild.
  * `stampConnectorsOnSupergraph` writes the applications back after composition.
  */
 export function stripConnectorsBeforeGuild(annotatedSubgraphs: ServiceDefinition[]): {

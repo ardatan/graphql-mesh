@@ -14,9 +14,10 @@ interface FederationVersion {
 }
 
 /**
- * Highest federation `@link` spec version Mesh Compose accepts. Versions above
- * Guild's own maximum, up to this ceiling, are downgraded to Guild's maximum.
- * Anything above is left untouched so composition fails with its usual
+ * Highest federation `@link` spec version Mesh Compose accepts. Guild 0.30
+ * accepts Federation links up to v2.14, which matches this ceiling. Versions
+ * above Guild's probed maximum, up to this ceiling, are downgraded to Guild's
+ * maximum. Anything above is left untouched so composition fails with its usual
  * "Invalid version" error.
  */
 export const MAX_ACCEPTED_FEDERATION_LINK_VERSION: FederationVersion = { major: 2, minor: 14 };
@@ -99,11 +100,13 @@ function clampLinkDirective(
 
 /**
  * Guild composition rejects federation `@link` versions it does not know
- * (`UNKNOWN_FEDERATION_LINK_VERSION`). Downgrades schema definition/extension
- * `@link(url: ".../federation/vX.Y")` above Guild's highest supported version, up to
- * and including {@link MAX_ACCEPTED_FEDERATION_LINK_VERSION}. Versions at or below
- * Guild's maximum, versions above the ceiling, `import` and other link arguments
- * are left untouched.
+ * (`UNKNOWN_FEDERATION_LINK_VERSION`). Guild 0.30 accepts links up to v2.14.
+ * Downgrades schema definition/extension `@link(url: ".../federation/vX.Y")`
+ * above Guild's highest supported version, up to and including
+ * {@link MAX_ACCEPTED_FEDERATION_LINK_VERSION}. Versions at or below Guild's
+ * maximum, versions above the ceiling, `import` and other link arguments are
+ * left untouched. `@cacheTag` and Connectors are stripped before this clamp and
+ * restored after composition.
  *
  * Only for subgraph SDL going into Guild composition, never the supergraph.
  */

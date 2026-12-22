@@ -20,7 +20,7 @@ import { validateSubgraphCacheTags } from './validate.js';
  * Collect and validate Federation v2.12+ `@cacheTag` directives before running
  * Guild composition.
  *
- * Guild 0.30 accepts `federation/v2.12` through `v2.14` links, but still rejects
+ * Guild 0.30 accepts Federation `@link` versions up to v2.14, but still rejects
  * `@cacheTag` applications with `UNSUPPORTED_FEATURE`. Mesh therefore always
  * validates, records, and strips `@cacheTag` from the copy handed to Guild, then
  * stamps the collected tags onto the composed supergraph. Subgraphs below v2.12

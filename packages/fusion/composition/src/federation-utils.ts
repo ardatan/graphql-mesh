@@ -23,8 +23,9 @@ export {
  * Directives that must never be auto-imported as Mesh compose features:
  * - GraphQL / Federation builtins
  * - Connectors `@connect` / SCHEMA `@source` (loaders keep defs for valid print;
- *   `@composeDirective(name: "@connect")` is Guild-only via
- *   `prepareConnectorsBeforeGuild`)
+ *   Compose stamps `@composeDirective(name: "@connect")` in
+ *   `prepareConnectorsBeforeGuild`, then strips Connectors before Guild and
+ *   restores them after composition)
  * - Mesh core dirs (loaders / Compose stamp them via `importMeshDirectives`)
  */
 const NEVER_AUTO_MESH_COMPOSE_DIRECTIVE = new Set<string>([
