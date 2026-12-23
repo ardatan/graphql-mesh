@@ -120,9 +120,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@apollo/client@npm:4.3.11, @apollo/client@npm:^4.3.11":
-  version: 4.3.11
-  resolution: "@apollo/client@npm:4.3.11"
+"@apollo/client@npm:4.3.12, @apollo/client@npm:^4.3.12":
+  version: 4.3.12
+  resolution: "@apollo/client@npm:4.3.12"
   dependencies:
     "@graphql-typed-document-node/core": "npm:^3.1.1"
     "@wry/caches": "npm:^1.0.0"
@@ -147,7 +147,7 @@ __metadata:
       optional: true
     subscriptions-transport-ws:
       optional: true
-  checksum: 10c0/c7f95743b76ba5f7ff551a1304c4a535d70e0e677c97707219a92a2dbb379fdb98ec7f28c81ffa9d91a175377ea7772a850e5fed0fbea39be64d576068a6164a
+  checksum: 10c0/b8e219426ffb45c1a6217304e6c5d6f26a9af671ce9a907c5debdeeb88d92af7f41d6f5c2858263587f1fe34ad489f7bcfaa6827fad227b0f6b872bf3328739a
   languageName: node
   linkType: hard
 
@@ -6618,7 +6618,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/graphql-file-upload-example-frontend@workspace:examples/graphql-file-upload-example/frontend"
   dependencies:
-    "@apollo/client": "npm:4.3.11"
+    "@apollo/client": "npm:4.3.12"
     "@testing-library/dom": "npm:10.4.2"
     "@testing-library/jest-dom": "npm:8.0.0"
     "@testing-library/react": "npm:16.3.3"
@@ -8570,7 +8570,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/apollo-link@workspace:packages/legacy/apollo-link"
   dependencies:
-    "@apollo/client": "npm:4.3.11"
+    "@apollo/client": "npm:4.3.12"
     "@graphql-mesh/runtime": "npm:^0.110.1"
     "@graphql-tools/utils": "npm:^13.2.4"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
@@ -10937,7 +10937,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-tools/stitch@workspace:packages/stitch"
   dependencies:
-    "@apollo/client": "npm:^4.3.11"
+    "@apollo/client": "npm:^4.3.12"
     "@graphql-hive/pubsub": "npm:^3.0.1"
     "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "workspace:*"
@@ -36890,7 +36890,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"parse-duration@npm:^2.2.0":
+"parse-duration@npm:^2.1.11, parse-duration@npm:^2.2.0":
   version: 2.2.0
   resolution: "parse-duration@npm:2.2.0"
   checksum: 10c0/caf82bf380fabe35c213b84d45e606271c15b6b085a5540b367ec5916ae17834af7602c6202e6ce9030d6ed9fdb4d333e41e3e9718d513808818481f4b84773d
