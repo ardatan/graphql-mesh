@@ -23,7 +23,7 @@
     "graphql": "17.1.0",
     "thrift": "0.25.0",
     "ts-node": "^10.9.2",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "devDependencies": {
     "concurrently": "10.1.0"

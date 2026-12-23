@@ -19,6 +19,6 @@
     "concurrently": "10.1.0",
     "jest": "30.4.2",
     "ts-node": "^10.9.2",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
