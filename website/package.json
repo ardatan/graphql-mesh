@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@theguild/components": "9.11.3",
-    "marked": "^16.4.2",
+    "marked": "^18.4.2",
     "next": "16.5.3",
     "next-sitemap": "^4.2.3",
     "react": "^19.3.1",
