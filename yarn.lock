@@ -34277,12 +34277,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"marked@npm:^16.3.0, marked@npm:^16.4.2":
+"marked@npm:^16.3.0":
   version: 16.4.2
   resolution: "marked@npm:16.4.2"
   bin:
     marked: bin/marked.js
   checksum: 10c0/fc6051142172454f2023f3d6b31cca92879ec8e1b96457086a54c70354c74b00e1b6543a76a1fad6d399366f52b90a848f6ffb8e1d65a5baff87f3ba9b8f1847
+  languageName: node
+  linkType: hard
+
+"marked@npm:^18.4.2":
+  version: 18.4.2
+  resolution: "marked@npm:18.4.2"
+  bin:
+    marked: bin/marked.js
+  checksum: 10c0/e1ac4f2f9b5db5a3bed6ab63fc18d92ecf36af6e879f5d6caeb5828b07cc822c30bc4f4e9a92e533374c8345f681cd78ef89c314ce7af513ad5c66feb444124b
   languageName: node
   linkType: hard
 
@@ -44693,7 +44702,7 @@ __metadata:
     cross-env: "npm:10.1.0"
     eslint: "npm:10.16.0"
     eslint-config-next: "npm:16.5.3"
-    marked: "npm:^16.4.2"
+    marked: "npm:^18.4.2"
     next: "npm:16.5.3"
     next-sitemap: "npm:^4.2.3"
     pagefind: "npm:1.6.0"
