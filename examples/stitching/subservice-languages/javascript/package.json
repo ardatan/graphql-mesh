@@ -31,7 +31,7 @@
     "reflect-metadata": "^0.2.0",
     "ts-node": "^10.9.1",
     "type-graphql": "patch:type-graphql@npm%3A2.0.0-rc.4#~/.yarn/patches/type-graphql-npm-2.0.0-rc.4-5e7772daab.patch",
-    "typescript": "^7.0.0",
+    "typescript": "^7.1.2",
     "wait-on": "^9.0.0"
   }
 }

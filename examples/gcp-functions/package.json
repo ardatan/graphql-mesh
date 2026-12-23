@@ -17,6 +17,6 @@
     "@graphql-mesh/json-schema": "0.113.3",
     "@types/node": "^26.6.12",
     "graphql": "17.1.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }
