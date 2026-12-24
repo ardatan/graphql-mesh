@@ -3,7 +3,6 @@ import type { PromiseOrValue } from 'graphql/jsutils/PromiseOrValue.js';
 import type { JSONSchema, JSONSchemaObject } from 'json-machete';
 import type { IStringifyOptions } from 'qs';
 import { type Logger } from '@graphql-hive/logger';
-import type { PubSub } from '@graphql-hive/pubsub';
 import type { ResolverData } from '@graphql-mesh/string-interpolation';
 import type { MeshFetch } from '@graphql-mesh/types';
 import type { BaseLoaderOptions } from '@graphql-tools/utils';
@@ -124,11 +123,6 @@ export interface JSONSchemaLoaderOptions extends BaseLoaderOptions {
   errorMessage?: string;
   /** Logger instance. */
   log?: Logger;
-  /**
-   * @deprecated Pass PubSub to the Mesh or Gateway runtime instead.
-   * Loaders retain directives without installing subscription resolvers.
-   */
-  pubsub?: PubSub;
   /** Fetch implementation. */
   fetch?: MeshFetch;
   /**

@@ -1,7 +1,6 @@
 import type { GraphQLSchema } from 'graphql';
 import { buildSchema } from 'graphql';
 import { type Logger } from '@graphql-hive/logger';
-import type { PubSub } from '@graphql-hive/pubsub';
 import type { StoreProxy } from '@graphql-mesh/store';
 import { PredefinedProxyOptions } from '@graphql-mesh/store';
 import { stringInterpolator } from '@graphql-mesh/string-interpolation';
@@ -24,14 +23,12 @@ export default class OpenAPIHandler implements MeshHandler {
   private baseDir: string;
   private log: Logger;
   private fetchFn: MeshFetch;
-  private pubsub: PubSub;
   private importFn: ImportFn;
   constructor({
     name,
     config,
     baseDir,
     store,
-    pubsub,
     log,
     importFn,
   }: MeshHandlerOptions<YamlConfig.OpenapiHandler>) {
@@ -42,7 +39,6 @@ export default class OpenAPIHandler implements MeshHandler {
       'schemaWithAnnotations',
       PredefinedProxyOptions.GraphQLSchemaWithDiffing,
     );
-    this.pubsub = pubsub;
     this.importFn = importFn;
     this.log = log;
   }
@@ -77,7 +73,6 @@ export default class OpenAPIHandler implements MeshHandler {
             fieldName,
           }),
         ),
-        pubsub: this.pubsub,
       });
       return schema;
     });

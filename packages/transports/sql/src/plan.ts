@@ -122,15 +122,6 @@ export function planSelection(
   return { selection, joins, hasMany };
 }
 
-/** @deprecated use planSelection */
-export function collectBelongsToJoins(
-  schema: GraphQLSchema,
-  info: GraphQLResolveInfo,
-  parentSelection: ParsedSqlMapping,
-): BelongsToJoin[] {
-  return planSelection(schema, info, parentSelection).joins;
-}
-
 type PlannedChild =
   | { kind: 'belongsTo'; join: BelongsToJoin; parentGraphqlField: string }
   | { kind: 'hasMany'; subselect: HasManySubselect; parentGraphqlField: string };

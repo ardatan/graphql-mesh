@@ -20,12 +20,9 @@ import { assertValidMeshSpecLinks, compareSubgraphNames } from '../utils.js';
 import { handleFederationSubschema } from './subgraph.js';
 
 /**
- * @deprecated No-op retained while `@graphql-hive/gateway-runtime` still imports
- * this symbol by name. SCHEMA directives now stay on `schema` directly.
+ * @deprecated Remove this in next major version
  */
-export function restoreExtraDirectives(schema: GraphQLSchema): GraphQLSchema {
-  return schema;
-}
+export const restoreExtraDirectives = (schema: GraphQLSchema): GraphQLSchema => schema;
 
 export function getStitchingDirectivesTransformerForSubschema() {
   const { stitchingDirectivesTransformer } = stitchingDirectives({

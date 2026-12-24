@@ -756,11 +756,3 @@ export function withRenamedEnumDefaultsForType<T extends EnumDefaultConfig>(
   }
   return next;
 }
-
-/** @deprecated Prefer {@link withRenamedEnumDefaults} for list-aware rewrites. */
-export function withRenamedEnumDefault<T extends EnumDefaultConfig>(
-  config: T,
-  newDefault: string,
-): T {
-  return withRenamedEnumDefaults(config, () => newDefault);
-}

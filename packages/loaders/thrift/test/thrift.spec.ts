@@ -1,4 +1,6 @@
-import { isUnionType, type GraphQLUnionType } from 'graphql';
+import { buildSchema, isUnionType, type GraphQLUnionType } from 'graphql';
+import { applySelection } from '@graphql-mesh/json-selection';
+import { processDirectives } from '@graphql-mesh/transport-connect';
 import { printSchemaWithDirectives } from '@graphql-tools/utils';
 import { loadNonExecutableGraphQLSchemaFromIDL } from '../src/index.js';
 
@@ -80,7 +82,7 @@ describe('thrift', () => {
       serviceName: 'Twitter',
       protocol: 'binary',
     });
-    const tweetType = schema.getType('TweetType') as import('graphql').GraphQLEnumType;
+    const tweetType = schema.getType('TweetType') as any;
     const values = tweetType.getValues();
     expect(values.find(v => v.name === 'TWEET')?.value).toBe('TWEET');
     expect(values.find(v => v.name === 'RETWEET')?.value).toBe('RETWEET');
@@ -106,7 +108,7 @@ describe('thrift', () => {
       serviceName: 'Twitter',
       protocol: 'binary',
     });
-    const tweetType = schema.getType('TweetType') as import('graphql').GraphQLEnumType;
+    const tweetType = schema.getType('TweetType') as any;
     const retweet = tweetType.getValues().find(v => v.name === 'RETWEET')!;
     expect(retweet.value).toBe('RETWEET');
     expect(getDirectiveExtensions(retweet)?.enum).toBeUndefined();
@@ -425,7 +427,7 @@ describe('thrift', () => {
     });
     const sdl = printSchemaWithDirectives(schema);
     const rebuilt = buildSchema(sdl, { assumeValidSDL: true });
-    const retweet = (rebuilt.getType('TweetType') as import('graphql').GraphQLEnumType)
+    const retweet = (rebuilt.getType('TweetType') as any)
       .getValues()
       .find(v => v.name === 'RETWEET')!;
     // GraphQL stays on member names; wire ints live in compact ->match arms.
@@ -533,11 +535,6 @@ describe('thrift', () => {
   });
 
   it('generated TJSON union selection preserves shared struct fields after processDirectives', async () => {
-    const { buildSchema } = await import('graphql');
-    const { applySelection } =
-      await import('../../../transports/connect/src/directives/connect.js');
-    const { processDirectives } =
-      await import('../../../transports/connect/src/directives/process.js');
     const schema = await loadNonExecutableGraphQLSchemaFromIDL({
       subgraphName: 'SharedThrowStructSvc',
       source: './fixtures/shared_throw_struct_fields.thrift',
@@ -596,11 +593,6 @@ describe('thrift', () => {
   });
 
   it('TJSON union keeps success value when an exception also declares value', async () => {
-    const { buildSchema } = await import('graphql');
-    const { applySelection } =
-      await import('../../../transports/connect/src/directives/connect.js');
-    const { processDirectives } =
-      await import('../../../transports/connect/src/directives/process.js');
     const schema = await loadNonExecutableGraphQLSchemaFromIDL({
       subgraphName: 'ValueCollisionSvc',
       source: './fixtures/value_field_collision.thrift',
@@ -645,11 +637,6 @@ describe('thrift', () => {
   });
 
   it('TJSON list/set unions gate success via ->map expression, not trailing braces', async () => {
-    const { buildSchema } = await import('graphql');
-    const { applySelection } =
-      await import('../../../transports/connect/src/directives/connect.js');
-    const { processDirectives } =
-      await import('../../../transports/connect/src/directives/process.js');
     const schema = await loadNonExecutableGraphQLSchemaFromIDL({
       subgraphName: 'ListSetThrowsSvc',
       source: './fixtures/list_set_throws.thrift',
@@ -721,8 +708,6 @@ describe('thrift', () => {
   });
 
   it('TJSON list unions recursively project nested struct collections', async () => {
-    const { applySelection } =
-      await import('../../../transports/connect/src/directives/connect.js');
     const schema = await loadNonExecutableGraphQLSchemaFromIDL({
       subgraphName: 'ListNestedStructThrowsSvc',
       source: './fixtures/list_nested_struct_throws.thrift',
@@ -772,8 +757,6 @@ describe('thrift', () => {
     // coverage remains in the nested-struct test above).
     const { TType } = await import('@creditkarma/thrift-server-core');
     const { buildTJSONUnionConnectSelection } = await import('../src/mapping.js');
-    const { applySelection } =
-      await import('../../../transports/connect/src/directives/connect.js');
     const topTypeMap = {
       Node: {
         type: TType.STRUCT,
@@ -851,11 +834,6 @@ describe('thrift', () => {
   });
 
   it('TJSON void union keeps success ok when an exception also declares ok', async () => {
-    const { buildSchema } = await import('graphql');
-    const { applySelection } =
-      await import('../../../transports/connect/src/directives/connect.js');
-    const { processDirectives } =
-      await import('../../../transports/connect/src/directives/process.js');
     const schema = await loadNonExecutableGraphQLSchemaFromIDL({
       subgraphName: 'OkCollisionSvc',
       source: './fixtures/ok_field_collision.thrift',
