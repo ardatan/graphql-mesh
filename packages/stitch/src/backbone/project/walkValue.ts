@@ -166,6 +166,12 @@ export function projectPlannedValue(
     return current;
   }
 
+  // GraphQLError.toJSON() would otherwise turn an embedded field error into a
+  // plain record, and graphql-js would complete it as the object type.
+  if (current instanceof Error) {
+    throw current;
+  }
+
   if (!isPlainObject(current) && !Array.isArray(current)) {
     if (current instanceof Date) {
       return current.toISOString();

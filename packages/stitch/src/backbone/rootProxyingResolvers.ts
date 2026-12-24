@@ -152,12 +152,16 @@ function stampFieldErrorsOnTree(
       pushUnpathedError(value, error);
       continue;
     }
+    // Walk to the object that owns the failed leaf. If a non-null child already
+    // nulled its parent (`owner` after `email`), stamp the nearest surviving
+    // ancestor so resolving that null parent reports the original error.
     let target: any = value;
     for (let i = 1; i < path.length - 1; i++) {
-      target = target?.[path[i] as string | number];
-      if (target == null) {
+      const next = target?.[path[i] as string | number];
+      if (next == null || typeof next !== 'object') {
         break;
       }
+      target = next;
     }
     if (target != null && typeof target === 'object') {
       pushUnpathedError(target, error);
@@ -237,12 +241,14 @@ function applyBackboneResult(
         }
         let target: any = value;
         // Walk to parent of the leaf for object-field errors inside list items.
+        // Stop at the nearest surviving ancestor when a parent is already null.
         const last = path.length - 1;
         for (let i = 1; i < last; i++) {
-          target = target?.[path[i] as string | number];
-          if (target == null) {
+          const next = target?.[path[i] as string | number];
+          if (next == null || typeof next !== 'object') {
             break;
           }
+          target = next;
         }
         if (target != null && typeof target === 'object') {
           pushUnpathedError(target, error);

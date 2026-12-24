@@ -663,3 +663,120 @@ describe('variable coercion request errors', () => {
     expect(result.errors?.[0]?.message).toMatch(/Variable "\$n" has invalid value/);
   });
 });
+
+describe('stitch 12 preserves subschema error identity', () => {
+  const refuse = () => {
+    throw new GraphQLError('Not authorized', { extensions: { code: 'FORBIDDEN' } });
+  };
+
+  const orders = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        order: Order!
+      }
+      type Order {
+        id: ID!
+        customer: Customer!
+      }
+      type Customer {
+        id: ID!
+      }
+    `,
+    resolvers: { Query: { order: () => ({ id: 'o1', customer: { id: 'c1' } }) } },
+  });
+
+  const customers = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        status: String!
+        secret: String!
+        customer: Customer!
+        customersByIds(ids: [ID!]!): [Customer!]!
+      }
+      type Customer {
+        id: ID!
+        account: Account
+        invoice: Account
+      }
+      type Account {
+        id: ID!
+        balance: Float
+        owner: Owner
+      }
+      type Owner {
+        id: ID!
+        email: String!
+      }
+    `,
+    resolvers: {
+      Query: {
+        status: () => 'ok',
+        secret: refuse,
+        customer: () => ({ id: 'c1' }),
+        customersByIds: (_root, { ids }) => ids.map((id: string) => ({ id })),
+      },
+      Customer: { account: () => ({ id: 'a1' }), invoice: refuse },
+      Account: { balance: refuse, owner: () => ({ id: 'w1' }) },
+      Owner: { email: refuse },
+    },
+  });
+
+  const schema = stitchSchemas({
+    subschemas: [
+      { schema: orders },
+      {
+        schema: customers,
+        merge: {
+          Customer: {
+            selectionSet: '{ id }',
+            fieldName: 'customersByIds',
+            key: ({ id }) => id,
+            argsFromKeys: ids => ({ ids }),
+          },
+        },
+      },
+    ],
+  });
+
+  async function expectForbidden(
+    source: string,
+    path: Array<string | number>,
+    data: unknown,
+  ): Promise<void> {
+    const result = await graphql({ schema, source });
+    expect(result.data).toEqual(data);
+    assertSome(result.errors);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]?.message).toBe('Not authorized');
+    expect(result.errors[0]?.path).toEqual(path);
+    expect(result.errors[0]?.extensions?.code).toBe('FORBIDDEN');
+  }
+
+  test('keeps a nested non-null field error after its parent object is nulled', async () => {
+    await expectForbidden(
+      '{ customer { id account { id owner { id email } } } }',
+      ['customer', 'account', 'owner', 'email'],
+      { customer: { id: 'c1', account: { id: 'a1', owner: null } } },
+    );
+  });
+
+  test('keeps a merged nested nullable field error', async () => {
+    await expectForbidden(
+      '{ order { customer { account { id balance } } } }',
+      ['order', 'customer', 'account', 'balance'],
+      { order: { customer: { account: { id: 'a1', balance: null } } } },
+    );
+  });
+
+  test('keeps the failing non-null root error when a sibling root is also non-null', async () => {
+    await expectForbidden('{ status secret }', ['secret'], null);
+  });
+
+  test('keeps a merged nested object field error', async () => {
+    await expectForbidden(
+      '{ order { customer { invoice { id } } } }',
+      ['order', 'customer', 'invoice'],
+      { order: { customer: { invoice: null } } },
+    );
+  });
+});
