@@ -47,7 +47,7 @@
     "@graphql-mesh/types": "^0.108.3",
     "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/delegate": "workspace:*",
-    "@graphql-tools/schema": "^11.0.10",
+    "@graphql-tools/schema": "^11.0.11",
     "@graphql-tools/utils": "^13.2.4",
     "@graphql-tools/wrap": "workspace:*",
     "@whatwg-node/promise-helpers": "^2.0.2",

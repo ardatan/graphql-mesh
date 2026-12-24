@@ -44,7 +44,7 @@
     "@graphql-mesh/types": "^0.108.3",
     "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/federation": "^6.0.17",
-    "@graphql-tools/url-loader": "^10.1.0",
+    "@graphql-tools/url-loader": "^10.2.0",
     "@graphql-tools/utils": "^13.2.4",
     "lodash.get": "^4.4.2",
     "tslib": "^2.9.1"

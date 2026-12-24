@@ -41,7 +41,7 @@
     "@graphql-mesh/types": "^0.108.3",
     "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/delegate": "^14.0.7",
-    "@graphql-tools/schema": "^11.0.10",
+    "@graphql-tools/schema": "^11.0.11",
     "@graphql-tools/stitch": "^12.0.16",
     "@graphql-tools/utils": "^13.2.4",
     "tslib": "^2.9.1"

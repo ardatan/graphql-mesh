@@ -39,8 +39,8 @@
     "@graphql-hive/pubsub": "^3.0.1",
     "@graphql-mesh/types": "^0.108.2",
     "@graphql-mesh/utils": "^0.108.6",
-    "@graphql-tools/resolvers-composition": "^8.0.12",
-    "@graphql-tools/schema": "^11.0.10",
+    "@graphql-tools/resolvers-composition": "^8.0.13",
+    "@graphql-tools/schema": "^11.0.11",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
