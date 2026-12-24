@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transform-prefix",
-  "version": "0.109.2",
+  "version": "0.109.3",
   "type": "module",
   "repository": {
     "type": "git",
@@ -38,11 +38,11 @@
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
     "@graphql-hive/pubsub": "^3.0.1",
-    "@graphql-mesh/types": "^0.108.2",
-    "@graphql-mesh/utils": "^0.108.6",
-    "@graphql-tools/delegate": "^14.0.6",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
+    "@graphql-tools/delegate": "^14.0.7",
     "@graphql-tools/utils": "^13.2.4",
-    "@graphql-tools/wrap": "^12.0.7",
+    "@graphql-tools/wrap": "^12.0.8",
     "graphql-scalars": "^2.0.1",
     "tslib": "^2.9.1"
   },

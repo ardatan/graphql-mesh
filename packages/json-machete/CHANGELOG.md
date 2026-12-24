@@ -1,5 +1,27 @@
 # json-machete
 
+## 0.98.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10275](https://github.com/ardatan/graphql-mesh/pull/10275) ·
+[`2c2080e`](https://github.com/ardatan/graphql-mesh/commit/2c2080ed80a00632134e673822fd9edd26d0e908)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`url-join@^6.0.1` ↗︎](https://www.npmjs.com/package/url-join/v/6.0.1) (from
+  `^6.0.0`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10280](https://github.com/ardatan/graphql-mesh/pull/10280) ·
+[`c215ab6`](https://github.com/ardatan/graphql-mesh/commit/c215ab61011dccc1e35b26ef28f0e83d6ec08e02)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`url-join@^6.0.1` ↗︎](https://www.npmjs.com/package/url-join/v/6.0.1) (from
+  `^6.0.0`, in `dependencies`)
+
 ## 0.98.1
 
 ### Patch Changes

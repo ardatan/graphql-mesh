@@ -1,5 +1,46 @@
 # @graphql-tools/stitch
 
+## 12.0.16
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10281](https://github.com/ardatan/graphql-mesh/pull/10281) ·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency
+  [`@graphql-tools/utils@^13.2.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/utils/v/13.2.4)
+  (from `^13.2.3`, in `dependencies`)
+
+#### Keep subgraph error messages, paths, and extension codes when a nested field fails after its parent is nulled, when a later non-null root field fails beside another non-null root, and when a type-merge hop returns a field error.
+
+[#10308](https://github.com/ardatan/graphql-mesh/pull/10308) ·
+[`c422c59`](https://github.com/ardatan/graphql-mesh/commit/c422c595b4ece8857c81e71e8ce565c317cfa5d2)
+· Thanks [@ardatan](https://github.com/ardatan)
+
+#### Updated dependencies
+
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`5855ae7`](https://github.com/ardatan/graphql-mesh/commit/5855ae7c961d9ffbf672cabf43fa1fcbc06012ff)
+
+- `@graphql-mesh/json-selection@0.1.4`
+- `@graphql-tools/batch-delegate@11.0.8`
+- `@graphql-tools/batch-execute@11.0.5`
+- `@graphql-tools/delegate@14.0.7`
+- `@graphql-tools/wrap@12.0.8`
+- `@graphql-mesh/string-interpolation@0.6.5`
+
 ## 12.0.15
 
 ### Patch Changes

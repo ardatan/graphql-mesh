@@ -1,6 +1,6 @@
 {
   "name": "@omnigraph/raml",
-  "version": "0.113.5",
+  "version": "0.113.6",
   "type": "module",
   "repository": {
     "type": "git",
@@ -38,16 +38,16 @@
   "dependencies": {
     "@ardatan/raml-1-parser": "1.1.69",
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/string-interpolation": "^0.6.4",
-    "@graphql-mesh/types": "^0.108.2",
-    "@graphql-mesh/utils": "^0.108.6",
-    "@graphql-tools/delegate": "^14.0.6",
+    "@graphql-mesh/cross-helpers": "^0.4.20",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
+    "@graphql-tools/delegate": "^14.0.7",
     "@graphql-tools/utils": "^13.2.4",
-    "@omnigraph/json-schema": "0.114.3",
+    "@omnigraph/json-schema": "0.114.4",
     "@whatwg-node/fetch": "^0.12.1",
     "change-case": "4.1.2",
-    "json-machete": "^0.98.1",
+    "json-machete": "^0.98.2",
     "to-json-schema": "^0.2.5",
     "tslib": "^2.9.1"
   },

@@ -1,5 +1,38 @@
 # @graphql-tools/federation
 
+## 6.0.17
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10281](https://github.com/ardatan/graphql-mesh/pull/10281) ·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency
+  [`@graphql-tools/utils@^13.2.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/utils/v/13.2.4)
+  (from `^13.2.3`, in `dependencies`)
+
+#### Updated dependencies
+
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`a47d037`](https://github.com/ardatan/graphql-mesh/commit/a47d037c8fffffa0265762720f59da88483a7c89)
+·
+[`c422c59`](https://github.com/ardatan/graphql-mesh/commit/c422c595b4ece8857c81e71e8ce565c317cfa5d2)
+
+- `@graphql-tools/delegate@14.0.7`
+- `@graphql-tools/executor-http@4.1.3`
+- `@graphql-tools/stitch@12.0.16`
+- `@graphql-tools/wrap@12.0.8`
+
 ## 6.0.16
 
 ### Patch Changes

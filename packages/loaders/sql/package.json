@@ -1,6 +1,6 @@
 {
   "name": "@omnigraph/sql",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "type": "module",
   "repository": {
     "type": "git",
@@ -36,11 +36,11 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/string-interpolation": "^0.6.4",
-    "@graphql-mesh/transport-sql": "0.3.1",
-    "@graphql-mesh/types": "^0.108.2",
-    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-mesh/cross-helpers": "^0.4.20",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
+    "@graphql-mesh/transport-sql": "0.3.2",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/utils": "^13.2.4",
     "@types/node": "^26.6.12",
     "change-case": "^4.1.2",

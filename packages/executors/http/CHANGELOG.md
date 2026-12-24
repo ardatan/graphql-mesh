@@ -1,5 +1,31 @@
 # @graphql-tools/executor-http
 
+## 4.1.3
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10281](https://github.com/ardatan/graphql-mesh/pull/10281) ·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency
+  [`@graphql-tools/utils@^13.2.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/utils/v/13.2.4)
+  (from `^13.2.3`, in `dependencies`)
+
+#### Merge custom `Accept`, `Content-Type` and extension headers case-insensitively so they replace the executor defaults instead of producing duplicate headers, keep header names that normalize to `__proto__`, and ignore nullish headers returned by a headers factory.
+
+[#10203](https://github.com/ardatan/graphql-mesh/pull/10203) ·
+[`a47d037`](https://github.com/ardatan/graphql-mesh/commit/a47d037c8fffffa0265762720f59da88483a7c89)
+· Thanks [@abu-tahir-0](https://github.com/abu-tahir-0)
+
+#### Updated dependencies
+
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+
+- `@graphql-tools/executor-common@2.1.2`
+
 ## 4.1.2
 
 ### Patch Changes

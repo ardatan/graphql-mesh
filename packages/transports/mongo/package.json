@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-mongo",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -36,9 +36,9 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/transport-common": "^2.0.4",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
+    "@graphql-mesh/transport-common": "^2.0.7",
+    "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/disposablestack": "^0.1.0",
     "mongodb": "^7.10.1",

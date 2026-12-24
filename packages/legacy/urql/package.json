@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/urql-exchange",
-  "version": "0.110.1",
+  "version": "0.110.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,7 +37,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/runtime": "^0.110.1",
+    "@graphql-mesh/runtime": "^0.110.3",
     "@graphql-tools/utils": "^13.2.4",
     "tslib": "^2.9.1",
     "value-or-promise": "^1.0.12",

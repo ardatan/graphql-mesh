@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transform-cache",
-  "version": "0.109.2",
+  "version": "0.109.3",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,10 +37,10 @@
   },
   "dependencies": {
     "@graphql-hive/pubsub": "^3.0.1",
-    "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/types": "^0.108.2",
-    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-mesh/cross-helpers": "^0.4.20",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/resolvers-composition": "^8.0.12",
     "@graphql-tools/schema": "^11.0.10",
     "@graphql-tools/utils": "^13.2.4",

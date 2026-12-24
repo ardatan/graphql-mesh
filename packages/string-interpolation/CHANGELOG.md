@@ -1,5 +1,17 @@
 # @graphql-mesh/string-interpolation
 
+## 0.6.5
+
+### Patch Changes
+
+#### Updated dependencies
+
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`5855ae7`](https://github.com/ardatan/graphql-mesh/commit/5855ae7c961d9ffbf672cabf43fa1fcbc06012ff)
+
+- `@graphql-mesh/json-selection@0.1.4`
+
 ## 0.6.4
 
 ### Patch Changes
