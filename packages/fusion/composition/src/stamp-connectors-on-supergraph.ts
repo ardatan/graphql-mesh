@@ -62,10 +62,10 @@ function stampTypeConnect<
   const fields = (node.fields || []).map(field =>
     stampFieldConnect(node.name.value, field, applications),
   );
-  const typeDirs = [
-    ...(node.directives || []),
-    ...typeApps.flatMap(app => app.directives).filter(dir => !hasSameConnect(node.directives, dir)),
-  ];
+  const typeDirs = appendUniqueConnect(
+    node.directives,
+    typeApps.flatMap(app => app.directives),
+  );
   const fieldsChanged = fields.some((field, index) => field !== node.fields?.[index]);
   if (!fieldsChanged && typeDirs.length === (node.directives || []).length) {
     return node;
@@ -88,16 +88,30 @@ function stampFieldConnect(
   if (!fieldApps.length) {
     return field;
   }
-  const extra = fieldApps
-    .flatMap(app => app.directives)
-    .filter(dir => !hasSameConnect(field.directives, dir));
-  if (!extra.length) {
+  const directives = appendUniqueConnect(
+    field.directives,
+    fieldApps.flatMap(app => app.directives),
+  );
+  if (directives.length === (field.directives || []).length) {
     return field;
   }
   return {
     ...field,
-    directives: [...(field.directives || []), ...extra],
+    directives,
   };
+}
+
+function appendUniqueConnect(
+  existing: readonly ConstDirectiveNode[] | undefined,
+  candidates: readonly ConstDirectiveNode[],
+): ConstDirectiveNode[] {
+  const next = [...(existing || [])];
+  for (const candidate of candidates) {
+    if (!hasSameConnect(next, candidate)) {
+      next.push(candidate);
+    }
+  }
+  return next;
 }
 
 function hasSameConnect(
