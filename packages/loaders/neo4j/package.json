@@ -42,7 +42,7 @@
     "@graphql-mesh/types": "^0.108.2",
     "@graphql-mesh/utils": "^0.108.6",
     "@graphql-tools/delegate": "^14.0.6",
-    "@graphql-tools/schema": "^11.0.10",
+    "@graphql-tools/schema": "^11.0.11",
     "@neo4j/introspector": "^5.0.0",
     "neo4j-driver": "^6.3.2",
     "tslib": "^2.9.1"

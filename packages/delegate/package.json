@@ -52,8 +52,8 @@
   },
   "dependencies": {
     "@graphql-tools/batch-execute": "workspace:*",
-    "@graphql-tools/executor": "^4.2.0",
-    "@graphql-tools/schema": "^11.0.10",
+    "@graphql-tools/executor": "^4.2.1",
+    "@graphql-tools/schema": "^11.0.11",
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "dataloader": "^2.2.3",
