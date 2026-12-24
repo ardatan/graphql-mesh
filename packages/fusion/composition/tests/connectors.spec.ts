@@ -1310,6 +1310,56 @@ describe('Federation Connectors composition', () => {
     expect(again).toBe(meshSdl);
   });
 
+  it('restores one identical @connect when two subgraphs collected the same application', () => {
+    const sharedSupplier = /* GraphQL */ `
+      schema
+        @link(url: "https://specs.apollo.dev/connect/v0.4", import: ["@connect", "@source"])
+        @source(name: "Products", http: { baseURL: "https://api.example.com" }) {
+        query: Query
+      }
+
+      directive @link(url: String!, import: [String]) repeatable on SCHEMA
+      directive @source(name: String!, http: SourceHTTP!) repeatable on SCHEMA
+      directive @connect(
+        source: String
+        http: ConnectHTTP
+        selection: String!
+        entity: Boolean
+      ) repeatable on FIELD_DEFINITION | OBJECT
+      directive @key(fields: String!) repeatable on OBJECT | INTERFACE
+
+      input ConnectHTTP {
+        GET: String
+      }
+
+      input SourceHTTP {
+        baseURL: String!
+      }
+
+      type Query {
+        supplier(id: ID!): Supplier
+      }
+
+      type Supplier
+        @connect(source: "Products", http: { GET: "/suppliers/{$this.id}" }, selection: "id name")
+        @key(fields: "id") {
+        id: ID!
+        name: String
+      }
+    `;
+
+    const result = composeSubgraphs([
+      { name: 'Products', schema: buildSchema(sharedSupplier) },
+      { name: 'Suppliers', schema: buildSchema(sharedSupplier) },
+    ]);
+    expect(result.errors).toBeUndefined();
+    const sdl = result.supergraphSdl!;
+    const supplierLine = sdl.split('\n').find(line => line.startsWith('type Supplier'));
+    expect(supplierLine).toBeDefined();
+    expect(supplierLine!.match(/name: "connect"/g)).toHaveLength(1);
+    expect(sdl).not.toMatch(/@connect\(/);
+  });
+
   it('strips linked connect scalars so they do not leak as join__type', () => {
     const withLinkedScalars = buildSchema(/* GraphQL */ `
       schema

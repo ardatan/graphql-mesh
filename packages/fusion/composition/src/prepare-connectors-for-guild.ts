@@ -4,14 +4,12 @@ import type { ServiceDefinition } from '@theguild/federation-composition';
 
 /**
  * Guild federation composition does not preserve `@connect` like Apollo.
- * Mesh Compose, **immediately before** `composeServices`, ensures each
- * Connectors subgraph has:
- * - `directive @connect(...)` (+ input/scalar deps) - loaders usually already
- *   register these for GraphQL.js-valid printed schemas; stamp if missing
- * - `@composeDirective(name: "@connect")` + federation `@link` import
- *
- * `@composeDirective` is Guild-only. Final supergraph drops native connect
- * via `finalizeConnectorsSupergraph` → `@join__directive`.
+ * Guild 0.30 accepts Federation `@link` versions up to v2.14, but still rejects
+ * Connectors `@link` on Federation v2.10+. Mesh Compose canonicalizes aliases
+ * and fills missing `@connect` defs here, then `stripConnectorsBeforeGuild`
+ * removes the connect feature before `composeServices`.
+ * `stampConnectorsOnSupergraph` writes `@connect` back so
+ * `finalizeConnectorsSupergraph` can rewrite it to `@join__directive`.
  *
  * Support SDL is inlined (Apollo Connectors v0.4 shapes) so this package does
  * not depend on `@graphql-mesh/transport-connect`.

@@ -2,23 +2,27 @@
 
 exports[`Examples should generate schema for any-simple-type: any-simple-type 1`] = `
 schema @source(name:"any-simple-type" http:{baseURL:"http://example.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {AnySimpleType_AttributeService_AttributePort_getAttributes(GetAttributes:AnySimpleType_GetAttributes_Input):AnySimpleType_GetAttributesResponse @connect(source:"any-simple-type" http:{POST:"/attributes" headers:[{name:"SOAPAction" value:"getAttributes"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://schemas.xmlsoap.org/soap/envelope/\\") \\"xmlns:body\\": $(\\"http://example.com/any-simple-type\\") } \\"soap:Body\\": { \\"body:GetAttributes\\": $args.GetAttributes } }"} selection:"$.Envelope.Body.GetAttributesResponse")}
 type AnySimpleType_GetAttributesResponse {attribute:[AnySimpleType_Attribute]}
 type AnySimpleType_Attribute {name:String value:String}
 input AnySimpleType_GetAttributes_Input {filter:String}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for any-wildcard-namespace: any-wildcard-namespace 1`] = `
 schema @source(name:"any-wildcard-namespace" http:{baseURL:"http://example.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {placeholder:Void} """Represents NULL values"""
 scalar Void
@@ -27,16 +31,20 @@ type AnyWildcardNamespace_ProcessItemResponse {result:AnyWildcardNamespace_Wildc
 type AnyWildcardNamespace_WildcardContainer {name:String}
 input AnyWildcardNamespace_ProcessItem_Input {item:AnyWildcardNamespace_WildcardContainer_Input}
 input AnyWildcardNamespace_WildcardContainer_Input {name:String}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for axis: axis 1`] = `
 schema @source(name:"axis" http:{baseURL:"http://the-guild.dev" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {placeholder:Void} """Represents NULL values"""
 scalar Void
@@ -60,16 +68,20 @@ type impl_testStatusInfoType {status:String}
 type impl_weekDays {option:[impl_weekday]}
 input impl_createTestRequestType_Input {name:String intCount:Int integerCount:Int doubleCount:Float floatCount:Float longCount:BigInt shortCount:Int unsignedIntCount:UnsignedInt unsignedLongCount:BigInt unsignedShortCount:UnsignedInt unsignedByteField:Byte booleanField:Boolean byteField:Byte dateField:Date dateTimeField:DateTime decimalField:Float nonNegIntField:NonNegativeInt nonPosIntField:NonPositiveInt posIntField:PositiveInt negIntField:NegativeInt weekday:impl_weekday weekdays:impl_weekDays_Input}
 input impl_weekDays_Input {option:[impl_weekday]}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for empty-complextype: empty-complextype 1`] = `
 schema @source(name:"empty-complextype" http:{baseURL:"http://example.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {placeholder:Void} """Represents NULL values"""
 scalar Void
@@ -81,16 +93,20 @@ type represents JSON values as specified by [ECMA-404](http://www.ecma-internati
 scalar JSON
 input EmptyComplexType_Process_Input {payload:EmptyComplexType_Container_Input}
 input EmptyComplexType_Container_Input {extensions:[JSON]}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for example1: example1 1`] = `
 schema @source(name:"example1" http:{baseURL:"http://localhost:8088" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {TodoService_TodoService_BasicHttpBinding_ITodoService_GetTodos(GetTodos:JSON = ""):TodoService_GetTodosResponse @connect(source:"example1" http:{POST:"/TodoService/basichttp" headers:[{name:"SOAPAction" value:"http://tempuri.org/ITodoService/GetTodos"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://www.w3.org/2003/05/soap-envelope\\") \\"xmlns:body\\": $(\\"http://tempuri.org/\\") } \\"soap:Body\\": { \\"body:GetTodos\\": $args.GetTodos } }"} selection:"$.Envelope.Body.GetTodosResponse")}
 type TodoService_GetTodosResponse {GetTodosResult:tns_ArrayOfTodoMessage}
@@ -122,16 +138,20 @@ input tns_Name_Input {First:String Last:String Middle:String}
 type TodoService_FaultAddTodoResponse {FaultAddTodoResult:String}
 input TodoService_FaultAddTodo_Input {text:String}
 type TodoService_FailGetTodoResponse {FailGetTodoResult:String}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for example2: example2 1`] = `
 schema @source(name:"example2" http:{baseURL:"http://[::]" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {AdminServiceType_AdminServiceType_BasicHttpBinding_IAdminService_GetServiceHealth(GetServiceHealth:JSON = ""):tns_GetServiceHealthResponse @connect(source:"example2" http:{POST:"/AdminServiceType" headers:[{name:"SOAPAction" value:"http://tempuri.org/IPfxServiceHealth/GetServiceHealth"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://www.w3.org/2003/05/soap-envelope\\") \\"xmlns:body2\\": $(\\"http://tempuri.org/\\") } \\"soap:Body\\": { \\"body2:GetServiceHealth\\": $args.GetServiceHealth } }"} selection:"$.Envelope.Body.GetServiceHealthResponse") AdminServiceType_AdminServiceType_BasicHttpBinding_IAdminService_GetFileClassByClassID(GetFileClassByClassID:AdminServiceType_GetFileClassByClassID_Input):AdminServiceType_GetFileClassByClassIDResponse @connect(source:"example2" http:{POST:"/AdminServiceType" headers:[{name:"SOAPAction" value:"http://Pfx.Net/Document/IAdminService/IAdminService/GetFileClassByClassID"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://www.w3.org/2003/05/soap-envelope\\") \\"xmlns:body\\": $(\\"http://Pfx.Net/Document/IAdminService\\") } \\"soap:Body\\": { \\"body:GetFileClassByClassID\\": $args.GetFileClassByClassID } }"} selection:"$.Envelope.Body.GetFileClassByClassIDResponse") AdminServiceType_AdminServiceType_BasicHttpBinding_IAdminService_GetFileClassByClassIntIDCaasToMonolith(GetFileClassByClassIntIDCaasToMonolith:AdminServiceType_GetFileClassByClassIntIDCaasToMonolith_Input):AdminServiceType_GetFileClassByClassIntIDCaasToMonolithResponse @connect(source:"example2" http:{POST:"/AdminServiceType" headers:[{name:"SOAPAction" value:"http://Pfx.Net/Document/IAdminService/IAdminService/GetFileClassByClassIntIDCaasToMonolith"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://www.w3.org/2003/05/soap-envelope\\") \\"xmlns:body\\": $(\\"http://Pfx.Net/Document/IAdminService\\") } \\"soap:Body\\": { \\"body:GetFileClassByClassIntIDCaasToMonolith\\": $args.GetFileClassByClassIntIDCaasToMonolith } }"} selection:"$.Envelope.Body.GetFileClassByClassIntIDCaasToMonolithResponse")}
 type tns_GetServiceHealthResponse {GetServiceHealthResult:tns_ServiceHealth}
@@ -170,16 +190,20 @@ input tns_FileSubclass_Input {Mode:tns_EntityMode ClassIntID:BigInt CreatedBy:St
 input AdminServiceType_UpdateFileClass_Input {classData:tns_FileClass_Input}
 input AdminServiceType_DeleteFileClass_Input {classIntID:BigInt timestamp:Byte}
 input AdminServiceType_DeleteEntityClass_Input {entityclassIntID:BigInt}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for forward-ref-elements: forward-ref-elements 1`] = `
 schema @source(name:"forward-ref-elements" http:{baseURL:"http://example.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {placeholder:Void} """Represents NULL values"""
 scalar Void
@@ -187,16 +211,20 @@ type Mutation {ForwardRefService_ForwardRefService_ForwardRefPort_doWork(DoWork:
 type ForwardRefService_DoWorkResponse {result:String}
 input ForwardRefService_DoWork_Input {request:undefined_ServiceRequest_Input}
 input undefined_ServiceRequest_Input {id:String}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for greeting: greeting 1`] = `
 schema @source(name:"greeting" http:{baseURL:"https://www.dataaccess.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {placeholder:Void} """Represents NULL values"""
 scalar Void
@@ -208,16 +236,20 @@ type represents non-fractional signed whole numeric values."""
 scalar BigInt
 type NumberConversion_NumberToDollarsResponse {NumberToDollarsResult:String}
 input NumberConversion_NumberToDollars_Input {dNum:Float}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for illegal-gql-names: illegal-gql-names 1`] = `
 schema @source(name:"illegal-gql-names" http:{baseURL:"http://example.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {IllegalGqlNames_IllegalGqlNames_IllegalGqlNamesSoap_GetState(GetState:IllegalGqlNames_GetState_Input):IllegalGqlNames_GetStateResponse @connect(source:"illegal-gql-names" http:{POST:"/illegal-gql-names/soap" body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://schemas.xmlsoap.org/soap/envelope/\\") \\"xmlns:body\\": $(\\"http://example.com/illegal-gql-names/\\") } \\"soap:Body\\": { \\"body:GetState\\": $args.GetState } }"} selection:"$.Envelope.Body.GetStateResponse")}
 type IllegalGqlNames_GetStateResponse {result:IllegalGqlNames_X721_Type extended:IllegalGqlNames_Extended_Type}
@@ -226,16 +258,20 @@ type IllegalGqlNames_Extended_Type {code:String extra_field:String}
 input IllegalGqlNames_GetState_Input {input:IllegalGqlNames_My_ComplexType_Input}
 input IllegalGqlNames_My_ComplexType_Input {state:IllegalGqlNames_X721_Type_Input response_data:String}
 input IllegalGqlNames_X721_Type_Input {code:String}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for inline-type-collision: inline-type-collision 1`] = `
 schema @source(name:"inline-type-collision" http:{baseURL:"http://example.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {InlineTypeCollision_CollisionService_CollisionPort_getA(GetA:InlineTypeCollision_GetA_Input):InlineTypeCollision_GetAResponse @connect(source:"inline-type-collision" http:{POST:"/collision" headers:[{name:"SOAPAction" value:"getA"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://schemas.xmlsoap.org/soap/envelope/\\") \\"xmlns:body\\": $(\\"http://example.com/inline-collision\\") } \\"soap:Body\\": { \\"body:GetA\\": $args.GetA } }"} selection:"$.Envelope.Body.GetAResponse") InlineTypeCollision_CollisionService_CollisionPort_getB(GetB:InlineTypeCollision_GetB_Input):InlineTypeCollision_GetBResponse @connect(source:"inline-type-collision" http:{POST:"/collision" headers:[{name:"SOAPAction" value:"getB"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://schemas.xmlsoap.org/soap/envelope/\\") \\"xmlns:body\\": $(\\"http://example.com/inline-collision\\") } \\"soap:Body\\": { \\"body:GetB\\": $args.GetB } }"} selection:"$.Envelope.Body.GetBResponse")}
 type InlineTypeCollision_GetAResponse {result:InlineTypeCollision_TypeA}
@@ -250,16 +286,20 @@ type InlineTypeCollision_TypeB_details {valueB:Int}
 input InlineTypeCollision_GetB_Input {input:InlineTypeCollision_TypeB_Input}
 input InlineTypeCollision_TypeB_Input {details:InlineTypeCollision_TypeB_details_Input}
 input InlineTypeCollision_TypeB_details_Input {valueB:Int}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for prefix-collision: prefix-collision 1`] = `
 schema @source(name:"prefix-collision" http:{baseURL:"http://example.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {PrefixCollision_ItemsService_ItemsPort_getNs1Items(GetNs1Items:PrefixCollision_GetNs1Items_Input):PrefixCollision_GetNs1ItemsResponse @connect(source:"prefix-collision" http:{POST:"/items" headers:[{name:"SOAPAction" value:"getNs1Items"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://schemas.xmlsoap.org/soap/envelope/\\") \\"xmlns:body\\": $(\\"http://example.com/service\\") } \\"soap:Body\\": { \\"body:GetNs1Items\\": $args.GetNs1Items } }"} selection:"$.Envelope.Body.GetNs1ItemsResponse") PrefixCollision_ItemsService_ItemsPort_getNs2Items(GetNs2Items:PrefixCollision_GetNs2Items_Input):PrefixCollision_GetNs2ItemsResponse @connect(source:"prefix-collision" http:{POST:"/items" headers:[{name:"SOAPAction" value:"getNs2Items"}] body:"\\"soap:Envelope\\": { attributes: { \\"xmlns:soap\\": $(\\"http://schemas.xmlsoap.org/soap/envelope/\\") \\"xmlns:body\\": $(\\"http://example.com/service\\") } \\"soap:Body\\": { \\"body:GetNs2Items\\": $args.GetNs2Items } }"} selection:"$.Envelope.Body.GetNs2ItemsResponse")}
 type PrefixCollision_GetNs1ItemsResponse {item:[tns_Item]}
@@ -268,16 +308,20 @@ input PrefixCollision_GetNs1Items_Input {filter:String}
 type PrefixCollision_GetNs2ItemsResponse {item:[example_com_ns2_Item]}
 type example_com_ns2_Item {code:Int description:String}
 input PrefixCollision_GetNs2Items_Input {filter:String}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;
 
 exports[`Examples should generate schema for tempconvert: tempconvert 1`] = `
 schema @source(name:"tempconvert" http:{baseURL:"http://www.w3schools.com" headers:[{name:"Content-Type" value:"text/xml; charset=utf-8"}]}) @link(url:"https://specs.apollo.dev/connect/v0.4" import:["@connect" "@source"]) {query:Query mutation:Mutation}
-directive @connect(source:String http:ConnectHTTP selection:String! entity:Boolean) repeatable on FIELD_DEFINITION | OBJECT
-directive @source(name:String! http:SourceHTTP!) repeatable on SCHEMA
+directive @connect(source:String http:ConnectHTTP selection:JSONSelection! entity:Boolean errors:ConnectorErrors isSuccess:JSONSelection batch:BatchSettings) repeatable on FIELD_DEFINITION | OBJECT
+directive @source(name:String! http:SourceHTTP! errors:ConnectorErrors isSuccess:JSONSelection) repeatable on SCHEMA
 directive @link(url:String! import:[String]) repeatable on SCHEMA
 type Query {placeholder:Void} """Represents NULL values"""
 scalar Void
@@ -286,8 +330,12 @@ type tns_FahrenheitToCelsiusResponse {FahrenheitToCelsiusResult:String}
 input tns_FahrenheitToCelsius_Input {Fahrenheit:String}
 type tns_CelsiusToFahrenheitResponse {CelsiusToFahrenheitResult:String}
 input tns_CelsiusToFahrenheit_Input {Celsius:String}
-input ConnectHTTP {GET:String HEAD:String POST:String PUT:String PATCH:String DELETE:String headers:[HTTPHeaderMapping!] body:String queryParams:String}
-input HTTPHeaderMapping {name:String! value:String from:String}
-input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:String}
+input ConnectHTTP {GET:URLPathTemplate HEAD:URLPathTemplate POST:URLPathTemplate PUT:URLPathTemplate PATCH:URLPathTemplate DELETE:URLPathTemplate headers:[HTTPHeaderMapping!] body:JSONSelection queryParams:JSONSelection} """A URL path with optional parameters, mapping to GraphQL fields or arguments"""
+scalar URLPathTemplate
+input HTTPHeaderMapping {name:String! value:String from:String} """A custom syntax for mapping JSON data to GraphQL schema"""
+scalar JSONSelection
+input ConnectorErrors {message:JSONSelection extensions:JSONSelection}
+input BatchSettings {maxSize:Int}
+input SourceHTTP {baseURL:String! headers:[HTTPHeaderMapping!] queryParams:JSONSelection}
 
 `;

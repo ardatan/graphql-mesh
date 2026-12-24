@@ -39,7 +39,7 @@ import {
   bakeInputBodySelection,
   bakePlainUnionEnumSelection,
   buildConnectHttpArgs,
-  buildDiscriminatorTypenameSelection,
+  buildDiscriminatorAbstractSpread,
   buildSelectionForType,
   buildSourceDirectiveArgs,
   buildStatusUnionConnectExtras,
@@ -266,7 +266,7 @@ export function addExecutionDirectivesToComposer(
         autoConnectRoots.push(members[0].name);
       } else {
         const statusExtras = buildStatusUnionConnectExtras(returnNamed);
-        const discTypename = buildDiscriminatorTypenameSelection(returnNamed);
+        const discTypename = buildDiscriminatorAbstractSpread(returnNamed);
         if (statusExtras || discTypename) {
           for (const member of members) {
             autoConnectRoots.push(member.name);
@@ -764,8 +764,8 @@ ${operationConfig.description || ''}
   }
 
   // Full Connectors defs so `printSchemaWithDirectives` / GraphQL.js see a valid
-  // schema (apps + definitions). `@composeDirective(name: "@connect")` stays
-  // Guild-only via `prepareConnectorsBeforeGuild`.
+  // schema (apps + definitions). `@composeDirective(name: "@connect")` is stamped
+  // later by Mesh Compose, then stripped before Guild and restored after.
   schemaComposer.addDirective(ConnectDirective);
   schemaComposer.addDirective(SourceDirective);
   schemaComposer.addDirective(LinkDirective);

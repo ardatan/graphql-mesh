@@ -479,18 +479,6 @@ export function buildDiscriminatorAbstractSpread(
 }
 
 /**
- * @deprecated Prefer {@link buildDiscriminatorAbstractSpread} for selections.
- * Kept as a thin wrapper that returns the abstract spread (Router-safe).
- */
-export function buildDiscriminatorTypenameSelection(type: {
-  getFields?: () => Record<string, unknown>;
-  astNode?: { directives?: readonly any[] } | null;
-  extensions?: unknown;
-}): string {
-  return buildDiscriminatorAbstractSpread(type);
-}
-
-/**
  * Convert Mesh/OpenAPI link parameter interpolations into Connectors expressions.
  * Examples:
  * - `{root.$response.body#/employerId}` → `{$this.employerId}`
@@ -1622,7 +1610,7 @@ export function buildSelectionForType(
     // Only walk members when status mappings exist - otherwise getFields() during emit can
     // finalize graphql-compose object types before pending link fields are attached.
     const statusExtras = buildStatusUnionConnectExtras(named);
-    const discTypename = buildDiscriminatorTypenameSelection(named);
+    const discTypename = buildDiscriminatorAbstractSpread(named);
     if (!statusExtras && !discTypename && !expandPlainUnions) {
       // Plain oneOf: keep `$` during compose pass 1 (shape-based resolveType + links).
       // Abstract-type expand happens later via bakePlainUnionEnumSelection.
@@ -1841,7 +1829,7 @@ export function buildSelectionForType(
   let omittedObjectFields = false;
   // Non-interface (or no disc) object types may still carry @discriminator - emit spread first.
   if (!discInfo) {
-    const discTypename = buildDiscriminatorTypenameSelection(named);
+    const discTypename = buildDiscriminatorAbstractSpread(named);
     if (discTypename) {
       lines.push(discTypename);
     }
@@ -2836,7 +2824,7 @@ export function bakePlainUnionEnumSelection(
   if (selection !== '$') return selection;
   const named = unwrapType(returnType);
   if (!isUnionType(named) || named.getTypes().length < 2) return selection;
-  if (buildStatusUnionConnectExtras(named) || buildDiscriminatorTypenameSelection(named)) {
+  if (buildStatusUnionConnectExtras(named) || buildDiscriminatorAbstractSpread(named)) {
     return selection;
   }
   const limitResolved = limit ?? resolveConnectSelectionLimit();

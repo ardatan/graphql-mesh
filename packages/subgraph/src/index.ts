@@ -2,7 +2,6 @@ export { buildSubgraphSchema } from './buildSubgraphSchema.js';
 export type {
   BuildSubgraphSchemaInput,
   BuildSubgraphSchemaOptions,
-  BuildSubgraphSchemaTypeDefs,
   BuildSubgraphTypeDefs,
   GraphQLSchemaModule,
 } from './buildSubgraphSchema.js';

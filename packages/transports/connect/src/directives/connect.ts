@@ -33,7 +33,7 @@ import {
   materializeBatchProxies,
   projectBatchVar,
   splitConnectorsMethodCall,
-  type ConnectSelectionExtras,
+  type JSONSelectionExtras,
 } from '@graphql-mesh/json-selection';
 import {
   resolveIncomingHeaderFromContext,
@@ -74,8 +74,6 @@ import {
   unwrapXmlScalarLeaf,
   xmlToJsObject,
 } from './xmlCodec.js';
-
-export { applySelection, type ConnectSelectionExtras };
 
 type ResolveReferenceFn = (reference: any, context: any, info: GraphQLResolveInfo) => any;
 
@@ -925,7 +923,7 @@ export function ensureODataIdField(selected: any, raw: any, requestOriginPath: s
 function evalMappingExpression(
   expr: string | undefined,
   root: any,
-  extras: ConnectSelectionExtras,
+  extras: JSONSelectionExtras,
 ): any {
   if (expr == null || expr === '') return undefined;
   const trimmed = expr.trim();
@@ -1843,7 +1841,7 @@ export function addConnectFieldResolver(
     const returnNamedGraphQLType = getNamedType(field.type);
     let responseData: any;
     const responseHeaderMap = getHeadersObj(response.headers);
-    const selectionExtras: ConnectSelectionExtras = {
+    const selectionExtras: JSONSelectionExtras = {
       status: response.status,
       responseHeaders: response.headers,
       vars: {

@@ -4,6 +4,7 @@ const JSON5 = require('json5');
 const CI = !!process.env.CI;
 const { readFileSync } = require('fs');
 const { platform } = require('os');
+const getJestResources = require('./calc-jest-resources');
 
 const ROOT_DIR = __dirname;
 const TSCONFIG = resolve(ROOT_DIR, 'tsconfig.json');
@@ -155,6 +156,10 @@ const ESM_PACKAGES = [
   'parse-duration',
 ];
 
+const { maxWorkers, workerIdleMemoryLimit } = getJestResources();
+
+console.log(`Max Workers: ${maxWorkers}, Worker Idle Memory Limit: ${workerIdleMemoryLimit}`);
+
 const sharedProjectConfig = {
   prettierPath: null, // not supported before Jest v30 https://github.com/jestjs/jest/issues/14305
   testEnvironment: 'node',
@@ -178,8 +183,6 @@ const sharedProjectConfig = {
 
     '^graphql$': '<rootDir>/node_modules/graphql/index.js',
     '^lru-cache$': '<rootDir>/node_modules/lru-cache/dist/commonjs/index.js',
-    '^@graphql-mesh/transport-connect/selection$':
-      '<rootDir>/packages/transports/connect/src/selection.ts',
     ...pathsToModuleNameMapper(tsconfig.compilerOptions.paths, {
       prefix: `${ROOT_DIR}/`,
       useESM: true,
@@ -312,4 +315,6 @@ module.exports = {
   verbose: !!process.env.DEBUG,
   collectCoverage: false,
   projects: selectedProjects.map(name => projects[name]),
+  maxWorkers,
+  workerIdleMemoryLimit,
 };

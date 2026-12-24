@@ -838,7 +838,7 @@ export function loadNonExecutableGraphQLSchemaFromThriftDocument({
     const schema = new GraphQLSchema({
       query: queryObjectType,
       // Full `@connect` / `@source` defs for GraphQL.js-valid printed subgraph SDL.
-      // `@composeDirective(name: "@connect")` stays Guild-only.
+      // `@composeDirective(name: "@connect")` is stamped later by Mesh Compose.
       directives: [ConnectDirective, SourceDirective, LinkDirective],
       extensions: {
         directives: {

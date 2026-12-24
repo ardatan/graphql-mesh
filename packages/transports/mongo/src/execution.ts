@@ -77,13 +77,7 @@ interface MongoDirectiveArgs {
   collection: string;
   kind: MongoKind;
   query?: string;
-  /** @deprecated prefer `query` */
-  filter?: string;
-  /** @deprecated prefer `query` */
-  where?: string;
   sort?: string;
-  /** @deprecated prefer `sort` */
-  orderBy?: string;
   limit?: string;
   skip?: string;
   first?: string;
@@ -244,12 +238,8 @@ function attachMongoResolver(
       const proj = Object.keys(projection).length ? projection : undefined;
 
       try {
-        const filter = buildMongoFilter(
-          directive.query ?? directive.filter ?? directive.where,
-          ctx,
-          { collection: directive.collection },
-        );
-        const sort = buildMongoSort(directive.sort ?? directive.orderBy, ctx, {
+        const filter = buildMongoFilter(directive.query, ctx, { collection: directive.collection });
+        const sort = buildMongoSort(directive.sort, ctx, {
           collection: directive.collection,
         });
         switch (directive.kind) {

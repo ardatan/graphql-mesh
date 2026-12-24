@@ -219,7 +219,7 @@ describe('Federation v2.12 @cacheTag validation', () => {
     }
   });
 
-  it('keeps non-@-prefixed cacheTag imports and aliases unstripped so Guild rejects them', () => {
+  it('rejects non-@-prefixed cacheTag imports and aliases', () => {
     for (const importExpr of ['["cacheTag"]', '[{ name: "@cacheTag", as: "myTag" }]']) {
       const result = composeAnnotatedSubgraphs([
         {

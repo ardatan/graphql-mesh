@@ -616,7 +616,7 @@ export function emitODataConnectors(
   },
 ): ODataConnectSchemaMeta {
   // Full `@connect` / `@source` defs for GraphQL.js-valid printed subgraph SDL.
-  // `@composeDirective(name: "@connect")` stays Guild-only.
+  // `@composeDirective(name: "@connect")` is stamped later by Mesh Compose.
   schemaComposer.addDirective(ConnectDirective);
   schemaComposer.addDirective(SourceDirective);
   schemaComposer.addDirective(LinkDirective);

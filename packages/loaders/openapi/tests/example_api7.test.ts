@@ -15,7 +15,6 @@ describe('OpenAPI Loader: example_api7', () => {
       endpoint: `http://127.0.0.1:3000/api`,
       source: './fixtures/example_oas7.json',
       cwd: __dirname,
-      pubsub,
     });
 
     yogaServer = createYoga({

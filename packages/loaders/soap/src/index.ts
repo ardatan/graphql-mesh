@@ -10,7 +10,13 @@ export * from './SOAPLoader.js';
 export type * from './types.js';
 export * from './connectEmit.js';
 // SOAP WSDL subgraphs emit `@connect` / `@source` - Hive executes via transport-connect.
-export { processDirectives } from '@graphql-mesh/transport-connect';
+export {
+  CONNECT_LINK_URL,
+  ConnectDirective,
+  LinkDirective,
+  SourceDirective,
+  processDirectives,
+} from '@graphql-mesh/transport-connect';
 export { default as getSubgraphExecutor } from '@graphql-mesh/transport-connect';
 
 /**
