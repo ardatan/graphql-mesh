@@ -4,8 +4,8 @@ const { availableParallelism, cpus, freemem, platform } = require('os');
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
 
-// Linux'ta freemem() önbelleği boş bellek saymaz. MemAvailable, çekirdeğin
-// gerçekten verebileceği belleği gösterir. WSL içinde bu, VM'in kendi sınırıdır.
+// On Linux, freemem() does not count reclaimable cache as free memory. MemAvailable
+// is the memory the kernel can actually give out. Inside WSL, that is the VM limit.
 function getAvailableMemoryBytes() {
   if (platform() === 'linux') {
     try {
@@ -14,7 +14,7 @@ function getAvailableMemoryBytes() {
         return Number(match[1]) * 1024;
       }
     } catch {
-      // /proc yoksa os.freemem()'e düş.
+      // Fall back to os.freemem() when /proc is unavailable.
     }
   }
   return freemem();
@@ -32,17 +32,17 @@ module.exports = function getJestResources() {
   const availableBytes = getAvailableMemoryBytes();
   const parallelism = getParallelism();
 
-  // Jest ana süreci, işletim sistemi ve açık uygulamalar için pay bırak.
+  // Leave room for the Jest main process, the operating system, and open apps.
   const reservedBytes = Math.max(1.5 * GiB, Math.floor(availableBytes * 0.25));
   const usableBytes = Math.max(0, availableBytes - reservedBytes);
 
-  // Bu repoda bir Jest işçisi babel + GraphQL şemasıyla kabaca 1 GB kullanıyor.
+  // In this repo, one Jest worker with Babel and a GraphQL schema uses about 1 GB.
   const bytesPerWorker = 1 * GiB;
   const workersByMemory = Math.max(1, Math.floor(usableBytes / bytesPerWorker));
   const workersByCpu = Math.max(1, parallelism - 1);
   const maxWorkers = Math.min(workersByMemory, workersByCpu);
 
-  // İşçi bu boyutu aşınca Jest onu kapatıp yenisini başlatır.
+  // When a worker exceeds this size, Jest stops it and starts a new one.
   const workerIdleMemoryLimit = Math.min(
     Math.max(512 * MiB, Math.floor(usableBytes / maxWorkers)),
     Math.floor(1.5 * GiB),
