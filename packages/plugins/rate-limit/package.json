@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/plugin-rate-limit",
-  "version": "0.112.0",
+  "version": "0.112.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -36,11 +36,11 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/cross-helpers": "^0.4.19",
+    "@graphql-mesh/cross-helpers": "^0.4.20",
     "@graphql-mesh/hash-sha256": "^0.0.1",
-    "@graphql-mesh/string-interpolation": "^0.6.4",
-    "@graphql-mesh/types": "^0.108.2",
-    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "parse-duration": "^2.2.0",

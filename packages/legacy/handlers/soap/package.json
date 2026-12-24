@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/soap",
-  "version": "0.111.1",
+  "version": "0.111.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,14 +37,14 @@
   },
   "dependencies": {
     "@graphql-hive/logger": "^2.0.0",
-    "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/store": "^0.108.1",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/transport-common": "^2.0.4",
-    "@graphql-mesh/types": "^0.108.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/cross-helpers": "^0.4.20",
+    "@graphql-mesh/store": "^0.108.3",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
+    "@graphql-mesh/transport-common": "^2.0.7",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/utils": "^13.2.4",
-    "@omnigraph/soap": "^0.111.0",
+    "@omnigraph/soap": "^0.111.2",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

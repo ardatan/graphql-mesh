@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/plugin-jit",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "repository": {
     "type": "git",
@@ -37,7 +37,7 @@
   },
   "dependencies": {
     "@envelop/core": "^6.0.1",
-    "@graphql-mesh/utils": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/utils": "^13.2.4",
     "graphql-jit": "^0.8.10",
     "tslib": "^2.9.1"

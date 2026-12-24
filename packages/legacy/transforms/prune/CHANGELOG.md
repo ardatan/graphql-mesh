@@ -1,5 +1,27 @@
 # @graphql-mesh/transform-prune
 
+## 0.108.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10281](https://github.com/ardatan/graphql-mesh/pull/10281) ·
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+· Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency
+  [`@graphql-tools/utils@^13.2.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/utils/v/13.2.4)
+  (from `^13.2.3`, in `dependencies`)
+
+#### Updated dependencies
+
+[`703c714`](https://github.com/ardatan/graphql-mesh/commit/703c714c3ce05098616867e2df9591e511b0dc40)
+·
+[`c772702`](https://github.com/ardatan/graphql-mesh/commit/c772702dfedd4d49f93dbd3ebb07da55acae9ebb)
+
+- `@graphql-mesh/types@0.108.3`
+
 ## 0.108.1
 
 ### Patch Changes

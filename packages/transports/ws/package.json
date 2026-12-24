@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-ws",
-  "version": "3.0.6",
+  "version": "3.0.7",
   "type": "module",
   "description": "WebSocket transport for GraphQL Mesh",
   "repository": {
@@ -51,11 +51,11 @@
     "graphql": "^16.9.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/string-interpolation": "^0.6.4",
+    "@graphql-mesh/cross-helpers": "^0.4.20",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
     "@graphql-mesh/transport-common": "workspace:*",
-    "@graphql-mesh/types": "^0.108.2",
-    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/executor-graphql-ws": "workspace:*",
     "@graphql-tools/utils": "^13.2.4",
     "graphql-ws": "^6.4.3",

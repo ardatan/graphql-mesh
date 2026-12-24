@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/plugin-snapshot",
-  "version": "0.108.2",
+  "version": "0.108.3",
   "type": "module",
   "repository": {
     "type": "git",
@@ -36,10 +36,10 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-mesh/cross-helpers": "^0.4.19",
-    "@graphql-mesh/string-interpolation": "^0.6.3",
-    "@graphql-mesh/types": "^0.108.2",
-    "@graphql-mesh/utils": "^0.108.6",
+    "@graphql-mesh/cross-helpers": "^0.4.20",
+    "@graphql-mesh/string-interpolation": "^0.6.5",
+    "@graphql-mesh/types": "^0.108.3",
+    "@graphql-mesh/utils": "^0.108.7",
     "@whatwg-node/fetch": "^0.12.1",
     "minimatch": "^11.0.19",
     "tslib": "^2.9.1"

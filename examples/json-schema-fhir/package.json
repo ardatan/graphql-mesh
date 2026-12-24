@@ -10,8 +10,8 @@
     "start:prod": "mesh start"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.5",
-    "@graphql-mesh/json-schema": "0.113.3",
+    "@graphql-mesh/cli": "0.104.6",
+    "@graphql-mesh/json-schema": "0.113.4",
     "graphql": "17.1.0",
     "unzip-stream": "0.4.0"
   },
