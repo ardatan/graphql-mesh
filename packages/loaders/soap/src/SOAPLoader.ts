@@ -33,16 +33,18 @@ import { Logger } from '@graphql-hive/logger';
 import { path, process } from '@graphql-mesh/cross-helpers';
 import type { ResolverDataBasedFactory } from '@graphql-mesh/string-interpolation';
 import { getInterpolatedHeadersFactory } from '@graphql-mesh/string-interpolation';
+import {
+  CONNECT_LINK_URL,
+  ConnectDirective,
+  LinkDirective,
+  SourceDirective,
+} from '@graphql-mesh/transport-connect';
 import type { MeshFetch } from '@graphql-mesh/types';
 import { defaultImportFn, readFileOrUrl, sanitizeNameForGraphQL } from '@graphql-mesh/utils';
 import { fetch as defaultFetchFn } from '@whatwg-node/fetch';
 import {
   buildSoapConnectDirectiveArgs,
   buildSoapSourceDirectiveArgs,
-  CONNECT_LINK_URL,
-  ConnectDirective,
-  LinkDirective,
-  SourceDirective,
   splitSoapEndpoint,
 } from './connectEmit.js';
 import type {

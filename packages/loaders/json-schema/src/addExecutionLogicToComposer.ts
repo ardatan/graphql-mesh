@@ -39,7 +39,7 @@ import {
   bakeInputBodySelection,
   bakePlainUnionEnumSelection,
   buildConnectHttpArgs,
-  buildDiscriminatorTypenameSelection,
+  buildDiscriminatorAbstractSpread,
   buildSelectionForType,
   buildSourceDirectiveArgs,
   buildStatusUnionConnectExtras,
@@ -266,7 +266,7 @@ export function addExecutionDirectivesToComposer(
         autoConnectRoots.push(members[0].name);
       } else {
         const statusExtras = buildStatusUnionConnectExtras(returnNamed);
-        const discTypename = buildDiscriminatorTypenameSelection(returnNamed);
+        const discTypename = buildDiscriminatorAbstractSpread(returnNamed);
         if (statusExtras || discTypename) {
           for (const member of members) {
             autoConnectRoots.push(member.name);

@@ -27,7 +27,6 @@ export default class JsonSchemaHandler implements MeshHandler {
   private baseDir: string;
   private log: Logger;
   private fetchFn: MeshFetch;
-  private pubsub: PubSub;
   private importFn: ImportFn;
 
   constructor({
@@ -35,7 +34,6 @@ export default class JsonSchemaHandler implements MeshHandler {
     config,
     baseDir,
     store,
-    pubsub,
     log,
     importFn,
   }: MeshHandlerOptions<YamlConfig.Handler['jsonSchema']>) {
@@ -46,7 +44,6 @@ export default class JsonSchemaHandler implements MeshHandler {
       'schemaWithAnnotations',
       PredefinedProxyOptions.GraphQLSchemaWithDiffing,
     );
-    this.pubsub = pubsub;
     this.log = log;
     this.importFn = importFn;
     if ('bundlePath' in config || 'bundleHeaders' in config) {
@@ -89,7 +86,6 @@ export default class JsonSchemaHandler implements MeshHandler {
         cwd: this.baseDir,
         fetch: this.fetchFn,
         log: this.log,
-        pubsub: this.pubsub,
       });
     });
   }

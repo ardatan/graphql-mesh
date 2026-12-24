@@ -30,7 +30,6 @@ export default class RAMLHandler implements MeshHandler {
     config,
     baseDir,
     store,
-    pubsub,
     log,
     importFn,
   }: MeshHandlerOptions<YamlConfig.RAMLHandler>) {
@@ -41,7 +40,6 @@ export default class RAMLHandler implements MeshHandler {
       'schemaWithAnnotations',
       PredefinedProxyOptions.GraphQLSchemaWithDiffing,
     );
-    this.pubsub = pubsub;
     this.importFn = importFn;
     this.log = log;
   }
@@ -76,7 +74,6 @@ export default class RAMLHandler implements MeshHandler {
             fieldName,
           }),
         ),
-        pubsub: this.pubsub,
       });
       return schema;
     });

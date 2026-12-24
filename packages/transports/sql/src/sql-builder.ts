@@ -1166,17 +1166,6 @@ function appendKeysetPredicate(
   if (orParts.length) whereParts.push(`(${orParts.join(' OR ')})`);
 }
 
-/** @deprecated Prefer encodeKeysetCursor — kept for tests that still pass numeric offsets. */
-export function encodeCursor(offset: number): string {
-  return Buffer.from(String(offset), 'utf8').toString('base64');
-}
-
-/** @deprecated Prefer decodeKeysetCursor. */
-export function decodeCursor(cursor: string): number {
-  const n = Number(Buffer.from(cursor, 'base64').toString('utf8'));
-  return Number.isFinite(n) ? n : 0;
-}
-
 /** True when a WHERE fragment is always-true (`TRUE` / sqlite `1`, optionally parenthesized). */
 function isSqlTautology(part: string): boolean {
   const t = part.replace(/[()\s]/g, '');
@@ -1708,11 +1697,6 @@ export function parseSqlDirectiveMappings(opts: {
     selection: parseSqlMapping(opts.selection),
     planners,
   };
-}
-
-/** @deprecated use parseSqlDirectiveMappings */
-export function parseArgsAndSelection(argsStr?: string | null, selectionStr?: string | null) {
-  return parseSqlDirectiveMappings({ where: argsStr, selection: selectionStr });
 }
 
 export type { SqlMappingEntry };

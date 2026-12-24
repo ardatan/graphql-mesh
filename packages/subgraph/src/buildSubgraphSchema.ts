@@ -70,9 +70,6 @@ export interface GraphQLSchemaModule {
 export type BuildSubgraphSchemaInput =
   GraphQLSchemaModule | (GraphQLSchemaModule | BuildSubgraphTypeDefs)[] | BuildSubgraphTypeDefs;
 
-/** @deprecated Use {@link BuildSubgraphTypeDefs} for bare SDL inputs. */
-export type BuildSubgraphSchemaTypeDefs = BuildSubgraphTypeDefs;
-
 export interface BuildSubgraphSchemaOptions extends ApplyTransportOptions {
   /**
    * When true, skip automatic transport `processDirectives` /

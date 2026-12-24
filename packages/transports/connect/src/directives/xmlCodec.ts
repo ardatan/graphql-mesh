@@ -227,8 +227,3 @@ export function coerceXmlLeafForGraphQLType(value: unknown, typeName: string): u
   }
   return value;
 }
-
-/** @deprecated kept for unit tests that import the old name */
-export function collapseSingletonXmlArrays(value: unknown): unknown {
-  return normalizeXmlResult(value);
-}

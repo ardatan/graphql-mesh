@@ -36890,7 +36890,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"parse-duration@npm:^2.2.0":
+"parse-duration@npm:^2.1.11, parse-duration@npm:^2.2.0":
   version: 2.2.0
   resolution: "parse-duration@npm:2.2.0"
   checksum: 10c0/caf82bf380fabe35c213b84d45e606271c15b6b085a5540b367ec5916ae17834af7602c6202e6ce9030d6ed9fdb4d333e41e3e9718d513808818481f4b84773d

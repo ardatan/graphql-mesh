@@ -4,6 +4,7 @@ const JSON5 = require('json5');
 const CI = !!process.env.CI;
 const { readFileSync } = require('fs');
 const { platform } = require('os');
+const getJestResources = require('./calc-jest-resources');
 
 const ROOT_DIR = __dirname;
 const TSCONFIG = resolve(ROOT_DIR, 'tsconfig.json');
@@ -154,6 +155,10 @@ const ESM_PACKAGES = [
   // rate-limit window parser (ESM-only from v2)
   'parse-duration',
 ];
+
+const { maxWorkers, workerIdleMemoryLimit } = getJestResources();
+
+console.log(`Max Workers: ${maxWorkers}, Worker Idle Memory Limit: ${workerIdleMemoryLimit}`);
 
 const sharedProjectConfig = {
   prettierPath: null, // not supported before Jest v30 https://github.com/jestjs/jest/issues/14305
@@ -312,4 +317,6 @@ module.exports = {
   verbose: !!process.env.DEBUG,
   collectCoverage: false,
   projects: selectedProjects.map(name => projects[name]),
+  maxWorkers,
+  workerIdleMemoryLimit,
 };
