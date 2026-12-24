@@ -1,8 +1,8 @@
 import {
   getNamedType,
+  GraphQLError,
   isInterfaceType,
   isObjectType,
-  type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
 } from 'graphql';
@@ -20,6 +20,7 @@ import {
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
+import { liftEmbeddedFieldErrors } from './errors.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import {
   copyRuntimeTypenameMeta,
@@ -242,8 +243,57 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     (data as any)[UNPATHED_ERRORS_SYMBOL] = (ctx.data as any)[UNPATHED_ERRORS_SYMBOL];
   }
 
+  // Root-proxy execute leaves merge-resolver GraphQLError leaves in the tree.
+  // Lift them before projection so graphql-js can report the original error.
+  if (data != null && typeof data === 'object') {
+    const lifted: Error[] = [];
+    for (const key of Object.keys(data)) {
+      const rootValue = data[key];
+      if (rootValue instanceof Error) {
+        lifted.push(
+          rootValue instanceof GraphQLError
+            ? new GraphQLError(rootValue.message, {
+                originalError: rootValue.originalError ?? rootValue,
+                nodes: rootValue.nodes,
+                source: rootValue.source,
+                positions: rootValue.positions,
+                path: [key],
+                extensions: rootValue.extensions,
+              })
+            : new GraphQLError(rootValue.message, {
+                originalError: rootValue,
+                path: [key],
+              }),
+        );
+        data[key] = null;
+      } else {
+        liftEmbeddedFieldErrors(rootValue, [key], lifted);
+      }
+    }
+    if (lifted.length) {
+      const seen = new Set(
+        ctx.errors.map(
+          error =>
+            `${(error as GraphQLError).message}\0${((error as GraphQLError).path ?? []).join('.')}`,
+        ),
+      );
+      for (const error of lifted) {
+        const gqlError = error as GraphQLError;
+        const dedupeKey = `${gqlError.message}\0${(gqlError.path ?? []).join('.')}`;
+        if (seen.has(dedupeKey)) {
+          continue;
+        }
+        seen.add(dedupeKey);
+        ctx.errors.push(gqlError);
+      }
+    }
+  }
+
   const result: ExecutionResult = {};
-  if (nullWhole) {
+  // Direct executor clients need `data: null` when a non-null root fails.
+  // Root proxies must keep sibling root values so graphql-js can still run the
+  // failing field and report that field's subgraph error.
+  if (nullWhole && ctx.wireFinalResult) {
     result.data = null;
   } else if (Object.keys(data).length || localLeafKeys?.size) {
     result.data = data;

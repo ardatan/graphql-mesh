@@ -183,6 +183,68 @@ export function errorPathSuffixUnder(
  * backbone projects them to `null` without touching `ctx.errors`. Lift them out
  * so nested Island errors (Booking.error under Property.bookings) surface.
  */
+function errorFromEmbeddedLeaf(error: Error, path: Array<string | number>): GraphQLError {
+  if (error instanceof GraphQLError) {
+    return new GraphQLError(error.message, {
+      originalError: error.originalError ?? error,
+      nodes: error.nodes,
+      source: error.source,
+      positions: error.positions,
+      path,
+      extensions: error.extensions,
+    });
+  }
+  return new GraphQLError(error.message, {
+    originalError: error,
+    path,
+  });
+}
+
+/**
+ * Classic merge resolvers embed GraphQLError leaves in the payload
+ * (`account.balance`, `invoice`). Root-proxy execute then projects that tree
+ * for graphql-js: a leaf Error becomes silent `null`, and an object Error is
+ * turned into a plain `toJSON()` record. Lift those leaves onto gateway paths
+ * and replace them with `null` before projection. Mutates in place so
+ * ExternalObject symbols on parent objects survive.
+ */
+export function liftEmbeddedFieldErrors(
+  value: any,
+  path: Array<string | number>,
+  errors: Error[],
+  seen: WeakSet<object> = new WeakSet(),
+): void {
+  if (value == null || typeof value !== 'object' || value instanceof Error) {
+    return;
+  }
+  if (seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const child = value[i];
+      if (child instanceof Error) {
+        errors.push(errorFromEmbeddedLeaf(child, [...path, i] as Array<string | number>));
+        value[i] = null;
+      } else {
+        liftEmbeddedFieldErrors(child, [...path, i] as Array<string | number>, errors, seen);
+      }
+    }
+    return;
+  }
+  for (const key of Object.keys(value)) {
+    const child = value[key];
+    const childPath = [...path, key] as Array<string | number>;
+    if (child instanceof Error) {
+      errors.push(errorFromEmbeddedLeaf(child, childPath));
+      value[key] = null;
+    } else {
+      liftEmbeddedFieldErrors(child, childPath, errors, seen);
+    }
+  }
+}
+
 export function harvestEmbeddedErrors(
   value: any,
   path: ReadonlyArray<string | number>,
