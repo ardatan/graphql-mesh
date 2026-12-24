@@ -13,7 +13,7 @@
     "@graphql-mesh/plugin-live-query": "0.108.2",
     "@types/node": "^26.6.12",
     "@whatwg-node/fetch": "^0.12.1",
-    "fets": "0.8.14",
+    "fets": "0.8.15",
     "graphql": "17.1.0"
   },
   "devDependencies": {

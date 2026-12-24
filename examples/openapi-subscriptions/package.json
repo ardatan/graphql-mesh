@@ -13,7 +13,7 @@
     "@types/node": "^26.6.12",
     "@whatwg-node/fetch": "^0.12.1",
     "concurrently": "10.1.0",
-    "fets": "^0.8.14",
+    "fets": "^0.8.15",
     "graphql": "17.1.0",
     "ts-node": "^10.9.2",
     "ts-node-dev": "2.0.0",

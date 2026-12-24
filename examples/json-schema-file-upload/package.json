@@ -11,7 +11,7 @@
   "dependencies": {
     "@graphql-mesh/cli": "0.104.6",
     "@graphql-mesh/json-schema": "0.113.4",
-    "fets": "0.8.14",
+    "fets": "0.8.15",
     "graphql": "17.1.0"
   },
   "devDependencies": {

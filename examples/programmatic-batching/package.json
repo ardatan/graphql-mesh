@@ -11,7 +11,7 @@
     "@graphql-mesh/cli": "0.104.6",
     "@graphql-mesh/openapi": "0.113.3",
     "@sinclair/typebox": "0.34.52",
-    "fets": "0.8.14",
+    "fets": "0.8.15",
     "graphql": "17.1.0"
   },
   "devDependencies": {

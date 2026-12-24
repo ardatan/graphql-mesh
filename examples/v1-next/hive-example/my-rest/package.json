@@ -11,7 +11,7 @@
     "@graphql-hive/cli": "0.70.2",
     "@graphql-mesh/compose-cli": "workspace:*",
     "@omnigraph/openapi": "workspace:*",
-    "fets": "0.8.14",
+    "fets": "0.8.15",
     "graphql": "17.1.0"
   }
 }
