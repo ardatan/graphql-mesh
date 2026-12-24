@@ -267,6 +267,9 @@ function rootResponseKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): strin
   if (node.resolveToWrite) {
     return null;
   }
+  if ((node.rootFields?.length ?? 0) > 1) {
+    return null;
+  }
   return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 

@@ -50,6 +50,12 @@ export interface StitchBatchAlias {
   representationsVariable?: string;
   /** Per-alias `@skip`/`@include` gate; off aliases send no representations. */
   runIf?: StitchRunIf;
+  /**
+   * Ready-set this alias had before a cross-wave fold. Execute ignores it.
+   * A later split uses it when the unioned batch wait would delay a
+   * `@requires` consumer.
+   */
+  dependsOn?: string[];
   /** True when {@link selectionSet} is scalar/enum leaves only. */
   leafOnly?: boolean;
   /** Leaf response keys compiled from {@link selectionSet}. */
@@ -295,6 +301,16 @@ export type PlanDraftNode =
       /** Root field nodes write into `data[responseKey]`. */
       rootField?: FieldNode;
       /**
+       * Same-subgraph root fields fetched in one HTTP call. When set, execute
+       * writes every field. {@link rootField} stays the first field so existing
+       * root checks still see a root Fetch.
+       */
+      rootFields?: FieldNode[];
+      /** Key injects aligned with {@link rootFields}. */
+      rootFieldKeyInjects?: Array<StitchKeyInject[] | undefined>;
+      /** Typename injects aligned with {@link rootFields}. */
+      rootFieldTypenameInjects?: Array<StitchTypenameInject[] | undefined>;
+      /**
        * Declaring parent type for `@resolveTo` / local nodes (concrete or
        * interface). Used to filter parents and resolve `{args.*}` defaults.
        */
@@ -506,6 +522,11 @@ export type PlanDraftNode =
        * May differ from the GraphQL argument name on collision.
        */
       mergeVariableName?: string;
+      /**
+       * Document aliases one merge field per BatchFetch alias (`_e0`, `_e1`).
+       * Execute binds each alias's representations to its own variable.
+       */
+      aliasedMergeFields?: boolean;
       /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];

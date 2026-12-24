@@ -23,6 +23,8 @@ type FetchPlanMemo = {
   requiresDeps?: FieldNode[];
   entityTypeKey?: string | null;
   selectionSetKey?: string;
+  selectedFieldNames?: Set<string>;
+  nestedPathMergeSafe?: boolean;
 };
 
 type MergeFieldIndex = {
@@ -196,6 +198,30 @@ export function memoSelectionSetKey(
     memo.selectionSetKey = compute();
   }
   return memo.selectionSetKey;
+}
+
+export function memoNestedPathMergeSafe(
+  planCtx: PlanCtx,
+  fetch: EntityFetch,
+  compute: () => boolean,
+): boolean {
+  const memo = fetchMemo(planCtx, fetch);
+  if (memo.nestedPathMergeSafe === undefined) {
+    memo.nestedPathMergeSafe = compute();
+  }
+  return memo.nestedPathMergeSafe;
+}
+
+export function memoSelectedFieldNames(
+  planCtx: PlanCtx,
+  fetch: EntityFetch,
+  compute: () => Set<string>,
+): Set<string> {
+  const memo = fetchMemo(planCtx, fetch);
+  if (memo.selectedFieldNames === undefined) {
+    memo.selectedFieldNames = compute();
+  }
+  return memo.selectedFieldNames;
 }
 
 export function memoFetchDependsOn(

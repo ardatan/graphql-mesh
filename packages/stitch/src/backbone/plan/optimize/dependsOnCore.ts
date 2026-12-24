@@ -8,6 +8,7 @@ import {
   memoFetchDependsOn,
   memoFetchFlattenPaths,
   memoRequiresDeps,
+  memoSelectedFieldNames,
   memoSelectionSetKey,
 } from '../planCaches.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -22,7 +23,13 @@ import {
 } from './dependsOnMore.js';
 import { entityTypeKey, fieldArgsKey, selectionSetKey } from './fetchKeys.js';
 import { mergeNodeDependencyMeta } from './foldHelpers.js';
-import { fetchFlattenPaths, pathIsPrefix, pathsEqual, pathsHaveNesting } from './paths.js';
+import {
+  entityPathsRelated,
+  fetchFlattenPaths,
+  pathIsPrefix,
+  pathsEqual,
+  pathsHaveNesting,
+} from './paths.js';
 import {
   collectSelectedFieldNames,
   findMergeFieldConfig,
@@ -252,6 +259,18 @@ function fetchDependsOnUncached(
   const earlierPaths = planCtx
     ? memoFetchFlattenPaths(planCtx, earlier, () => fetchFlattenPaths(earlier))
     : fetchFlattenPaths(earlier);
+  // Entity fetches whose flatten paths neither match nor nest cannot produce
+  // each other's keys or requires fields. `@fromContext` can still cross
+  // sibling paths, such as `people.preferences` feeding `people.orders.locale`.
+  if (
+    !earlier.rootField &&
+    !later.rootField &&
+    earlierPaths.length &&
+    laterPaths.length &&
+    !entityPathsRelated(laterPaths, earlierPaths)
+  ) {
+    return contextProviderDependsOn(stitchingInfo, later, earlier, planCtx);
+  }
   if (earlier.rootField) {
     const rk = earlier.rootField.alias?.value ?? earlier.rootField.name.value;
     // Root Fetch produces the top segment; also check nested selection under it.
@@ -329,7 +348,13 @@ function fetchDependsOnUncached(
     }
   }
 
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
+  const provided = new Set(
+    planCtx
+      ? memoSelectedFieldNames(planCtx, earlier, () =>
+          collectSelectedFieldNames(earlier.selectionSet),
+        )
+      : collectSelectedFieldNames(earlier.selectionSet),
+  );
   provided.delete('__typename');
   let providesNeeded = false;
   for (const n of reqNames) {
@@ -399,7 +424,11 @@ export function contextProviderDependsOn(
   const earlierPaths = planCtx
     ? memoFetchFlattenPaths(planCtx, earlier, () => fetchFlattenPaths(earlier))
     : fetchFlattenPaths(earlier);
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
+  const provided = planCtx
+    ? memoSelectedFieldNames(planCtx, earlier, () =>
+        collectSelectedFieldNames(earlier.selectionSet),
+      )
+    : collectSelectedFieldNames(earlier.selectionSet);
 
   for (const need of needs) {
     for (const lp of laterPaths) {
@@ -428,7 +457,7 @@ export function contextProviderDependsOn(
  * Absorb overlapping same-subgraph entity fields across two Fetches without
  * sinking a @requires node earlier than its providers. Non-requires fields
  * (inStock) join the requires-bearing node (shippingEstimate) at that node's
- * existing position - matching Hive's single inventory selection.
+ * existing position, so one inventory selection covers both fields.
  */
 export function tryAbsorbFetches(
   stitchingInfo: StitchingInfo,

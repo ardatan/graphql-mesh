@@ -45,6 +45,9 @@ export function tryCompileBatchFetch(node: BatchNode): CompiledBatchFetch | null
   if (node.resolveToBatch || node.runIf != null || node.document == null || !node.aliases.length) {
     return null;
   }
+  if (node.aliasedMergeFields) {
+    return null;
+  }
   for (const alias of node.aliases) {
     if (alias.runIf != null || alias.contextArguments?.length) {
       return null;

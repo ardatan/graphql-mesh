@@ -227,7 +227,11 @@ export function stampExecuteFacts(root: PlanDraftNode, planCtx: PlanCtx): PlanDr
       allMergeKeyNames: keys.allMergeKeyNames,
       needsArgumentValues:
         rootField != null
-          ? fieldNeedsArgumentValues(planCtx.schema, rootTypeName, rootField)
+          ? root.rootFields?.length
+            ? root.rootFields.some(field =>
+                fieldNeedsArgumentValues(planCtx.schema, rootTypeName, field),
+              )
+            : fieldNeedsArgumentValues(planCtx.schema, rootTypeName, rootField)
           : undefined,
       resolveToWrite,
       continue: root.continue ? stampExecuteFacts(root.continue, planCtx) : undefined,

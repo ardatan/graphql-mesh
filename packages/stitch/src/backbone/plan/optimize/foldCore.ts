@@ -44,7 +44,9 @@ export function expandFoldableToEntityFetches(node: FoldableEntityNode): EntityF
     return {
       kind: 'Fetch' as const,
       ...(ids.length ? { id: ids[0], completesIds: ids as string[] } : {}),
-      ...(node.dependsOn?.length ? { dependsOn: node.dependsOn } : {}),
+      ...((a.dependsOn?.length ? a.dependsOn : node.dependsOn)?.length
+        ? { dependsOn: a.dependsOn?.length ? a.dependsOn : node.dependsOn }
+        : {}),
       subschema: node.subschema,
       entityTypeName: a.entityTypeName,
       selectionSet: a.selectionSet,

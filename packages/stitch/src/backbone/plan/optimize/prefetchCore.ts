@@ -125,8 +125,8 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
     for (const depId of nodeDependsOn) {
       const src = byId.get(depId);
       if (src?.kind === 'Fetch' && src.rootField) {
-        const name = src.rootField.name.value;
-        if (rootPaths.some(p => p[0] === name)) {
+        const fields = src.rootFields?.length ? src.rootFields : [src.rootField];
+        if (fields.some(field => rootPaths.some(p => p[0] === field.name.value))) {
           prefetchDeps.push(depId);
           continue;
         }

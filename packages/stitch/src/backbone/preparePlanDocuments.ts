@@ -886,6 +886,49 @@ function buildRootFetchDocument(
   };
 }
 
+function buildMultiRootFetchDocument(
+  operation: OperationDefinitionNode,
+  fields: readonly FieldNode[],
+  subgraphSchema: GraphQLSchema,
+  operationType: OperationDefinitionNode['operation'] = operation.operation,
+): { document: DocumentNode; variableNames: readonly string[] | undefined } {
+  const docs = fields.map(field =>
+    buildRootFetchDocument(operation, field, subgraphSchema, operationType),
+  );
+  const selections = docs.flatMap(doc => {
+    const definition = doc.document.definitions[0];
+    return definition?.kind === Kind.OPERATION_DEFINITION
+      ? [...definition.selectionSet.selections]
+      : [];
+  });
+  const variableNames = [
+    ...new Set(docs.flatMap(doc => (doc.variableNames ? [...doc.variableNames] : []))),
+  ];
+  const first = docs[0]!.document.definitions[0];
+  const variableDefinitions =
+    first?.kind === Kind.OPERATION_DEFINITION
+      ? filterVariableDefinitions(operation.variableDefinitions, new Set(variableNames))
+      : undefined;
+  return {
+    document: {
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: operationType,
+          name: operation.name,
+          variableDefinitions,
+          selectionSet: {
+            kind: Kind.SELECTION_SET,
+            selections,
+          },
+        },
+      ],
+    },
+    variableNames: variableNames.length ? variableNames : undefined,
+  };
+}
+
 export interface PreparePlanDocumentsOptions {
   operation: OperationDefinitionNode;
   fragments: Record<string, any>;
@@ -948,12 +991,21 @@ function preparePlanDocumentsWithOptions(
       ? preparePlanDocumentsWithOptions(root.continue, options)
       : undefined;
     if (root.rootField) {
-      const prepared = buildRootFetchDocument(
-        operation,
-        root.rootField,
-        targetSchema(root.subschema),
-        root.resolveToWrite?.operation ?? operation.operation,
-      );
+      const fields = root.rootFields?.length ? root.rootFields : [root.rootField];
+      const prepared =
+        fields.length === 1
+          ? buildRootFetchDocument(
+              operation,
+              fields[0]!,
+              targetSchema(root.subschema),
+              root.resolveToWrite?.operation ?? operation.operation,
+            )
+          : buildMultiRootFetchDocument(
+              operation,
+              fields,
+              targetSchema(root.subschema),
+              root.resolveToWrite?.operation ?? operation.operation,
+            );
       return {
         ...root,
         document: prepared.document,
@@ -1057,6 +1109,7 @@ function preparePlanDocumentsWithOptions(
           schema,
           first!,
           filteredAliases.map(a => ({
+            alias: a.alias,
             entityTypeName: a.entityTypeName,
             selectionSet: a.selectionSet,
           })),
@@ -1065,9 +1118,9 @@ function preparePlanDocumentsWithOptions(
         )
       : null;
     const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);
-    const aliases: StitchBatchAlias[] = filteredAliases.map(a => ({
+    const aliases: StitchBatchAlias[] = filteredAliases.map((a, i) => ({
       ...a,
-      representationsVariable: mergeVar,
+      representationsVariable: built?.aliasMergeVariables?.[i] ?? mergeVar,
     }));
     return {
       ...root,
@@ -1075,6 +1128,7 @@ function preparePlanDocumentsWithOptions(
       document: built?.document,
       variableNames: built?.clientVariableNames,
       mergeVariableName: built?.mergeVariableName,
+      ...(built?.aliasMergeVariables ? { aliasedMergeFields: true } : {}),
     };
   }
   return root;

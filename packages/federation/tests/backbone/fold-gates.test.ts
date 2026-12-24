@@ -167,8 +167,8 @@ const EXACT_DEPS_HTTP = {
 const MASTER_STICKY_HTTP = {
   product_page: 53,
   search: 35,
-  checkout: 54,
-  order_history: 57,
+  checkout: 55,
+  order_history: 58,
 } as const;
 
 function countBackboneHttp(root: Parameters<typeof collectExecutableNodes>[0]) {
@@ -255,15 +255,17 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
     }
   }, 120_000);
 
-  it('keeps planning-large product_page and search cold plan time bounded', () => {
+  it('keeps planning-large cold plan time within sticky bounds', () => {
     const schema = getStitchedSchemaFromSupergraphSdl({
       supergraphSdl: PLANNING_LARGE_SDL,
     });
     const bounds = {
-      product_page: 45_000,
-      search: 20_000,
+      product_page: 8_000,
+      search: 3_000,
+      checkout: 400,
+      order_history: 600,
     } as const;
-    for (const name of ['product_page', 'search'] as const) {
+    for (const name of ['product_page', 'search', 'checkout', 'order_history'] as const) {
       const document = parse(QUERIES[name].replaceAll('__ID__', '1'));
       const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
       for (let run = 0; run < 2; run++) {

@@ -23,6 +23,7 @@ import { stampIslandIntrospectionDocuments } from '../island/introspection.js';
 import { flattenAndCoalescePlanNodes } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
+import { dropRedundantSamePathKeyDeps } from '../optimize/dropRedundantKeyDeps.js';
 import { elideCoveredEntityFetches } from '../optimize/elideCoveredEntityFetches.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import {
@@ -30,11 +31,13 @@ import {
   foldSameWaveSubgraphFetches,
   groupParallelBatchFetches,
 } from '../optimize/foldCore.js';
+import { mergeSameSubgraphRootFetches } from '../optimize/mergeRootFetches.js';
 import { optimizeQueryPlanNode } from '../optimize/optimizeCore.js';
 import { coalesceSamePathEntityFields, packIndependentWaves } from '../optimize/packCore.js';
 import { compressProductsIntoDeepWave, peelLeadingEntityFetches } from '../optimize/peelCore.js';
 import { peelRootParallelHeads } from '../optimize/peelMore.js';
 import { annotateEntityPrefetch } from '../optimize/prefetchCore.js';
+import { splitDelayedRequiresBatches } from '../optimize/splitDelayedRequires.js';
 import { stripDependsOnCycles } from '../optimize/stripCycles.js';
 import { stampPublishRootFields } from '../publish/rootFields.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -309,11 +312,19 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
   // Mutations serialize Sequence siblings via dependsOn (from planCtx.operation).
   stages.push(annotateFetchDeps);
   if (!isMutation) {
+    // Same-path sibling fetches that only re-select keys already produced
+    // upstream must not delay later key-only entity fetches.
+    stages.push(dropRedundantSamePathKeyDeps);
+    // Same subgraph + same ready-set root fields share one HTTP call.
+    stages.push(mergeSameSubgraphRootFetches);
     // Entity reuse is always planned for queries; mutations skip at execute.
     stages.push(annotateEntityReuse);
     // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
     // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
     stages.push(foldSameWaveSubgraphFetches);
+    // Undo a cross-wave merge when it delays a `@requires` consumer and the
+    // split lowers sequential depth.
+    stages.push(splitDelayedRequiresBatches);
     // Drop entity Fetches already covered by an earlier BatchFetch selection
     // along a nested path (reuse-only trailing hops such as REVIEWS@User).
     stages.push(elideCoveredEntityFetches);

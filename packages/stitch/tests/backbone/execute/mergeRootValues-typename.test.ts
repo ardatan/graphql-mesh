@@ -47,6 +47,19 @@ describe('mergeRootValues typename restore', () => {
     expect(readRuntimeTypename(merged.items[2]!)).toBe('B');
   });
 
+  it('keeps a richer payload id when a later key-only payload disagrees', () => {
+    const owning = { __typename: 'Chat', id: 'c1', text: 'c1-text' };
+    const keyOnly = { __typename: 'Chat', id: 'never' };
+    expect(mergeRootValues(owning, keyOnly)).toMatchObject({
+      id: 'c1',
+      text: 'c1-text',
+    });
+    expect(mergeRootValues(keyOnly, owning)).toMatchObject({
+      id: 'c1',
+      text: 'c1-text',
+    });
+  });
+
   it('keeps merged object-valued client __typename when restoring metadata', () => {
     const left = stampClientOwned({}, { a: 'A' });
     const right = stampClientOwned({}, { b: 'B' });

@@ -280,6 +280,35 @@ export function bindMergeNodeVariables(
   return variables;
 }
 
+function bindAliasedMergeVariables(
+  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
+  prepared: readonly BatchAliasPrep[],
+  allKeys: readonly any[],
+  mergeEntry: NonNullable<ReturnType<typeof getBatchedMergeEntry>>,
+  ctx: BackboneExecutionContext,
+): Record<string, any> {
+  const variables: Record<string, any> = Object.create(null);
+  for (const prep of prepared) {
+    const alias = node.aliases[prep.aliasIndex];
+    const varName = alias?.representationsVariable;
+    if (!varName) {
+      continue;
+    }
+    const keys = allKeys.slice(prep.keyOffset, prep.keyOffset + prep.keyCount);
+    const mergeArgs = mergeArgsFromKeys(mergeEntry, keys, node.subschema.schema);
+    const argNames = Object.keys(mergeArgs);
+    variables[varName] = argNames.length === 1 ? mergeArgs[argNames[0]!] : mergeArgs;
+  }
+  if (node.variableNames?.length) {
+    ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+    const clientVars = pickClientVariables(node.variableNames, ctx);
+    if (clientVars != null) {
+      Object.assign(variables, clientVars);
+    }
+  }
+  return variables;
+}
+
 /**
  * Multi-type BatchFetch - one prebuilt merge-field document with inline
  * fragments for every alias, one subgraph HTTP round-trip, then slice the
@@ -485,12 +514,14 @@ export function executeBatchFetchNode(
         return;
       }
       const fieldName = mergeEntry.fieldName;
-      const variables = bindMergeNodeVariables(
-        mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
-        node.variableNames,
-        ctx,
-        node.mergeVariableName,
-      );
+      const variables = node.aliasedMergeFields
+        ? bindAliasedMergeVariables(node, prepared, allKeys, mergeEntry, ctx)
+        : bindMergeNodeVariables(
+            mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
+            node.variableNames,
+            ctx,
+            node.mergeVariableName,
+          );
       const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
       return handleMaybePromise(
         () =>
@@ -509,15 +540,21 @@ export function executeBatchFetchNode(
           if (result.errors?.length) {
             ctx.errors.push(...result.errors);
           }
-          let entities = result.data?.[fieldName];
-          if (mergeEntry.valuesFromResults != null && entities != null) {
-            entities = mergeEntry.valuesFromResults(entities, allKeys);
-          }
-          if (!Array.isArray(entities)) {
-            return;
-          }
           for (const prep of prepared) {
             if (!prep.keyCount) {
+              continue;
+            }
+            const aliasMeta = node.aliases[prep.aliasIndex];
+            let entities = node.aliasedMergeFields
+              ? result.data?.[aliasMeta?.alias ?? '']
+              : result.data?.[fieldName];
+            const keys = node.aliasedMergeFields
+              ? allKeys.slice(prep.keyOffset, prep.keyOffset + prep.keyCount)
+              : allKeys;
+            if (mergeEntry.valuesFromResults != null && entities != null) {
+              entities = mergeEntry.valuesFromResults(entities, keys);
+            }
+            if (!Array.isArray(entities)) {
               continue;
             }
             for (let i = 0; i < prep.parents.length; i++) {
@@ -525,7 +562,7 @@ export function executeBatchFetchNode(
               if (ki < 0) {
                 continue;
               }
-              const entity = entities[prep.keyOffset + ki];
+              const entity = entities[node.aliasedMergeFields ? ki : prep.keyOffset + ki];
               if (entity instanceof Error) {
                 ctx.errors.push(entity);
                 continue;

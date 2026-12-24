@@ -26,6 +26,10 @@ export function rootResponseKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>)
   if (node.resolveToWrite) {
     return null;
   }
+  // A multi-root Fetch writes several response keys itself.
+  if ((node.rootFields?.length ?? 0) > 1) {
+    return null;
+  }
   return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 

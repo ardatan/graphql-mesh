@@ -97,11 +97,13 @@ export function stampStitchKeyInjects(root: PlanDraftNode, planCtx: PlanCtx): Pl
   }
   if (root.kind === 'Fetch') {
     const selection = root.rootField?.selectionSet ?? root.selectionSet;
+    const fragments = stampFragments(planCtx);
     const stamped: PlanDraftNode = {
       ...root,
-      stitchKeyInjects: selection
-        ? compileInjects(selection, stampFragments(planCtx), new Set())
-        : undefined,
+      stitchKeyInjects: selection ? compileInjects(selection, fragments, new Set()) : undefined,
+      rootFieldKeyInjects: root.rootFields?.map(field =>
+        field.selectionSet ? compileInjects(field.selectionSet, fragments, new Set()) : undefined,
+      ),
       continue: root.continue ? stampStitchKeyInjects(root.continue, planCtx) : undefined,
     };
     return stamped;

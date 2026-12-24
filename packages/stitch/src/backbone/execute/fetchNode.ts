@@ -8,7 +8,7 @@ import {
   Kind,
   OperationTypeNode,
 } from 'graphql';
-import type { FieldNode, GraphQLOutputType } from 'graphql';
+import type { DocumentNode, FieldNode, GraphQLOutputType, OperationDefinitionNode } from 'graphql';
 import {
   mergeFields as mergeFieldsImport,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
@@ -578,6 +578,188 @@ export function executeFetchNode(
       );
     });
     return awaitMaybePromises(jobs);
+  }
+
+  if (node.rootField && (node.rootFields?.length ?? 0) > 1) {
+    const document = node.document;
+    if (!document) {
+      for (const field of node.rootFields!) {
+        const responseKey = field.alias?.value ?? field.name.value;
+        ctx.errors.push(
+          new GraphQLError(`Missing prebuilt document for root field ${field.name.value}`, {
+            extensions: { code: 'MISSING_STITCH_PLAN_DOCUMENT' },
+          }),
+        );
+        if (!(responseKey in ctx.data)) {
+          ctx.data[responseKey] = null;
+        }
+      }
+      return;
+    }
+    let variables: Record<string, any> | undefined;
+    if (node.variableNames?.length) {
+      ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
+      variables = pickClientVariables(node.variableNames, ctx);
+    }
+    const request: ExecutionRequest = {
+      document,
+      variables,
+      context: ctx.contextValue,
+      rootValue: node.subschema.rootValue ?? ctx.rootValue,
+      operationType: ctx.operation.operation,
+      operationName: ctx.operation.name?.value,
+      signal: ctx.signal,
+      subgraphName: node.subschema.name,
+    };
+    const writeField = (
+      field: FieldNode,
+      index: number,
+      value: any,
+      errors: readonly GraphQLError[],
+    ) => {
+      const responseKey = field.alias?.value ?? field.name.value;
+      if (errors.length) {
+        ctx.errors.push(...locateRootFieldErrors(errors as GraphQLError[], responseKey, field));
+      }
+      if (value !== undefined) {
+        const annotated: any = annotateValue(
+          unwrapNullabilityAliases(value),
+          errors,
+          node.subschema,
+          new WeakSet(),
+          ctx.wireFinalResult === true,
+        );
+        if (annotated != null) {
+          stampStitchTypenamesFromInjects(
+            annotated,
+            node.rootFieldTypenameInjects?.[index],
+            ctx.schema,
+          );
+          const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+          const fieldDef = rootType.getFields()[field.name.value];
+          if (fieldDef) {
+            stampConcreteTypename(annotated, fieldDef.type);
+          }
+        }
+        stampSubschema(ctx.data, node.subschema, undefined, ctx.wireFinalResult === true);
+        if (responseKey in ctx.data) {
+          ctx.data[responseKey] = mergeRootValues(ctx.data[responseKey], annotated);
+        } else {
+          ctx.data[responseKey] = annotated;
+        }
+        const injects = node.rootFieldKeyInjects?.[index];
+        if (injects != null) {
+          stampStitchKeysFromSelection(ctx.data[responseKey], injects, ctx.schema);
+        }
+        const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+        const fieldDef = rootType.getFields()[field.name.value];
+        seedEntityReuseFromRootValue(ctx, node.subschema, annotated, fieldDef?.type);
+      } else if (errors.length && !(responseKey in ctx.data)) {
+        ctx.data[responseKey] = null;
+      }
+    };
+    const writeMergedResult = (result: ExecutionResult) => {
+      const located = result.errors?.length ? (result.errors as GraphQLError[]) : [];
+      const produced: Array<Record<string, any>> = [];
+      node.rootFields!.forEach((field, index) => {
+        const responseKey = field.alias?.value ?? field.name.value;
+        const fieldErrors = located.filter(
+          error => !error.path?.length || error.path[0] === responseKey,
+        );
+        const value =
+          result.data && responseKey in result.data ? result.data[responseKey] : undefined;
+        writeField(field, index, value, fieldErrors);
+        const rootVal = ctx.data[responseKey];
+        if (Array.isArray(rootVal)) {
+          for (const item of rootVal) {
+            if (item != null && typeof item === 'object' && !Array.isArray(item)) {
+              produced.push(item);
+            }
+          }
+        } else if (rootVal != null && typeof rootVal === 'object') {
+          produced.push(rootVal);
+        }
+      });
+      registerReuseProducer(ctx, node.id, produced);
+    };
+    const refetchRootsSeparately = () => {
+      const operation = document.definitions.find(
+        (definition): definition is OperationDefinitionNode =>
+          definition.kind === Kind.OPERATION_DEFINITION,
+      );
+      if (operation == null) {
+        writeMergedResult({ data: null });
+        return;
+      }
+      const jobs = node.rootFields!.map((field, index) => {
+        const responseKey = field.alias?.value ?? field.name.value;
+        const selection = operation.selectionSet.selections.find(selectionNode => {
+          if (selectionNode.kind !== Kind.FIELD) {
+            return false;
+          }
+          return (selectionNode.alias?.value ?? selectionNode.name.value) === responseKey;
+        });
+        if (selection == null) {
+          writeField(field, index, undefined, [
+            new GraphQLError(`Missing root selection for ${responseKey}`),
+          ]);
+          return undefined;
+        }
+        const single: DocumentNode = {
+          kind: Kind.DOCUMENT,
+          definitions: [
+            {
+              ...operation,
+              selectionSet: {
+                kind: Kind.SELECTION_SET,
+                selections: [selection],
+              },
+            },
+          ],
+        };
+        return handleMaybePromise(
+          () => executor({ ...request, document: single }) as MaybePromise<ExecutionResult>,
+          (singleResult: ExecutionResult) => {
+            const fieldErrors = singleResult.errors?.length
+              ? (singleResult.errors as GraphQLError[])
+              : [];
+            const value =
+              singleResult.data && responseKey in singleResult.data
+                ? singleResult.data[responseKey]
+                : undefined;
+            writeField(field, index, value, fieldErrors);
+          },
+          (err: unknown) => {
+            ctx.errors.push(errorFromFetchThrow(err, node.subschema, responseKey, field));
+            if (!(responseKey in ctx.data)) {
+              ctx.data[responseKey] = null;
+            }
+          },
+        );
+      });
+      return awaitMaybePromises(jobs);
+    };
+    return handleMaybePromise(
+      () => executor(request) as MaybePromise<ExecutionResult>,
+      (result: ExecutionResult) => {
+        // A non-null sibling failure nulls the whole subgraph response. Re-fetch
+        // each root alone so a successful sibling keeps its value and the
+        // original subgraph error stays attached to the failing field.
+        if (result.data == null && result.errors?.length) {
+          return refetchRootsSeparately();
+        }
+        writeMergedResult(result);
+      },
+      (err: unknown) => {
+        for (const field of node.rootFields!) {
+          const responseKey = field.alias?.value ?? field.name.value;
+          ctx.errors.push(errorFromFetchThrow(err, node.subschema, responseKey, field));
+          if (!(responseKey in ctx.data)) {
+            ctx.data[responseKey] = null;
+          }
+        }
+      },
+    );
   }
 
   if (node.rootField) {

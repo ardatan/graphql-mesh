@@ -55,11 +55,24 @@ function mayAbsorb(a: FetchLoc, b: FetchLoc): boolean {
  */
 export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
-  let current = root;
+  const raw: Array<{ fetch: EntityFetch; order: number }> = [];
+  collectEntityFetchOrders(root, raw, { n: 0 });
+  if (raw.length < 2) {
+    return root;
+  }
+  // Keep the original fetch orders and apply every absorb to a working list.
+  // Rewriting the tree after each absorb recomputed intervening dependsOn on
+  // fresh objects; the working list preserves first-pair order and rewrites once.
+  const working: Array<{ fetch: EntityFetch; order: number } | null> = raw.map(loc => ({
+    fetch: loc.fetch,
+    order: loc.order,
+  }));
+  const updates = new Map<number, EntityFetch | null>();
+  let changed = false;
   for (let iter = 0; iter < 64; iter++) {
-    const raw: Array<{ fetch: EntityFetch; order: number }> = [];
-    collectEntityFetchOrders(current, raw, { n: 0 });
-    const locs = raw.map(loc => locFor(loc.fetch, loc.order, planCtx));
+    const locs = working
+      .filter((slot): slot is { fetch: EntityFetch; order: number } => slot != null)
+      .map(slot => ({ ...locFor(slot.fetch, slot.order, planCtx), slot }));
     const byType = new Map<string, number[]>();
     for (let i = 0; i < locs.length; i++) {
       const key = locs[i]!.typeKey;
@@ -73,12 +86,7 @@ export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanC
       }
       list.push(i);
     }
-    let absorbed: {
-      earlierOrder: number;
-      laterOrder: number;
-      earlier: EntityFetch | null;
-      later: EntityFetch | null;
-    } | null = null;
+    let absorbed = false;
     outer: for (let i = 0; i < locs.length; i++) {
       const a = locs[i]!;
       if (!a.typeKey) {
@@ -101,22 +109,26 @@ export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanC
         if (!result) {
           continue;
         }
-        absorbed = {
-          earlierOrder: a.order,
-          laterOrder: b.order,
-          earlier: result.earlier,
-          later: result.later,
-        };
+        const earlierIndex = working.findIndex(slot => slot?.order === a.order);
+        const laterIndex = working.findIndex(slot => slot?.order === b.order);
+        if (earlierIndex < 0 || laterIndex < 0) {
+          continue;
+        }
+        working[earlierIndex] = result.earlier ? { fetch: result.earlier, order: a.order } : null;
+        working[laterIndex] = result.later ? { fetch: result.later, order: b.order } : null;
+        updates.set(a.order, result.earlier);
+        updates.set(b.order, result.later);
+        absorbed = true;
+        changed = true;
         break outer;
       }
     }
     if (!absorbed) {
-      return current;
+      break;
     }
-    const updates = new Map<number, EntityFetch | null>();
-    updates.set(absorbed.earlierOrder, absorbed.earlier);
-    updates.set(absorbed.laterOrder, absorbed.later);
-    current = applyFetchOrderUpdates(current, updates, { n: 0 }) ?? current;
   }
-  return current;
+  if (!changed) {
+    return root;
+  }
+  return applyFetchOrderUpdates(root, updates, { n: 0 }) ?? root;
 }

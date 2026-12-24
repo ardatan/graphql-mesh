@@ -10,6 +10,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import type { PlanDraftNode } from '../../types.js';
+import { memoNestedPathMergeSafe } from '../planCaches.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { entityBatchKey, entityTypeKey } from './fetchKeys.js';
 import type { BatchLoc } from './nodeTypes.js';
@@ -150,15 +151,17 @@ export function selectionSafeForNestedPathMerge(
   stitchingInfo: StitchingInfo,
   planCtx: PlanCtx,
 ): boolean {
-  if (selectionIsLeafOnly(node.selectionSet)) {
-    return true;
-  }
-  const schema = planCtx.schema;
-  const typeName = node.entityTypeName;
-  if (!typeName) {
-    return false;
-  }
-  return !selectionNavigatesMergedEntity(node.selectionSet, typeName, stitchingInfo, schema);
+  return memoNestedPathMergeSafe(planCtx, node, () => {
+    if (selectionIsLeafOnly(node.selectionSet)) {
+      return true;
+    }
+    const schema = planCtx.schema;
+    const typeName = node.entityTypeName;
+    if (!typeName) {
+      return false;
+    }
+    return !selectionNavigatesMergedEntity(node.selectionSet, typeName, stitchingInfo, schema);
+  });
 }
 
 /**

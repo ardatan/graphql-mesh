@@ -8,6 +8,7 @@ import {
   Kind,
   visit,
   type DocumentNode,
+  type FieldNode,
   type GraphQLInputType,
   type GraphQLSchema,
   type GraphQLType,
@@ -398,6 +399,11 @@ export type BatchedMergeDocumentResult = {
    * case a fresh `_stitch_*` name is chosen so client defs/uses stay intact.
    */
   mergeVariableName: string;
+  /**
+   * Per-alias merge-arg variables when the document aliases one merge field
+   * per entity type. Absent for a single concatenated merge field.
+   */
+  aliasMergeVariables?: readonly string[];
 };
 
 /**
@@ -412,7 +418,7 @@ export type BatchedMergeDocumentResult = {
 export function buildBatchedMergeDocument(
   schema: GraphQLSchema,
   entry: BatchedMergeEntry,
-  aliases: Array<{ entityTypeName: string; selectionSet: SelectionSetNode }>,
+  aliases: Array<{ alias?: string; entityTypeName: string; selectionSet: SelectionSetNode }>,
   operationName?: NameNode | string | null,
   operation?: OperationDefinitionNode | null,
 ): BatchedMergeDocumentResult | null {
@@ -471,6 +477,84 @@ export function buildBatchedMergeDocument(
     }
   }
   const nameValue = typeof operationName === 'string' ? operationName : operationName?.value;
+  const namedReturn = getNamedType(field.type);
+  // One aliased merge field per alias keeps mixed entity selections valid when
+  // two types share a field name with different types.
+  if (aliases.length > 1) {
+    const aliasMergeVariables: string[] = [];
+    const variableDefinitions: VariableDefinitionNode[] = [];
+    const selections: FieldNode[] = aliases.map((alias, index) => {
+      let varName = `${mergeVariableName}_${index}`;
+      let n = 0;
+      while (reservedVariableNames.has(varName) || aliasMergeVariables.includes(varName)) {
+        varName = `${mergeVariableName}_${index}_${n++}`;
+      }
+      aliasMergeVariables.push(varName);
+      reservedVariableNames.add(varName);
+      variableDefinitions.push({
+        kind: Kind.VARIABLE_DEFINITION,
+        variable: {
+          kind: Kind.VARIABLE,
+          name: { kind: Kind.NAME, value: varName },
+        },
+        type: typeToAST(argDef.type),
+      });
+      const useInline = isAbstractType(namedReturn) || namedReturn.name !== alias.entityTypeName;
+      return {
+        kind: Kind.FIELD,
+        alias: {
+          kind: Kind.NAME,
+          value: alias.alias ?? `_e${index}`,
+        },
+        name: { kind: Kind.NAME, value: entry.fieldName },
+        arguments: [
+          {
+            kind: Kind.ARGUMENT,
+            name: { kind: Kind.NAME, value: argName },
+            value: {
+              kind: Kind.VARIABLE,
+              name: { kind: Kind.NAME, value: varName },
+            },
+          },
+        ],
+        selectionSet: useInline
+          ? {
+              kind: Kind.SELECTION_SET,
+              selections: [
+                {
+                  kind: Kind.INLINE_FRAGMENT,
+                  typeCondition: {
+                    kind: Kind.NAMED_TYPE,
+                    name: { kind: Kind.NAME, value: alias.entityTypeName },
+                  },
+                  selectionSet: alias.selectionSet,
+                },
+              ],
+            }
+          : alias.selectionSet,
+      };
+    });
+    return {
+      document: {
+        kind: Kind.DOCUMENT,
+        definitions: [
+          {
+            kind: Kind.OPERATION_DEFINITION,
+            operation: 'query' as OperationTypeNode,
+            name: nameValue ? { kind: Kind.NAME, value: nameValue } : undefined,
+            variableDefinitions: [...variableDefinitions, ...clientDefs],
+            selectionSet: {
+              kind: Kind.SELECTION_SET,
+              selections,
+            },
+          },
+        ],
+      },
+      clientVariableNames,
+      mergeVariableName,
+      aliasMergeVariables,
+    };
+  }
   const variableDefinitions: VariableDefinitionNode[] = [
     {
       kind: Kind.VARIABLE_DEFINITION,

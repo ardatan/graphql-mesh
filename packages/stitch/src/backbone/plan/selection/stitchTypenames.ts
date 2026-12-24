@@ -180,6 +180,9 @@ function stampTypenameInjectsInner(
       stitchTypenameInjects: selection
         ? compileInjects(selection, fragments, new Set())
         : undefined,
+      rootFieldTypenameInjects: root.rootFields?.map(field =>
+        field.selectionSet ? compileInjects(field.selectionSet, fragments, new Set()) : undefined,
+      ),
       continue: root.continue ? stampTypenameInjectsInner(root.continue, fragments) : undefined,
     };
   }

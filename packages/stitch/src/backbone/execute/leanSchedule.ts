@@ -378,11 +378,15 @@ export function nodeUsesThinRunner(node: QueryPlanNode, ctx: BackboneExecutionCo
     if (node.rootField != null && rootFieldReturnsAbstract(ctx, node)) {
       return false;
     }
+    if ((node.rootFields?.length ?? 0) > 1) {
+      return false;
+    }
     return true;
   }
   if (node.kind === 'BatchFetch') {
     if (node.runIf != null) return false;
     if (node.resolveToBatch != null) return false;
+    if (node.aliasedMergeFields) return false;
     if ((node as { continue?: unknown }).continue != null) return false;
     if (node.contextArguments != null) return false;
     if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
