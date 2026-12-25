@@ -544,6 +544,17 @@ function isRestoredComposite(value: unknown): value is Record<string, unknown> {
 }
 
 function mergeRestoredComposite(existing: unknown, incoming: unknown): unknown {
+  if (Array.isArray(existing) && Array.isArray(incoming)) {
+    const merged = existing.slice();
+    const shared = Math.min(existing.length, incoming.length);
+    for (let i = 0; i < shared; i++) {
+      merged[i] = mergeRestoredComposite(existing[i], incoming[i]);
+    }
+    for (let i = existing.length; i < incoming.length; i++) {
+      merged[i] = incoming[i];
+    }
+    return merged;
+  }
   if (!isRestoredComposite(existing) || !isRestoredComposite(incoming)) {
     return incoming;
   }

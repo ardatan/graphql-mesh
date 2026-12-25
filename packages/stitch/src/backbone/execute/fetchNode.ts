@@ -10,6 +10,7 @@ import {
 } from 'graphql';
 import type { DocumentNode, FieldNode, GraphQLOutputType, OperationDefinitionNode } from 'graphql';
 import {
+  createDefaultExecutor,
   mergeFields as mergeFieldsImport,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
@@ -707,6 +708,9 @@ export function executeFetchNode(
       });
       registerReuseProducer(ctx, node.id, produced);
     };
+    // Per-root retries must not share a DataLoader batch: one root's null
+    // response would otherwise null the healthy sibling through splitResult.
+    const retryExecutor = node.subschema.executor ?? createDefaultExecutor(node.subschema.schema);
     const refetchRootsSeparately = () => {
       const operation = document.definitions.find(
         (definition): definition is OperationDefinitionNode =>
@@ -748,7 +752,7 @@ export function executeFetchNode(
           ],
         };
         return handleMaybePromise(
-          () => executor({ ...request, document: single }) as MaybePromise<ExecutionResult>,
+          () => retryExecutor({ ...request, document: single }) as MaybePromise<ExecutionResult>,
           (singleResult: ExecutionResult) => {
             const fieldErrors = singleResult.errors?.length
               ? (singleResult.errors as GraphQLError[])

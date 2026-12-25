@@ -2094,7 +2094,6 @@ describe('CodeRabbit stitch regressions', () => {
     it('retries merged roots with only the variables that root uses', async () => {
       const { createDefaultExecutor } = await import('@graphql-tools/delegate');
       const { makeExecutableSchema } = await import('@graphql-tools/schema');
-      const { getBackboneExecutorBySchema } = await import('../../src/backbone/index.js');
       const remote = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           type Query {
@@ -2105,14 +2104,9 @@ describe('CodeRabbit stitch regressions', () => {
         resolvers: {
           Query: {
             good: (_: unknown, { id }: { id: string }) => `good-${id}`,
-            broken: () => {
-              throw new Error('broken failed');
-            },
+            broken: (_: unknown, { id }: { id: string }) => `broken-${id}`,
           },
         },
-      });
-      const schema = stitchSchemas({
-        subschemas: [{ schema: remote, executor: createDefaultExecutor(remote) }],
       });
       const document = parse(/* GraphQL */ `
         query ($a: ID!, $b: ID!) {
@@ -2123,21 +2117,60 @@ describe('CodeRabbit stitch regressions', () => {
       const { buildQueryPlan, collectExecutableNodes } =
         await import('../../src/backbone/index.js');
       const { planTree } = await import('../backbone/planTree.js');
-      const plan = buildQueryPlan(schema, document.definitions[0] as OperationDefinitionNode, {});
-      const nodes: Array<{ rootFields?: unknown[] }> = [];
-      collectExecutableNodes(planTree(plan), nodes as any, {});
-      expect(nodes.some(node => (node.rootFields?.length ?? 0) > 1)).toBe(true);
-      const result = await graphql({
-        schema,
-        source: print(document),
-        variableValues: { a: '1', b: '2' },
-      });
-      expect(result.data?.good).toBe('good-1');
-      expect(
-        result.errors?.some(error =>
-          /Variable "\$a" is never used|Variable "\$b" is never used/.test(error.message),
-        ),
-      ).toBe(false);
+      for (const batch of [false, true]) {
+        const docs: string[] = [];
+        const inner = createDefaultExecutor(remote);
+        const schema = stitchSchemas({
+          subschemas: [
+            {
+              schema: remote,
+              batch,
+              executor: request => {
+                const printed =
+                  typeof request.document === 'string' ? request.document : print(request.document);
+                docs.push(printed);
+                const fields = new Set(printed.match(/\b(good|broken)\b/g) ?? []);
+                if (fields.has('good') && fields.has('broken')) {
+                  return {
+                    data: null,
+                    errors: [new GraphQLError('combined rejected')],
+                  };
+                }
+                if (fields.has('broken')) {
+                  return {
+                    data: null,
+                    errors: [new GraphQLError('broken rejected')],
+                  };
+                }
+                return inner(request);
+              },
+            },
+          ],
+        });
+        const plan = buildQueryPlan(schema, document.definitions[0] as OperationDefinitionNode, {});
+        const nodes: Array<{ rootFields?: unknown[] }> = [];
+        collectExecutableNodes(planTree(plan), nodes as any, {});
+        expect(nodes.some(node => (node.rootFields?.length ?? 0) > 1)).toBe(true);
+        const result = await graphql({
+          schema,
+          source: print(document),
+          variableValues: { a: '1', b: '2' },
+        });
+        const retryDocs = docs.slice(1);
+        expect(retryDocs).toHaveLength(2);
+        expect(
+          retryDocs.some(doc => /\$a\b/.test(doc) && !/\$b\b/.test(doc) && /\bgood\b/.test(doc)),
+        ).toBe(true);
+        expect(
+          retryDocs.some(doc => /\$b\b/.test(doc) && !/\$a\b/.test(doc) && /\bbroken\b/.test(doc)),
+        ).toBe(true);
+        expect(result.data?.good).toBe('good-1');
+        expect(
+          result.errors?.some(error =>
+            /Variable "\$a" is never used|Variable "\$b" is never used/.test(error.message),
+          ),
+        ).toBe(false);
+      }
     });
 
     it('retries each merged root when the combined executor throws', async () => {
@@ -2352,6 +2385,78 @@ describe('CodeRabbit stitch regressions', () => {
       expect(payload.info).toEqual({ x: 'X', y: 'Y' });
     });
 
+    it('keeps both gated nested list fields after alias restore', async () => {
+      const { buildBatchedMergeDocument, restoreMergeFieldAliases } =
+        await import('../../src/backbone/mergeEntry.js');
+      const schema = buildSchema(/* GraphQL */ `
+        scalar _Any
+        type InfoA {
+          x: String
+          y: String
+        }
+        type InfoB {
+          x: String
+          y: String
+        }
+        type EntityA {
+          id: ID!
+          info: [InfoA!]!
+        }
+        type EntityB {
+          id: ID!
+          info: InfoB
+        }
+        union _Entity = EntityA | EntityB
+        type Query {
+          _entities(representations: [_Any!]!): [_Entity]!
+        }
+      `);
+      const built = buildBatchedMergeDocument(
+        schema,
+        {
+          fieldName: '_entities',
+          key: (parent: { id: string }) => parent.id,
+          argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+        },
+        [
+          {
+            entityTypeName: 'EntityA',
+            selectionSet: parseSelectionSet(
+              '{ info @include(if: $a) { x } info @include(if: $b) { y } }',
+            ),
+          },
+          {
+            entityTypeName: 'EntityB',
+            selectionSet: parseSelectionSet('{ info { x y } }'),
+          },
+        ],
+      );
+      expect(built).not.toBeNull();
+      const restore = built!.fieldAliasRestores?.[0];
+      expect(restore).toBeDefined();
+      const payload: Record<string, unknown> = {};
+      const selection = (built!.document.definitions[0] as OperationDefinitionNode).selectionSet
+        .selections[0] as FieldNode;
+      const fragment = selection.selectionSet!.selections.find(
+        sel => sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition?.name.value === 'EntityA',
+      );
+      expect(fragment?.kind).toBe(Kind.INLINE_FRAGMENT);
+      if (fragment?.kind === Kind.INLINE_FRAGMENT) {
+        for (const sel of fragment.selectionSet.selections) {
+          if (sel.kind !== Kind.FIELD) continue;
+          const response = sel.alias?.value ?? sel.name.value;
+          const nested: Record<string, unknown> = {};
+          for (const child of sel.selectionSet?.selections ?? []) {
+            if (child.kind !== Kind.FIELD) continue;
+            nested[child.alias?.value ?? child.name.value] = child.name.value === 'x' ? 'X' : 'Y';
+          }
+          payload[response] = [nested];
+        }
+      }
+      restoreMergeFieldAliases(payload, restore);
+      expect(payload.info).toEqual([{ x: 'X', y: 'Y' }]);
+    });
+
     it('keeps a toString error path when no rename exists', async () => {
       const { restoreMergeFieldErrorPath } = await import('../../src/backbone/mergeEntry.js');
       expect(restoreMergeFieldErrorPath(['toString'], { renames: { a0_name: 'name' } })).toEqual([
@@ -2375,13 +2480,28 @@ describe('CodeRabbit stitch regressions', () => {
         typeDefs: /* GraphQL */ `
           type Book {
             id: ID!
-            authorId: ID!
           }
           type Query {
             book(id: ID!): Book
           }
         `,
-        resolvers: { Query: { book: () => ({ id: 'b1', authorId: 'a9' }) } },
+        resolvers: { Query: { book: () => ({ id: 'b1' }) } },
+      });
+      const details = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Book {
+            id: ID!
+            authorId: ID!
+          }
+          type Query {
+            bookById(id: ID!): Book
+          }
+        `,
+        resolvers: {
+          Query: {
+            bookById: (_: unknown, { id }: { id: string }) => ({ id, authorId: 'a9' }),
+          },
+        },
       });
       const authors = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
@@ -2400,6 +2520,18 @@ describe('CodeRabbit stitch regressions', () => {
       const schema = stitchSchemas({
         subschemas: [
           { name: 'Books', schema: books, executor: createDefaultExecutor(books) },
+          {
+            name: 'Details',
+            schema: details,
+            executor: createDefaultExecutor(details),
+            merge: {
+              Book: {
+                selectionSet: '{ id }',
+                fieldName: 'bookById',
+                args: (original: { id: string }) => ({ id: original.id }),
+              },
+            },
+          },
           { name: 'Authors', schema: authors, executor: createDefaultExecutor(authors) },
         ],
         typeDefs: /* GraphQL */ `
@@ -2434,17 +2566,20 @@ describe('CodeRabbit stitch regressions', () => {
         resolveToWrite?: { responseKey?: string };
         dependsOn?: string[];
         selectionSet?: unknown;
+        rootField?: { name?: { value?: string } };
       }> = [];
       collectExecutableNodes(planTree(plan), nodes as any, {});
       const write = nodes.find(node => node.resolveToWrite?.responseKey === 'author');
-      expect(write?.dependsOn?.length).toBeGreaterThan(0);
+      const root = nodes.find(node => node.rootField?.name?.value === 'book');
+      expect(JSON.stringify(root?.selectionSet ?? {})).not.toContain('authorId');
       const provider = nodes.find(
         node =>
           node.id != null &&
-          write?.dependsOn?.includes(node.id) &&
+          node.id !== root?.id &&
           JSON.stringify(node.selectionSet ?? {}).includes('authorId'),
       );
-      expect(provider).toBeDefined();
+      expect(provider?.id).toBeDefined();
+      expect(write?.dependsOn).toContain(provider!.id);
     });
 
     it('stamps typename injects when only a later merged root owns __typename', async () => {
