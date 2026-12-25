@@ -1,0 +1,27 @@
+diff --git a/dist/getPublishPlan.mjs b/dist/getPublishPlan.mjs
+index efd1ff9fdc67ba93feda00851d9485561708a813..f6955233645fd546007f2b4f688121b58f6437ed 100644
+--- a/dist/getPublishPlan.mjs
++++ b/dist/getPublishPlan.mjs
+@@ -516,11 +516,17 @@ const publish = async ({ pkg, release, tarballPath, interactive, otpCode, stage
+ 		name: release.name,
+ 		version: release.version
+ 	};
+-	if (pkg.packageJson.publishConfig?.directory) return {
+-		...resultBase,
+-		result: "failed",
+-		message: `Package has publishConfig.directory configured in its package.json, which is not supported when using Yarn.`
+-	};
++	// Yarn Berry cannot publish a non-workspace publishConfig.directory.
++	// Mesh publishes bob output from dist, which is the same path Changesets 2.x
++	// used: npm publish of that directory.
++	if (pkg.packageJson.publishConfig?.directory) return publish$2({
++		pkg,
++		release,
++		tarballPath,
++		interactive,
++		otpCode,
++		stage
++	});
+ 	if (tarballPath) return {
+ 		...resultBase,
+ 		result: "failed",
