@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Kind, parse } from 'graphql';
+import { Kind, parse, type FragmentDefinitionNode } from 'graphql';
 import {
   buildQueryPlan,
   collectExecutableNodes,
@@ -84,7 +84,13 @@ function planQuality(
 ) {
   const document = parse(query);
   const op = document.definitions.find(def => def.kind === Kind.OPERATION_DEFINITION)!;
-  const plan = buildQueryPlan(schema, op, {});
+  const fragments: Record<string, FragmentDefinitionNode> = {};
+  for (const def of document.definitions) {
+    if (def.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments[def.name.value] = def;
+    }
+  }
+  const plan = buildQueryPlan(schema, op, fragments);
   expect(plan.incomplete).toBe(false);
   const mesh = meshPlanQuality(planTree(plan));
   const qp = qpPlanQuality(planWithRouterQp(sdl, query, op.name?.value ?? null));

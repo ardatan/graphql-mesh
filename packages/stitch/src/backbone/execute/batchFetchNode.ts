@@ -543,16 +543,15 @@ export function executeBatchFetchNode(
               ctx.errors.push(error);
             }
           }
+          let entities = result.data?.[fieldName];
+          if (mergeEntry.valuesFromResults != null && entities != null) {
+            entities = mergeEntry.valuesFromResults(entities, allKeys);
+          }
           for (const prep of prepared) {
             if (!prep.keyCount) {
               continue;
             }
             const aliasMeta = node.aliases[prep.aliasIndex];
-            let entities = result.data?.[fieldName];
-            const keys = allKeys;
-            if (mergeEntry.valuesFromResults != null && entities != null) {
-              entities = mergeEntry.valuesFromResults(entities, keys);
-            }
             if (!Array.isArray(entities)) {
               continue;
             }

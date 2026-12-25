@@ -28,6 +28,11 @@ import {
   isResolveToDottedResultSelection,
   resolveToJsonSelectionsNeedFieldArgs,
 } from '../plan/resolveTo/jsonSelection/index.js';
+import { compileLeafKeySelection } from '../plan/selection/leafKeys.js';
+import {
+  collectUsedVariableNames,
+  filterVariableDefinitions,
+} from '../plan/selection/usedVariables.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
@@ -619,7 +624,27 @@ export function executeFetchNode(
     ) => {
       const responseKey = field.alias?.value ?? field.name.value;
       if (errors.length) {
-        ctx.errors.push(...locateRootFieldErrors(errors as GraphQLError[], responseKey, field));
+        const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+        const fieldDef = rootType.getFields()[field.name.value];
+        const returnTypeName = fieldDef ? getNamedType(fieldDef.type).name : undefined;
+        const mergeSel =
+          returnTypeName != null ? node.subschema.merge?.[returnTypeName]?.selectionSet : undefined;
+        const skipKeys =
+          typeof mergeSel === 'string'
+            ? mergeSel
+                .replace(/[{}]/g, ' ')
+                .split(/\s+/)
+                .filter(k => k && k !== '__typename')
+            : [];
+        ctx.errors.push(
+          ...locateRootFieldErrors(
+            errors as GraphQLError[],
+            responseKey,
+            field,
+            skipKeys,
+            field.selectionSet ? compileLeafKeySelection(field.selectionSet) : undefined,
+          ),
+        );
       }
       if (value !== undefined) {
         const annotated: any = annotateValue(
@@ -705,11 +730,16 @@ export function executeFetchNode(
           ]);
           return undefined;
         }
+        const usedVars = collectUsedVariableNames(selection);
         const single: DocumentNode = {
           kind: Kind.DOCUMENT,
           definitions: [
             {
               ...operation,
+              variableDefinitions: filterVariableDefinitions(
+                operation.variableDefinitions,
+                usedVars,
+              ),
               selectionSet: {
                 kind: Kind.SELECTION_SET,
                 selections: [selection],
@@ -750,15 +780,7 @@ export function executeFetchNode(
         }
         writeMergedResult(result);
       },
-      (err: unknown) => {
-        for (const field of node.rootFields!) {
-          const responseKey = field.alias?.value ?? field.name.value;
-          ctx.errors.push(errorFromFetchThrow(err, node.subschema, responseKey, field));
-          if (!(responseKey in ctx.data)) {
-            ctx.data[responseKey] = null;
-          }
-        }
-      },
+      () => refetchRootsSeparately(),
     );
   }
 

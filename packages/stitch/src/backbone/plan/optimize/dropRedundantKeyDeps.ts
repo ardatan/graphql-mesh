@@ -5,6 +5,7 @@ import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectRequiresDeps, contextProviderDependsOn } from './dependsOnCore.js';
 import { keySelectionSetsForSubschema, selectionProducesPathSuffix } from './dependsOnHelpers.js';
+import { resolveToArgsDependsOn } from './dependsOnMore.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames } from './requires.js';
 
@@ -259,6 +260,10 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
       // `@fromContext` providers can sit on a sibling path and still have to
       // finish before the later fetch reads the context value.
       if (contextProviderDependsOn(stitchingInfo, later, earlier, planCtx)) {
+        kept.push(depId);
+        continue;
+      }
+      if (later.resolveToWrite && resolveToArgsDependsOn(later, earlier, planCtx)) {
         kept.push(depId);
         continue;
       }

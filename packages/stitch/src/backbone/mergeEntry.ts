@@ -515,6 +515,47 @@ export type MergeFieldAliasRestore = {
   fields?: Readonly<Record<string, MergeFieldAliasRestore>>;
 };
 
+function mergeMergeFieldAliasRestore(
+  prev: MergeFieldAliasRestore | undefined,
+  next: MergeFieldAliasRestore | undefined,
+): MergeFieldAliasRestore | undefined {
+  if (prev == null) {
+    return next;
+  }
+  if (next == null) {
+    return prev;
+  }
+  const renames = { ...prev.renames, ...next.renames };
+  const fields: Record<string, MergeFieldAliasRestore> = { ...prev.fields };
+  for (const key of Object.keys(next.fields ?? {})) {
+    const merged = mergeMergeFieldAliasRestore(fields[key], next.fields![key]);
+    if (merged != null) {
+      fields[key] = merged;
+    }
+  }
+  return {
+    ...(Object.keys(renames).length ? { renames } : {}),
+    ...(Object.keys(fields).length ? { fields } : {}),
+  };
+}
+
+function isRestoredComposite(value: unknown): value is Record<string, unknown> {
+  return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function mergeRestoredComposite(existing: unknown, incoming: unknown): unknown {
+  if (!isRestoredComposite(existing) || !isRestoredComposite(incoming)) {
+    return incoming;
+  }
+  const merged: Record<string, unknown> = { ...existing };
+  for (const key of Object.keys(incoming)) {
+    merged[key] = Object.prototype.hasOwnProperty.call(merged, key)
+      ? mergeRestoredComposite(merged[key], incoming[key])
+      : incoming[key];
+  }
+  return merged;
+}
+
 type AliasFieldUse = {
   aliasIndex: number;
   field: FieldNode;
@@ -666,7 +707,12 @@ function rewriteAliasSelection(
           Object.assign(renames, rewritten.restore.renames);
         }
         if (rewritten.restore.fields) {
-          Object.assign(fields, rewritten.restore.fields);
+          for (const key of Object.keys(rewritten.restore.fields)) {
+            const merged = mergeMergeFieldAliasRestore(fields[key], rewritten.restore.fields[key]);
+            if (merged != null) {
+              fields[key] = merged;
+            }
+          }
         }
       }
       if (rewritten.selectionSet === selection.selectionSet) {
@@ -710,7 +756,10 @@ function rewriteAliasSelection(
         return selection;
       }
       changed = true;
-      fields[responseName] = nested.restore;
+      const mergedRestore = mergeMergeFieldAliasRestore(fields[responseName], nested.restore);
+      if (mergedRestore != null) {
+        fields[responseName] = mergedRestore;
+      }
       return { ...selection, selectionSet: nested.selectionSet };
     }
     const topConflict = aliasArgsOrTypesConflict(group);
@@ -741,7 +790,10 @@ function rewriteAliasSelection(
           );
           nestedSelection = nested.selectionSet;
           if (nested.restore) {
-            fields[responseName] = nested.restore;
+            const mergedRestore = mergeMergeFieldAliasRestore(fields[responseName], nested.restore);
+            if (mergedRestore != null) {
+              fields[responseName] = mergedRestore;
+            }
           }
         }
       }
@@ -777,7 +829,10 @@ function rewriteAliasSelection(
     }
     changed = true;
     if (nested.restore) {
-      fields[responseName] = nested.restore;
+      const mergedRestore = mergeMergeFieldAliasRestore(fields[responseName], nested.restore);
+      if (mergedRestore != null) {
+        fields[responseName] = mergedRestore;
+      }
     }
     return { ...selection, selectionSet: nested.selectionSet };
   });
@@ -858,7 +913,12 @@ export function restoreMergeFieldAliases(
         continue;
       }
       const clientName = restore.renames[aliasName]!;
-      entity[clientName] = entity[aliasName];
+      const incoming = entity[aliasName];
+      if (clientName !== aliasName && Object.prototype.hasOwnProperty.call(entity, clientName)) {
+        entity[clientName] = mergeRestoredComposite(entity[clientName], incoming);
+      } else {
+        entity[clientName] = incoming;
+      }
       if (clientName !== aliasName) {
         delete entity[aliasName];
       }
@@ -889,12 +949,20 @@ export function restoreMergeFieldErrorPath(
     if (current == null) {
       continue;
     }
-    const renamed = current.renames?.[segment];
+    const renamed =
+      current.renames != null && Object.prototype.hasOwnProperty.call(current.renames, segment)
+        ? current.renames[segment]
+        : undefined;
     const clientName = renamed ?? segment;
     if (renamed != null) {
       next[i] = renamed;
     }
-    current = current.fields?.[clientName];
+    current =
+      current.fields != null &&
+      typeof clientName === 'string' &&
+      Object.prototype.hasOwnProperty.call(current.fields, clientName)
+        ? current.fields[clientName]
+        : undefined;
   }
   return next;
 }
