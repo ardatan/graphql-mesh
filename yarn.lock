@@ -8876,7 +8876,7 @@ __metadata:
     change-case: "npm:^4.1.2"
     graphql: "npm:17.1.0"
     graphql-scalars: "npm:^2.0.1"
-    minimatch: "npm:^11.0.19"
+    minimatch: "npm:^11.0.20"
     pluralize: "npm:^8.0.0"
     snake-case: "npm:^3.0.0"
     tslib: "npm:^2.9.1"
@@ -9559,7 +9559,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.108.7"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
-    minimatch: "npm:^11.0.19"
+    minimatch: "npm:^11.0.20"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9860,7 +9860,7 @@ __metadata:
     "@graphql-tools/wrap": "npm:^12.0.8"
     "@types/minimatch": "npm:6.0.0"
     graphql: "npm:17.1.0"
-    minimatch: "npm:^11.0.19"
+    minimatch: "npm:^11.0.20"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9974,7 +9974,7 @@ __metadata:
     "@graphql-tools/wrap": "npm:^12.0.8"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
-    minimatch: "npm:^11.0.19"
+    minimatch: "npm:^11.0.20"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -29457,7 +29457,7 @@ __metadata:
     jest: "npm:30.4.2"
     lint-staged: "npm:17.7.1"
     lru-cache: "npm:11.2.6"
-    minimatch: "npm:11.0.19"
+    minimatch: "npm:11.0.20"
     node-gyp: "npm:^13.2.0"
     prettier: "npm:3.10.3"
     threads: "npm:^1.7.0"
@@ -35510,13 +35510,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minimatch@npm:11.0.19":
-  version: 11.0.19
-  resolution: "minimatch@npm:11.0.19"
+"minimatch@npm:11.0.20":
+  version: 11.0.20
+  resolution: "minimatch@npm:11.0.20"
   dependencies:
     "@isaacs/nonrecursive-glob-match": "npm:^1.1.8"
     brace-expansion: "npm:^5.0.12"
-  checksum: 10c0/1af3f2a65a4cf938ce5b27c93c7dbcdf9ad8725031486809b2313af0ec0c1ea50e3bae3f0b48b61b670eb9c1d5807975f8e6f86194a45f00d8eba6042fe9e76d
+  checksum: 10c0/5dd7207895d94ba36e14f704d8e4429cdaebaccb6f924172d1eb0c0d4e6593cae7215a012070b1feb716b2983bdc7de93fcb016918cac1b420e532146ab9ba2f
   languageName: node
   linkType: hard
 
