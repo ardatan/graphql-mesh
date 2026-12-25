@@ -5,7 +5,7 @@
   "private": true,
   "dependencies": {
     "@graphql-hive/gateway": "^3.3.0",
-    "fets": "0.8.14",
+    "fets": "0.8.15",
     "graphql": "17.1.0"
   }
 }

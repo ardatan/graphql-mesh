@@ -63,7 +63,7 @@
     "@graphql-tools/utils": "^13.2.4",
     "@theguild/federation-composition": "^0.30.0",
     "@whatwg-node/server": "^0.13.3",
-    "fets": "^0.8.14"
+    "fets": "^0.8.15"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
