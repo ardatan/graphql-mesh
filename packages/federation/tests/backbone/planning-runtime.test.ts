@@ -10,6 +10,7 @@ import { execute } from '@graphql-tools/executor';
 import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
 import {
   bestTrace,
+  PLANNING_LARGE_SUBGRAPH_ORIGIN,
   PLANNING_LARGE_TRACE_DELAY_MS,
   PLANNING_LARGE_TRACE_RUNS,
   startPlanningLargeSubgraphs,
@@ -63,10 +64,13 @@ async function traceQuery(
 describe('planning runtime gates', () => {
   it('executes planning-large queries and stays within planner and sticky limits', async () => {
     const fixtureDir = join(__dirname, '../fixtures/planning-large');
-    const supergraphSdl = readFileSync(join(fixtureDir, 'supergraph.graphql'), 'utf8');
     const server = await startPlanningLargeSubgraphs(join(fixtureDir, 'subgraphs'));
     try {
       expect(server.subgraphCount).toBe(80);
+      const supergraphSdl = readFileSync(join(fixtureDir, 'supergraph.graphql'), 'utf8').replaceAll(
+        PLANNING_LARGE_SUBGRAPH_ORIGIN,
+        server.url,
+      );
       const schema = getStitchedSchemaFromSupergraphSdl({ supergraphSdl });
       for (const name of Object.keys(QUERIES) as Array<keyof typeof QUERIES>) {
         const query = QUERIES[name].replaceAll('__ID__', '1');

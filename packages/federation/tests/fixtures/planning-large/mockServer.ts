@@ -1,14 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 import { join } from 'node:path';
 import { parse } from 'graphql';
 import { createYoga } from 'graphql-yoga';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { buildMockResolvers, ensureQuery } from './mockResolvers.js';
 
-export const PLANNING_LARGE_SUBGRAPH_PORT = 4200;
 export const PLANNING_LARGE_TRACE_DELAY_MS = 50;
 export const PLANNING_LARGE_TRACE_RUNS = 3;
+export const PLANNING_LARGE_SUBGRAPH_ORIGIN = 'http://0.0.0.0:4200';
 
 export type TracedFetch = {
   start: number;
@@ -26,6 +27,8 @@ type YogaApp = ReturnType<typeof createYoga>;
 
 export type PlanningLargeSubgraphServer = {
   subgraphCount: number;
+  port: number;
+  url: string;
   startTrace: (delayMs?: number) => void;
   stopTrace: () => TracedFetch[];
   close: () => Promise<void>;
@@ -127,16 +130,41 @@ export async function startPlanningLargeSubgraphs(
       }
       return yoga(req, res);
     };
-    void run();
+    void run().catch(() => {
+      if (!res.headersSent) {
+        res.writeHead(500);
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    });
+  });
+
+  // The next planning-large execute rebuilds the plan synchronously for several
+  // seconds. Node's default 5s keep-alive timeout would close the idle sockets
+  // from the previous execute while that plan is still running, and the client
+  // then reads ECONNRESET on the next subgraph POST.
+  server.keepAliveTimeout = 0;
+
+  const sockets = new Set<Socket>();
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.once('close', () => {
+      sockets.delete(socket);
+    });
   });
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(PLANNING_LARGE_SUBGRAPH_PORT, '0.0.0.0', () => resolve());
+    server.listen(0, '127.0.0.1', () => resolve());
   });
+
+  const address = server.address() as AddressInfo;
 
   return {
     subgraphCount: yogas.size,
+    port: address.port,
+    url: `http://127.0.0.1:${address.port}`,
     startTrace(nextDelayMs = PLANNING_LARGE_TRACE_DELAY_MS) {
       delayMs = nextDelayMs;
       recorded = [];
@@ -148,6 +176,10 @@ export async function startPlanningLargeSubgraphs(
       return recorded;
     },
     close() {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      server.closeAllConnections();
       return new Promise((resolve, reject) => {
         server.close(err => (err ? reject(err) : resolve()));
       });
