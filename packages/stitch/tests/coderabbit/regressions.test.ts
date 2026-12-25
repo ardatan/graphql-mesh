@@ -3,6 +3,7 @@ import {
   execute,
   graphql,
   GraphQLDirective,
+  GraphQLError,
   GraphQLEnumType,
   GraphQLInputObjectType,
   GraphQLObjectType,
