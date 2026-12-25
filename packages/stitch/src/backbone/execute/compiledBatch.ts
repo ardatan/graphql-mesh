@@ -1,7 +1,7 @@
 import { OperationTypeNode } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
-import { relocatedError, type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
+import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
@@ -9,9 +9,7 @@ import {
   getBatchedMergeEntry,
   mergeArgsFromKeys,
   restoreMergeFieldAliases,
-  restoreMergeFieldErrorPath,
   type BatchedMergeEntry,
-  type MergeFieldAliasRestore,
 } from '../mergeEntry.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
@@ -32,6 +30,7 @@ import {
 import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
+import { applyValuesFromResultsOnce, remapBatchAliasErrors } from './valuesFromResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
@@ -216,35 +215,24 @@ export function executeCompiledBatchFetch(
         noFiles: !node.variableNames?.length,
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
-      if (result.errors?.length) {
-        for (const error of result.errors) {
-          const path = error.path;
-          if (path?.length && path[0] === fieldName && typeof path[1] === 'number') {
-            let restore: MergeFieldAliasRestore | undefined;
-            const index = path[1];
-            for (const prep of prepared) {
-              if (index >= prep.keyOffset && index < prep.keyOffset + prep.keyCount) {
-                restore = node.aliases[prep.aliasIndex]?.fieldAliasRestore;
-                break;
-              }
-            }
-            if (restore) {
-              ctx.errors.push(
-                relocatedError(error, [
-                  fieldName,
-                  index,
-                  ...restoreMergeFieldErrorPath(path.slice(2), restore),
-                ]),
-              );
-              continue;
-            }
-          }
-          ctx.errors.push(error);
-        }
-      }
       let entities = result.data?.[fieldName];
-      if (mergeEntry.valuesFromResults != null && entities != null) {
-        entities = mergeEntry.valuesFromResults(entities, allKeys);
+      const hasErrors = !!result.errors?.length;
+      const applied = applyValuesFromResultsOnce(
+        mergeEntry.valuesFromResults,
+        entities,
+        allKeys,
+        hasErrors,
+      );
+      entities = applied.entities;
+      if (hasErrors) {
+        remapBatchAliasErrors(
+          ctx,
+          result.errors!,
+          fieldName,
+          prepared,
+          node.aliases,
+          applied.rawToKeyIndices,
+        );
       }
       if (!Array.isArray(entities)) {
         return;

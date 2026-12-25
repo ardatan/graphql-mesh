@@ -87,6 +87,7 @@ import {
   stampStitchTypenamesFromInjects as stampStitchTypenamesFromInjectsImport,
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
+import { applyValuesFromResultsOnce as applyValuesFromResultsOnceImport } from './valuesFromResults.js';
 import {
   ensureUsedVariableValues as ensureUsedVariableValuesImport,
   pickClientVariables as pickClientVariablesImport,
@@ -580,70 +581,7 @@ function ensurePrepPathMap(ctx: BackboneExecutionContext, prep: ThinBatchPrep): 
   prep.pathMap = gatewayPathByParent(ctx.data, prep.flattenPaths, prep.entityTypeName, ctx);
 }
 
-/**
- * Invoke `valuesFromResults` once on the real payload and recover raw→key
- * provenance via a per-call WeakMap (no mutation of executor-owned rows).
- * Synthetic probes are never used: field-dependent reorder callbacks can leave
- * probes in order while reordering real rows, and WeakMap memoization keyed by
- * `keys` would cache the probe payload for the real merge.
- */
-function applyValuesFromResultsOnce(
-  valuesFromResults: ((results: any, keys?: ReadonlyArray<any>) => any) | undefined,
-  entities: any,
-  keys: readonly any[],
-  /** WeakMap provenance is only needed when remapping subgraph errors. */
-  needsProvenance: boolean,
-): {
-  entities: any;
-  /** null = identity (no callback) or happy-path (no error remap). */
-  rawToKeyIndices: Map<number, number[]> | null;
-} {
-  if (valuesFromResults == null) {
-    return { entities, rawToKeyIndices: null };
-  }
-  // Error-only subgraph responses leave the merge field absent/null: skip the
-  // callback so list mappers cannot throw before errors are recorded.
-  if (entities == null) {
-    return { entities, rawToKeyIndices: needsProvenance ? new Map() : null };
-  }
-  // Sticky happy path: match master — one valuesFromResults call, no WeakMap.
-  if (!needsProvenance) {
-    return { entities: valuesFromResults(entities, keys), rawToKeyIndices: null };
-  }
-  if (!Array.isArray(entities)) {
-    return { entities: valuesFromResults(entities, keys), rawToKeyIndices: new Map() };
-  }
-  const rawLen = entities.length;
-  const rawByObj = new WeakMap<object, number>();
-  for (let i = 0; i < rawLen; i++) {
-    const item = entities[i];
-    if (item != null && typeof item === 'object') {
-      rawByObj.set(item, i);
-    }
-  }
-  const mapped = valuesFromResults(entities, keys);
-  if (!Array.isArray(mapped)) {
-    return { entities: mapped, rawToKeyIndices: new Map() };
-  }
-  const rawToKeyIndices = new Map<number, number[]>();
-  for (let keyIdx = 0; keyIdx < mapped.length; keyIdx++) {
-    const item = mapped[keyIdx];
-    if (item == null || typeof item !== 'object') {
-      continue;
-    }
-    const rawIdx = rawByObj.get(item);
-    if (rawIdx == null || rawIdx < 0 || rawIdx >= rawLen) {
-      continue;
-    }
-    let list = rawToKeyIndices.get(rawIdx);
-    if (list == null) {
-      list = [];
-      rawToKeyIndices.set(rawIdx, list);
-    }
-    list.push(keyIdx);
-  }
-  return { entities: mapped, rawToKeyIndices };
-}
+const applyValuesFromResultsOnce = applyValuesFromResultsOnceImport;
 
 function remapThinBatchErrors(
   ctx: BackboneExecutionContext,

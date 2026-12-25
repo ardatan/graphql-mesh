@@ -260,17 +260,17 @@ function topologicalOrder(dependencies: QueryPlanDependencies): number[] | null 
   return order.length === n ? order : null;
 }
 
-function rootResponseKey(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string | null {
+function rootResponseKeys(node: Extract<PlanDraftNode, { kind: 'Fetch' }>): string[] {
   if (!node.rootField) {
-    return null;
+    return [];
   }
   if (node.resolveToWrite) {
-    return null;
+    return [];
   }
   if ((node.rootFields?.length ?? 0) > 1) {
-    return null;
+    return node.rootFields!.map(field => field.alias?.value ?? field.name.value);
   }
-  return node.rootField.alias?.value ?? node.rootField.name.value;
+  return [node.rootField.alias?.value ?? node.rootField.name.value];
 }
 
 function hasConcurrentSameKeyRoots(
@@ -283,16 +283,14 @@ function hasConcurrentSameKeyRoots(
     if (node.kind !== 'Fetch') {
       continue;
     }
-    const key = rootResponseKey(node);
-    if (key == null) {
-      continue;
+    for (const key of rootResponseKeys(node)) {
+      let list = byKey.get(key);
+      if (!list) {
+        list = [];
+        byKey.set(key, list);
+      }
+      list.push(i);
     }
-    let list = byKey.get(key);
-    if (!list) {
-      list = [];
-      byKey.set(key, list);
-    }
-    list.push(i);
   }
   for (const indices of byKey.values()) {
     if (indices.length < 2) {

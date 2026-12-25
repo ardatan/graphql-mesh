@@ -732,6 +732,26 @@ function existingHasKeysMissingFrom(
 }
 
 /**
+ * True when every own incoming key is already present on `existing`.
+ * Partial overlap such as `{id, left}` then `{id, right}` adds a field, so
+ * incoming scalars stay eligible to replace the earlier payload.
+ */
+function incomingAddsNoFields(
+  existing: Record<string, any>,
+  incoming: Record<string, any>,
+): boolean {
+  for (const key of Object.keys(incoming)) {
+    if (key === '__typename') {
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(existing, key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * When the incoming root payload adds no fields, keep scalars already written
  * by a richer earlier payload. The non-owning subgraph can return a shareable
  * `id` that does not match the entity the owning subgraph resolved.
@@ -741,7 +761,10 @@ function keepExistingScalarsWhenIncomingAddsNothing(
   incoming: Record<string, any>,
   merged: Record<string, any>,
 ): void {
-  if (!existingHasKeysMissingFrom(existing, incoming)) {
+  if (
+    !incomingAddsNoFields(existing, incoming) ||
+    !existingHasKeysMissingFrom(existing, incoming)
+  ) {
     return;
   }
   for (const key of Object.keys(incoming)) {

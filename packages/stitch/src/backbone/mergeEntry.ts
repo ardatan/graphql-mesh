@@ -515,6 +515,22 @@ export type MergeFieldAliasRestore = {
   fields?: Readonly<Record<string, MergeFieldAliasRestore>>;
 };
 
+function setOwnRecordValue<T>(target: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+function ownRecordValue<T>(target: Record<string, T> | undefined, key: string): T | undefined {
+  if (target == null || !Object.prototype.hasOwnProperty.call(target, key)) {
+    return undefined;
+  }
+  return target[key];
+}
+
 function mergeMergeFieldAliasRestore(
   prev: MergeFieldAliasRestore | undefined,
   next: MergeFieldAliasRestore | undefined,
@@ -525,12 +541,15 @@ function mergeMergeFieldAliasRestore(
   if (next == null) {
     return prev;
   }
-  const renames = { ...prev.renames, ...next.renames };
+  const renames: Record<string, string> = { ...prev.renames };
+  for (const key of Object.keys(next.renames ?? {})) {
+    setOwnRecordValue(renames, key, next.renames![key]!);
+  }
   const fields: Record<string, MergeFieldAliasRestore> = { ...prev.fields };
   for (const key of Object.keys(next.fields ?? {})) {
-    const merged = mergeMergeFieldAliasRestore(fields[key], next.fields![key]);
+    const merged = mergeMergeFieldAliasRestore(ownRecordValue(fields, key), next.fields![key]);
     if (merged != null) {
-      fields[key] = merged;
+      setOwnRecordValue(fields, key, merged);
     }
   }
   return {
@@ -560,9 +579,13 @@ function mergeRestoredComposite(existing: unknown, incoming: unknown): unknown {
   }
   const merged: Record<string, unknown> = { ...existing };
   for (const key of Object.keys(incoming)) {
-    merged[key] = Object.prototype.hasOwnProperty.call(merged, key)
-      ? mergeRestoredComposite(merged[key], incoming[key])
-      : incoming[key];
+    setOwnRecordValue(
+      merged,
+      key,
+      Object.prototype.hasOwnProperty.call(merged, key)
+        ? mergeRestoredComposite(merged[key], incoming[key])
+        : incoming[key],
+    );
   }
   return merged;
 }
@@ -715,13 +738,18 @@ function rewriteAliasSelection(
       if (rewritten.restore) {
         changed = true;
         if (rewritten.restore.renames) {
-          Object.assign(renames, rewritten.restore.renames);
+          for (const key of Object.keys(rewritten.restore.renames)) {
+            setOwnRecordValue(renames, key, rewritten.restore.renames[key]!);
+          }
         }
         if (rewritten.restore.fields) {
           for (const key of Object.keys(rewritten.restore.fields)) {
-            const merged = mergeMergeFieldAliasRestore(fields[key], rewritten.restore.fields[key]);
+            const merged = mergeMergeFieldAliasRestore(
+              ownRecordValue(fields, key),
+              rewritten.restore.fields[key],
+            );
             if (merged != null) {
-              fields[key] = merged;
+              setOwnRecordValue(fields, key, merged);
             }
           }
         }
@@ -767,16 +795,19 @@ function rewriteAliasSelection(
         return selection;
       }
       changed = true;
-      const mergedRestore = mergeMergeFieldAliasRestore(fields[responseName], nested.restore);
+      const mergedRestore = mergeMergeFieldAliasRestore(
+        ownRecordValue(fields, responseName),
+        nested.restore,
+      );
       if (mergedRestore != null) {
-        fields[responseName] = mergedRestore;
+        setOwnRecordValue(fields, responseName, mergedRestore);
       }
       return { ...selection, selectionSet: nested.selectionSet };
     }
     const topConflict = aliasArgsOrTypesConflict(group);
     if (topConflict) {
       const aliasName = allocateFieldAlias(aliasIndex, responseName, usedNames);
-      renames[aliasName] = responseName;
+      setOwnRecordValue(renames, aliasName, responseName);
       changed = true;
       let nestedSelection = selection.selectionSet;
       if (selection.selectionSet) {
@@ -801,9 +832,12 @@ function rewriteAliasSelection(
           );
           nestedSelection = nested.selectionSet;
           if (nested.restore) {
-            const mergedRestore = mergeMergeFieldAliasRestore(fields[responseName], nested.restore);
+            const mergedRestore = mergeMergeFieldAliasRestore(
+              ownRecordValue(fields, responseName),
+              nested.restore,
+            );
             if (mergedRestore != null) {
-              fields[responseName] = mergedRestore;
+              setOwnRecordValue(fields, responseName, mergedRestore);
             }
           }
         }
@@ -840,9 +874,12 @@ function rewriteAliasSelection(
     }
     changed = true;
     if (nested.restore) {
-      const mergedRestore = mergeMergeFieldAliasRestore(fields[responseName], nested.restore);
+      const mergedRestore = mergeMergeFieldAliasRestore(
+        ownRecordValue(fields, responseName),
+        nested.restore,
+      );
       if (mergedRestore != null) {
-        fields[responseName] = mergedRestore;
+        setOwnRecordValue(fields, responseName, mergedRestore);
       }
     }
     return { ...selection, selectionSet: nested.selectionSet };
@@ -926,9 +963,9 @@ export function restoreMergeFieldAliases(
       const clientName = restore.renames[aliasName]!;
       const incoming = entity[aliasName];
       if (clientName !== aliasName && Object.prototype.hasOwnProperty.call(entity, clientName)) {
-        entity[clientName] = mergeRestoredComposite(entity[clientName], incoming);
+        setOwnRecordValue(entity, clientName, mergeRestoredComposite(entity[clientName], incoming));
       } else {
-        entity[clientName] = incoming;
+        setOwnRecordValue(entity, clientName, incoming);
       }
       if (clientName !== aliasName) {
         delete entity[aliasName];

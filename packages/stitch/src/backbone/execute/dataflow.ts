@@ -33,6 +33,75 @@ export function rootResponseKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>)
   return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 
+function rootResponseKeys(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string[] {
+  if (!node.rootField || node.resolveToWrite) {
+    return [];
+  }
+  if ((node.rootFields?.length ?? 0) > 1) {
+    return node.rootFields!.map(field => field.alias?.value ?? field.name.value);
+  }
+  const key = rootResponseKey(node);
+  return key == null ? [] : [key];
+}
+
+function selectionTopKeys(
+  selectionSet:
+    | {
+        selections: ReadonlyArray<{
+          kind: string;
+          name?: { value: string };
+          alias?: { value: string } | null;
+        }>;
+      }
+    | undefined,
+): string[] {
+  const names: string[] = [];
+  if (selectionSet == null) {
+    return names;
+  }
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === 'Field' && sel.name?.value !== '__typename') {
+      names.push(sel.alias?.value ?? sel.name!.value);
+    }
+  }
+  return names;
+}
+
+function topKeysForFetchKey(
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+  responseKey: string,
+): readonly string[] {
+  if ((fetch.rootFields?.length ?? 0) > 1) {
+    const field = fetch.rootFields!.find(
+      candidate => (candidate.alias?.value ?? candidate.name.value) === responseKey,
+    );
+    return selectionTopKeys(field?.selectionSet);
+  }
+  return rootFetchTopFields(fetch);
+}
+
+function keyExplainsHole(
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
+  responseKey: string,
+  merged: any,
+): boolean {
+  if (merged == null) {
+    return true;
+  }
+  if (Array.isArray(merged)) {
+    return false;
+  }
+  if (typeof merged !== 'object') {
+    return false;
+  }
+  for (const name of topKeysForFetchKey(fetch, responseKey)) {
+    if (merged[name] == null) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
   if (!node.entityTypeName) {
     return null;
@@ -201,6 +270,166 @@ export function runSameKeyRootFetches(
 }
 
 /**
+ * Isolated merge for root Fetches that share a response key with a multi-root
+ * Fetch. Same hole recovery as {@link runSameKeyRootFetches}, applied per key.
+ */
+function runOverlappingRootFetches(
+  fetches: Array<Extract<QueryPlanNode, { kind: 'Fetch' }>>,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  const runnable = fetches.filter(child =>
+    evaluateRunIf(child.runIf, ctx.variableValues, ctx.variableCoercers),
+  );
+  if (!runnable.length) {
+    return;
+  }
+  const jobs = runnable.map(child => {
+    const childErrors: any[] = [];
+    const childCtx: BackboneExecutionContext = {
+      ...ctx,
+      data: {},
+      errors: childErrors,
+    };
+    return handleMaybePromise(
+      () => executeFetchNode(child, childCtx),
+      () => ({
+        data: childCtx.data,
+        errors: childErrors,
+        fetch: child,
+      }),
+    );
+  });
+  return handleMaybePromise(
+    () => allMaybePromises(jobs),
+    (
+      parts: Array<{
+        data: Record<string, any>;
+        errors: any[];
+        fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+      }>,
+    ) => {
+      const writers = new Map<string, number[]>();
+      for (let i = 0; i < runnable.length; i++) {
+        for (const key of rootResponseKeys(runnable[i]!)) {
+          let list = writers.get(key);
+          if (list == null) {
+            list = [];
+            writers.set(key, list);
+          }
+          list.push(i);
+        }
+      }
+      for (const [key, indices] of writers) {
+        let merged: any;
+        for (const index of indices) {
+          const value = parts[index]!.data[key];
+          if (value != null) {
+            merged = mergeRootValues(merged, value);
+          }
+        }
+        if (merged !== undefined) {
+          ctx.data[key] = merged;
+        } else if (indices.some(index => parts[index]!.errors.length)) {
+          ctx.data[key] = null;
+        }
+      }
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i]!;
+        if (!part.errors.length) {
+          continue;
+        }
+        const kept: any[] = [];
+        for (const error of part.errors) {
+          const key = error?.path?.[0];
+          const indices = typeof key === 'string' ? writers.get(key) : undefined;
+          if (indices != null && indices.length > 1) {
+            const merged = ctx.data[key];
+            if (merged === undefined || keyExplainsHole(part.fetch, key, merged)) {
+              kept.push(error);
+            }
+            continue;
+          }
+          kept.push(error);
+        }
+        if (!kept.length) {
+          continue;
+        }
+        ctx.errors.push(...kept);
+        for (const error of kept) {
+          const key = error?.path?.[0];
+          if (typeof key !== 'string') {
+            continue;
+          }
+          const merged = ctx.data[key];
+          if (merged != null && typeof merged === 'object') {
+            const existing = (merged as any)[UNPATHED_ERRORS_SYMBOL] as any[] | undefined;
+            (merged as any)[UNPATHED_ERRORS_SYMBOL] = existing?.length
+              ? [...existing, error]
+              : [error];
+          }
+        }
+      }
+    },
+  );
+}
+
+function clusterRootFetches(
+  items: Array<{
+    index: number;
+    node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+  }>,
+): Array<
+  Array<{
+    index: number;
+    node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+  }>
+> {
+  const parent = items.map((_, i) => i);
+  const find = (i: number): number => {
+    let root = i;
+    while (parent[root] !== root) {
+      root = parent[root]!;
+    }
+    let cursor = i;
+    while (parent[cursor] !== root) {
+      const next = parent[cursor]!;
+      parent[cursor] = root;
+      cursor = next;
+    }
+    return root;
+  };
+  const union = (a: number, b: number) => {
+    const pa = find(a);
+    const pb = find(b);
+    if (pa !== pb) {
+      parent[pb] = pa;
+    }
+  };
+  const owner = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    for (const key of rootResponseKeys(items[i]!.node)) {
+      const prev = owner.get(key);
+      if (prev == null) {
+        owner.set(key, i);
+      } else {
+        union(prev, i);
+      }
+    }
+  }
+  const groups = new Map<number, typeof items>();
+  for (let i = 0; i < items.length; i++) {
+    const root = find(i);
+    let list = groups.get(root);
+    if (list == null) {
+      list = [];
+      groups.set(root, list);
+    }
+    list.push(items[i]!);
+  }
+  return [...groups.values()];
+}
+
+/**
  * Continuous dataflow dispatch from `dependsOn` / `completesIds`.
  *
  * Uses the flat plan execution when the node set matches (no Condition).
@@ -343,40 +572,39 @@ export function executeDataflowPlan(
           continue;
         }
 
-        const rootGroups = new Map<
-          string,
-          Array<{
-            index: number;
-            node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
-          }>
-        >();
+        const rootItems: Array<{
+          index: number;
+          node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+        }> = [];
         const rest: Array<{ index: number; node: ExecutableNode }> = [];
         for (const index of flush) {
           const node = nodes[index]!;
-          if (node.kind === 'Fetch') {
-            const key = rootResponseKey(node);
-            if (key != null) {
-              let list = rootGroups.get(key);
-              if (!list) {
-                list = [];
-                rootGroups.set(key, list);
-              }
-              list.push({ index, node });
-              continue;
-            }
+          if (node.kind === 'Fetch' && rootResponseKeys(node).length) {
+            rootItems.push({ index, node });
+            continue;
           }
           rest.push({ index, node });
         }
 
-        for (const group of rootGroups.values()) {
+        for (const group of clusterRootFetches(rootItems)) {
           if (group.length > 1) {
+            const classicSameKey = group.every(
+              item =>
+                rootResponseKey(item.node) != null &&
+                rootResponseKey(item.node) === rootResponseKey(group[0]!.node),
+            );
             track(
               group.map(g => g.index),
               () =>
-                runSameKeyRootFetches(
-                  group.map(g => g.node),
-                  ctx,
-                ),
+                classicSameKey
+                  ? runSameKeyRootFetches(
+                      group.map(g => g.node),
+                      ctx,
+                    )
+                  : runOverlappingRootFetches(
+                      group.map(g => g.node),
+                      ctx,
+                    ),
             );
           } else {
             rest.push(group[0]!);
