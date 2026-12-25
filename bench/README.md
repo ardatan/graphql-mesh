@@ -50,13 +50,17 @@ Sticky values:
 - `Stitching (backbone) / Router QP (node)` when present (higher is better; same 5% floor)
 - planning-large Mesh hop counts per query (lower is better; Mesh hops `<=` Hive Router Rust QP
   fetches, and Mesh hops `<=` base / previous; hops stay strict with no %)
+- planning-large Mesh step counts per query (lower is better; Mesh steps `<=` query planner steps,
+  and Mesh steps `<=` base / previous; steps stay strict with no %)
 - planning-large cold plan time per query: Mesh plan ms, Router QP plan ms, and Mesh/QP (lower Mesh
   plan ms is better). The gate fails when mean Mesh plan ms is more than 5% above the base peer
   (`current > base * 1.05`), or more than 5% above `max(previous, base)` when a previous Bench
   exists (`current > max(previous, base) * 1.05`). A missing peer is skipped. Mesh plan ms above
   Router QP plan ms does not fail the gate.
 
-Hop and plan-time sidecar: `bench/write-planning-large-hops.mts` writes
-`bench/planning-large-hops.json` and `bench/planning-large-plan-times.json`. The plan-time sidecar
-warms the planner, times two cold runs, and stores the mean. Queries are `medium`, `checkout`,
-`order_history`, `search`, and `product_page`. Unit fold-gates assert the same strict hop rule.
+Hop, step, and plan-time sidecar: `bench/write-planning-large-hops.mts` writes
+`bench/planning-large-hops.json` and `bench/planning-large-plan-times.json`. The hops file also
+stores Mesh steps and query planner steps. The plan-time sidecar warms the planner, times two cold
+runs, and stores the mean. Queries are `medium`, `checkout`, `order_history`, `search`, and
+`product_page`. Unit fold-gates assert the same strict hop rule. Unit planning-quality checks assert
+the same strict step rule.

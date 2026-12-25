@@ -6,7 +6,7 @@ import {
   pathSegmentMatchesContextKey,
 } from '../../contextArguments.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
-import { memoFetchFlattenPaths } from '../planCaches.js';
+import { memoFetchFlattenPaths, memoSelectedFieldNames } from '../planCaches.js';
 import { resolveToWriteNeededParentPaths } from '../resolveTo/config.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { addKeyPathsFromContextPath, keySelectionSetsForSubschema } from './dependsOnHelpers.js';
@@ -130,7 +130,13 @@ export function nestedEntityKeyDependsOn(
   }
   const laterPaths = flattenPathsFor(later, planCtx);
   const earlierPaths = flattenPathsFor(earlier, planCtx);
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
+  const provided = new Set(
+    planCtx
+      ? memoSelectedFieldNames(planCtx, earlier, () =>
+          collectSelectedFieldNames(earlier.selectionSet),
+        )
+      : collectSelectedFieldNames(earlier.selectionSet),
+  );
   provided.delete('__typename');
   if (!provided.size) {
     return false;
@@ -313,8 +319,14 @@ export function entityKeyDependsOn(
   if (!keyFields.size) {
     return false;
   }
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
-  const laterSelects = collectSelectedFieldNames(later.selectionSet);
+  const provided = planCtx
+    ? memoSelectedFieldNames(planCtx, earlier, () =>
+        collectSelectedFieldNames(earlier.selectionSet),
+      )
+    : collectSelectedFieldNames(earlier.selectionSet);
+  const laterSelects = planCtx
+    ? memoSelectedFieldNames(planCtx, later, () => collectSelectedFieldNames(later.selectionSet))
+    : collectSelectedFieldNames(later.selectionSet);
   for (const k of keyFields) {
     if (!provided.has(k)) {
       continue;

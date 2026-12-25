@@ -153,6 +153,7 @@ const body = [
   gate.sections.vsBase,
   gate.sections.vsPrevious,
   gate.sections.hopsBlock,
+  gate.sections.stepsBlock,
   gate.sections.planTimesBlock,
   gate.sections.notes,
   '',

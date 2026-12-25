@@ -45,6 +45,7 @@ export function batchAliasFromEntityNode(
     flattenPaths: fetchFlattenPaths(g),
     runIf: g.runIf,
     ...(completesIds.length ? { completesIds: completesIds as string[] } : {}),
+    ...(g.dependsOn?.length ? { dependsOn: g.dependsOn } : {}),
   };
 }
 

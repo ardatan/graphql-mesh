@@ -11,6 +11,7 @@ import type {
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import type { EntityReuseStore } from './execute/entityReuse.js';
+import type { MergeFieldAliasRestore } from './mergeEntry.js';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
 import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
@@ -48,8 +49,19 @@ export interface StitchBatchAlias {
   flattenPaths: PathSegment[][];
   /** Shared merge-arg variable name from argsFromKeys (e.g. `reps`). */
   representationsVariable?: string;
+  /**
+   * Restore map when this alias's merge selection aliased conflicting fields.
+   * Execute renames those subgraph keys back to the client response keys.
+   */
+  fieldAliasRestore?: MergeFieldAliasRestore;
   /** Per-alias `@skip`/`@include` gate; off aliases send no representations. */
   runIf?: StitchRunIf;
+  /**
+   * Ready-set this alias had before a cross-wave fold. Execute ignores it.
+   * A later split uses it when the unioned batch wait would delay a
+   * `@requires` consumer.
+   */
+  dependsOn?: string[];
   /** True when {@link selectionSet} is scalar/enum leaves only. */
   leafOnly?: boolean;
   /** Leaf response keys compiled from {@link selectionSet}. */
@@ -294,6 +306,16 @@ export type PlanDraftNode =
       subschema: Subschema;
       /** Root field nodes write into `data[responseKey]`. */
       rootField?: FieldNode;
+      /**
+       * Same-subgraph root fields fetched in one HTTP call. When set, execute
+       * writes every field. {@link rootField} stays the first field so existing
+       * root checks still see a root Fetch.
+       */
+      rootFields?: FieldNode[];
+      /** Key injects aligned with {@link rootFields}. */
+      rootFieldKeyInjects?: Array<StitchKeyInject[] | undefined>;
+      /** Typename injects aligned with {@link rootFields}. */
+      rootFieldTypenameInjects?: Array<StitchTypenameInject[] | undefined>;
       /**
        * Declaring parent type for `@resolveTo` / local nodes (concrete or
        * interface). Used to filter parents and resolve `{args.*}` defaults.

@@ -147,8 +147,11 @@ export function annotateEntityReuse(root: PlanDraftNode, _planCtx: PlanCtx): Pla
         }
       } else if (src.kind === 'Fetch' && src.rootField) {
         // Root may embed entity fields under flatten path - leaf cover only
-        // when root selectionSet matches entity type fields directly.
-        if (src.selectionSet && selectionCovers(src.selectionSet, needed)) {
+        // when a root selection matches entity type fields directly.
+        const rootSelections = src.rootFields?.length
+          ? src.rootFields.map(field => field.selectionSet)
+          : [src.selectionSet];
+        if (rootSelections.some(selection => selection && selectionCovers(selection, needed))) {
           const srcId = src.id ?? id;
           if (!selfIds.has(srcId)) {
             out.push(srcId);

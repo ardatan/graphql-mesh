@@ -165,35 +165,35 @@ export function planMergedTypeFollowUps(
   // Object / abstract-entry paths: plan once (Set). Re-planning the full client
   // selection after a shallow pass inflated planning-large order_history (+3).
   //
-  // Abstract concrete fan-out (Product -> Book|Toy): track field names. A
-  // shallowed first pass may keep only `... on Toy { price }`; the later
-  // client-field pass must still plan omitted computed leaves (Book.price)
-  // without re-planning fields already covered.
+  // Nested object and abstract concrete fan-out (Product -> Book|Toy): track
+  // field names. A shallowed first pass may drop computed leaves
+  // (`OrderItem.refundableCents`) or keep only `... on Toy { price }`; the later
+  // client-field pass must still plan omitted fields without re-planning fields
+  // already covered.
   const plannedNestedKeys = new Set<string>();
-  const plannedAbstractConcreteFields = new Map<string, Set<string>>();
+  const plannedNestedFields = new Map<string, Set<string>>();
   const nestedKey = (nodeType: string, path: Array<string | number>): string =>
     `${nodeType}::${path.join('\0')}`;
-  const unplannedAbstractFields = (key: string, fields: readonly FieldNode[]): FieldNode[] => {
-    const prev = plannedAbstractConcreteFields.get(key);
+  const unplannedNestedFields = (key: string, fields: readonly FieldNode[]): FieldNode[] => {
+    const prev = plannedNestedFields.get(key);
     const meaningful = fields.filter(f => f.name.value !== '__typename');
     if (!prev) {
       return meaningful;
     }
     return meaningful.filter(f => !prev.has(f.name.value));
   };
-  const markAbstractFields = (key: string, fields: readonly FieldNode[]): void => {
-    let set = plannedAbstractConcreteFields.get(key);
+  const markNestedFields = (key: string, fields: readonly FieldNode[]): void => {
+    let set = plannedNestedFields.get(key);
     if (!set) {
       set = new Set();
-      plannedAbstractConcreteFields.set(key, set);
+      plannedNestedFields.set(key, set);
     }
-    for (const f of fields) {
-      if (f.name.value !== '__typename') {
-        set.add(f.name.value);
+    for (const field of fields) {
+      if (field.name.value !== '__typename') {
+        set.add(field.name.value);
       }
     }
   };
-
   // Leaf fields a producer node already returns under a nested merged path
   // (same-subgraph `parent { name slug }`, or `@provides` externals such as
   // Review.author.displayName). Later nested planning must not re-fetch them.
@@ -394,7 +394,7 @@ export function planMergedTypeFollowUps(
             fragments,
             schema,
           );
-          const toPlan = unplannedAbstractFields(key, forConcrete);
+          const toPlan = unplannedNestedFields(key, forConcrete);
           if (!toPlan.length) {
             continue;
           }
@@ -414,7 +414,7 @@ export function planMergedTypeFollowUps(
             }
           }
           if (childPlan) {
-            markAbstractFields(key, toPlan);
+            markNestedFields(key, toPlan);
             nestedFollowUps.push(childPlan);
           }
         }
@@ -445,7 +445,8 @@ export function planMergedTypeFollowUps(
         continue;
       }
       const key = nestedKey(childTypeName, childPath);
-      if (plannedNestedKeys.has(key)) {
+      const nestedToPlan = unplannedNestedFields(key, nestedFieldNodes);
+      if (!nestedToPlan.length) {
         continue;
       }
       // The subgraph that uniquely owns `fieldNode` already returned its nested
@@ -461,7 +462,7 @@ export function planMergedTypeFollowUps(
           producer,
           fieldNode.name.value,
           childTypeName,
-          nestedFieldNodes,
+          nestedToPlan,
         );
         if (served.size) {
           const prev = servedByProducer.get(key);
@@ -476,9 +477,10 @@ export function planMergedTypeFollowUps(
       }
       const alreadyServed = servedByProducer.get(key);
       const remainingNested = alreadyServed
-        ? nestedFieldNodes.filter(f => f.selectionSet || !alreadyServed.has(f.name.value))
-        : nestedFieldNodes;
+        ? nestedToPlan.filter(f => f.selectionSet || !alreadyServed.has(f.name.value))
+        : nestedToPlan;
       if (!remainingNested.some(f => f.name.value !== '__typename')) {
+        markNestedFields(key, nestedToPlan);
         continue;
       }
       let childPlan: PlanDraftNode | null = null;
@@ -497,7 +499,7 @@ export function planMergedTypeFollowUps(
         }
       }
       if (childPlan) {
-        plannedNestedKeys.add(key);
+        markNestedFields(key, nestedToPlan);
         stages.push(childPlan);
       }
     }

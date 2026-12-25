@@ -198,7 +198,7 @@ describe('bench sticky gate', () => {
       ).toBe(true);
       expect(result.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(true);
       expect(
-        result.regressions.some(r => r.includes('product_page') && r.includes('Hive Router QP')),
+        result.regressions.some(r => r.includes('product_page') && r.includes('Router QP')),
       ).toBe(true);
       expect(result.sections.vsPrevious).toContain('commit `abcdef0`');
       expect(result.sections.vsPrevious).not.toMatch(/\btip\b/i);
@@ -215,7 +215,7 @@ describe('bench sticky gate', () => {
       );
       expect(result.regressions.some(r => r.includes('Stitching / Apollo'))).toBe(false);
       expect(
-        result.regressions.some(r => r.includes('product_page') && r.includes('Hive Router QP')),
+        result.regressions.some(r => r.includes('product_page') && r.includes('Router QP')),
       ).toBe(true);
     });
 
@@ -333,6 +333,103 @@ describe('bench sticky gate', () => {
       );
       expect(result.regressions.filter(r => r.includes('Mesh plan ms'))).toEqual([]);
       expect(result.sections.planTimesBlock).toContain('first Bench on PR');
+    });
+
+    it('fails when Mesh steps exceed the query planner, base, or previous', () => {
+      const withSteps = (meshSteps: number, queryPlannerSteps = 7): StickySnapshot => ({
+        ratios: [{ key: 'Stitching / Apollo (node)', value: 2.0 }],
+        hops: {
+          queries: {
+            product_page: {
+              backbone: 53,
+              hiveRouterRustQp: 53,
+              meshSteps,
+              queryPlannerSteps,
+            },
+          },
+        },
+      });
+      const vsQp = compareStickySnapshots(
+        withSteps(8, 7),
+        { base: withSteps(7), previous: withSteps(7) },
+        refs,
+        '| table |\n',
+      );
+      expect(vsQp.regressions.some(r => r.includes('steps > Router QP'))).toBe(true);
+      expect(vsQp.sections.hopsBlock).toContain('Stitching fetches');
+      expect(vsQp.sections.hopsBlock).toContain('Router QP fetches');
+      expect(vsQp.sections.hopsBlock).toContain('Stitching steps');
+      expect(vsQp.sections.hopsBlock).toContain('Router QP steps');
+      expect(vsQp.sections.hopsBlock).toContain('fetches vs `master`');
+      expect(vsQp.sections.hopsBlock).toContain('fetches vs previous');
+      expect(vsQp.sections.hopsBlock).toContain('steps vs `master`');
+      expect(vsQp.sections.hopsBlock).toContain('steps vs previous');
+      expect(vsQp.sections.stepsBlock).toBe('');
+      expect(vsQp.sections.hopsBlock).not.toContain('### planning-large step counts');
+
+      const vsBase = compareStickySnapshots(
+        withSteps(8, 8),
+        { base: withSteps(7, 8), previous: withSteps(8, 8) },
+        refs,
+        '| table |\n',
+      );
+      expect(vsBase.regressions.some(r => r.includes('steps > master'))).toBe(true);
+
+      const vsPrevious = compareStickySnapshots(
+        withSteps(8, 8),
+        { base: withSteps(8, 8), previous: withSteps(7, 8) },
+        refs,
+        '| table |\n',
+      );
+      expect(vsPrevious.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(true);
+    });
+
+    it('passes step counts that match or beat the query planner and both peers', () => {
+      const snapSteps = (meshSteps: number): StickySnapshot => ({
+        ratios: [{ key: 'Stitching / Apollo (node)', value: 2.0 }],
+        hops: {
+          queries: {
+            product_page: {
+              backbone: 53,
+              hiveRouterRustQp: 53,
+              meshSteps,
+              queryPlannerSteps: 7,
+            },
+          },
+        },
+      });
+      const result = compareStickySnapshots(
+        snapSteps(7),
+        { base: snapSteps(8), previous: snapSteps(7) },
+        refs,
+        '| table |\n',
+      );
+      expect(result.regressions.filter(r => r.includes('steps'))).toEqual([]);
+    });
+
+    it('skips a step peer that has no step result', () => {
+      const current: StickySnapshot = {
+        ratios: [{ key: 'Stitching / Apollo (node)', value: 2.0 }],
+        hops: {
+          queries: {
+            product_page: {
+              backbone: 53,
+              hiveRouterRustQp: 53,
+              meshSteps: 7,
+              queryPlannerSteps: 7,
+            },
+          },
+        },
+      };
+      const missing = compareStickySnapshots(
+        current,
+        { base: snap(2.0, 53), previous: snap(2.0, 53) },
+        refs,
+        '| table |\n',
+      );
+      expect(missing.regressions.filter(r => r.includes('steps'))).toEqual([]);
+      expect(missing.sections.hopsBlock).toContain('no `master` steps');
+      expect(missing.sections.hopsBlock).toContain('no previous steps');
     });
 
     it('notes master fallback in sticky prose', () => {

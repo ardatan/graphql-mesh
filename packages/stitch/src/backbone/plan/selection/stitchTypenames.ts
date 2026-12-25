@@ -70,8 +70,15 @@ function planHasMarkedTypename(
     return root.continue != null && planHasMarkedTypename(root.continue, fragments);
   }
   if (root.kind === 'Fetch') {
-    const selection = root.rootField?.selectionSet ?? root.selectionSet;
-    if (selection != null && selectionHasMarkedTypename(selection, fragments, new Set())) {
+    const selections = root.rootFields?.length
+      ? root.rootFields.map(field => field.selectionSet)
+      : [root.rootField?.selectionSet ?? root.selectionSet];
+    if (
+      selections.some(
+        selection =>
+          selection != null && selectionHasMarkedTypename(selection, fragments, new Set()),
+      )
+    ) {
       return true;
     }
     return root.continue != null && planHasMarkedTypename(root.continue, fragments);
@@ -180,6 +187,9 @@ function stampTypenameInjectsInner(
       stitchTypenameInjects: selection
         ? compileInjects(selection, fragments, new Set())
         : undefined,
+      rootFieldTypenameInjects: root.rootFields?.map(field =>
+        field.selectionSet ? compileInjects(field.selectionSet, fragments, new Set()) : undefined,
+      ),
       continue: root.continue ? stampTypenameInjectsInner(root.continue, fragments) : undefined,
     };
   }

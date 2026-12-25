@@ -564,8 +564,9 @@ describe('variable coercion request errors', () => {
     })) as ExecutionResult;
     expect(result.errors).toBeUndefined();
     expect(result.data).toEqual({ a: 'pong', b: 'pong' });
-    // Gateway coerces $n once. Each subgraph hop coerces the forwarded value again.
-    expect(parses).toBe(3);
+    // Gateway coerces $n once. The two aliases share one subgraph hop, which
+    // coerces the forwarded value again.
+    expect(parses).toBe(2);
   });
 
   test('context params without info do not skip coercion and still return HTTP 400', async () => {

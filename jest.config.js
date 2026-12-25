@@ -37,6 +37,8 @@ const LEAK_EXCLUSIONS = [
   '!**/packages/fusion/composition/tests/connectors.spec.ts',
   // Native @graphql-hive/router-query-planner leaves a CustomGC open handle.
   '!**/packages/federation/tests/backbone/fold-gates.test.ts',
+  '!**/packages/federation/tests/backbone/planning-quality.test.ts',
+  '!**/packages/federation/tests/backbone/planning-runtime.test.ts',
   // Backbone fold-reuse retains process-lifetime handles under detectLeaks.
   '!**/packages/stitch/tests/backbone/fold-reuse.test.ts',
   // Federation optimizations suite retains process-lifetime handles under detectLeaks (gql16 CI).

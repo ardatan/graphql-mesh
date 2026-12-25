@@ -713,6 +713,54 @@ export function mergeEntityIntoParentOne(
 }
 
 /**
+ * True when `existing` already has an own key that `incoming` does not.
+ * A key-only subgraph payload is a subset of the owning subgraph payload.
+ */
+function existingHasKeysMissingFrom(
+  existing: Record<string, any>,
+  incoming: Record<string, any>,
+): boolean {
+  for (const key in existing) {
+    if (!Object.prototype.hasOwnProperty.call(existing, key)) {
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(incoming, key)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * When the incoming root payload adds no fields, keep scalars already written
+ * by a richer earlier payload. The non-owning subgraph can return a shareable
+ * `id` that does not match the entity the owning subgraph resolved.
+ */
+function keepExistingScalarsWhenIncomingAddsNothing(
+  existing: Record<string, any>,
+  incoming: Record<string, any>,
+  merged: Record<string, any>,
+): void {
+  if (!existingHasKeysMissingFrom(existing, incoming)) {
+    return;
+  }
+  for (const key of Object.keys(incoming)) {
+    if (!Object.prototype.hasOwnProperty.call(existing, key)) {
+      continue;
+    }
+    const prior = existing[key];
+    const next = incoming[key];
+    if (prior == null || next == null) {
+      continue;
+    }
+    if (typeof prior === 'object' || typeof next === 'object') {
+      continue;
+    }
+    merged[key] = prior;
+  }
+}
+
+/**
  * Merge Parallel shared-root Fetch results into one object/list. Preserves
  * external-object symbols from the left-hand side when both sides are objects.
  */
@@ -767,6 +815,7 @@ export function mergeRootValues(existing: any, incoming: any): any {
           ...leftMap,
         };
       }
+      keepExistingScalarsWhenIncomingAddsNothing(existing, incoming, merged);
     }
     return merged;
   }

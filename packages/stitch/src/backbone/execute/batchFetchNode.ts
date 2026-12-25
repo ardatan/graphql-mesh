@@ -1,12 +1,23 @@
 import { isInterfaceType, isObjectType, isUnionType, OperationTypeNode } from 'graphql';
 import type { FieldNode, GraphQLInterfaceType, GraphQLSchema } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
-import { getDirectiveExtensions, isDangerousObjectKey } from '@graphql-tools/utils';
-import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import {
+  getDirectiveExtensions,
+  isDangerousObjectKey,
+  relocatedError,
+  type ExecutionRequest,
+  type ExecutionResult,
+} from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
+import {
+  getBatchedMergeEntry,
+  mergeArgsFromKeys,
+  restoreMergeFieldAliases,
+  restoreMergeFieldErrorPath,
+  type MergeFieldAliasRestore,
+} from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
@@ -507,17 +518,41 @@ export function executeBatchFetchNode(
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
-            ctx.errors.push(...result.errors);
+            for (const error of result.errors) {
+              const path = error.path;
+              if (path?.length && path[0] === fieldName && typeof path[1] === 'number') {
+                let restore: MergeFieldAliasRestore | undefined;
+                const index = path[1];
+                for (const item of prepared) {
+                  if (index >= item.keyOffset && index < item.keyOffset + item.keyCount) {
+                    restore = node.aliases[item.aliasIndex]?.fieldAliasRestore;
+                    break;
+                  }
+                }
+                if (restore) {
+                  ctx.errors.push(
+                    relocatedError(error, [
+                      fieldName,
+                      index,
+                      ...restoreMergeFieldErrorPath(path.slice(2), restore),
+                    ]),
+                  );
+                  continue;
+                }
+              }
+              ctx.errors.push(error);
+            }
           }
           let entities = result.data?.[fieldName];
           if (mergeEntry.valuesFromResults != null && entities != null) {
             entities = mergeEntry.valuesFromResults(entities, allKeys);
           }
-          if (!Array.isArray(entities)) {
-            return;
-          }
           for (const prep of prepared) {
             if (!prep.keyCount) {
+              continue;
+            }
+            const aliasMeta = node.aliases[prep.aliasIndex];
+            if (!Array.isArray(entities)) {
               continue;
             }
             for (let i = 0; i < prep.parents.length; i++) {
@@ -543,6 +578,7 @@ export function executeBatchFetchNode(
                 );
                 continue;
               }
+              restoreMergeFieldAliases(entity, aliasMeta?.fieldAliasRestore);
               mergeEntityIntoParent(
                 prep.parents[i]!,
                 entity as Record<string, any>,

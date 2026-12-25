@@ -36,10 +36,13 @@ function collectActivePassthroughRoots(
     if (!evaluateRunIf(node.runIf, gateVars, plan.variableCoercers)) {
       continue;
     }
-    active.push({
-      responseKey: node.rootField.alias?.value ?? node.rootField.name.value,
-      rootField: node.rootField,
-    });
+    const fields = node.rootFields?.length ? node.rootFields : [node.rootField];
+    for (const rootField of fields) {
+      active.push({
+        responseKey: rootField.alias?.value ?? rootField.name.value,
+        rootField,
+      });
+    }
   }
   return active;
 }

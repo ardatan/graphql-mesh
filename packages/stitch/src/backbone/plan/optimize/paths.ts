@@ -40,6 +40,40 @@ export function pathIsPrefix(shorter: PathSegment[], longer: PathSegment[]): boo
   return shorter.every((seg, i) => seg === longer[i]);
 }
 
+/**
+ * Entity dependency edges for path production, keys, and `@requires` only fire
+ * when one flatten path equals the other or is a prefix of it. `@fromContext`
+ * is checked separately because a provider can sit on a sibling path.
+ */
+export function entityPathsRelated(
+  laterPaths: PathSegment[][],
+  earlierPaths: PathSegment[][],
+): boolean {
+  if (laterPaths.length === 1 && earlierPaths.length === 1) {
+    const later = laterPaths[0]!;
+    const earlier = earlierPaths[0]!;
+    return (
+      pathsEqual(later, earlier) || pathIsPrefix(earlier, later) || pathIsPrefix(later, earlier)
+    );
+  }
+  const laterRoots = new Set(laterPaths.map(path => path[0]));
+  if (!earlierPaths.some(path => laterRoots.has(path[0]))) {
+    return false;
+  }
+  for (const later of laterPaths) {
+    for (const earlier of earlierPaths) {
+      if (
+        pathsEqual(later, earlier) ||
+        pathIsPrefix(earlier, later) ||
+        pathIsPrefix(later, earlier)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function flattenSequenceNodes(node: PlanDraftNode): PlanDraftNode[] {
   if (node.kind === 'Sequence') {
     return node.nodes.flatMap(flattenSequenceNodes);

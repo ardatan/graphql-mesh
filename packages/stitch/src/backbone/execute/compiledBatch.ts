@@ -1,11 +1,18 @@
 import { OperationTypeNode } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
-import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import { relocatedError, type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry, mergeArgsFromKeys, type BatchedMergeEntry } from '../mergeEntry.js';
+import {
+  getBatchedMergeEntry,
+  mergeArgsFromKeys,
+  restoreMergeFieldAliases,
+  restoreMergeFieldErrorPath,
+  type BatchedMergeEntry,
+  type MergeFieldAliasRestore,
+} from '../mergeEntry.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
   bindMergeNodeVariables,
@@ -210,7 +217,30 @@ export function executeCompiledBatchFetch(
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       if (result.errors?.length) {
-        ctx.errors.push(...result.errors);
+        for (const error of result.errors) {
+          const path = error.path;
+          if (path?.length && path[0] === fieldName && typeof path[1] === 'number') {
+            let restore: MergeFieldAliasRestore | undefined;
+            const index = path[1];
+            for (const prep of prepared) {
+              if (index >= prep.keyOffset && index < prep.keyOffset + prep.keyCount) {
+                restore = node.aliases[prep.aliasIndex]?.fieldAliasRestore;
+                break;
+              }
+            }
+            if (restore) {
+              ctx.errors.push(
+                relocatedError(error, [
+                  fieldName,
+                  index,
+                  ...restoreMergeFieldErrorPath(path.slice(2), restore),
+                ]),
+              );
+              continue;
+            }
+          }
+          ctx.errors.push(error);
+        }
       }
       let entities = result.data?.[fieldName];
       if (mergeEntry.valuesFromResults != null && entities != null) {
@@ -246,6 +276,7 @@ export function executeCompiledBatchFetch(
             );
             continue;
           }
+          restoreMergeFieldAliases(entity, node.aliases[prep.aliasIndex]?.fieldAliasRestore);
           mergeEntityIntoParent(
             prep.parents[i]!,
             entity as Record<string, any>,
