@@ -8731,7 +8731,7 @@ __metadata:
     change-case: "npm:^4.1.2"
     cosmiconfig: "npm:^10.0.1"
     dotenv: "npm:^18.0.10"
-    get-tsconfig: "npm:^4.14.7"
+    get-tsconfig: "npm:^4.14.8"
     graphql: "npm:17.1.0"
     graphql-import-node: "npm:^0.0.5"
     graphql-tag: "npm:^2.13.0"
@@ -28838,12 +28838,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"get-tsconfig@npm:^4.14.7":
-  version: 4.14.7
-  resolution: "get-tsconfig@npm:4.14.7"
+"get-tsconfig@npm:^4.14.8":
+  version: 4.14.8
+  resolution: "get-tsconfig@npm:4.14.8"
   dependencies:
     resolve-pkg-maps: "npm:^1.0.0"
-  checksum: 10c0/5213830b9ba3b34558144198fd4fc6e96381032ff44091fd3e817ba6ee6b3124f6752bd5b2bd155f715385238e473ee3efbbbf95e764dcd176ad50a81830c380
+  checksum: 10c0/5a1a3e4a56308e3af9566571c0362fbaee81b88724d54b4852193bee2b44d40fa8a9839b376544ecbd77a902f756158a757a23599772699a7dffdfe1ccddcb05
   languageName: node
   linkType: hard
 
