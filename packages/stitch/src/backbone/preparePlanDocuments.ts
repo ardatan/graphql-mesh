@@ -1120,7 +1120,8 @@ function preparePlanDocumentsWithOptions(
     const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);
     const aliases: StitchBatchAlias[] = filteredAliases.map((a, i) => ({
       ...a,
-      representationsVariable: built?.aliasMergeVariables?.[i] ?? mergeVar,
+      representationsVariable: mergeVar,
+      ...(built?.fieldAliasRestores?.[i] ? { fieldAliasRestore: built.fieldAliasRestores[i] } : {}),
     }));
     return {
       ...root,
@@ -1128,7 +1129,6 @@ function preparePlanDocumentsWithOptions(
       document: built?.document,
       variableNames: built?.clientVariableNames,
       mergeVariableName: built?.mergeVariableName,
-      ...(built?.aliasMergeVariables ? { aliasedMergeFields: true } : {}),
     };
   }
   return root;

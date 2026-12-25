@@ -11,6 +11,7 @@ import type {
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import type { EntityReuseStore } from './execute/entityReuse.js';
+import type { MergeFieldAliasRestore } from './mergeEntry.js';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
 import type { QueryPlanVariableCoercers } from './plan/variableCoercers.js';
@@ -48,6 +49,11 @@ export interface StitchBatchAlias {
   flattenPaths: PathSegment[][];
   /** Shared merge-arg variable name from argsFromKeys (e.g. `reps`). */
   representationsVariable?: string;
+  /**
+   * Restore map when this alias's merge selection aliased conflicting fields.
+   * Execute renames those subgraph keys back to the client response keys.
+   */
+  fieldAliasRestore?: MergeFieldAliasRestore;
   /** Per-alias `@skip`/`@include` gate; off aliases send no representations. */
   runIf?: StitchRunIf;
   /**
@@ -522,11 +528,6 @@ export type PlanDraftNode =
        * May differ from the GraphQL argument name on collision.
        */
       mergeVariableName?: string;
-      /**
-       * Document aliases one merge field per BatchFetch alias (`_e0`, `_e1`).
-       * Execute binds each alias's representations to its own variable.
-       */
-      aliasedMergeFields?: boolean;
       /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];

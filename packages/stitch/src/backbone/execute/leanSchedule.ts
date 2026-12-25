@@ -37,6 +37,8 @@ import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingIn
 import {
   getBatchedMergeEntry as getBatchedMergeEntryImport,
   mergeArgsFromKeys as mergeArgsFromKeysImport,
+  restoreMergeFieldAliases as restoreMergeFieldAliasesImport,
+  restoreMergeFieldErrorPath as restoreMergeFieldErrorPathImport,
 } from '../mergeEntry.js';
 import { parentWithStitchKeysAsFields as parentWithStitchKeysAsFieldsImport } from '../stitchKeyAlias.js';
 import type {
@@ -386,7 +388,6 @@ export function nodeUsesThinRunner(node: QueryPlanNode, ctx: BackboneExecutionCo
   if (node.kind === 'BatchFetch') {
     if (node.runIf != null) return false;
     if (node.resolveToBatch != null) return false;
-    if (node.aliasedMergeFields) return false;
     if ((node as { continue?: unknown }).continue != null) return false;
     if (node.contextArguments != null) return false;
     if (node.parentTypeGuard != null || node.ancestorTypeGuards != null) return false;
@@ -566,6 +567,10 @@ type ThinBatchPrep = {
   keyOffset: number;
   selectionSet: SelectionSetNode;
   leafKeySelection: Extract<QueryPlanNode, { kind: 'Fetch' }>['leafKeySelection'];
+  fieldAliasRestore?: Extract<
+    QueryPlanNode,
+    { kind: 'BatchFetch' }
+  >['aliases'][number]['fieldAliasRestore'];
 };
 
 function ensurePrepPathMap(ctx: BackboneExecutionContext, prep: ThinBatchPrep): void {
@@ -685,7 +690,12 @@ function remapThinBatchErrors(
                 );
                 keyIndicesWithLeafErrors.add(absKeyIdx);
               } else {
-                ctx.errors.push(relocatedError(error, [...gatewayPrefix, ...path.slice(2)]));
+                ctx.errors.push(
+                  relocatedError(error, [
+                    ...gatewayPrefix,
+                    ...restoreMergeFieldErrorPathImport(path.slice(2), prep.fieldAliasRestore),
+                  ]),
+                );
               }
             }
             remapped = true;
@@ -1125,6 +1135,7 @@ function runBatchFetch(
             keyOffset: prep.keyOffset,
             selectionSet: prep.alias.selectionSet,
             leafKeySelection: prep.alias.leafKeySelection,
+            fieldAliasRestore: prep.alias.fieldAliasRestore,
           })),
           keyIndicesWithLeafErrors,
           applied.rawToKeyIndices,
@@ -1180,6 +1191,7 @@ function runBatchFetch(
             );
             continue;
           }
+          restoreMergeFieldAliasesImport(entity, prep.alias.fieldAliasRestore);
           stampStitchTypenamesFromInjects(entity, prep.alias.stitchTypenameInjects, ctx.schema);
           if (ctx.leanWire === true) {
             leanAssignEntityFields(parent, entity);

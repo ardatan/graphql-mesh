@@ -1,12 +1,23 @@
 import { isInterfaceType, isObjectType, isUnionType, OperationTypeNode } from 'graphql';
 import type { FieldNode, GraphQLInterfaceType, GraphQLSchema } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
-import { getDirectiveExtensions, isDangerousObjectKey } from '@graphql-tools/utils';
-import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
+import {
+  getDirectiveExtensions,
+  isDangerousObjectKey,
+  relocatedError,
+  type ExecutionRequest,
+  type ExecutionResult,
+} from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
+import {
+  getBatchedMergeEntry,
+  mergeArgsFromKeys,
+  restoreMergeFieldAliases,
+  restoreMergeFieldErrorPath,
+  type MergeFieldAliasRestore,
+} from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
@@ -280,35 +291,6 @@ export function bindMergeNodeVariables(
   return variables;
 }
 
-function bindAliasedMergeVariables(
-  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
-  prepared: readonly BatchAliasPrep[],
-  allKeys: readonly any[],
-  mergeEntry: NonNullable<ReturnType<typeof getBatchedMergeEntry>>,
-  ctx: BackboneExecutionContext,
-): Record<string, any> {
-  const variables: Record<string, any> = Object.create(null);
-  for (const prep of prepared) {
-    const alias = node.aliases[prep.aliasIndex];
-    const varName = alias?.representationsVariable;
-    if (!varName) {
-      continue;
-    }
-    const keys = allKeys.slice(prep.keyOffset, prep.keyOffset + prep.keyCount);
-    const mergeArgs = mergeArgsFromKeys(mergeEntry, keys, node.subschema.schema);
-    const argNames = Object.keys(mergeArgs);
-    variables[varName] = argNames.length === 1 ? mergeArgs[argNames[0]!] : mergeArgs;
-  }
-  if (node.variableNames?.length) {
-    ensureUsedVariableValues(node.variableNames, ctx.variableValues, ctx.variableCoercers);
-    const clientVars = pickClientVariables(node.variableNames, ctx);
-    if (clientVars != null) {
-      Object.assign(variables, clientVars);
-    }
-  }
-  return variables;
-}
-
 /**
  * Multi-type BatchFetch - one prebuilt merge-field document with inline
  * fragments for every alias, one subgraph HTTP round-trip, then slice the
@@ -514,14 +496,12 @@ export function executeBatchFetchNode(
         return;
       }
       const fieldName = mergeEntry.fieldName;
-      const variables = node.aliasedMergeFields
-        ? bindAliasedMergeVariables(node, prepared, allKeys, mergeEntry, ctx)
-        : bindMergeNodeVariables(
-            mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
-            node.variableNames,
-            ctx,
-            node.mergeVariableName,
-          );
+      const variables = bindMergeNodeVariables(
+        mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
+        node.variableNames,
+        ctx,
+        node.mergeVariableName,
+      );
       const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
       return handleMaybePromise(
         () =>
@@ -538,19 +518,38 @@ export function executeBatchFetchNode(
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
           if (result.errors?.length) {
-            ctx.errors.push(...result.errors);
+            for (const error of result.errors) {
+              const path = error.path;
+              if (path?.length && path[0] === fieldName && typeof path[1] === 'number') {
+                let restore: MergeFieldAliasRestore | undefined;
+                const index = path[1];
+                for (const item of prepared) {
+                  if (index >= item.keyOffset && index < item.keyOffset + item.keyCount) {
+                    restore = node.aliases[item.aliasIndex]?.fieldAliasRestore;
+                    break;
+                  }
+                }
+                if (restore) {
+                  ctx.errors.push(
+                    relocatedError(error, [
+                      fieldName,
+                      index,
+                      ...restoreMergeFieldErrorPath(path.slice(2), restore),
+                    ]),
+                  );
+                  continue;
+                }
+              }
+              ctx.errors.push(error);
+            }
           }
           for (const prep of prepared) {
             if (!prep.keyCount) {
               continue;
             }
             const aliasMeta = node.aliases[prep.aliasIndex];
-            let entities = node.aliasedMergeFields
-              ? result.data?.[aliasMeta?.alias ?? '']
-              : result.data?.[fieldName];
-            const keys = node.aliasedMergeFields
-              ? allKeys.slice(prep.keyOffset, prep.keyOffset + prep.keyCount)
-              : allKeys;
+            let entities = result.data?.[fieldName];
+            const keys = allKeys;
             if (mergeEntry.valuesFromResults != null && entities != null) {
               entities = mergeEntry.valuesFromResults(entities, keys);
             }
@@ -562,7 +561,7 @@ export function executeBatchFetchNode(
               if (ki < 0) {
                 continue;
               }
-              const entity = entities[node.aliasedMergeFields ? ki : prep.keyOffset + ki];
+              const entity = entities[prep.keyOffset + ki];
               if (entity instanceof Error) {
                 ctx.errors.push(entity);
                 continue;
@@ -580,6 +579,7 @@ export function executeBatchFetchNode(
                 );
                 continue;
               }
+              restoreMergeFieldAliases(entity, aliasMeta?.fieldAliasRestore);
               mergeEntityIntoParent(
                 prep.parents[i]!,
                 entity as Record<string, any>,
