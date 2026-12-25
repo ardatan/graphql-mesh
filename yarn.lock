@@ -14258,7 +14258,7 @@ __metadata:
     graphql-yoga: "npm:^6.1.1"
     json-bigint-patch: "npm:0.0.9"
     json-machete: "npm:^0.98.2"
-    openapi-types: "npm:^13.0.1"
+    openapi-types: "npm:^13.1.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -36749,10 +36749,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"openapi-types@npm:^13.0.1":
-  version: 13.0.1
-  resolution: "openapi-types@npm:13.0.1"
-  checksum: 10c0/8e1b64aa40e9aa56e12b5646a1e6bf038d22676f6d57d9b0e23b9aad834c19f73102a898294469a435db35dffa16a319b5aae6cc80e26290b429fcf515c01ddd
+"openapi-types@npm:^13.1.1":
+  version: 13.1.1
+  resolution: "openapi-types@npm:13.1.1"
+  checksum: 10c0/ebac09408d91d173f9aa81ffafe2163ac6a58f5d206867e15a7ad4e35ccbb0afc2a2c864c3adc77b6f1cf3f7cdb1ae482d602d6db2bdf2f6f67efce7439edf3d
   languageName: node
   linkType: hard
 
