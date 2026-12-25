@@ -1231,9 +1231,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@aws-sdk/credential-providers@npm:^3.1190.0":
-  version: 3.1194.0
-  resolution: "@aws-sdk/credential-providers@npm:3.1194.0"
+"@aws-sdk/credential-providers@npm:^3.1195.0":
+  version: 3.1195.0
+  resolution: "@aws-sdk/credential-providers@npm:3.1195.0"
   dependencies:
     "@aws-sdk/core": "npm:^3.982.2"
     "@aws-sdk/credential-provider-cognito-identity": "npm:^3.973.2"
@@ -1251,7 +1251,7 @@ __metadata:
     "@smithy/credential-provider-imds": "npm:^4.6.0"
     "@smithy/types": "npm:^4.21.0"
     tslib: "npm:^2.6.2"
-  checksum: 10c0/7e4ff36109e4dc31d9969b4d267bba48f8578950b01c2af986a72b238b1810b98d04dd3e60f9455e9b8bfe2dcebcef79692cd46251c562e1dca6a56aa4ae4270
+  checksum: 10c0/e72e0373f283f13e1d082206adbd494b8b2e8466bba31a17a18d811c7525f9151370fe9df62e0df91984b58051301ff816e30a0390762bc7183657361d72991f
   languageName: node
   linkType: hard
 
@@ -8637,7 +8637,7 @@ __metadata:
   resolution: "@graphql-mesh/cache-redis@workspace:packages/cache/redis"
   dependencies:
     "@aws-crypto/sha256-js": "npm:^6.0.1"
-    "@aws-sdk/credential-providers": "npm:^3.1190.0"
+    "@aws-sdk/credential-providers": "npm:^3.1195.0"
     "@aws-sdk/util-format-url": "npm:^3.972.65"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"

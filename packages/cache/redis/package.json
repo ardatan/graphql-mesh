@@ -70,7 +70,7 @@
   },
   "devDependencies": {
     "@aws-crypto/sha256-js": "^6.0.1",
-    "@aws-sdk/credential-providers": "^3.1190.0",
+    "@aws-sdk/credential-providers": "^3.1195.0",
     "@aws-sdk/util-format-url": "^3.972.65",
     "@smithy/protocol-http": "^5.6.2",
     "@smithy/signature-v4": "^5.7.6",
