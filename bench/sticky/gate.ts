@@ -3,7 +3,8 @@
  * base Bench snapshot or the previous successful Bench run on the same PR
  * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
  * Mesh <= base / previous; no hop %). Step counts stay strict the same way
- * against query planner steps and base / previous. Cold plan time may rise up to 5% vs
+ * against query planner steps and base / previous, in the same sticky table.
+ * Cold plan time may rise up to 5% vs
  * base (`current > base * 1.05` fails), and vs `max(previous, base)` when a
  * previous Bench exists. A missing peer is skipped. Plan time is not gated
  * against the other planner.
@@ -424,23 +425,24 @@ export function compareStickySnapshots(
     }
   }
 
-  // --- hops ---
+  // --- hops and steps, one row per query ---
   const hopLines: string[] = [];
   if (current.hops?.queries) {
+    let anySteps = false;
     hopLines.push(
       '',
-      '### planning-large hop counts',
+      '### planning-large hop and step counts',
       '',
-      `| Query | Mesh hops | Hive Router QP | vs \`${baseBranch}\` | vs previous |`,
-      '|---|---:|---:|---:|---:|',
+      `| Query | Mesh hops | Query planner hops | Mesh steps | Query planner steps | hops vs \`${baseBranch}\` | hops vs previous | steps vs \`${baseBranch}\` | steps vs previous |`,
+      '|---|---:|---:|---:|---:|---:|---:|---:|---:|',
     );
     for (const [name, row] of Object.entries(current.hops.queries)) {
       const backbone = row.backbone;
       const hive = row.hiveRouterRustQp;
       const baseHop = peers.base?.hops?.queries?.[name]?.backbone;
       const prevHop = peers.previous?.hops?.queries?.[name]?.backbone;
-      let vsBase = '—';
-      let vsPrev = '—';
+      let hopsVsBase = '—';
+      let hopsVsPrev = '—';
       let hopBad = false;
 
       if (hopsExceedQp(backbone, hive)) {
@@ -449,28 +451,75 @@ export function compareStickySnapshots(
       }
       if (isFiniteNumber(baseHop)) {
         const d = backbone - baseHop;
-        vsBase = `${backbone} vs ${baseHop} (${d >= 0 ? '+' : ''}${d})`;
+        hopsVsBase = `${backbone} vs ${baseHop} (${d >= 0 ? '+' : ''}${d})`;
         if (hopsRegressed(backbone, baseHop)) {
           hopBad = true;
           regressions.push(`${name}: Mesh ${backbone} hops > ${baseBranch} ${baseHop} (+${d})`);
         }
       } else if (isFiniteNumber(backbone)) {
-        vsBase = `${backbone} (no \`${baseBranch}\` hops)`;
+        hopsVsBase = `${backbone} (no \`${baseBranch}\` hops)`;
       }
       if (isFiniteNumber(prevHop) && !refs.firstCommit) {
         const d = backbone - prevHop;
-        vsPrev = `${backbone} vs ${prevHop} (${d >= 0 ? '+' : ''}${d})`;
+        hopsVsPrev = `${backbone} vs ${prevHop} (${d >= 0 ? '+' : ''}${d})`;
         if (hopsRegressed(backbone, prevHop)) {
           hopBad = true;
           regressions.push(`${name}: Mesh ${backbone} hops > ${prevLabel} ${prevHop} (+${d})`);
         }
       } else if (refs.firstCommit) {
-        vsPrev = 'first Bench on PR';
+        hopsVsPrev = 'first Bench on PR';
       } else if (isFiniteNumber(backbone)) {
-        vsPrev = `${backbone} (no previous hops)`;
+        hopsVsPrev = `${backbone} (no previous hops)`;
       }
+
+      const meshSteps = row.meshSteps;
+      const qpSteps = row.queryPlannerSteps;
+      const hasSteps = isFiniteNumber(meshSteps) && isFiniteNumber(qpSteps);
+      let meshStepsCell = '—';
+      let qpStepsCell = '—';
+      let stepsVsBase = '—';
+      let stepsVsPrev = '—';
+      let stepBad = false;
+      if (hasSteps) {
+        anySteps = true;
+        meshStepsCell = String(meshSteps);
+        qpStepsCell = String(qpSteps);
+        const baseSteps = peers.base?.hops?.queries?.[name]?.meshSteps;
+        const prevSteps = peers.previous?.hops?.queries?.[name]?.meshSteps;
+        if (hopsExceedQp(meshSteps, qpSteps)) {
+          stepBad = true;
+          regressions.push(`${name}: Mesh ${meshSteps} steps > query planner ${qpSteps}`);
+        }
+        if (isFiniteNumber(baseSteps)) {
+          const d = meshSteps - baseSteps;
+          stepsVsBase = `${meshSteps} vs ${baseSteps} (${d >= 0 ? '+' : ''}${d})`;
+          if (hopsRegressed(meshSteps, baseSteps)) {
+            stepBad = true;
+            regressions.push(
+              `${name}: Mesh ${meshSteps} steps > ${baseBranch} ${baseSteps} (+${d})`,
+            );
+          }
+        } else {
+          stepsVsBase = `${meshSteps} (no \`${baseBranch}\` steps)`;
+        }
+        if (isFiniteNumber(prevSteps) && !refs.firstCommit) {
+          const d = meshSteps - prevSteps;
+          stepsVsPrev = `${meshSteps} vs ${prevSteps} (${d >= 0 ? '+' : ''}${d})`;
+          if (hopsRegressed(meshSteps, prevSteps)) {
+            stepBad = true;
+            regressions.push(
+              `${name}: Mesh ${meshSteps} steps > ${prevLabel} ${prevSteps} (+${d})`,
+            );
+          }
+        } else if (refs.firstCommit) {
+          stepsVsPrev = 'first Bench on PR';
+        } else {
+          stepsVsPrev = `${meshSteps} (no previous steps)`;
+        }
+      }
+
       hopLines.push(
-        `| \`${name}\` | ${backbone} | ${hive} | ${vsBase} | ${vsPrev}${hopBad ? ' ❌' : ''} |`,
+        `| \`${name}\` | ${backbone}${hopBad ? ' ❌' : ''} | ${hive} | ${meshStepsCell}${stepBad ? ' ❌' : ''} | ${qpStepsCell} | ${hopsVsBase} | ${hopsVsPrev} | ${stepsVsBase} | ${stepsVsPrev} |`,
       );
     }
     if (isFiniteNumber(current.hops.maxRatio)) {
@@ -483,67 +532,8 @@ export function compareStickySnapshots(
       '',
       `_Hop gate: Mesh hops <= Hive Router QP, and Mesh hops <= \`${baseBranch}\` and previous commit (strict; no hop %)._`,
     );
-  }
-
-  // --- steps ---
-  const stepLines: string[] = [];
-  if (current.hops?.queries) {
-    const stepQueries = Object.entries(current.hops.queries).filter(
-      ([, row]) => isFiniteNumber(row.meshSteps) && isFiniteNumber(row.queryPlannerSteps),
-    );
-    if (stepQueries.length) {
-      stepLines.push(
-        '',
-        '### planning-large step counts',
-        '',
-        `| Query | Mesh steps | Query planner steps | vs \`${baseBranch}\` | vs previous |`,
-        '|---|---:|---:|---:|---:|',
-      );
-      for (const [name, row] of stepQueries) {
-        const meshSteps = row.meshSteps!;
-        const qpSteps = row.queryPlannerSteps!;
-        const baseSteps = peers.base?.hops?.queries?.[name]?.meshSteps;
-        const prevSteps = peers.previous?.hops?.queries?.[name]?.meshSteps;
-        let vsBase = '—';
-        let vsPrev = '—';
-        let stepBad = false;
-
-        if (hopsExceedQp(meshSteps, qpSteps)) {
-          stepBad = true;
-          regressions.push(`${name}: Mesh ${meshSteps} steps > query planner ${qpSteps}`);
-        }
-        if (isFiniteNumber(baseSteps)) {
-          const d = meshSteps - baseSteps;
-          vsBase = `${meshSteps} vs ${baseSteps} (${d >= 0 ? '+' : ''}${d})`;
-          if (hopsRegressed(meshSteps, baseSteps)) {
-            stepBad = true;
-            regressions.push(
-              `${name}: Mesh ${meshSteps} steps > ${baseBranch} ${baseSteps} (+${d})`,
-            );
-          }
-        } else if (isFiniteNumber(meshSteps)) {
-          vsBase = `${meshSteps} (no \`${baseBranch}\` steps)`;
-        }
-        if (isFiniteNumber(prevSteps) && !refs.firstCommit) {
-          const d = meshSteps - prevSteps;
-          vsPrev = `${meshSteps} vs ${prevSteps} (${d >= 0 ? '+' : ''}${d})`;
-          if (hopsRegressed(meshSteps, prevSteps)) {
-            stepBad = true;
-            regressions.push(
-              `${name}: Mesh ${meshSteps} steps > ${prevLabel} ${prevSteps} (+${d})`,
-            );
-          }
-        } else if (refs.firstCommit) {
-          vsPrev = 'first Bench on PR';
-        } else if (isFiniteNumber(meshSteps)) {
-          vsPrev = `${meshSteps} (no previous steps)`;
-        }
-        stepLines.push(
-          `| \`${name}\` | ${meshSteps} | ${qpSteps} | ${vsBase} | ${vsPrev}${stepBad ? ' ❌' : ''} |`,
-        );
-      }
-      stepLines.push(
-        '',
+    if (anySteps) {
+      hopLines.push(
         `_Step gate: Mesh steps <= query planner steps, and Mesh steps <= \`${baseBranch}\` and previous commit (strict; no step %)._`,
       );
     }
@@ -675,7 +665,7 @@ export function compareStickySnapshots(
       vsBase,
       vsPrevious,
       hopsBlock: hopLines.join('\n'),
-      stepsBlock: stepLines.join('\n'),
+      stepsBlock: '',
       planTimesBlock: planTimeLines.join('\n'),
       notes: notes.join(''),
     },

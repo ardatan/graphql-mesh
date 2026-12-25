@@ -356,10 +356,16 @@ describe('bench sticky gate', () => {
         '| table |\n',
       );
       expect(vsQp.regressions.some(r => r.includes('steps > query planner'))).toBe(true);
-      expect(vsQp.sections.stepsBlock).toContain('Mesh steps');
-      expect(vsQp.sections.stepsBlock).toContain('Query planner steps');
-      expect(vsQp.sections.stepsBlock).toContain('vs `master`');
-      expect(vsQp.sections.stepsBlock).toContain('vs previous');
+      expect(vsQp.sections.hopsBlock).toContain('Mesh hops');
+      expect(vsQp.sections.hopsBlock).toContain('Query planner hops');
+      expect(vsQp.sections.hopsBlock).toContain('Mesh steps');
+      expect(vsQp.sections.hopsBlock).toContain('Query planner steps');
+      expect(vsQp.sections.hopsBlock).toContain('hops vs `master`');
+      expect(vsQp.sections.hopsBlock).toContain('hops vs previous');
+      expect(vsQp.sections.hopsBlock).toContain('steps vs `master`');
+      expect(vsQp.sections.hopsBlock).toContain('steps vs previous');
+      expect(vsQp.sections.stepsBlock).toBe('');
+      expect(vsQp.sections.hopsBlock).not.toContain('### planning-large step counts');
 
       const vsBase = compareStickySnapshots(
         withSteps(8, 8),
@@ -422,8 +428,8 @@ describe('bench sticky gate', () => {
         '| table |\n',
       );
       expect(missing.regressions.filter(r => r.includes('steps'))).toEqual([]);
-      expect(missing.sections.stepsBlock).toContain('no `master` steps');
-      expect(missing.sections.stepsBlock).toContain('no previous steps');
+      expect(missing.sections.hopsBlock).toContain('no `master` steps');
+      expect(missing.sections.hopsBlock).toContain('no previous steps');
     });
 
     it('notes master fallback in sticky prose', () => {
