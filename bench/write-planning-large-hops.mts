@@ -85,18 +85,18 @@ function meanMs(values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-function countBackboneHttp(plan: ReturnType<typeof buildQueryPlan>): number {
+function countBackboneHops(plan: ReturnType<typeof buildQueryPlan>): number {
   return plan.plan.nodes.filter(node => node.kind === 'Fetch' || node.kind === 'BatchFetch').length;
 }
 
 /** Longest dependsOn chain over Fetch and BatchFetch nodes. */
 function meshPlanSteps(plan: ReturnType<typeof buildQueryPlan>): number {
-  const http = plan.plan.nodes.filter(
+  const hops = plan.plan.nodes.filter(
     (node): node is Extract<QueryPlanNode, { kind: 'Fetch' | 'BatchFetch' }> =>
       node.kind === 'Fetch' || node.kind === 'BatchFetch',
   );
-  const byId = new Map<string, (typeof http)[number]>();
-  for (const node of http) {
+  const byId = new Map<string, (typeof hops)[number]>();
+  for (const node of hops) {
     if (node.id) {
       byId.set(node.id, node);
     }
@@ -124,7 +124,7 @@ function meshPlanSteps(plan: ReturnType<typeof buildQueryPlan>): number {
     return depth;
   };
   let steps = 0;
-  for (const node of http) {
+  for (const node of hops) {
     if (node.id) {
       steps = Math.max(steps, depthOf(node.id, new Set()));
     }
@@ -207,7 +207,7 @@ for (const { name, source } of PLAN_TIME_QUERIES) {
     routerQpRuns,
   };
   if (name !== 'medium' && lastPlan && lastQpPlan) {
-    const backbone = countBackboneHttp(lastPlan);
+    const backbone = countBackboneHops(lastPlan);
     const hiveRouterRustQpFetches = countHiveRouterRustQueryPlannerFetches(lastQpPlan);
     const qpQuality: QpPlanQuality = qpPlanQuality(lastQpPlan);
     queries[name] = {
@@ -242,7 +242,7 @@ writeFileSync(OUT_PLAN_TIMES, JSON.stringify(planTimePayload, null, 2));
 console.log(`wrote ${OUT}`);
 for (const [name, row] of Object.entries(hopQueries)) {
   console.log(
-    `  ${name}: Mesh ${row.backbone} hops / ${row.meshSteps} steps, query planner ${row.hiveRouterRustQp} hops / ${row.queryPlannerSteps} steps`,
+    `  ${name}: Stitching ${row.backbone} fetches / ${row.meshSteps} steps, Router QP ${row.hiveRouterRustQp} fetches / ${row.queryPlannerSteps} steps`,
   );
 }
 console.log(`wrote ${OUT_PLAN_TIMES}`);

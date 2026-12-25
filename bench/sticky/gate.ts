@@ -1,9 +1,9 @@
 /**
  * Pure sticky Bench gate: Mesh sticky Hz ratios may drop up to 5% vs the PR
  * base Bench snapshot or the previous successful Bench run on the same PR
- * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
- * Mesh <= base / previous; no hop %). Step counts stay strict the same way
- * against query planner steps and base / previous, in the same sticky table.
+ * (`current >= reference * 0.95`). Fetch counts stay strict (Stitching <= Router QP
+ * and Stitching <= base / previous; no fetch %). Step counts stay strict the same way
+ * against Router QP steps and base / previous, in the same sticky table.
  * Cold plan time may rise up to 5% vs
  * base (`current > base * 1.05` fails), and vs `max(previous, base)` when a
  * previous Bench exists. A missing peer is skipped. Plan time is not gated
@@ -431,9 +431,9 @@ export function compareStickySnapshots(
     let anySteps = false;
     hopLines.push(
       '',
-      '### planning-large hop and step counts',
+      '### planning-large fetch and step counts',
       '',
-      `| Query | Mesh hops | Query planner hops | Mesh steps | Query planner steps | hops vs \`${baseBranch}\` | hops vs previous | steps vs \`${baseBranch}\` | steps vs previous |`,
+      `| Query | Stitching fetches | Router QP fetches | Stitching steps | Router QP steps | fetches vs \`${baseBranch}\` | fetches vs previous | steps vs \`${baseBranch}\` | steps vs previous |`,
       '|---|---:|---:|---:|---:|---:|---:|---:|---:|',
     );
     for (const [name, row] of Object.entries(current.hops.queries)) {
@@ -447,29 +447,33 @@ export function compareStickySnapshots(
 
       if (hopsExceedQp(backbone, hive)) {
         hopBad = true;
-        regressions.push(`${name}: Mesh ${backbone} hops > Hive Router QP ${hive}`);
+        regressions.push(`${name}: Stitching ${backbone} fetches > Router QP ${hive}`);
       }
       if (isFiniteNumber(baseHop)) {
         const d = backbone - baseHop;
         hopsVsBase = `${backbone} vs ${baseHop} (${d >= 0 ? '+' : ''}${d})`;
         if (hopsRegressed(backbone, baseHop)) {
           hopBad = true;
-          regressions.push(`${name}: Mesh ${backbone} hops > ${baseBranch} ${baseHop} (+${d})`);
+          regressions.push(
+            `${name}: Stitching ${backbone} fetches > ${baseBranch} ${baseHop} (+${d})`,
+          );
         }
       } else if (isFiniteNumber(backbone)) {
-        hopsVsBase = `${backbone} (no \`${baseBranch}\` hops)`;
+        hopsVsBase = `${backbone} (no \`${baseBranch}\` fetches)`;
       }
       if (isFiniteNumber(prevHop) && !refs.firstCommit) {
         const d = backbone - prevHop;
         hopsVsPrev = `${backbone} vs ${prevHop} (${d >= 0 ? '+' : ''}${d})`;
         if (hopsRegressed(backbone, prevHop)) {
           hopBad = true;
-          regressions.push(`${name}: Mesh ${backbone} hops > ${prevLabel} ${prevHop} (+${d})`);
+          regressions.push(
+            `${name}: Stitching ${backbone} fetches > ${prevLabel} ${prevHop} (+${d})`,
+          );
         }
       } else if (refs.firstCommit) {
         hopsVsPrev = 'first Bench on PR';
       } else if (isFiniteNumber(backbone)) {
-        hopsVsPrev = `${backbone} (no previous hops)`;
+        hopsVsPrev = `${backbone} (no previous fetches)`;
       }
 
       const meshSteps = row.meshSteps;
@@ -488,7 +492,7 @@ export function compareStickySnapshots(
         const prevSteps = peers.previous?.hops?.queries?.[name]?.meshSteps;
         if (hopsExceedQp(meshSteps, qpSteps)) {
           stepBad = true;
-          regressions.push(`${name}: Mesh ${meshSteps} steps > query planner ${qpSteps}`);
+          regressions.push(`${name}: Stitching ${meshSteps} steps > Router QP ${qpSteps}`);
         }
         if (isFiniteNumber(baseSteps)) {
           const d = meshSteps - baseSteps;
@@ -496,7 +500,7 @@ export function compareStickySnapshots(
           if (hopsRegressed(meshSteps, baseSteps)) {
             stepBad = true;
             regressions.push(
-              `${name}: Mesh ${meshSteps} steps > ${baseBranch} ${baseSteps} (+${d})`,
+              `${name}: Stitching ${meshSteps} steps > ${baseBranch} ${baseSteps} (+${d})`,
             );
           }
         } else {
@@ -508,7 +512,7 @@ export function compareStickySnapshots(
           if (hopsRegressed(meshSteps, prevSteps)) {
             stepBad = true;
             regressions.push(
-              `${name}: Mesh ${meshSteps} steps > ${prevLabel} ${prevSteps} (+${d})`,
+              `${name}: Stitching ${meshSteps} steps > ${prevLabel} ${prevSteps} (+${d})`,
             );
           }
         } else if (refs.firstCommit) {
@@ -525,16 +529,16 @@ export function compareStickySnapshots(
     if (isFiniteNumber(current.hops.maxRatio)) {
       hopLines.push(
         '',
-        `**max Mesh/Hive Router QP hop ratio:** **${current.hops.maxRatio.toFixed(2)}×**`,
+        `**max Stitching/Router QP fetch ratio:** **${current.hops.maxRatio.toFixed(2)}×**`,
       );
     }
     hopLines.push(
       '',
-      `_Hop gate: Mesh hops <= Hive Router QP, and Mesh hops <= \`${baseBranch}\` and previous commit (strict; no hop %)._`,
+      `_Fetch gate: Stitching fetches <= Router QP fetches, and Stitching fetches <= \`${baseBranch}\` and previous commit (strict; no fetch %)._`,
     );
     if (anySteps) {
       hopLines.push(
-        `_Step gate: Mesh steps <= query planner steps, and Mesh steps <= \`${baseBranch}\` and previous commit (strict; no step %)._`,
+        `_Step gate: Stitching steps <= Router QP steps, and Stitching steps <= \`${baseBranch}\` and previous commit (strict; no step %)._`,
       );
     }
   }

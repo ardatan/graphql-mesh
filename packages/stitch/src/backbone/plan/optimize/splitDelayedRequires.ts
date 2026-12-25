@@ -4,7 +4,7 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectRequiresDeps } from './dependsOnCore.js';
 import { collectSelectedFieldNames } from './requires.js';
 
-type HttpNode = Extract<PlanDraftNode, { kind: 'Fetch' | 'BatchFetch' }>;
+type HopNode = Extract<PlanDraftNode, { kind: 'Fetch' | 'BatchFetch' }>;
 
 function depsKey(deps: readonly string[] | undefined): string {
   if (!deps?.length) {
@@ -14,9 +14,9 @@ function depsKey(deps: readonly string[] | undefined): string {
 }
 
 function planDepth(root: PlanDraftNode): number {
-  const nodes: HttpNode[] = [];
+  const nodes: HopNode[] = [];
   collectExecutableNodes(root, nodes, {});
-  const byId = new Map<string, HttpNode>();
+  const byId = new Map<string, HopNode>();
   for (const node of nodes) {
     if (node.id) {
       byId.set(node.id, node);
@@ -53,8 +53,8 @@ function planDepth(root: PlanDraftNode): number {
   return depth;
 }
 
-function httpCount(root: PlanDraftNode): number {
-  const nodes: HttpNode[] = [];
+function hopCount(root: PlanDraftNode): number {
+  const nodes: HopNode[] = [];
   collectExecutableNodes(root, nodes, {});
   return nodes.length;
 }
@@ -63,7 +63,7 @@ function partsFromAliases(
   node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
   groups: StitchBatchAlias[][],
   restDependsOn: readonly string[] | undefined,
-): HttpNode[] {
+): HopNode[] {
   return groups.map((aliases, index) => {
     const completesIds = aliases.flatMap(alias => alias.completesIds ?? []);
     const id = completesIds[0] ?? `${node.id ?? 'split'}_${index}`;
@@ -96,7 +96,7 @@ function partsFromAliases(
 function peelKey(
   node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
   key: string,
-): HttpNode[] | null {
+): HopNode[] | null {
   const early: StitchBatchAlias[] = [];
   const rest: StitchBatchAlias[] = [];
   for (const alias of node.aliases) {
@@ -132,7 +132,7 @@ function aliasProvidesRequired(
 function rewriteDependsOn(
   root: PlanDraftNode,
   oldIds: ReadonlySet<string>,
-  parts: readonly HttpNode[],
+  parts: readonly HopNode[],
   planCtx: PlanCtx,
 ): PlanDraftNode {
   const owner = new Map<string, string>();
@@ -215,7 +215,7 @@ function rewriteDependsOn(
   return rewrite(root);
 }
 
-function replaceNode(root: PlanDraftNode, target: PlanDraftNode, parts: HttpNode[]): PlanDraftNode {
+function replaceNode(root: PlanDraftNode, target: PlanDraftNode, parts: HopNode[]): PlanDraftNode {
   const rewrite = (node: PlanDraftNode): PlanDraftNode => {
     if (node === target) {
       return parts.length === 1 ? parts[0]! : { kind: 'Parallel', nodes: parts };
@@ -237,7 +237,7 @@ function replaceNode(root: PlanDraftNode, target: PlanDraftNode, parts: HttpNode
 function applySplit(
   root: PlanDraftNode,
   node: Extract<PlanDraftNode, { kind: 'BatchFetch' }>,
-  parts: HttpNode[],
+  parts: HopNode[],
   planCtx: PlanCtx,
 ): PlanDraftNode {
   const oldIds = new Set<string>(
@@ -247,14 +247,14 @@ function applySplit(
 }
 
 /**
- * Cross-wave fold can put an early `@requires` provider in the same HTTP call
+ * Cross-wave fold can put an early `@requires` provider in the same subgraph fetch
  * as a later wave. Peel one ready-set out of that batch only when the peel
  * lowers plan depth, preferring the peel that adds the fewest fetches.
  */
 export function splitDelayedRequiresBatches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   let current = root;
   let depth = planDepth(current);
-  const nodes: HttpNode[] = [];
+  const nodes: HopNode[] = [];
   collectExecutableNodes(current, nodes, {});
   for (const node of nodes) {
     if (node.kind !== 'BatchFetch' || node.aliases.length < 2) {
@@ -276,7 +276,7 @@ export function splitDelayedRequiresBatches(root: PlanDraftNode, planCtx: PlanCt
       }
       const next = applySplit(current, node, parts, planCtx);
       const nextDepth = planDepth(next);
-      const hops = httpCount(next);
+      const hops = hopCount(next);
       if (nextDepth >= depth) {
         continue;
       }

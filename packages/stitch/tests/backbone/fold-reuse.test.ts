@@ -1322,15 +1322,15 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     expect(userCalls).toBe(1);
   });
 
-  function countHttpNodes(node: PlanDraftNode): {
-    http: number;
+  function countHopNodes(node: PlanDraftNode): {
+    hops: number;
     batch: number;
   } {
-    let http = 0;
+    let hops = 0;
     let batch = 0;
     const walk = (n: PlanDraftNode) => {
       if (n.kind === 'Fetch' || n.kind === 'BatchFetch') {
-        http++;
+        hops++;
         if (n.kind === 'BatchFetch') batch++;
       } else if (n.kind === 'Island' && n.continue) {
         walk(n.continue);
@@ -1342,7 +1342,7 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
       }
     };
     walk(node);
-    return { http, batch };
+    return { hops, batch };
   }
 
   it('wave-folds Book||Magazine inventory nodes from separate root branches into one BatchFetch', () => {
@@ -1471,9 +1471,9 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     );
     expect(invBatch).toBeDefined();
     // Wave fold: one inventory node for both concretes (not 2 separate Fetches).
-    const nodes = countHttpNodes(planTree(plan));
+    const nodes = countHopNodes(planTree(plan));
     // 2 root Fetches + 1 inventory BatchFetch (or covering) — not 2 entity Fetches.
-    expect(nodes.http).toBeLessThanOrEqual(3);
+    expect(nodes.hops).toBeLessThanOrEqual(3);
     expect(nodes.batch).toBeGreaterThanOrEqual(1);
 
     // bySel / lift merge must use full compat (entity+subschema+selection+gate),

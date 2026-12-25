@@ -198,7 +198,7 @@ describe('bench sticky gate', () => {
       ).toBe(true);
       expect(result.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(true);
       expect(
-        result.regressions.some(r => r.includes('product_page') && r.includes('Hive Router QP')),
+        result.regressions.some(r => r.includes('product_page') && r.includes('Router QP')),
       ).toBe(true);
       expect(result.sections.vsPrevious).toContain('commit `abcdef0`');
       expect(result.sections.vsPrevious).not.toMatch(/\btip\b/i);
@@ -215,7 +215,7 @@ describe('bench sticky gate', () => {
       );
       expect(result.regressions.some(r => r.includes('Stitching / Apollo'))).toBe(false);
       expect(
-        result.regressions.some(r => r.includes('product_page') && r.includes('Hive Router QP')),
+        result.regressions.some(r => r.includes('product_page') && r.includes('Router QP')),
       ).toBe(true);
     });
 
@@ -355,13 +355,13 @@ describe('bench sticky gate', () => {
         refs,
         '| table |\n',
       );
-      expect(vsQp.regressions.some(r => r.includes('steps > query planner'))).toBe(true);
-      expect(vsQp.sections.hopsBlock).toContain('Mesh hops');
-      expect(vsQp.sections.hopsBlock).toContain('Query planner hops');
-      expect(vsQp.sections.hopsBlock).toContain('Mesh steps');
-      expect(vsQp.sections.hopsBlock).toContain('Query planner steps');
-      expect(vsQp.sections.hopsBlock).toContain('hops vs `master`');
-      expect(vsQp.sections.hopsBlock).toContain('hops vs previous');
+      expect(vsQp.regressions.some(r => r.includes('steps > Router QP'))).toBe(true);
+      expect(vsQp.sections.hopsBlock).toContain('Stitching fetches');
+      expect(vsQp.sections.hopsBlock).toContain('Router QP fetches');
+      expect(vsQp.sections.hopsBlock).toContain('Stitching steps');
+      expect(vsQp.sections.hopsBlock).toContain('Router QP steps');
+      expect(vsQp.sections.hopsBlock).toContain('fetches vs `master`');
+      expect(vsQp.sections.hopsBlock).toContain('fetches vs previous');
       expect(vsQp.sections.hopsBlock).toContain('steps vs `master`');
       expect(vsQp.sections.hopsBlock).toContain('steps vs previous');
       expect(vsQp.sections.stepsBlock).toBe('');

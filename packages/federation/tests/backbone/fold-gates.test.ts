@@ -83,11 +83,11 @@ const MINIMAL_DUAL_ROOT_SDL = /* GraphQL */ `
   }
 `;
 
-function countPlanHttpNodes(root: PlanDraftNode) {
+function countPlanHopNodes(root: PlanDraftNode) {
   const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
   collectExecutableNodes(root, nodes, {});
   return {
-    http: nodes.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length,
+    hops: nodes.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length,
     batch: nodes.filter(h => h.kind === 'BatchFetch').length,
   };
 }
@@ -114,10 +114,10 @@ describe('backbone wave-per-subgraph fold (federation)', () => {
     const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
     const plan = buildQueryPlan(schema, op, {});
     expect(plan.incomplete).toBe(false);
-    const { http } = countPlanHttpNodes(planTree(plan));
+    const { hops } = countPlanHopNodes(planTree(plan));
     // Known target: 2 root Fetches + ≤1 inventory wave (wave fold).
-    // Without wave fold this was 2 entity Fetches (http ≥ 4).
-    expect(http).toBeLessThanOrEqual(3);
+    // Without wave fold this was 2 entity Fetches (hops ≥ 4).
+    expect(hops).toBeLessThanOrEqual(3);
     const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
     collectExecutableNodes(planTree(plan), nodes, {});
     const inventoryNodes = nodes.filter(
@@ -171,7 +171,7 @@ const MASTER_STICKY_HTTP = {
   order_history: 58,
 } as const;
 
-function countBackboneHttp(root: Parameters<typeof collectExecutableNodes>[0]) {
+function countBackboneHops(root: Parameters<typeof collectExecutableNodes>[0]) {
   const nodes: Parameters<typeof collectExecutableNodes>[1] = [];
   collectExecutableNodes(root, nodes, {});
   return nodes.filter(h => h.kind === 'Fetch' || h.kind === 'BatchFetch').length;
@@ -218,7 +218,7 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       if (plan.incomplete) {
         throw new Error(`${name} incomplete: ${[...plan.incompleteReasons].join('; ')}`);
       }
-      const backbone = countBackboneHttp(planTree(plan));
+      const backbone = countBackboneHops(planTree(plan));
       const opName = op.name?.value ?? null;
       const hiveRouterRustQpPlan = hiveRouterRustQp.plan(
         QUERIES[name].replaceAll('__ID__', '1'),
@@ -254,27 +254,4 @@ describe('planning-large fold gates vs Hive Router Rust query planner', () => {
       expect(results[name]!.backbone).toBeLessThanOrEqual(MASTER_STICKY_HTTP[name]);
     }
   }, 120_000);
-
-  it('keeps planning-large cold plan time within sticky bounds', () => {
-    const schema = getStitchedSchemaFromSupergraphSdl({
-      supergraphSdl: PLANNING_LARGE_SDL,
-    });
-    const bounds = {
-      product_page: 8_000,
-      search: 3_000,
-      checkout: 400,
-      order_history: 600,
-    } as const;
-    for (const name of ['product_page', 'search', 'checkout', 'order_history'] as const) {
-      const document = parse(QUERIES[name].replaceAll('__ID__', '1'));
-      const op = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION)!;
-      for (let run = 0; run < 2; run++) {
-        const started = Date.now();
-        const plan = buildQueryPlan(schema, op, {});
-        const elapsed = Date.now() - started;
-        expect(plan.incomplete).toBe(false);
-        expect(elapsed).toBeLessThan(bounds[name]);
-      }
-    }
-  }, 90_000);
 });
