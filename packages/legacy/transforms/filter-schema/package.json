@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transform-filter-schema",
-  "version": "0.108.3",
+  "version": "0.108.4",
   "type": "module",
   "repository": {
     "type": "git",
@@ -38,9 +38,9 @@
   "dependencies": {
     "@graphql-mesh/types": "^0.108.3",
     "@graphql-mesh/utils": "^0.108.7",
-    "@graphql-tools/delegate": "^14.0.7",
+    "@graphql-tools/delegate": "^14.0.8",
     "@graphql-tools/utils": "^13.2.4",
-    "@graphql-tools/wrap": "^12.0.8",
+    "@graphql-tools/wrap": "^12.0.9",
     "minimatch": "^11.0.21",
     "tslib": "^2.9.1"
   },

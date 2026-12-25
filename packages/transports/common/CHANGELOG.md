@@ -1,5 +1,15 @@
 # @graphql-mesh/transport-common
 
+## 2.0.8
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10309](https://github.com/ardatan/graphql-mesh/pull/10309) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/executor@^4.2.1` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.1) (from `^4.2.0`, in `dependencies`)
+
 ## 2.0.7
 
 ### Patch Changes

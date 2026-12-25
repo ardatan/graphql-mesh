@@ -1,5 +1,25 @@
 # @graphql-mesh/config
 
+## 0.112.5
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10309](https://github.com/ardatan/graphql-mesh/pull/10309) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/code-file-loader@^9.1.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/code-file-loader/v/9.1.4) (from `^9.1.3`, in `dependencies`)
+- Updated dependency [`@graphql-tools/graphql-file-loader@^9.1.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/graphql-file-loader/v/9.1.4) (from `^9.1.3`, in `dependencies`)
+- Updated dependency [`@graphql-tools/load@^9.1.5` ↗︎](https://www.npmjs.com/package/@graphql-tools/load/v/9.1.5) (from `^9.1.4`, in `dependencies`)
+
+#### Updated dependencies
+
+[`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d)
+
+- `@graphql-mesh/merger-bare@0.109.3`
+- `@graphql-mesh/merger-stitching@0.109.3`
+- `@graphql-mesh/runtime@0.110.4`
+
 ## 0.112.4
 
 ### Patch Changes

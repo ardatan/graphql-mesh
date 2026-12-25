@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transform-rate-limit",
-  "version": "0.109.3",
+  "version": "0.109.4",
   "type": "module",
   "repository": {
     "type": "git",
@@ -49,7 +49,7 @@
   "devDependencies": {
     "@graphql-mesh/cache-localforage": "0.109.1",
     "@graphql-tools/schema": "11.0.11",
-    "@graphql-tools/wrap": "^12.0.8",
+    "@graphql-tools/wrap": "^12.0.9",
     "graphql": "17.1.0"
   },
   "publishConfig": {

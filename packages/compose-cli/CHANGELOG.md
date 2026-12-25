@@ -1,5 +1,24 @@
 # @graphql-mesh/compose-cli
 
+## 2.0.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10309](https://github.com/ardatan/graphql-mesh/pull/10309) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/code-file-loader@^9.1.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/code-file-loader/v/9.1.4) (from `^9.1.3`, in `dependencies`)
+- Updated dependency [`@graphql-tools/graphql-file-loader@^9.1.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/graphql-file-loader/v/9.1.4) (from `^9.1.3`, in `dependencies`)
+- Updated dependency [`@graphql-tools/load@^9.1.5` ↗︎](https://www.npmjs.com/package/@graphql-tools/load/v/9.1.5) (from `^9.1.4`, in `dependencies`)
+- Updated dependency [`@graphql-tools/schema@^11.0.11` ↗︎](https://www.npmjs.com/package/@graphql-tools/schema/v/11.0.11) (from `^11.0.10`, in `dependencies`)
+
+#### Updated dependencies
+
+[`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · [`32bf46a`](https://github.com/ardatan/graphql-mesh/commit/32bf46a6d767cbd6c10660796b97a2dc5355e6b8) · [`d227d14`](https://github.com/ardatan/graphql-mesh/commit/d227d143c9f529306db9599f562e7cec0f5a47d1) · [`0400252`](https://github.com/ardatan/graphql-mesh/commit/04002520c5ff944e9477496deed7219772c5aa75)
+
+- `@graphql-mesh/fusion-composition@0.12.10`
+
 ## 2.0.1
 
 ### Patch Changes
