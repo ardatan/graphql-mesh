@@ -11,8 +11,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Kind, parse, type FragmentDefinitionNode, type OperationDefinitionNode } from 'graphql';
+import type { PlanNode } from '@graphql-hive/router-query-planner';
 import { getStitchedSchemaFromSupergraphSdl } from '@graphql-tools/federation';
-import { buildQueryPlan } from '@graphql-tools/stitch';
+import { buildQueryPlan, type QueryPlanNode } from '@graphql-tools/stitch';
+import {
+  qpPlanQuality,
+  type QpPlanQuality,
+} from '../packages/federation/tests/fixtures/planning-large/qpPlanQuality.js';
 import { QUERIES } from '../packages/federation/tests/fixtures/planning-large/queries.js';
 import { ROUTER_QP_OPTIONS } from '../packages/federation/tests/fixtures/routerQpOptions.js';
 
@@ -84,6 +89,49 @@ function countBackboneHttp(plan: ReturnType<typeof buildQueryPlan>): number {
   return plan.plan.nodes.filter(node => node.kind === 'Fetch' || node.kind === 'BatchFetch').length;
 }
 
+/** Longest dependsOn chain over Fetch and BatchFetch nodes. */
+function meshPlanSteps(plan: ReturnType<typeof buildQueryPlan>): number {
+  const http = plan.plan.nodes.filter(
+    (node): node is Extract<QueryPlanNode, { kind: 'Fetch' | 'BatchFetch' }> =>
+      node.kind === 'Fetch' || node.kind === 'BatchFetch',
+  );
+  const byId = new Map<string, (typeof http)[number]>();
+  for (const node of http) {
+    if (node.id) {
+      byId.set(node.id, node);
+    }
+    for (const id of node.completesIds ?? []) {
+      byId.set(id, node);
+    }
+  }
+  const memo = new Map<string, number>();
+  const depthOf = (id: string, stack: Set<string>): number => {
+    const cached = memo.get(id);
+    if (cached != null) {
+      return cached;
+    }
+    const node = byId.get(id);
+    if (!node || stack.has(id)) {
+      return 0;
+    }
+    stack.add(id);
+    let depth = 1;
+    for (const dep of node.dependsOn ?? []) {
+      depth = Math.max(depth, 1 + depthOf(dep, stack));
+    }
+    stack.delete(id);
+    memo.set(id, depth);
+    return depth;
+  };
+  let steps = 0;
+  for (const node of http) {
+    if (node.id) {
+      steps = Math.max(steps, depthOf(node.id, new Set()));
+    }
+  }
+  return steps;
+}
+
 function countHiveRouterRustQueryPlannerFetches(plan: { node?: unknown }): number {
   let fetches = 0;
   const walk = (n: unknown) => {
@@ -108,7 +156,16 @@ const warmup = parsePlanDoc(warmupSource);
 buildQueryPlan(schema, warmup.operation, warmup.fragments);
 hiveRouterRustQp.plan(warmupSource, 'Warm', new Set(), 0);
 
-const queries: Record<string, { backbone: number; hiveRouterRustQp: number; ratio: number }> = {};
+const queries: Record<
+  string,
+  {
+    backbone: number;
+    hiveRouterRustQp: number;
+    ratio: number;
+    meshSteps: number;
+    queryPlannerSteps: number;
+  }
+> = {};
 const planTimes: Record<
   string,
   {
@@ -125,7 +182,7 @@ for (const { name, source } of PLAN_TIME_QUERIES) {
   const meshRuns: number[] = [];
   const routerQpRuns: number[] = [];
   let lastPlan: ReturnType<typeof buildQueryPlan> | null = null;
-  let lastQpPlan: { node?: unknown } | null = null;
+  let lastQpPlan: { node?: PlanNode } | null = null;
   for (let run = 0; run < PLAN_TIME_RUNS; run++) {
     const meshStarted = performance.now();
     const plan = buildQueryPlan(schema, operation, fragments);
@@ -135,7 +192,9 @@ for (const { name, source } of PLAN_TIME_QUERIES) {
     }
     lastPlan = plan;
     const qpStarted = performance.now();
-    lastQpPlan = hiveRouterRustQp.plan(source, operation.name?.value ?? null, new Set(), 0);
+    lastQpPlan = hiveRouterRustQp.plan(source, operation.name?.value ?? null, new Set(), 0) as {
+      node?: PlanNode;
+    };
     routerQpRuns.push(performance.now() - qpStarted);
   }
   const meshMs = meanMs(meshRuns);
@@ -150,10 +209,13 @@ for (const { name, source } of PLAN_TIME_QUERIES) {
   if (name !== 'medium' && lastPlan && lastQpPlan) {
     const backbone = countBackboneHttp(lastPlan);
     const hiveRouterRustQpFetches = countHiveRouterRustQueryPlannerFetches(lastQpPlan);
+    const qpQuality: QpPlanQuality = qpPlanQuality(lastQpPlan);
     queries[name] = {
       backbone,
       hiveRouterRustQp: hiveRouterRustQpFetches,
       ratio: hiveRouterRustQpFetches > 0 ? backbone / hiveRouterRustQpFetches : Number.NaN,
+      meshSteps: meshPlanSteps(lastPlan),
+      queryPlannerSteps: qpQuality.steps,
     };
   }
 }
@@ -179,7 +241,9 @@ writeFileSync(OUT, JSON.stringify(payload, null, 2));
 writeFileSync(OUT_PLAN_TIMES, JSON.stringify(planTimePayload, null, 2));
 console.log(`wrote ${OUT}`);
 for (const [name, row] of Object.entries(hopQueries)) {
-  console.log(`  ${name}: Mesh ${row.backbone} / Hive Router QP ${row.hiveRouterRustQp}`);
+  console.log(
+    `  ${name}: Mesh ${row.backbone} hops / ${row.meshSteps} steps, query planner ${row.hiveRouterRustQp} hops / ${row.queryPlannerSteps} steps`,
+  );
 }
 console.log(`wrote ${OUT_PLAN_TIMES}`);
 for (const [name, row] of Object.entries(planTimes)) {

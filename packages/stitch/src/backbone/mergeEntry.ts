@@ -351,6 +351,159 @@ function typeToAST(type: GraphQLType): TypeNode {
   };
 }
 
+type MergedFieldUse = {
+  argsKey: string;
+  type: GraphQLType | undefined;
+  selectionSet: SelectionSetNode | undefined;
+};
+
+function argumentKey(field: FieldNode): string {
+  if (!field.arguments?.length) {
+    return '';
+  }
+  return field.arguments
+    .map(arg => `${arg.name.value}:${JSON.stringify(arg.value)}`)
+    .sort()
+    .join(',');
+}
+
+function printedType(type: GraphQLType): string {
+  return String(type);
+}
+
+function ofType(type: GraphQLType): GraphQLType | undefined {
+  return (type as { ofType?: GraphQLType }).ofType;
+}
+
+/** Same structural rule as GraphQL overlapping-field merge. */
+function typesConflict(type1: GraphQLType, type2: GraphQLType): boolean {
+  if (type1 === type2) {
+    return false;
+  }
+  const printed1 = printedType(type1);
+  const printed2 = printedType(type2);
+  const list1 = printed1.startsWith('[');
+  const list2 = printed2.startsWith('[');
+  if (list1 || list2) {
+    if (!list1 || !list2) {
+      return true;
+    }
+    const inner1 = ofType(type1);
+    const inner2 = ofType(type2);
+    return inner1 == null || inner2 == null ? printed1 !== printed2 : typesConflict(inner1, inner2);
+  }
+  const nonNull1 = printed1.endsWith('!');
+  const nonNull2 = printed2.endsWith('!');
+  if (nonNull1 || nonNull2) {
+    if (!nonNull1 || !nonNull2) {
+      return true;
+    }
+    const inner1 = ofType(type1);
+    const inner2 = ofType(type2);
+    return inner1 == null || inner2 == null ? printed1 !== printed2 : typesConflict(inner1, inner2);
+  }
+  const leaf1 = typeof (type1 as { getFields?: unknown }).getFields !== 'function';
+  const leaf2 = typeof (type2 as { getFields?: unknown }).getFields !== 'function';
+  if (leaf1 || leaf2) {
+    return (
+      leaf1 !== leaf2 || (type1 as { name?: string }).name !== (type2 as { name?: string }).name
+    );
+  }
+  return false;
+}
+
+function namedOutputType(type: GraphQLType | undefined): GraphQLType | undefined {
+  let current = type;
+  while (current && ofType(current)) {
+    current = ofType(current);
+  }
+  return current;
+}
+
+function fieldDefinition(
+  parentType: GraphQLType | undefined,
+  fieldName: string,
+): { type?: GraphQLType } | undefined {
+  if (fieldName === '__typename') {
+    return { type: undefined };
+  }
+  const fields = (
+    parentType as { getFields?: () => Record<string, { type?: GraphQLType }> } | undefined
+  )?.getFields?.();
+  return fields?.[fieldName];
+}
+
+/**
+ * True when alias selections cannot share one merge-field selection.
+ * Reads types from the subgraph schema object so a second GraphQL copy cannot
+ * reject a compatible batch.
+ */
+function mergedAliasSelectionInvalid(
+  schema: GraphQLSchema,
+  aliases: Array<{ entityTypeName: string; selectionSet: SelectionSetNode }>,
+): boolean {
+  const selectionInvalid = (
+    parentType: GraphQLType | undefined,
+    selectionSet: SelectionSetNode,
+    uses: Map<string, MergedFieldUse[]>,
+  ): boolean => {
+    for (const selection of selectionSet.selections) {
+      if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        continue;
+      }
+      if (selection.kind === Kind.INLINE_FRAGMENT) {
+        const nextType = selection.typeCondition
+          ? schema.getType(selection.typeCondition.name.value)
+          : parentType;
+        if (selectionInvalid(nextType, selection.selectionSet, uses)) {
+          return true;
+        }
+        continue;
+      }
+      const responseName = selection.alias?.value ?? selection.name.value;
+      const definition = fieldDefinition(parentType, selection.name.value);
+      // A field missing from this schema object is not a merge conflict.
+      // Splitting would send the same field in each alias document.
+      if (selection.name.value !== '__typename' && definition == null) {
+        continue;
+      }
+      const use: MergedFieldUse = {
+        argsKey: argumentKey(selection),
+        type: definition?.type,
+        selectionSet: selection.selectionSet,
+      };
+      const previous = uses.get(responseName);
+      if (!previous) {
+        uses.set(responseName, [use]);
+        continue;
+      }
+      for (const earlier of previous) {
+        if (earlier.argsKey !== use.argsKey) {
+          return true;
+        }
+        if (earlier.type && use.type && typesConflict(earlier.type, use.type)) {
+          return true;
+        }
+        if (earlier.selectionSet && use.selectionSet) {
+          const nested = new Map<string, MergedFieldUse[]>();
+          if (
+            selectionInvalid(namedOutputType(earlier.type), earlier.selectionSet, nested) ||
+            selectionInvalid(namedOutputType(use.type), use.selectionSet, nested)
+          ) {
+            return true;
+          }
+        }
+      }
+      previous.push(use);
+    }
+    return false;
+  };
+  const uses = new Map<string, MergedFieldUse[]>();
+  return aliases.some(alias =>
+    selectionInvalid(schema.getType(alias.entityTypeName), alias.selectionSet, uses),
+  );
+}
+
 function mergeFieldSelection(
   schema: GraphQLSchema,
   fieldName: string,
@@ -478,9 +631,58 @@ export function buildBatchedMergeDocument(
   }
   const nameValue = typeof operationName === 'string' ? operationName : operationName?.value;
   const namedReturn = getNamedType(field.type);
-  // One aliased merge field per alias keeps mixed entity selections valid when
-  // two types share a field name with different types.
-  if (aliases.length > 1) {
+  const combinedVariableDefinitions: VariableDefinitionNode[] = [
+    {
+      kind: Kind.VARIABLE_DEFINITION,
+      variable: {
+        kind: Kind.VARIABLE,
+        name: { kind: Kind.NAME, value: mergeVariableName },
+      },
+      type: typeToAST(argDef.type),
+    },
+    ...clientDefs,
+  ];
+  const combined: BatchedMergeDocumentResult = {
+    document: {
+      kind: Kind.DOCUMENT,
+      definitions: [
+        {
+          kind: Kind.OPERATION_DEFINITION,
+          operation: 'query' as OperationTypeNode,
+          name: nameValue ? { kind: Kind.NAME, value: nameValue } : undefined,
+          variableDefinitions: combinedVariableDefinitions,
+          selectionSet: {
+            kind: Kind.SELECTION_SET,
+            selections: [
+              {
+                kind: Kind.FIELD,
+                name: { kind: Kind.NAME, value: entry.fieldName },
+                arguments: [
+                  {
+                    kind: Kind.ARGUMENT,
+                    name: { kind: Kind.NAME, value: argName },
+                    value: {
+                      kind: Kind.VARIABLE,
+                      name: { kind: Kind.NAME, value: mergeVariableName },
+                    },
+                  },
+                ],
+                selectionSet: fieldSelection,
+              },
+            ],
+          },
+        },
+      ],
+    },
+    clientVariableNames,
+    mergeVariableName,
+  };
+  // Split into one merge field per alias only when the combined selection is
+  // invalid, such as CartItem.shippingWeightGrams Int! beside Variant.shippingWeightGrams Int.
+  // Compatible aliases, including User.reviews and Product.reviews both [Review],
+  // stay on one `_entities` field so the thin runner can execute the batch.
+  const combinedInvalid = aliases.length > 1 && mergedAliasSelectionInvalid(schema, aliases);
+  if (combinedInvalid) {
     const aliasMergeVariables: string[] = [];
     const variableDefinitions: VariableDefinitionNode[] = [];
     const selections: FieldNode[] = aliases.map((alias, index) => {
@@ -555,50 +757,5 @@ export function buildBatchedMergeDocument(
       aliasMergeVariables,
     };
   }
-  const variableDefinitions: VariableDefinitionNode[] = [
-    {
-      kind: Kind.VARIABLE_DEFINITION,
-      variable: {
-        kind: Kind.VARIABLE,
-        name: { kind: Kind.NAME, value: mergeVariableName },
-      },
-      type: typeToAST(argDef.type),
-    },
-    ...clientDefs,
-  ];
-  return {
-    document: {
-      kind: Kind.DOCUMENT,
-      definitions: [
-        {
-          kind: Kind.OPERATION_DEFINITION,
-          operation: 'query' as OperationTypeNode,
-          name: nameValue ? { kind: Kind.NAME, value: nameValue } : undefined,
-          variableDefinitions,
-          selectionSet: {
-            kind: Kind.SELECTION_SET,
-            selections: [
-              {
-                kind: Kind.FIELD,
-                name: { kind: Kind.NAME, value: entry.fieldName },
-                arguments: [
-                  {
-                    kind: Kind.ARGUMENT,
-                    name: { kind: Kind.NAME, value: argName },
-                    value: {
-                      kind: Kind.VARIABLE,
-                      name: { kind: Kind.NAME, value: mergeVariableName },
-                    },
-                  },
-                ],
-                selectionSet: fieldSelection,
-              },
-            ],
-          },
-        },
-      ],
-    },
-    clientVariableNames,
-    mergeVariableName,
-  };
+  return combined;
 }

@@ -465,6 +465,10 @@ export function tryAbsorbFetches(
   later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
   intervening: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
   planCtx: PlanCtx,
+  dependsOnFetch?: (
+    later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+    earlier: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  ) => boolean,
 ): {
   earlier: Extract<PlanDraftNode, { kind: 'Fetch' }> | null;
   later: Extract<PlanDraftNode, { kind: 'Fetch' }> | null;
@@ -511,12 +515,12 @@ export function tryAbsorbFetches(
       ...earlier,
       flattenPaths: mergedPaths,
     };
-    const laterNeedsMid = intervening.some(mid =>
-      fetchDependsOn(stitchingInfo, later, mid, undefined, planCtx),
-    );
-    const midNeedsEarlier = intervening.some(mid =>
-      fetchDependsOn(stitchingInfo, mid, earlier, undefined, planCtx),
-    );
+    const depends = (node: Extract<PlanDraftNode, { kind: 'Fetch' }>, on: typeof node) =>
+      dependsOnFetch
+        ? dependsOnFetch(node, on)
+        : fetchDependsOn(stitchingInfo, node, on, undefined, planCtx);
+    const laterNeedsMid = intervening.some(mid => depends(later, mid));
+    const midNeedsEarlier = intervening.some(mid => depends(mid, earlier));
     // Prefer dropping the node that is safe to absorb without breaking
     // provider->requires ordering around intervening fetches.
     if (laterNeedsMid && !midNeedsEarlier) {
@@ -567,7 +571,10 @@ export function tryAbsorbFetches(
     // Do not drop `earlier` if a node between still needs it (requires-circular:
     // Post.author must stay before Author.yearsOfExperience before byNovice).
     for (const mid of intervening) {
-      if (fetchDependsOn(stitchingInfo, mid, earlier, undefined, planCtx)) {
+      const midNeedsEarlier = dependsOnFetch
+        ? dependsOnFetch(mid, earlier)
+        : fetchDependsOn(stitchingInfo, mid, earlier, undefined, planCtx);
+      if (midNeedsEarlier) {
         return null;
       }
     }
@@ -577,7 +584,10 @@ export function tryAbsorbFetches(
   // Later has no @requires (or earlier already has them): merge into earlier.
   // Refuse if later still needs an intervening provider.
   for (const mid of intervening) {
-    if (fetchDependsOn(stitchingInfo, later, mid, undefined, planCtx)) {
+    const laterNeedsMid = dependsOnFetch
+      ? dependsOnFetch(later, mid)
+      : fetchDependsOn(stitchingInfo, later, mid, undefined, planCtx);
+    if (laterNeedsMid) {
       return null;
     }
   }

@@ -484,87 +484,6 @@ exports[`should consistently explain the query plan 1`] = `
         "subgraphName": "accounts",
       },
       {
-        "query": "query TestQuery($representations_0: [_Any!]!, $representations_1: [_Any!]!) {
-  _e0: _entities(representations: $representations_0) {
-    ... on User {
-      reviews {
-        id
-        body
-        product {
-          __typename
-          upc
-          reviews {
-            id
-            body
-            author {
-              __typename
-              id
-              username
-              reviews {
-                id
-                body
-                product {
-                  __typename
-                  upc
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  _e1: _entities(representations: $representations_1) {
-    ... on Product {
-      reviews {
-        id
-        body
-        author {
-          __typename
-          id
-          username
-          reviews {
-            id
-            body
-            product {
-              __typename
-              upc
-            }
-          }
-        }
-      }
-    }
-  }
-}",
-        "subgraphName": "reviews",
-        "variables": {
-          "representations_0": [
-            {
-              "__typename": "User",
-              "id": "1",
-            },
-            {
-              "__typename": "User",
-              "id": "2",
-            },
-          ],
-          "representations_1": [
-            {
-              "__typename": "Product",
-              "upc": "1",
-            },
-            {
-              "__typename": "Product",
-              "upc": "2",
-            },
-            {
-              "__typename": "Product",
-              "upc": "3",
-            },
-          ],
-        },
-      },
-      {
         "query": "query TestQuery($representations: [_Any!]!) {
   _entities(representations: $representations) {
     ... on Product {
@@ -593,6 +512,83 @@ exports[`should consistently explain the query plan 1`] = `
               "price": 54,
               "upc": "3",
               "weight": 50,
+            },
+          ],
+        },
+      },
+      {
+        "query": "query TestQuery($representations: [_Any!]!) {
+  _entities(representations: $representations) {
+    ... on User {
+      reviews {
+        id
+        body
+        product {
+          __typename
+          upc
+          reviews {
+            id
+            body
+            author {
+              __typename
+              id
+              username
+              reviews {
+                id
+                body
+                product {
+                  __typename
+                  upc
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    ... on Product {
+      reviews {
+        id
+        body
+        author {
+          __typename
+          id
+          username
+          reviews {
+            id
+            body
+            product {
+              __typename
+              upc
+            }
+          }
+        }
+      }
+    }
+  }
+}",
+        "subgraphName": "reviews",
+        "variables": {
+          "representations": [
+            {
+              "__typename": "User",
+              "id": "1",
+            },
+            {
+              "__typename": "User",
+              "id": "2",
+            },
+            {
+              "__typename": "Product",
+              "upc": "1",
+            },
+            {
+              "__typename": "Product",
+              "upc": "2",
+            },
+            {
+              "__typename": "Product",
+              "upc": "3",
             },
           ],
         },

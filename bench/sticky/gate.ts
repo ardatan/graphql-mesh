@@ -2,7 +2,8 @@
  * Pure sticky Bench gate: Mesh sticky Hz ratios may drop up to 5% vs the PR
  * base Bench snapshot or the previous successful Bench run on the same PR
  * (`current >= reference * 0.95`). Hop counts stay strict (Mesh <= QP and
- * Mesh <= base / previous; no hop %). Cold plan time may rise up to 5% vs
+ * Mesh <= base / previous; no hop %). Step counts stay strict the same way
+ * against query planner steps and base / previous. Cold plan time may rise up to 5% vs
  * base (`current > base * 1.05` fails), and vs `max(previous, base)` when a
  * previous Bench exists. A missing peer is skipped. Plan time is not gated
  * against the other planner.
@@ -30,6 +31,10 @@ export type StickyRatio = {
 export type StickyHopQuery = {
   backbone: number;
   hiveRouterRustQp: number;
+  /** Longest Fetch/BatchFetch dependsOn chain in the Mesh plan. */
+  meshSteps?: number;
+  /** Longest Fetch/BatchFetch dependsOn chain in the query planner plan. */
+  queryPlannerSteps?: number;
 };
 
 export type PlanningLargeHops = {
@@ -97,6 +102,7 @@ export type GateResult = {
     vsBase: string;
     vsPrevious: string;
     hopsBlock: string;
+    stepsBlock: string;
     planTimesBlock: string;
     notes: string;
   };
@@ -479,6 +485,70 @@ export function compareStickySnapshots(
     );
   }
 
+  // --- steps ---
+  const stepLines: string[] = [];
+  if (current.hops?.queries) {
+    const stepQueries = Object.entries(current.hops.queries).filter(
+      ([, row]) => isFiniteNumber(row.meshSteps) && isFiniteNumber(row.queryPlannerSteps),
+    );
+    if (stepQueries.length) {
+      stepLines.push(
+        '',
+        '### planning-large step counts',
+        '',
+        `| Query | Mesh steps | Query planner steps | vs \`${baseBranch}\` | vs previous |`,
+        '|---|---:|---:|---:|---:|',
+      );
+      for (const [name, row] of stepQueries) {
+        const meshSteps = row.meshSteps!;
+        const qpSteps = row.queryPlannerSteps!;
+        const baseSteps = peers.base?.hops?.queries?.[name]?.meshSteps;
+        const prevSteps = peers.previous?.hops?.queries?.[name]?.meshSteps;
+        let vsBase = '—';
+        let vsPrev = '—';
+        let stepBad = false;
+
+        if (hopsExceedQp(meshSteps, qpSteps)) {
+          stepBad = true;
+          regressions.push(`${name}: Mesh ${meshSteps} steps > query planner ${qpSteps}`);
+        }
+        if (isFiniteNumber(baseSteps)) {
+          const d = meshSteps - baseSteps;
+          vsBase = `${meshSteps} vs ${baseSteps} (${d >= 0 ? '+' : ''}${d})`;
+          if (hopsRegressed(meshSteps, baseSteps)) {
+            stepBad = true;
+            regressions.push(
+              `${name}: Mesh ${meshSteps} steps > ${baseBranch} ${baseSteps} (+${d})`,
+            );
+          }
+        } else if (isFiniteNumber(meshSteps)) {
+          vsBase = `${meshSteps} (no \`${baseBranch}\` steps)`;
+        }
+        if (isFiniteNumber(prevSteps) && !refs.firstCommit) {
+          const d = meshSteps - prevSteps;
+          vsPrev = `${meshSteps} vs ${prevSteps} (${d >= 0 ? '+' : ''}${d})`;
+          if (hopsRegressed(meshSteps, prevSteps)) {
+            stepBad = true;
+            regressions.push(
+              `${name}: Mesh ${meshSteps} steps > ${prevLabel} ${prevSteps} (+${d})`,
+            );
+          }
+        } else if (refs.firstCommit) {
+          vsPrev = 'first Bench on PR';
+        } else if (isFiniteNumber(meshSteps)) {
+          vsPrev = `${meshSteps} (no previous steps)`;
+        }
+        stepLines.push(
+          `| \`${name}\` | ${meshSteps} | ${qpSteps} | ${vsBase} | ${vsPrev}${stepBad ? ' ❌' : ''} |`,
+        );
+      }
+      stepLines.push(
+        '',
+        `_Step gate: Mesh steps <= query planner steps, and Mesh steps <= \`${baseBranch}\` and previous commit (strict; no step %)._`,
+      );
+    }
+  }
+
   const planTimeLines: string[] = [];
   if (current.planTimes?.queries) {
     planTimeLines.push(
@@ -605,6 +675,7 @@ export function compareStickySnapshots(
       vsBase,
       vsPrevious,
       hopsBlock: hopLines.join('\n'),
+      stepsBlock: stepLines.join('\n'),
       planTimesBlock: planTimeLines.join('\n'),
       notes: notes.join(''),
     },
