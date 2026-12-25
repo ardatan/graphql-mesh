@@ -10167,7 +10167,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
-    mongodb: "npm:^7.10.1"
+    mongodb: "npm:^8.0.0"
     mongoose: "npm:^9.13.6"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -14183,7 +14183,7 @@ __metadata:
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
-    mongodb: "npm:^7.10.1"
+    mongodb: "npm:^8.0.0"
     mongoose: "npm:^9.13.6"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -23579,10 +23579,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"bson@npm:^7.3.2, bson@npm:^7.3.4":
+"bson@npm:^7.3.2":
   version: 7.3.4
   resolution: "bson@npm:7.3.4"
   checksum: 10c0/8bef34eec1892ca7e5d59c1c44cd807acdc42f5933ff93c47d8f3e3cfb822aeda86c73e01975599934029e06d7393ffb38bea8ed2683920f1c0cad6a5ccaa282
+  languageName: node
+  linkType: hard
+
+"bson@npm:^8.0.0":
+  version: 8.0.0
+  resolution: "bson@npm:8.0.0"
+  checksum: 10c0/d8de17458ddc35d7729031851ea149b7114e7dd3c8f976b7be580fb1576f5e080503a6165c233a00aa53aa1d8d3234b647ebefad1cd2f065409a64aa2746a009
   languageName: node
   linkType: hard
 
@@ -35618,21 +35625,31 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mongodb@npm:^7.10.1":
-  version: 7.10.1
-  resolution: "mongodb@npm:7.10.1"
+"mongodb-connection-string-url@npm:^8.0.0":
+  version: 8.0.0
+  resolution: "mongodb-connection-string-url@npm:8.0.0"
+  dependencies:
+    "@types/whatwg-url": "npm:^13.0.0"
+    whatwg-url: "npm:^15.0.1"
+  checksum: 10c0/94d3897ae0b6b701dbbc64e0b386d3f890daba06c9d4e52c81d075e0102631b132fcf7e231f2aa04531cd46964e22b1ad8c8d49fdc95ca0875bee19634787dd6
+  languageName: node
+  linkType: hard
+
+"mongodb@npm:^8.0.0":
+  version: 8.0.0
+  resolution: "mongodb@npm:8.0.0"
   dependencies:
     "@mongodb-js/saslprep": "npm:^1.5.0"
-    bson: "npm:^7.3.4"
-    mongodb-connection-string-url: "npm:^7.0.2"
+    bson: "npm:^8.0.0"
+    mongodb-connection-string-url: "npm:^8.0.0"
   peerDependencies:
-    "@aws-sdk/credential-providers": ^3.806.0
-    "@mongodb-js/zstd": ^7.0.0
-    gcp-metadata: ^7.0.1
-    kerberos: ^7.0.0
-    mongodb-client-encryption: ^7.2.0
-    snappy: ^7.3.2
-    socks: ^2.8.6
+    "@aws-sdk/credential-providers": ^3.1105.0
+    "@mongodb-js/zstd": ^8.0.0
+    gcp-metadata: ^9.0.3
+    kerberos: ^8.0.0
+    mongodb-client-encryption: ^8.0.0
+    snappy: ^7.4.3
+    socks: ^2.8.10
   peerDependenciesMeta:
     "@aws-sdk/credential-providers":
       optional: true
@@ -35648,7 +35665,7 @@ __metadata:
       optional: true
     socks:
       optional: true
-  checksum: 10c0/c337adea41e3d83913d3d2093bfb731bc7e03fb11f6ab12c8e2b1afa753e3be09aad1c1d178cf5c092f231ce20b91c19dfa07a3bdaf55d20e12f7d3fe2fd8eb4
+  checksum: 10c0/2eca6d66b88ced00b18c5327d637611f2d28bb84ba4fb0ea728906a564a3835a4f214ea3dddf0eeefe7c70339236732eb8c9e33af298f2e1d8dc73eac798a857
   languageName: node
   linkType: hard
 
@@ -42935,6 +42952,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"tr46@npm:^6.0.0":
+  version: 6.0.0
+  resolution: "tr46@npm:6.0.0"
+  dependencies:
+    punycode: "npm:^2.3.1"
+  checksum: 10c0/83130df2f649228aa91c17754b66248030a3af34911d713b5ea417066fa338aa4bc8668d06bd98aa21a2210f43fc0a3db8b9099e7747fb5830e40e39a6a1058e
+  languageName: node
+  linkType: hard
+
 "tr46@npm:~0.0.3":
   version: 0.0.3
   resolution: "tr46@npm:0.0.3"
@@ -44598,6 +44624,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"webidl-conversions@npm:^8.0.0":
+  version: 8.0.1
+  resolution: "webidl-conversions@npm:8.0.1"
+  checksum: 10c0/3f6f327ca5fa0c065ed8ed0ef3b72f33623376e68f958e9b7bd0df49fdb0b908139ac2338d19fb45bd0e05595bda96cb6d1622222a8b413daa38a17aacc4dd46
+  languageName: node
+  linkType: hard
+
 "webpack-bundle-analyzer@npm:4.10.1":
   version: 4.10.1
   resolution: "webpack-bundle-analyzer@npm:4.10.1"
@@ -44853,6 +44886,16 @@ __metadata:
     tr46: "npm:^5.1.0"
     webidl-conversions: "npm:^7.0.0"
   checksum: 10c0/f746fc2f4c906607d09537de1227b13f9494c171141e5427ed7d2c0dd0b6a48b43d8e71abaae57d368d0c06b673fd8ec63550b32ad5ed64990c7b0266c2b4272
+  languageName: node
+  linkType: hard
+
+"whatwg-url@npm:^15.0.1":
+  version: 15.1.0
+  resolution: "whatwg-url@npm:15.1.0"
+  dependencies:
+    tr46: "npm:^6.0.0"
+    webidl-conversions: "npm:^8.0.0"
+  checksum: 10c0/40c49b47044787c87486aaaa5b504da122820661c45ae20ab466c62595ed03c64be7c10c1d180d028949a393cd455db14144966a68359cd37fe6417e3426d128
   languageName: node
   linkType: hard
 
