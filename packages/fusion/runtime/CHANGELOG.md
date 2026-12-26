@@ -1,5 +1,20 @@
 # @graphql-mesh/fusion-runtime
 
+## 3.0.19
+
+### Patch Changes
+
+#### Updated dependencies
+
+[`30d77c4`](https://github.com/ardatan/graphql-mesh/commit/30d77c4367a7f05a91344bba9df724340646ccb4) · [`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2) · [`1d89347`](https://github.com/ardatan/graphql-mesh/commit/1d8934748716d7af0752120a710b5ae85b76967f) · [`fb9a704`](https://github.com/ardatan/graphql-mesh/commit/fb9a704d3d5a0a216ed23fbdb5eebcf61df3798b)
+
+- `@graphql-tools/stitch@12.0.18`
+- `@graphql-mesh/transport-common@2.0.9`
+- `@graphql-tools/delegate@14.0.9`
+- `@graphql-tools/stitching-directives@5.0.10`
+- `@graphql-tools/wrap@12.0.10`
+- `@graphql-tools/federation@6.0.19`
+
 ## 3.0.18
 
 ### Patch Changes

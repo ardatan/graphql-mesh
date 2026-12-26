@@ -1,5 +1,29 @@
 # @graphql-tools/stitch
 
+## 12.0.18
+
+### Patch Changes
+
+#### Reduce cold query planning time for operations that span many subgraphs. While combining same-path entity fetches, the planner copied its whole dependency table each time it saw a new fetch, and copied the list of fetches between two candidates twice. The table now grows only the rows it uses, and the list is copied once. Query plans do not change.
+
+[#10331](https://github.com/ardatan/graphql-mesh/pull/10331) · [`30d77c4`](https://github.com/ardatan/graphql-mesh/commit/30d77c4367a7f05a91344bba9df724340646ccb4) · Thanks [@ardatan](https://github.com/ardatan)
+
+#### Keep BatchFetch alias restore maps aligned when `valuesFromResults` reorders entities, drop a merged-root sibling error once another subgraph fills everything that failed, look up entities by their real merge key when a client alias such as `id: email` covers it, keep the later shared-root scalar when payloads only partially overlap, and restore a `__proto__` response key as an own property.
+
+[#10327](https://github.com/ardatan/graphql-mesh/pull/10327) · [`1d89347`](https://github.com/ardatan/graphql-mesh/commit/1d8934748716d7af0752120a710b5ae85b76967f) · Thanks [@ardatan](https://github.com/ardatan)
+
+#### Return `null` instead of omitting a root field when every subgraph that shares it returns `null` without an error.
+
+[#10330](https://github.com/ardatan/graphql-mesh/pull/10330) · [`fb9a704`](https://github.com/ardatan/graphql-mesh/commit/fb9a704d3d5a0a216ed23fbdb5eebcf61df3798b) · Thanks [@ardatan](https://github.com/ardatan)
+
+#### Updated dependencies
+
+[`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2)
+
+- `@graphql-tools/batch-delegate@11.0.10`
+- `@graphql-tools/delegate@14.0.9`
+- `@graphql-tools/wrap@12.0.10`
+
 ## 12.0.17
 
 ### Patch Changes

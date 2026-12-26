@@ -1,5 +1,17 @@
 # @graphql-mesh/transform-extend
 
+## 0.108.4
+
+### Patch Changes
+
+#### Republish under the `latest` npm tag
+
+[#10328](https://github.com/ardatan/graphql-mesh/pull/10328) · [`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2) · Thanks [@ardatan](https://github.com/ardatan)
+
+The previous version was published under the `alpha` tag only, so `latest` still pointed to the
+version before it. Its contents were correct. This release makes the same code available under
+`latest`.
+
 ## 0.108.3
 
 ### Patch Changes

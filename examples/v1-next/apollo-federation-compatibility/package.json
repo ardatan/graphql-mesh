@@ -27,7 +27,7 @@
     "@graphql-codegen/cli": "8.0.0",
     "@graphql-codegen/typescript": "7.0.2",
     "@graphql-codegen/typescript-resolvers": "7.0.1",
-    "@graphql-mesh/compose-cli": "2.0.2",
+    "@graphql-mesh/compose-cli": "2.0.3",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "lru-cache": "patch:lru-cache@npm%3A11.2.6#~/.yarn/patches/lru-cache-npm-11.2.6-acb7d4323e.patch"

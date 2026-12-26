@@ -8,10 +8,10 @@
     "test": "cross-env INTEGRATION_TEST=true jest"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.7",
+    "@graphql-mesh/cli": "0.104.8",
     "@graphql-mesh/openapi": "0.113.3",
-    "@graphql-mesh/runtime": "0.110.4",
-    "@graphql-mesh/transform-extend": "0.108.3",
+    "@graphql-mesh/runtime": "0.110.5",
+    "@graphql-mesh/transform-extend": "0.108.4",
     "@graphql-tools/utils": "^13.2.4",
     "graphql": "17.1.0"
   },
