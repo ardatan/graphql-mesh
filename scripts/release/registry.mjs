@@ -103,6 +103,21 @@ export async function assertPublishedFromCommit(packages, commit, fetchImpl = fe
 }
 
 /**
+ * Packages whose version npm already serves. Changesets skips these. Fails if
+ * one does not come from the release commit or cannot be installed.
+ * @param {{ name: string, version: string }[]} packages
+ * @param {string} commit
+ */
+export async function findUploadedPackages(packages, commit) {
+  const readable = await Promise.all(
+    packages.map(pkg => isVersionOnRegistry(pkg.name, pkg.version)),
+  );
+  const uploaded = packages.filter((_, index) => readable[index]);
+  await assertPublishedFromCommit(uploaded, commit);
+  return uploaded;
+}
+
+/**
  * @param {{ name: string, version: string }[]} packages
  * @param {{
  *   fetchImpl?: typeof fetch,

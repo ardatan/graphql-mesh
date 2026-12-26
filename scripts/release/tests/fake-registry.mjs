@@ -24,6 +24,12 @@ export async function startRegistry(t) {
   /** @type {string[]} */
   const rejected = [];
 
+  function add(manifest) {
+    const id = `${manifest.name}@${manifest.version}`;
+    manifests.set(id, manifest);
+    return id;
+  }
+
   function publish(res, body) {
     const [manifest] = Object.values(body.versions);
     const id = `${manifest.name}@${manifest.version}`;
@@ -34,7 +40,7 @@ export async function startRegistry(t) {
       const error = `Cannot publish over previously staged version "${manifest.version}".`;
       return send(res, 409, { error });
     }
-    manifests.set(id, manifest);
+    add(manifest);
     uploads.push({ id, tags: Object.keys(body['dist-tags']), manifest });
     return send(res, 201, { ok: true });
   }
@@ -73,11 +79,11 @@ export async function startRegistry(t) {
     env: registryEnv(`http://${host}/`, userconfig),
     uploads,
     rejected,
+    /** Add a readable version that an earlier publish uploaded. */
+    add,
     /** Add a version that another publish uploaded and npm still holds back. */
     stage(manifest) {
-      const id = `${manifest.name}@${manifest.version}`;
-      manifests.set(id, manifest);
-      staged.add(id);
+      staged.add(add(manifest));
     },
   };
 }

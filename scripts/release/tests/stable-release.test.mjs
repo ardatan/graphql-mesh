@@ -103,7 +103,16 @@ test('release.yml runs the commands these tests cover', () => {
   assert.match(workflow, /run: node scripts\/resolve-release-packages\.mjs\n/);
 });
 
-describe('stable release', { concurrency: true }, () => {
+test('release.yml recovers pending aggregate Releases when package resolution fails', () => {
+  const workflow = readFileSync(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  const [, job] = workflow.split('\n  github-aggregate-release:\n');
+  const condition = job.slice(job.indexOf('    if:'), job.indexOf('    runs-on:'));
+  assert.match(condition, /!cancelled\(\)/);
+  assert.match(condition, /needs\.stable\.result == 'success'/);
+  assert.match(condition, /github\.ref == 'refs\/heads\/master'/);
+});
+
+describe('stable release', { concurrency: 3 }, () => {
   test('publishes, tags and reports every bumped package', async t => {
     const release = await createRelease(t);
     const stdout = await release.runStableJob();
@@ -139,6 +148,33 @@ describe('stable release', { concurrency: true }, () => {
     assert.deepEqual(idsOf(release.registry.uploads), [STITCH, WRAP]);
     assertTaggedAtHead(release);
     await assertResolvesAll(release);
+  });
+
+  test('tags versions an earlier attempt of the same commit published', async t => {
+    const release = await createRelease(t);
+    release.registry.add({ name: '@fixture/delegate', version: '14.0.8', gitHead: release.head });
+    await release.runStableJob();
+
+    assert.deepEqual(release.registry.rejected, []);
+    assert.deepEqual(idsOf(release.registry.uploads), [STITCH, WRAP]);
+    assertTaggedAtHead(release);
+  });
+
+  test('publishes nothing when npm already serves a version from another commit', async t => {
+    const release = await createRelease(t);
+    release.registry.add({
+      name: '@fixture/delegate',
+      version: '14.0.8',
+      gitHead: SNAPSHOT_COMMIT,
+    });
+
+    await assert.rejects(release.runStableJob(), error => {
+      const reason = `${DELEGATE}: published from commit ${SNAPSHOT_COMMIT}`;
+      assert.ok(error.stderr.includes(reason), error.stderr);
+      return true;
+    });
+    assert.deepEqual(release.registry.uploads, []);
+    assert.equal(git(release.remote, 'tag', '-l'), '');
   });
 
   const unusable = {

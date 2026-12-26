@@ -100,8 +100,11 @@ jobs:
     needs: [stable, resolve-release-packages]
     # Run after every successful master publish, including a no-op publish, so a
     # previous aggregate failure can be recovered from the pending draft or from
-    # the mesh-aggregate-recovery ref written before the Releases lookup.
-    if: github.ref == 'refs/heads/master'
+    # the mesh-aggregate-recovery ref written before the Releases lookup. When
+    # resolve-release-packages fails, the package list is empty and only earlier
+    # batches are recovered.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/master' && needs.stable.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

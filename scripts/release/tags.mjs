@@ -15,7 +15,7 @@ import { packageKey } from './publish-log.mjs';
  * @param {string[]} args
  * @param {{ encoding?: BufferEncoding, stdio?: import('node:child_process').StdioOptions }} [options]
  */
-function git(cwd, args, options = {}) {
+export function git(cwd, args, options = {}) {
   return execFileSync('git', args, {
     cwd,
     encoding: options.encoding || 'utf8',
