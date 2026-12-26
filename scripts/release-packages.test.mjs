@@ -93,7 +93,7 @@ test('waitForRegistryVersions resolves after a staged version becomes readable',
   assert.equal(calls, 2);
   assert.equal(
     registryVersionUrl('@graphql-mesh/plugin-mock', '0.109.4'),
-    'https://registry.npmjs.org/@graphql-mesh%2fplugin-mock/0.109.4',
+    'https://registry.npmjs.org/%40graphql-mesh%2Fplugin-mock/0.109.4',
   );
 });
 

@@ -8,7 +8,7 @@ import { packageKey } from './publish-log.mjs';
  * @param {string} version
  */
 export function registryVersionUrl(name, version) {
-  return `https://registry.npmjs.org/${name.replace('/', '%2f')}/${encodeURIComponent(version)}`;
+  return `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
 }
 
 /**
