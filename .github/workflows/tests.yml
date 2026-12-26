@@ -57,6 +57,12 @@ jobs:
         run: yarn ci:lint && yarn lint
       - name: typecheck
         run: yarn typecheck
+      - name: Release script tests
+        run: yarn test:scripts
+        env:
+          GH_ACCESS_TOKEN: ''
+          NODE_AUTH_TOKEN: ''
+          NPM_TOKEN: ''
       - name: Build
         run: yarn build
       - name: Node.js integrity check

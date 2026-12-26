@@ -73,6 +73,7 @@
     "test:integration": "cross-env \"JEST=1\" \"INTEGRATION_TEST=true\" jest --forceExit --no-watchman",
     "test:integration-stitching": "cross-env \"JEST=1\" \"INTEGRATION_STITCHING_TEST=true\" jest --runInBand --forceExit --no-watchman",
     "test:leak": "cross-env \"JEST=1\" \"LEAK_TEST=1\" jest --detectOpenHandles --detectLeaks --no-watchman",
+    "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
     "test:website": "playwright test --config ./website/playwright.config.ts --retries 3",
     "typecheck": "yarn generate-config-schema && tsc -p tsconfig.json --noEmit"
   },

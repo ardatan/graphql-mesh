@@ -3,12 +3,17 @@
  */
 import { packageKey } from './publish-log.mjs';
 
+/** The registry npm publishes to. */
+function registryUrl() {
+  return (process.env.npm_config_registry || 'https://registry.npmjs.org').replace(/\/$/, '');
+}
+
 /**
  * @param {string} name
  * @param {string} version
  */
 export function registryVersionUrl(name, version) {
-  return `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
+  return `${registryUrl()}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
 }
 
 /**
@@ -48,7 +53,7 @@ const DEPENDENCY_FIELDS = [
  */
 async function provenanceCommit(pkg, fetchImpl) {
   const body = await fetchJson(
-    `https://registry.npmjs.org/-/npm/v1/attestations/${encodeURIComponent(packageKey(pkg))}`,
+    `${registryUrl()}/-/npm/v1/attestations/${encodeURIComponent(packageKey(pkg))}`,
     fetchImpl,
   );
   const provenance = body?.attestations?.find(attestation =>
