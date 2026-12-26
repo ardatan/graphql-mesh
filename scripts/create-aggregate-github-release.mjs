@@ -9,7 +9,7 @@
  *
  * Env:
  *   GITHUB_TOKEN / GH_TOKEN (required)
- *   PUBLISHED_PACKAGES — JSON [{ name, version }, ...] from changesets-action
+ *   PUBLISHED_PACKAGES — JSON [{ name, version }, ...] for this release
  *   GITHUB_REPOSITORY — owner/repo (default ardatan/graphql-mesh)
  *   GITHUB_RELEASE_NAME — optional title (default: today's UTC "Month D, YYYY")
  *   GITHUB_RELEASE_TAG — optional tag; must match release-<digits> (default: release-<ms>)
