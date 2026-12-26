@@ -42,6 +42,7 @@
     "bench": "cross-env APOLLO_TELEMETRY_DISABLED=1 vitest bench --config vitest.bench.config.mts",
     "build": "yarn prebuild && bob build && yarn postbuild",
     "build-test-artifacts": "yarn workspace @examples/json-schema-example build && yarn workspace @examples-v1-next/fastify compose && yarn workspace @examples/fastify build && yarn workspace @examples/persisted-operations build && yarn workspace example-response-cache build && yarn workspace @examples/json-schema-complex-url build",
+    "build:snapshot": "yarn build && yarn rewrite-workspace-protocol && yarn check-publish-manifests && node scripts/skip-unsnapshotted-packages.mjs",
     "build:website": "yarn build && cd website && yarn build",
     "changeset": "changeset",
     "changeset-version": "changeset version && yarn postchangeset",

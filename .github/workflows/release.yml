@@ -30,10 +30,12 @@ jobs:
       githubToken: ${{ secrets.GITHUB_TOKEN }}
 
   alpha:
-    # Skip for forks, release PR and dependabot PRs
+    # Skip for forks, release PR and dependabot PRs. The release PR is also matched
+    # by branch, because its title can be edited.
     if:
       ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.title !=
-      'Upcoming Release Changes' && github.actor != 'dependabot[bot]' }}
+      'Upcoming Release Changes' && github.head_ref != 'changeset-release/master' && github.actor !=
+      'dependabot[bot]' }}
     permissions:
       contents: write
       id-token: write
@@ -42,7 +44,7 @@ jobs:
     with:
       node-version-file: .node-version
       npmTag: alpha
-      buildScript: build
+      buildScript: build:snapshot
     secrets:
       githubToken: ${{ secrets.GITHUB_TOKEN }}
       npmToken: ${{ secrets.NODE_AUTH_TOKEN }}
