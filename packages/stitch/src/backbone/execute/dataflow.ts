@@ -1,4 +1,7 @@
-import { UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT } from '@graphql-tools/delegate';
+import {
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
+} from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { freshWaits, type ScheduledNode } from '../planDependencies.js';
@@ -8,9 +11,10 @@ import { executeBatchFetchNode } from './batchFetchNode.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { executeIslandNode } from './islandNode.js';
-import { mergeRootValues } from './mergeResults.js';
+import { mergeRootValues, stampSubschema } from './mergeResults.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 export { allMaybePromises, awaitMaybePromises, getSubschemaExecutor } from './executors.js';
@@ -100,6 +104,22 @@ function keyExplainsHole(
     }
   }
   return false;
+}
+
+/** True when the value at `path` (or any ancestor of it) is null or missing. */
+function pathIsHole(value: any, path: ReadonlyArray<string | number>, index: number): boolean {
+  if (value == null) {
+    return true;
+  }
+  if (index === path.length) {
+    return false;
+  }
+  const segment = path[index]!;
+  // A whole-root failure expanded onto its leaves has no list index.
+  if (Array.isArray(value) && typeof segment === 'string') {
+    return value.some(item => pathIsHole(item, path, index));
+  }
+  return pathIsHole(value[segment], path, index + 1);
 }
 
 export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
@@ -308,6 +328,13 @@ function runOverlappingRootFetches(
         fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>;
       }>,
     ) => {
+      for (const part of parts) {
+        // Projection reads this stamp to tell subgraph leaves from local values.
+        const subschema = (part.data as any)[OBJECT_SUBSCHEMA_SYMBOL];
+        if (subschema !== undefined) {
+          stampSubschema(ctx.data, subschema, undefined, ctx.wireFinalResult === true);
+        }
+      }
       const writers = new Map<string, number[]>();
       for (let i = 0; i < runnable.length; i++) {
         for (const key of rootResponseKeys(runnable[i]!)) {
@@ -329,7 +356,11 @@ function runOverlappingRootFetches(
         }
         if (merged !== undefined) {
           ctx.data[key] = merged;
-        } else if (indices.some(index => parts[index]!.errors.length)) {
+        } else if (
+          indices.some(
+            index => Object.hasOwn(parts[index]!.data, key) || parts[index]!.errors.length,
+          )
+        ) {
           ctx.data[key] = null;
         }
       }
@@ -344,7 +375,11 @@ function runOverlappingRootFetches(
           const indices = typeof key === 'string' ? writers.get(key) : undefined;
           if (indices != null && indices.length > 1) {
             const merged = ctx.data[key];
-            if (merged === undefined || keyExplainsHole(part.fetch, key, merged)) {
+            const isHole =
+              error.path.length > 1
+                ? pathIsHole(merged, error.path, 1)
+                : keyExplainsHole(part.fetch, key, merged);
+            if (isHole) {
               kept.push(error);
             }
             continue;

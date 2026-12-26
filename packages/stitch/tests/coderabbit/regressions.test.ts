@@ -19,8 +19,12 @@ import {
 } from 'graphql';
 import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { parseSelectionSet } from '@graphql-tools/utils';
+import { parseSelectionSet, type ExecutionRequest } from '@graphql-tools/utils';
 import { mergeRootValues } from '../../src/backbone/execute/mergeResults.js';
+import {
+  applyValuesFromResultsOnce,
+  remapBatchAliasErrors,
+} from '../../src/backbone/execute/valuesFromResults.js';
 import {
   buildQueryPlan,
   collectExecutableNodes,
@@ -46,8 +50,13 @@ function planNodes(schema: Parameters<typeof buildQueryPlan>[0], source: string)
   return { plan, nodes };
 }
 
-function mixedBatchSchemas() {
-  const reverseResults = (results: unknown[]) => [...results].reverse();
+function mixedBatchSchemas({
+  valuesFromResults = results => [...results].reverse(),
+  executor,
+}: {
+  valuesFromResults?: (results: any[]) => any[];
+  executor?: (request: ExecutionRequest) => any;
+} = {}) {
   const entities = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
       scalar _Any
@@ -112,21 +121,21 @@ function mixedBatchSchemas() {
     subschemas: [
       {
         schema: entities,
-        executor: createDefaultExecutor(entities),
+        executor: executor ?? createDefaultExecutor(entities),
         merge: {
           User: {
             selectionSet: '{ id }',
             fieldName: '_entities',
             key: ({ id }: { id: string }) => ({ __typename: 'User', id }),
             argsFromKeys: (representations: readonly unknown[]) => ({ representations }),
-            valuesFromResults: reverseResults,
+            valuesFromResults,
           },
           Product: {
             selectionSet: '{ upc }',
             fieldName: '_entities',
             key: ({ upc }: { upc: string }) => ({ __typename: 'Product', upc }),
             argsFromKeys: (representations: readonly unknown[]) => ({ representations }),
-            valuesFromResults: reverseResults,
+            valuesFromResults,
           },
         },
       },
@@ -3045,6 +3054,226 @@ describe('CodeRabbit stitch regressions', () => {
         userById: { id: '5', email: 'healthy@example.com' },
       });
       expect(result.errors ?? []).toEqual([]);
+    });
+
+    describe('merged root that shares a response key with another subgraph', () => {
+      const typeDefs = /* GraphQL */ `
+        type Profile {
+          email: String
+        }
+        type User {
+          id: ID!
+          email: String
+          nick: String
+          profile: Profile
+        }
+      `;
+      const fail = () => {
+        throw new Error('accounts failed');
+      };
+
+      async function run(
+        accountsOnlyField: string,
+        accountsQuery: Record<string, () => unknown>,
+        profilesQuery: Record<string, () => unknown>,
+        source: string,
+        scalars: Record<string, GraphQLScalarType> = {},
+      ) {
+        const scalarDefs = Object.keys(scalars).map(name => `scalar ${name}`);
+        const build = (extraField: string, Query: Record<string, () => unknown>) =>
+          makeExecutableSchema({
+            typeDefs: [
+              ...scalarDefs,
+              typeDefs,
+              `type Query { ${extraField} userById: User users: [User] }`,
+            ],
+            resolvers: { ...scalars, Query },
+          });
+        const accounts = build(accountsOnlyField, accountsQuery);
+        const profiles = build('', profilesQuery);
+        const schema = stitchSchemas({
+          subschemas: [
+            { name: 'Accounts', schema: accounts, executor: createDefaultExecutor(accounts) },
+            { name: 'Profiles', schema: profiles, executor: createDefaultExecutor(profiles) },
+          ],
+          resolvers: scalars,
+          typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+        });
+        const result = (await getBackboneExecutorBySchema(schema)({
+          document: parse(source),
+          variables: {},
+          context: {},
+        })) as { data?: unknown; errors?: GraphQLError[] };
+        return {
+          // Wire output: a list slot that only one subgraph fills can be undefined in memory.
+          data: JSON.parse(JSON.stringify(result.data)),
+          errorPaths: (result.errors ?? []).map(error => error.path),
+        };
+      }
+
+      it('does not serialize a subgraph scalar root a second time', async () => {
+        const millis = 1700000000000;
+        const EpochMillis = new GraphQLScalarType({
+          name: 'EpochMillis',
+          serialize(value) {
+            if (typeof value !== 'number') {
+              throw new TypeError('EpochMillis.serialize expects number');
+            }
+            return new Date(value).toISOString();
+          },
+        });
+        const result = await run(
+          'now: EpochMillis',
+          { now: () => millis, userById: () => ({ id: '5' }) },
+          { userById: () => ({ id: '5', email: 'e' }) },
+          '{ now userById { id email } }',
+          { EpochMillis },
+        );
+        expect(result).toEqual({
+          data: { now: new Date(millis).toISOString(), userById: { id: '5', email: 'e' } },
+          errorPaths: [],
+        });
+      });
+
+      it('keeps explicit nulls that no writer replaces', async () => {
+        const result = await run(
+          'ping: String',
+          { ping: () => null, userById: () => null },
+          { userById: () => null },
+          '{ ping userById { id } }',
+        );
+        expect(result).toEqual({ data: { ping: null, userById: null }, errorPaths: [] });
+      });
+
+      it.each([
+        {
+          name: 'keeps the error of an unrecovered nested field',
+          accounts: { userById: () => ({ id: '5', profile: { email: fail } }) },
+          profiles: { userById: () => ({ id: '5', profile: { email: null } }) },
+          selection: 'userById { id profile { email } }',
+          data: { userById: { id: '5', profile: { email: null } } },
+          errorPaths: [['userById', 'profile', 'email']],
+        },
+        {
+          name: 'keeps the error of an unrecovered list item field',
+          accounts: { users: () => [{ id: '1', email: fail }] },
+          profiles: { users: () => [{ id: '1', email: null }] },
+          selection: 'users { id email }',
+          data: { users: [{ id: '1', email: null }] },
+          errorPaths: [['users', 0, 'email']],
+        },
+        {
+          name: 'keeps the error of a list item the other subgraph does not return',
+          accounts: { users: () => [{ id: '1' }, new Error('accounts failed')] },
+          profiles: { users: () => [{ id: '1' }] },
+          selection: 'users { id }',
+          data: { users: [{ id: '1' }, null] },
+          errorPaths: [['users', 1]],
+        },
+        {
+          name: 'drops the error of a recovered field next to an unrelated null',
+          accounts: { userById: () => ({ id: '5', email: fail, nick: null }) },
+          profiles: { userById: () => ({ id: '5', email: 'e', nick: null }) },
+          selection: 'userById { id email nick }',
+          data: { userById: { id: '5', email: 'e', nick: null } },
+          errorPaths: [],
+        },
+        {
+          name: 'drops the error of a recovered list root',
+          accounts: { users: fail },
+          profiles: { users: () => [{ id: '1', email: 'e' }] },
+          selection: 'users { id email }',
+          data: { users: [{ id: '1', email: 'e' }] },
+          errorPaths: [],
+        },
+      ])('$name', async ({ accounts, profiles, selection, data, errorPaths }) => {
+        const result = await run(
+          'ping: String',
+          { ping: () => 'pong', ...accounts },
+          profiles,
+          `{ ping ${selection} }`,
+        );
+        expect(result).toEqual({ data: { ping: 'pong', ...data }, errorPaths });
+      });
+    });
+
+    describe('batch error paths when valuesFromResults hides the row owner', () => {
+      const copyRows = (rows: any[]) => rows.map(row => ({ ...row }));
+      const sameRows = (rows: any[]) => rows;
+
+      it.each([
+        { name: 'compiled, copied rows', raw: false, nullRow: false },
+        { name: 'raw, copied rows', raw: true, nullRow: false },
+        { name: 'compiled, null row', raw: false, nullRow: true },
+        { name: 'raw, null row', raw: true, nullRow: true },
+      ])('restores the client field name ($name)', async ({ raw, nullRow }) => {
+        const schema = mixedBatchSchemas({
+          valuesFromResults: nullRow ? sameRows : copyRows,
+          executor: request => {
+            expect(print(request.document)).toContain('a1_note: note');
+            const { representations } = request.variables as { representations: any[] };
+            const _entities: any[] = representations.map(rep => ({
+              ...rep,
+              [rep.__typename === 'User' ? 'a0_note' : 'a1_note']: null,
+            }));
+            if (nullRow) {
+              _entities[3] = null;
+            }
+            return {
+              data: { _entities },
+              errors: [new GraphQLError('note failed', { path: ['_entities', 3, 'a1_note'] })],
+            };
+          },
+        });
+        // `@include` selects the raw runner, see the provenance cases above.
+        const note = raw ? 'note @include(if: $on)' : 'note';
+        const result = (await getBackboneExecutorBySchema(schema)({
+          document: parse(
+            `query ${raw ? '($on: Boolean!)' : ''} { users { id ${note} } products { upc ${note} } }`,
+          ),
+          variables: raw ? { on: true } : {},
+          context: {},
+          info: { schema } as any,
+        })) as { errors?: GraphQLError[] };
+        expect(result.errors?.map(error => error.path)).toEqual([['_entities', 3, 'note']]);
+      });
+
+      function remappedPaths(
+        rows: any[],
+        valuesFromResults: (rows: any[]) => any[],
+        errorIndices: number[],
+      ) {
+        const { rawToKeyIndices } = applyValuesFromResultsOnce(valuesFromResults, rows, rows, true);
+        const errors: GraphQLError[] = [];
+        remapBatchAliasErrors(
+          { errors } as any,
+          errorIndices.map(i => new GraphQLError('failed', { path: ['_entities', i, 'note'] })),
+          '_entities',
+          [{ keyOffset: 0, keyCount: rows.length, aliasIndex: 0 }],
+          [{}],
+          rawToKeyIndices,
+        );
+        return errors.map(error => error.path);
+      }
+
+      it('reports the error for every key that consumes the failed row', () => {
+        const [rowA, rowB] = [{ id: 'a' }, { id: 'b' }];
+        expect(remappedPaths([rowA, rowB], () => [rowA, rowA], [0])).toEqual([
+          ['_entities', 0, 'note'],
+          ['_entities', 1, 'note'],
+        ]);
+      });
+
+      it('does not spread an error across keys that share one row object', () => {
+        const [row, other] = [{ id: 'a' }, { id: 'b' }];
+        expect(remappedPaths([row, row], sameRows, [1])).toEqual([['_entities', 1, 'note']]);
+        // Reordered in place: a repeated row has no known owner and keeps its
+        // subgraph index, while the distinct row (raw 2) still maps to key 0.
+        expect(remappedPaths([row, row, other], rows => rows.reverse(), [1, 2])).toEqual([
+          ['_entities', 1, 'note'],
+          ['_entities', 0, 'note'],
+        ]);
+      });
     });
 
     it('does not keep a non-owning scalar when shared-root payloads partially overlap', async () => {

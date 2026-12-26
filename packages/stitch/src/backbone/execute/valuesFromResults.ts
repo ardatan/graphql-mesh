@@ -2,6 +2,9 @@ import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import { restoreMergeFieldErrorPath, type MergeFieldAliasRestore } from '../mergeEntry.js';
 import type { BackboneExecutionContext } from '../types.js';
 
+/** Marks a row reference that the executor returned at several positions. */
+const REPEATED_RAW = -1;
+
 /**
  * Invoke `valuesFromResults` once on the real payload and recover raw→key
  * provenance via a per-call WeakMap (no mutation of executor-owned rows).
@@ -37,24 +40,40 @@ export function applyValuesFromResultsOnce(
   }
   const rawLen = entities.length;
   const rawByObj = new WeakMap<object, number>();
+  // Snapshot taken only for repeated references: the mapper may reorder in place.
+  let rawWithRepeats: any[] | undefined;
   for (let i = 0; i < rawLen; i++) {
     const item = entities[i];
     if (item != null && typeof item === 'object') {
-      rawByObj.set(item, i);
+      if (rawByObj.has(item)) {
+        rawWithRepeats ??= entities.slice();
+        rawByObj.set(item, REPEATED_RAW);
+      } else {
+        rawByObj.set(item, i);
+      }
     }
   }
   const mapped = valuesFromResults(entities, keys);
   if (!Array.isArray(mapped)) {
     return { entities: mapped, rawToKeyIndices: new Map() };
   }
+  // Identity cannot tell repeated references apart, so position decides, and
+  // only when the mapper left every row where it was.
+  const keptPositions =
+    rawWithRepeats != null &&
+    mapped.length === rawLen &&
+    rawWithRepeats.every((item, i) => item === mapped[i]);
   const rawToKeyIndices = new Map<number, number[]>();
   for (let keyIdx = 0; keyIdx < mapped.length; keyIdx++) {
     const item = mapped[keyIdx];
     if (item == null || typeof item !== 'object') {
       continue;
     }
-    const rawIdx = rawByObj.get(item);
-    if (rawIdx == null || rawIdx < 0 || rawIdx >= rawLen) {
+    let rawIdx = rawByObj.get(item);
+    if (rawIdx === REPEATED_RAW && keptPositions) {
+      rawIdx = keyIdx;
+    }
+    if (rawIdx == null || rawIdx === REPEATED_RAW) {
       continue;
     }
     let list = rawToKeyIndices.get(rawIdx);
@@ -72,6 +91,33 @@ type BatchAliasPrep = {
   keyCount: number;
   aliasIndex: number;
 };
+
+/**
+ * Client path for an error whose row has no known owner (null row, copied row).
+ * Generated aliases carry their entity alias index, so at most one restore map
+ * normally applies. Returns undefined when none or several disagree.
+ */
+function restoreUnownedErrorSuffix(
+  suffix: ReadonlyArray<string | number>,
+  prepared: readonly BatchAliasPrep[],
+  aliases: ReadonlyArray<{ fieldAliasRestore?: MergeFieldAliasRestore }>,
+): Array<string | number> | undefined {
+  let found: Array<string | number> | undefined;
+  for (const prep of prepared) {
+    const restored = restoreMergeFieldErrorPath(
+      suffix,
+      aliases[prep.aliasIndex]?.fieldAliasRestore,
+    );
+    if (restored.every((segment, i) => segment === suffix[i])) {
+      continue;
+    }
+    if (found != null && restored.some((segment, i) => segment !== found![i])) {
+      return undefined;
+    }
+    found = restored;
+  }
+  return found;
+}
 
 /**
  * Remap compiled/raw BatchFetch errors after `valuesFromResults`. The subgraph
@@ -92,10 +138,12 @@ export function remapBatchAliasErrors(
       const absKeyIndices =
         rawToKeyIndices == null ? [rawIdx] : (rawToKeyIndices.get(rawIdx) ?? []);
       if (absKeyIndices.length === 0) {
-        ctx.errors.push(error);
+        const suffix = restoreUnownedErrorSuffix(path.slice(2), prepared, aliases);
+        ctx.errors.push(
+          suffix == null ? error : relocatedError(error, [fieldName, rawIdx, ...suffix]),
+        );
         continue;
       }
-      let remapped = false;
       for (const absKeyIdx of absKeyIndices) {
         let restore: MergeFieldAliasRestore | undefined;
         for (const prep of prepared) {
@@ -112,16 +160,11 @@ export function remapBatchAliasErrors(
               ...restoreMergeFieldErrorPath(path.slice(2), restore),
             ]),
           );
-          remapped = true;
-          continue;
-        }
-        if (absKeyIdx !== rawIdx) {
+        } else if (absKeyIdx === rawIdx) {
+          ctx.errors.push(error);
+        } else {
           ctx.errors.push(relocatedError(error, [fieldName, absKeyIdx, ...path.slice(2)]));
-          remapped = true;
         }
-      }
-      if (!remapped) {
-        ctx.errors.push(error);
       }
       continue;
     }
