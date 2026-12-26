@@ -1,5 +1,29 @@
 # @graphql-tools/stitch
 
+## 12.0.17
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10309](https://github.com/ardatan/graphql-mesh/pull/10309) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/executor@^4.2.1` ↗︎](https://www.npmjs.com/package/@graphql-tools/executor/v/4.2.1) (from `^4.2.0`, in `dependencies`)
+- Updated dependency [`@graphql-tools/merge@^10.0.11` ↗︎](https://www.npmjs.com/package/@graphql-tools/merge/v/10.0.11) (from `^10.0.10`, in `dependencies`)
+- Updated dependency [`@graphql-tools/schema@^11.0.11` ↗︎](https://www.npmjs.com/package/@graphql-tools/schema/v/11.0.11) (from `^11.0.10`, in `dependencies`)
+
+#### Keep nested entity fields in the query plan, alias conflicting fields inside one `_entities` selection when a combined BatchFetch selection is invalid, reuse same-path coalesce dependency checks, and avoid extra subgraph waits and root fetches so planning-large and 4-subgraph plans stay within the query planner's step and fetch counts. Merged root retries stay unbatched, and alias restore merges corresponding list items.
+
+[#10319](https://github.com/ardatan/graphql-mesh/pull/10319) · [`d227d14`](https://github.com/ardatan/graphql-mesh/commit/d227d143c9f529306db9599f562e7cec0f5a47d1) · Thanks [@ardatan](https://github.com/ardatan)
+
+#### Updated dependencies
+
+[`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d)
+
+- `@graphql-tools/delegate@14.0.8`
+- `@graphql-tools/wrap@12.0.9`
+- `@graphql-tools/batch-delegate@11.0.9`
+
 ## 12.0.16
 
 ### Patch Changes

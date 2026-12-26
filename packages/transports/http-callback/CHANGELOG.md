@@ -1,5 +1,15 @@
 # @graphql-mesh/transport-http-callback
 
+## 2.0.8
+
+### Patch Changes
+
+#### Updated dependencies
+
+[`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d)
+
+- `@graphql-mesh/transport-common@2.0.8`
+
 ## 2.0.7
 
 ### Patch Changes

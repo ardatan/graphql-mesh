@@ -1,5 +1,27 @@
 # @graphql-mesh/transport-mongo
 
+## 0.2.3
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10319](https://github.com/ardatan/graphql-mesh/pull/10319) · [`d227d14`](https://github.com/ardatan/graphql-mesh/commit/d227d143c9f529306db9599f562e7cec0f5a47d1) · Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency [`mongodb@^8.0.0` ↗︎](https://www.npmjs.com/package/mongodb/v/8.0.0) (from `^7.10.1`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10321](https://github.com/ardatan/graphql-mesh/pull/10321) · [`748e41b`](https://github.com/ardatan/graphql-mesh/commit/748e41bb9ea7b8b4a84b5b7322d2fbd16a0a1a9a) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`mongodb@^8.0.0` ↗︎](https://www.npmjs.com/package/mongodb/v/8.0.0) (from `^7.10.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d)
+
+- `@graphql-mesh/transport-common@2.0.8`
+
 ## 0.2.2
 
 ### Patch Changes

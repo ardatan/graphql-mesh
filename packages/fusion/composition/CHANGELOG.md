@@ -1,5 +1,38 @@
 # @graphql-mesh/fusion-composition
 
+## 0.12.10
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10309](https://github.com/ardatan/graphql-mesh/pull/10309) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/schema@^11.0.11` ↗︎](https://www.npmjs.com/package/@graphql-tools/schema/v/11.0.11) (from `^11.0.10`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10314](https://github.com/ardatan/graphql-mesh/pull/10314) · [`32bf46a`](https://github.com/ardatan/graphql-mesh/commit/32bf46a6d767cbd6c10660796b97a2dc5355e6b8) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`minimatch@^11.0.20` ↗︎](https://www.npmjs.com/package/minimatch/v/11.0.20) (from `^11.0.19`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10319](https://github.com/ardatan/graphql-mesh/pull/10319) · [`d227d14`](https://github.com/ardatan/graphql-mesh/commit/d227d143c9f529306db9599f562e7cec0f5a47d1) · Thanks [@ardatan](https://github.com/ardatan)
+
+- Updated dependency [`minimatch@^11.0.21` ↗︎](https://www.npmjs.com/package/minimatch/v/11.0.21) (from `^11.0.20`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10326](https://github.com/ardatan/graphql-mesh/pull/10326) · [`0400252`](https://github.com/ardatan/graphql-mesh/commit/04002520c5ff944e9477496deed7219772c5aa75) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`minimatch@^11.0.21` ↗︎](https://www.npmjs.com/package/minimatch/v/11.0.21) (from `^11.0.20`, in `dependencies`)
+
+#### Updated dependencies
+
+
+- `@graphql-tools/stitching-directives@5.0.9`
+
 ## 0.12.9
 
 ### Patch Changes

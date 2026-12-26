@@ -1,5 +1,17 @@
 # @graphql-mesh/replace-field
 
+## 0.109.4
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10309](https://github.com/ardatan/graphql-mesh/pull/10309) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/code-file-loader@^9.1.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/code-file-loader/v/9.1.4) (from `^9.1.3`, in `dependencies`)
+- Updated dependency [`@graphql-tools/graphql-file-loader@^9.1.4` ↗︎](https://www.npmjs.com/package/@graphql-tools/graphql-file-loader/v/9.1.4) (from `^9.1.3`, in `dependencies`)
+- Updated dependency [`@graphql-tools/load@^9.1.5` ↗︎](https://www.npmjs.com/package/@graphql-tools/load/v/9.1.5) (from `^9.1.4`, in `dependencies`)
+
 ## 0.109.3
 
 ### Patch Changes

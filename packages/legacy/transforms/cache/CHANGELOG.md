@@ -1,5 +1,16 @@
 # @graphql-mesh/transform-cache
 
+## 0.109.4
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10309](https://github.com/ardatan/graphql-mesh/pull/10309) · [`5ec47bd`](https://github.com/ardatan/graphql-mesh/commit/5ec47bdc8e0cafdfa753c60969f0101da361df7d) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/resolvers-composition@^8.0.13` ↗︎](https://www.npmjs.com/package/@graphql-tools/resolvers-composition/v/8.0.13) (from `^8.0.12`, in `dependencies`)
+- Updated dependency [`@graphql-tools/schema@^11.0.11` ↗︎](https://www.npmjs.com/package/@graphql-tools/schema/v/11.0.11) (from `^11.0.10`, in `dependencies`)
+
 ## 0.109.3
 
 ### Patch Changes

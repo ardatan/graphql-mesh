@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/runtime",
-  "version": "0.110.3",
+  "version": "0.110.4",
   "type": "module",
   "repository": {
     "type": "git",
@@ -44,11 +44,11 @@
     "@graphql-mesh/string-interpolation": "^0.6.5",
     "@graphql-mesh/types": "^0.108.3",
     "@graphql-mesh/utils": "^0.108.7",
-    "@graphql-tools/batch-delegate": "^11.0.8",
-    "@graphql-tools/delegate": "^14.0.7",
+    "@graphql-tools/batch-delegate": "^11.0.9",
+    "@graphql-tools/delegate": "^14.0.8",
     "@graphql-tools/executor": "^4.2.1",
     "@graphql-tools/utils": "^13.2.4",
-    "@graphql-tools/wrap": "^12.0.8",
+    "@graphql-tools/wrap": "^12.0.9",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",

@@ -8,7 +8,7 @@
     "test": "jest"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.6",
+    "@graphql-mesh/cli": "0.104.7",
     "@graphql-mesh/mysql": "workspace:*",
     "graphql": "17.1.0"
   },

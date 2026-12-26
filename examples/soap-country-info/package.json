@@ -7,8 +7,8 @@
     "start": "mesh dev"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.6",
-    "@graphql-mesh/plugin-snapshot": "0.108.3",
+    "@graphql-mesh/cli": "0.104.7",
+    "@graphql-mesh/plugin-snapshot": "0.108.4",
     "@graphql-mesh/soap": "0.111.2",
     "graphql": "17.1.0"
   }
