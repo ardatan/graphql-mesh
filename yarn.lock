@@ -4191,7 +4191,7 @@ __metadata:
 
 "@changesets/cli@patch:@changesets/cli@npm%3A3.2.0#~/.yarn/patches/@changesets-cli-npm-3.2.0-dfc11e0317.patch":
   version: 3.2.0
-  resolution: "@changesets/cli@patch:@changesets/cli@npm%3A3.2.0#~/.yarn/patches/@changesets-cli-npm-3.2.0-dfc11e0317.patch::version=3.2.0&hash=246e22"
+  resolution: "@changesets/cli@patch:@changesets/cli@npm%3A3.2.0#~/.yarn/patches/@changesets-cli-npm-3.2.0-dfc11e0317.patch::version=3.2.0&hash=a2c4f1"
   dependencies:
     "@changesets/apply-release-plan": "npm:^8.2.0"
     "@changesets/assemble-release-plan": "npm:^7.1.0"
@@ -4216,7 +4216,7 @@ __metadata:
     tinyexec: "npm:^1.3.1"
   bin:
     changeset: bin.js
-  checksum: 10c0/29972a6f6e1efe92376bdd274b07b4dfd1694536e4c84b7dc16646d7d17f5f287e6d6ac50c3e77f8fd8645289d75bf4776d94cd231d734f0abe571d8f0e8535e
+  checksum: 10c0/1aac95cded3d969c07e7eb12c13fd6d2b268096c877867133092dde94b8daa42e216203597c0aebe3a7d9b180fc7ac88a0bc71dca018090e746df91561ccd1cf
   languageName: node
   linkType: hard
 
