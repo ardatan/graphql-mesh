@@ -1,5 +1,24 @@
 # @graphql-mesh/merger-stitching
 
+## 0.109.4
+
+### Patch Changes
+
+#### Republish under the `latest` npm tag
+
+[#10328](https://github.com/ardatan/graphql-mesh/pull/10328) · [`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2) · Thanks [@ardatan](https://github.com/ardatan)
+
+The previous version was published under the `alpha` tag only, so `latest` still pointed to the
+version before it. Its contents were correct. This release makes the same code available under
+`latest`.
+
+#### Updated dependencies
+
+[`30d77c4`](https://github.com/ardatan/graphql-mesh/commit/30d77c4367a7f05a91344bba9df724340646ccb4) · [`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2) · [`1d89347`](https://github.com/ardatan/graphql-mesh/commit/1d8934748716d7af0752120a710b5ae85b76967f) · [`fb9a704`](https://github.com/ardatan/graphql-mesh/commit/fb9a704d3d5a0a216ed23fbdb5eebcf61df3798b)
+
+- `@graphql-tools/stitch@12.0.18`
+- `@graphql-tools/delegate@14.0.9`
+
 ## 0.109.3
 
 ### Patch Changes

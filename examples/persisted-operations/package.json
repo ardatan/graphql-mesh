@@ -9,9 +9,9 @@
     "test": "mesh build && jest"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.7",
+    "@graphql-mesh/cli": "0.104.8",
     "@graphql-mesh/json-schema": "0.113.4",
-    "@graphql-mesh/plugin-mock": "0.109.4",
+    "@graphql-mesh/plugin-mock": "0.109.5",
     "@graphql-yoga/plugin-sofa": "4.2.0",
     "graphql": "17.1.0",
     "graphql-yoga": "^6.1.1"

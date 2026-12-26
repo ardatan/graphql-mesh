@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/merger-stitching",
-  "version": "0.109.3",
+  "version": "0.109.4",
   "type": "module",
   "repository": {
     "type": "git",
@@ -40,9 +40,9 @@
     "@graphql-mesh/store": "^0.108.3",
     "@graphql-mesh/types": "^0.108.3",
     "@graphql-mesh/utils": "^0.108.7",
-    "@graphql-tools/delegate": "^14.0.8",
+    "@graphql-tools/delegate": "^14.0.9",
     "@graphql-tools/schema": "^11.0.11",
-    "@graphql-tools/stitch": "^12.0.17",
+    "@graphql-tools/stitch": "^12.0.18",
     "@graphql-tools/utils": "^13.2.4",
     "tslib": "^2.9.1"
   },

@@ -1,5 +1,23 @@
 # @graphql-tools/stitching-directives
 
+## 5.0.10
+
+### Patch Changes
+
+#### Republish without `workspace:` dependency ranges
+
+[#10328](https://github.com/ardatan/graphql-mesh/pull/10328) · [`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2) · Thanks [@ardatan](https://github.com/ardatan)
+
+The previous version was published with Yarn `workspace:` ranges in its `package.json`. Installs
+failed with `Workspace not found`, including installs of packages that depend on it, such as
+`@graphql-tools/stitch`.
+
+#### Updated dependencies
+
+[`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2)
+
+- `@graphql-tools/delegate@14.0.9`
+
 ## 5.0.9
 
 ### Patch Changes

@@ -1,5 +1,22 @@
 # @graphql-mesh/supergraph
 
+## 0.14.5
+
+### Patch Changes
+
+#### Republish under the `latest` npm tag
+
+[#10328](https://github.com/ardatan/graphql-mesh/pull/10328) · [`e341261`](https://github.com/ardatan/graphql-mesh/commit/e341261a5c127bdb9b0ba0678200f40ef3fa4de2) · Thanks [@ardatan](https://github.com/ardatan)
+
+The previous version was published under the `alpha` tag only, so `latest` still pointed to the
+version before it. Its contents were correct. This release makes the same code available under
+`latest`.
+
+#### Updated dependencies
+
+
+- `@graphql-tools/federation@6.0.19`
+
 ## 0.14.4
 
 ### Patch Changes
