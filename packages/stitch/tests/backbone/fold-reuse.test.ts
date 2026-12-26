@@ -14,6 +14,7 @@ import {
   type StitchRunIf,
 } from '../../src/backbone/index';
 import { getBatchedMergeEntry } from '../../src/backbone/mergeEntry';
+import { CoalesceDepends } from '../../src/backbone/plan/optimize/packCoalesce';
 import {
   getRepresentationIdentity,
   representationIdentity,
@@ -417,6 +418,81 @@ describe('representationIdentity', () => {
     expect(shorterWithContext).toBe(
       encodeEntityReuseHash('products', 'Product', 'rep', 'Product\0' + '2:id\0sa', contextG),
     );
+  });
+});
+
+describe('same-path coalesce depends-on table', () => {
+  type EntityFetch = Extract<PlanDraftNode, { kind: 'Fetch' }>;
+
+  function createFetches(count: number): EntityFetch[] {
+    return Array.from({ length: count }, (_, i) => ({
+      kind: 'Fetch',
+      subschema: {} as EntityFetch['subschema'],
+      entityTypeName: 'Product',
+      selectionSet: parseSelectionSet('{ id }'),
+      flattenPaths: [[`path${i}`]],
+    }));
+  }
+
+  it('keeps every relation when fetches are added past the initial capacity', () => {
+    const fetches = createFetches(40);
+    const position = new Map(fetches.map((fetch, i) => [fetch, i]));
+    // Asymmetric, so a row and column mix-up changes the answer.
+    const relation = (later: number, earlier: number) => (later * 7 + earlier * 3) % 5 === 0;
+    const check = jest.fn((later: EntityFetch, earlier: EntityFetch) =>
+      relation(position.get(later)!, position.get(earlier)!),
+    );
+    const depends = new CoalesceDepends(check, 2);
+
+    // Add one fetch at a time and check it against all known fetches both ways,
+    // so existing rows hold results each time they outgrow their capacity.
+    for (let added = 0; added < fetches.length; added++) {
+      for (let known = 0; known < added; known++) {
+        expect(depends.dependsOn(fetches[added]!, fetches[known]!)).toBe(relation(added, known));
+        expect(depends.dependsOn(fetches[known]!, fetches[added]!)).toBe(relation(known, added));
+      }
+    }
+    const pairs = fetches.length * (fetches.length - 1);
+    expect(check).toHaveBeenCalledTimes(pairs);
+
+    for (let later = 0; later < fetches.length; later++) {
+      for (let earlier = 0; earlier < fetches.length; earlier++) {
+        if (later !== earlier) {
+          expect(depends.dependsOn(fetches[later]!, fetches[earlier]!)).toBe(
+            relation(later, earlier),
+          );
+        }
+      }
+    }
+    // The second read of each pair comes from the table.
+    expect(check).toHaveBeenCalledTimes(pairs);
+  });
+
+  it('still checks an unread pair after its row grew', () => {
+    const fetches = createFetches(20);
+    const check = jest.fn(
+      (_later: EntityFetch, earlier: EntityFetch) =>
+        earlier === fetches[1] || earlier === fetches[19],
+    );
+    const depends = new CoalesceDepends(check, 2);
+    const later = fetches[0]!;
+    // Index every fetch without reading a pair whose later side is `later`.
+    for (const fetch of fetches.slice(1)) {
+      depends.dependsOn(fetch, later);
+    }
+    check.mockClear();
+
+    expect(depends.dependsOn(later, fetches[1]!)).toBe(true);
+    expect(depends.dependsOn(later, fetches[19]!)).toBe(true);
+    // Between the two columns: never read, so growth must not report a result.
+    expect(depends.dependsOn(later, fetches[10]!)).toBe(false);
+    expect(check.mock.calls).toEqual([
+      [later, fetches[1]],
+      [later, fetches[19]],
+      [later, fetches[10]],
+    ]);
+    expect(depends.dependsOn(later, fetches[1]!)).toBe(true);
+    expect(check).toHaveBeenCalledTimes(3);
   });
 });
 

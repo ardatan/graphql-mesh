@@ -1,4 +1,3 @@
-import type { StitchingInfo } from '@graphql-tools/delegate';
 import type { PlanDraftNode } from '../../types.js';
 import {
   memoEntityTypeKey,
@@ -24,49 +23,59 @@ type FetchLoc = {
 
 /**
  * Lazy pairwise depends-on table for the fetches in one coalesce pass.
- * The first check of a pair still calls {@link fetchDependsOn}. Later checks
- * of the same pair read the stored result, including across candidate pairs
- * that share intervening fetches.
+ * The first check of a pair calls `check`. Later checks of the same pair read
+ * the stored result, including across candidate pairs that share intervening
+ * fetches.
+ *
+ * A row is allocated the first time its fetch is checked as the later side, and
+ * only that row grows when an absorb adds fetches past its capacity.
+ *
+ * @internal Exported for table growth regressions.
  */
-class CoalesceDepends {
+export class CoalesceDepends {
   private readonly index = new WeakMap<EntityFetch, number>();
-  private readonly nodes: EntityFetch[] = [];
   /** 0 unknown, 1 false, 2 true. Row is later, column is earlier. */
-  private readonly rows: Uint8Array[] = [];
+  private readonly rows: Array<Uint8Array | undefined> = [];
 
   constructor(
-    private readonly stitchingInfo: StitchingInfo,
-    private readonly planCtx: PlanCtx,
+    private readonly check: (later: EntityFetch, earlier: EntityFetch) => boolean,
+    private readonly initialCapacity: number,
   ) {}
 
   dependsOn(later: EntityFetch, earlier: EntityFetch): boolean {
-    const laterIndex = this.ensure(later);
-    const earlierIndex = this.ensure(earlier);
-    const row = this.rows[laterIndex]!;
+    const laterIndex = this.indexOf(later);
+    const earlierIndex = this.indexOf(earlier);
+    let row = this.rows[laterIndex];
+    if (!row || earlierIndex >= row.length) {
+      row = this.growRow(laterIndex, earlierIndex);
+    }
     const cached = row[earlierIndex]!;
     if (cached !== 0) {
       return cached === 2;
     }
-    const value = fetchDependsOn(this.stitchingInfo, later, earlier, undefined, this.planCtx);
+    const value = this.check(later, earlier);
     row[earlierIndex] = value ? 2 : 1;
     return value;
   }
 
-  private ensure(fetch: EntityFetch): number {
-    const existing = this.index.get(fetch);
-    if (existing != null) {
-      return existing;
+  private indexOf(fetch: EntityFetch): number {
+    let index = this.index.get(fetch);
+    if (index === undefined) {
+      index = this.rows.push(undefined) - 1;
+      this.index.set(fetch, index);
     }
-    const id = this.nodes.length;
-    this.index.set(fetch, id);
-    this.nodes.push(fetch);
-    for (let i = 0; i < this.rows.length; i++) {
-      const next = new Uint8Array(id + 1);
-      next.set(this.rows[i]!);
-      this.rows[i] = next;
+    return index;
+  }
+
+  private growRow(rowIndex: number, column: number): Uint8Array {
+    const previous = this.rows[rowIndex];
+    const capacity = previous ? previous.length * 2 : this.initialCapacity;
+    const row = new Uint8Array(Math.max(capacity, column + 1));
+    if (previous) {
+      row.set(previous);
     }
-    this.rows.push(new Uint8Array(id + 1));
-    return id;
+    this.rows[rowIndex] = row;
+    return row;
   }
 }
 
@@ -118,7 +127,10 @@ export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanC
     order: loc.order,
   }));
   const updates = new Map<number, EntityFetch | null>();
-  const depends = new CoalesceDepends(stitchingInfo, planCtx);
+  const depends = new CoalesceDepends(
+    (later, earlier) => fetchDependsOn(stitchingInfo, later, earlier, undefined, planCtx),
+    raw.length,
+  );
   const dependsOnFetch = (later: EntityFetch, earlier: EntityFetch): boolean =>
     depends.dependsOn(later, earlier);
   let changed = false;
@@ -126,6 +138,7 @@ export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanC
     const locs = working
       .filter((slot): slot is { fetch: EntityFetch; order: number } => slot != null)
       .map(slot => ({ ...locFor(slot.fetch, slot.order, planCtx), slot }));
+    const fetches = locs.map(loc => loc.fetch);
     const byType = new Map<string, number[]>();
     for (let i = 0; i < locs.length; i++) {
       const key = locs[i]!.typeKey;
@@ -157,7 +170,7 @@ export function coalesceSamePathEntityFields(root: PlanDraftNode, planCtx: PlanC
         if (!mayAbsorb(a, b)) {
           continue;
         }
-        const intervening = locs.slice(i + 1, j).map(loc => loc.fetch);
+        const intervening = fetches.slice(i + 1, j);
         const result = tryAbsorbFetches(
           stitchingInfo,
           a.fetch,
