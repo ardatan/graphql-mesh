@@ -5,7 +5,7 @@
  * `changeset publish`. Git rejects that push when a local tag object differs
  * from a remote tag of the same name, even if both point at the same commit.
  * Keep remote tags that already point at this commit, and fail if a remote
- * tag points somewhere else.
+ * tag for this release points somewhere else.
  */
 import { execFileSync } from 'node:child_process';
 import { packageKey } from './publish-log.mjs';
@@ -20,7 +20,16 @@ function git(cwd, args, options = {}) {
     cwd,
     encoding: options.encoding || 'utf8',
     stdio: options.stdio || ['ignore', 'pipe', 'pipe'],
+    // The tag list of this repository is larger than the 1 MiB default.
+    maxBuffer: 256 * 1024 * 1024,
   });
+}
+
+/**
+ * @param {string} cwd
+ */
+export function headCommit(cwd) {
+  return git(cwd, ['rev-parse', 'HEAD']).trim();
 }
 
 /**
@@ -37,47 +46,66 @@ export function localTagCommit(cwd, tag) {
 
 /**
  * @param {string} output
+ * @returns {Map<string, { object: string, commit: string }>}
+ */
+function parseRemoteTags(output) {
+  /** @type {Map<string, { object: string, commit: string }>} */
+  const tags = new Map();
+  for (const line of String(output || '').split('\n')) {
+    const match = line.trim().match(/^([0-9a-f]{40})\s+refs\/tags\/(.+?)(\^\{\})?$/);
+    if (!match) continue;
+    const [, sha, name, peeled] = match;
+    // `git ls-remote` prints the peeled commit right after an annotated tag.
+    tags.set(name, { object: peeled ? (tags.get(name)?.object ?? sha) : sha, commit: sha });
+  }
+  return tags;
+}
+
+/**
+ * @param {string} output
  * @returns {Map<string, string>}
  */
 export function parseRemoteTagCommits(output) {
-  /** @type {Map<string, string>} */
-  const commits = new Map();
-  /** @type {Map<string, string>} */
-  const objects = new Map();
-  for (const line of String(output || '').split('\n')) {
-    const match = line.trim().match(/^([0-9a-f]{40})\s+refs\/tags\/(.+)$/);
-    if (!match) continue;
-    const sha = match[1];
-    const name = match[2];
-    if (name.endsWith('^{}')) {
-      commits.set(name.slice(0, -3), sha);
-    } else {
-      objects.set(name, sha);
-    }
-  }
-  for (const [name, sha] of objects) {
-    if (!commits.has(name)) commits.set(name, sha);
-  }
-  return commits;
-}
-
-/**
- * @param {string} cwd
- * @param {string} [remote]
- */
-export function listRemoteTagCommits(cwd, remote = 'origin') {
-  const output = git(cwd, ['ls-remote', '--tags', remote]);
-  return parseRemoteTagCommits(output);
+  return new Map([...parseRemoteTags(output)].map(([name, tag]) => [name, tag.commit]));
 }
 
 /**
  * @param {string} cwd
  */
-export function listLocalTags(cwd) {
-  return git(cwd, ['tag', '-l'])
-    .split('\n')
-    .map(tag => tag.trim())
-    .filter(Boolean);
+function listRemoteTags(cwd) {
+  return parseRemoteTags(git(cwd, ['ls-remote', '--tags', 'origin']));
+}
+
+/**
+ * @param {string} cwd
+ * @returns {Map<string, string>}
+ */
+function listLocalTagObjects(cwd) {
+  const output = git(cwd, [
+    'for-each-ref',
+    '--format=%(objectname) %(refname:strip=2)',
+    'refs/tags',
+  ]);
+  return new Map(
+    output
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        const separator = line.indexOf(' ');
+        return [line.slice(separator + 1), line.slice(0, separator)];
+      }),
+  );
+}
+
+/**
+ * @param {string} tag
+ * @param {string} commit
+ * @param {string} head
+ */
+function assertRemoteTagAtHead(tag, commit, head) {
+  if (commit !== head) {
+    throw new Error(`Remote tag ${tag} points at ${commit}, not the current commit ${head}`);
+  }
 }
 
 /**
@@ -86,50 +114,44 @@ export function listLocalTags(cwd) {
  * different commit, fail.
  * @param {{ name: string, version: string }[]} packages
  * @param {string} cwd
- * @param {{ remoteCommits?: Map<string, string>, head?: string }} [options]
  */
-export function ensureGitTags(packages, cwd, options = {}) {
-  const remoteCommits = options.remoteCommits || listRemoteTagCommits(cwd);
-  const head = options.head || git(cwd, ['rev-parse', 'HEAD']).trim();
+export function ensureGitTags(packages, cwd) {
+  const remoteTags = listRemoteTags(cwd);
+  const head = headCommit(cwd);
   for (const pkg of packages) {
     const tag = packageKey(pkg);
-    const remoteCommit = remoteCommits.get(tag);
-    if (remoteCommit) {
-      if (remoteCommit !== head) {
-        throw new Error(
-          `Remote tag ${tag} points at ${remoteCommit}, not the current commit ${head}`,
-        );
-      }
+    const remoteTag = remoteTags.get(tag);
+    if (remoteTag) {
+      assertRemoteTagAtHead(tag, remoteTag.commit, head);
       continue;
     }
-    if (localTagCommit(cwd, tag) === head) continue;
-    if (localTagCommit(cwd, tag)) {
+    const localCommit = localTagCommit(cwd, tag);
+    if (localCommit === head) continue;
+    if (localCommit) {
       throw new Error(`Local tag ${tag} does not point at the current commit ${head}`);
     }
-    execFileSync('git', ['tag', tag, '-m', tag], { cwd, stdio: 'inherit' });
+    git(cwd, ['tag', tag, '-m', tag]);
   }
 }
 
 /**
- * Drop local tags that already exist on the remote at the same commit so
- * `git push origin --tags` does not try to replace the remote tag object.
- * Fail if a local tag would move a remote tag to a different commit.
+ * Prepare local tags for `git push origin --tags`. Fail if the remote tag of a
+ * package in this release does not point at HEAD. Then drop every local tag
+ * whose object differs from the remote one: git would reject the push, and the
+ * local copy can be stale because the remote tag moved after checkout.
  * @param {string} cwd
- * @param {{ remote?: string, remoteCommits?: Map<string, string> }} [options]
+ * @param {{ packages: { name: string, version: string }[] }} options
  */
-export function reconcileRemoteTags(cwd, options = {}) {
-  const remote = options.remote || 'origin';
-  const remoteCommits = options.remoteCommits || listRemoteTagCommits(cwd, remote);
-  for (const tag of listLocalTags(cwd)) {
-    const remoteCommit = remoteCommits.get(tag);
-    if (!remoteCommit) continue;
-    const localCommit = localTagCommit(cwd, tag);
-    if (!localCommit) continue;
-    if (localCommit !== remoteCommit) {
-      throw new Error(
-        `Remote tag ${tag} points at ${remoteCommit}, local tag points at ${localCommit}`,
-      );
-    }
-    execFileSync('git', ['tag', '-d', tag], { cwd, stdio: 'ignore' });
+export function reconcileRemoteTags(cwd, { packages }) {
+  const remoteTags = listRemoteTags(cwd);
+  const head = headCommit(cwd);
+  for (const pkg of packages) {
+    const tag = packageKey(pkg);
+    const remoteTag = remoteTags.get(tag);
+    if (remoteTag) assertRemoteTagAtHead(tag, remoteTag.commit, head);
+  }
+  for (const [tag, object] of listLocalTagObjects(cwd)) {
+    const remoteTag = remoteTags.get(tag);
+    if (remoteTag && remoteTag.object !== object) git(cwd, ['tag', '-d', tag]);
   }
 }

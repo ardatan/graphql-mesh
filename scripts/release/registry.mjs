@@ -12,20 +12,89 @@ export function registryVersionUrl(name, version) {
 }
 
 /**
+ * @param {string} url
+ * @param {typeof fetch} fetchImpl
+ * @returns {Promise<any>} The response body, or null when the URL does not exist.
+ */
+async function fetchJson(url, fetchImpl) {
+  const res = await fetchImpl(url, { headers: { accept: 'application/json' } });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Registry lookup failed for ${url}: HTTP ${res.status}`);
+  return res.json();
+}
+
+/**
  * @param {string} name
  * @param {string} version
  * @param {typeof fetch} [fetchImpl]
  */
 export async function isVersionOnRegistry(name, version, fetchImpl = fetch) {
-  const res = await fetchImpl(registryVersionUrl(name, version), {
-    headers: { accept: 'application/json' },
-  });
-  if (res.status === 404) return false;
-  if (!res.ok) {
-    throw new Error(`Registry lookup failed for ${name}@${version}: HTTP ${res.status}`);
-  }
-  const body = await res.json();
+  const body = await fetchJson(registryVersionUrl(name, version), fetchImpl);
   return Boolean(body && (body.version === version || body._id === `${name}@${version}`));
+}
+
+const DEPENDENCY_FIELDS = [
+  'dependencies',
+  'peerDependencies',
+  'optionalDependencies',
+  'devDependencies',
+];
+
+/**
+ * The commit in the npm provenance statement of a version.
+ * @param {{ name: string, version: string }} pkg
+ * @param {typeof fetch} fetchImpl
+ * @returns {Promise<string | undefined>}
+ */
+async function provenanceCommit(pkg, fetchImpl) {
+  const body = await fetchJson(
+    `https://registry.npmjs.org/-/npm/v1/attestations/${encodeURIComponent(packageKey(pkg))}`,
+    fetchImpl,
+  );
+  const provenance = body?.attestations?.find(attestation =>
+    attestation.predicateType?.startsWith('https://slsa.dev/provenance/'),
+  );
+  if (!provenance) return undefined;
+  const statement = JSON.parse(
+    Buffer.from(provenance.bundle.dsseEnvelope.payload, 'base64').toString('utf8'),
+  );
+  return statement.predicate?.buildDefinition?.resolvedDependencies?.[0]?.digest?.gitCommit;
+}
+
+/**
+ * Fail unless every version on npm was published from the release commit and
+ * is installable. Another workflow can publish a version first, for example a
+ * pull request snapshot that did not rewrite `workspace:` ranges.
+ * @param {{ name: string, version: string }[]} packages
+ * @param {string} commit
+ * @param {typeof fetch} [fetchImpl]
+ */
+export async function assertPublishedFromCommit(packages, commit, fetchImpl = fetch) {
+  const problems = await Promise.all(
+    packages.map(async pkg => {
+      const manifest = await fetchJson(registryVersionUrl(pkg.name, pkg.version), fetchImpl);
+      if (!manifest) return [`${packageKey(pkg)}: not found on npm`];
+      const reasons = [];
+      const source = manifest.gitHead || (await provenanceCommit(pkg, fetchImpl));
+      if (source !== commit) {
+        reasons.push(
+          source ? `published from commit ${source}` : 'npm does not say which commit published it',
+        );
+      }
+      for (const field of DEPENDENCY_FIELDS) {
+        for (const [name, range] of Object.entries(manifest[field] || {})) {
+          if (String(range).startsWith('workspace:')) reasons.push(`${field} has ${name}@${range}`);
+        }
+      }
+      return reasons.length > 0 ? [`${packageKey(pkg)}: ${reasons.join('; ')}`] : [];
+    }),
+  );
+  const lines = problems.flat();
+  if (lines.length > 0) {
+    throw new Error(
+      `${lines.length} version(s) on npm are not from release commit ${commit}, or cannot be installed:\n${lines.join('\n')}`,
+    );
+  }
 }
 
 /**

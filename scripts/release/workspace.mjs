@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { unionPackages } from './publish-log.mjs';
-import { waitForRegistryVersions } from './registry.mjs';
+import { assertPublishedFromCommit, waitForRegistryVersions } from './registry.mjs';
+import { headCommit } from './tags.mjs';
 
 /**
  * @param {string} root
@@ -108,7 +109,8 @@ export function changedPublicPackages(cwd, baseRef = 'HEAD^') {
 
 /**
  * Packages for this release: public workspace versions that changed on HEAD
- * and are readable on the registry.
+ * and are readable on the registry. Fails if a version on the registry does not
+ * come from this commit or cannot be installed.
  * @param {{
  *   cwd?: string,
  *   baseRef?: string,
@@ -125,5 +127,6 @@ export async function collectReleasePackages(options = {}) {
     fetchImpl: options.fetchImpl,
     ...options.waitOptions,
   });
+  await assertPublishedFromCommit(changed, headCommit(cwd), options.fetchImpl);
   return changed;
 }

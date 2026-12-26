@@ -5,7 +5,8 @@
  * The reusable stable workflow still reports `publishedPackages` from
  * `New tag:` stdout. Changesets 3 does not print those lines, so this
  * script rebuilds the list from version changes on the release commit
- * and from versions that are readable on the npm registry.
+ * and from versions that are readable on the npm registry. It fails when one of
+ * those versions was not published from the release commit.
  */
 import { appendFileSync } from 'node:fs';
 import { collectReleasePackages } from './release/workspace.mjs';

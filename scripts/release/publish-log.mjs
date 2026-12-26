@@ -75,12 +75,13 @@ export function parseChangesetsPublishLog(output) {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) continue;
-    if (/^These packages will be published as they were not found in the registry:/.test(line)) {
+    if (/These packages will be published as they were not found in the registry:$/.test(line)) {
       flushFailure();
       section = 'attempted';
       continue;
     }
-    if (/^Successfully published:/.test(line) || /^🦋?\s*New tag:/.test(line)) {
+    // Progress output can precede these headings on the same line.
+    if (/Successfully published:$/.test(line) || /^🦋?\s*New tag:/.test(line)) {
       flushFailure();
       section = 'published';
       const tagged = line.match(/New tag:\s+(.+)$/);
@@ -90,7 +91,7 @@ export function parseChangesetsPublishLog(output) {
       }
       continue;
     }
-    if (/^Some packages failed to publish:/.test(line)) {
+    if (/Some packages failed to publish:$/.test(line)) {
       flushFailure();
       section = 'failed';
       continue;
@@ -136,8 +137,8 @@ export function parseChangesetsPublishLog(output) {
 }
 
 /**
- * npm can accept a publish, hold it for review, then reject a retry with
- * E409 `Cannot publish over previously staged version`.
+ * npm rejects a version that another publish already uploaded with E409
+ * `Cannot publish over previously staged version` while it is not readable yet.
  * @param {{ code?: string, message?: string }} failure
  */
 export function isStagedVersionConflict(failure) {

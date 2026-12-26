@@ -2,20 +2,22 @@
 /**
  * Run `changeset publish` and recover npm E409 staged-version conflicts.
  *
- * A first PUT can be accepted and held for review. A retry of the same
- * version then returns `Cannot publish over previously staged version`.
- * When those versions become readable on the registry, treat them as
- * published, create any missing git tags, and exit 0 so the release job
- * can continue. Do not republish versions that are already on npm.
+ * npm returns `Cannot publish over previously staged version` when another
+ * publish already uploaded a version that is not readable yet. Changesets stops
+ * there and leaves later packages untried. Wait for the rejected versions to
+ * become readable and accept them only if they were published from this commit
+ * without `workspace:` ranges. Then publish the untried packages and create any
+ * missing git tags. Any other publish error fails the job.
  *
- * After publish, drop local tags that already exist on the remote at the
- * same commit. The reusable workflow then runs `git push origin --tags`,
- * which otherwise fails when a remote annotated tag already exists.
+ * The reusable workflow then runs `git push origin --tags`, which fails when a
+ * local tag differs from the remote one, so reconcile tags first.
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { unionPackages } from './release/publish-log.mjs';
 import { recoverStagedPublish } from './release/recover.mjs';
 import { reconcileRemoteTags } from './release/tags.mjs';
+import { changedPublicPackages } from './release/workspace.mjs';
 
 const require = createRequire(import.meta.url);
 const changesetBin = require.resolve('@changesets/cli/bin.js');
@@ -31,6 +33,8 @@ function runCaptured(command, args) {
       stdio: ['inherit', 'pipe', 'pipe'],
       env: process.env,
     });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     let output = '';
     child.stdout.on('data', chunk => {
       output += chunk;
@@ -47,27 +51,25 @@ function runCaptured(command, args) {
   });
 }
 
+function publish() {
+  return runCaptured(process.execPath, [changesetBin, 'publish', ...process.argv.slice(2)]);
+}
+
 async function main() {
-  const { exitCode, output } = await runCaptured(process.execPath, [
-    changesetBin,
-    'publish',
-    ...process.argv.slice(2),
-  ]);
-  if (exitCode !== 0) {
-    const recovery = await recoverStagedPublish({
-      output,
-      exitCode,
-      cwd: process.cwd(),
-    });
-    if (!recovery.recovered) {
-      process.exitCode = exitCode;
-      return;
-    }
+  const cwd = process.cwd();
+  const result = await recoverStagedPublish({ ...(await publish()), cwd, publish });
+  if (result.exitCode !== 0) {
+    process.exitCode = result.exitCode;
+    return;
+  }
+  if (result.recovered) {
     console.log(
-      `Recovered ${recovery.packages.length} package(s) after npm E409 staged-version conflicts.`,
+      `Recovered ${result.packages.length} package(s) after npm E409 staged-version conflicts.`,
     );
   }
-  reconcileRemoteTags(process.cwd());
+  reconcileRemoteTags(cwd, {
+    packages: unionPackages(changedPublicPackages(cwd), result.packages),
+  });
 }
 
 main().catch(err => {
