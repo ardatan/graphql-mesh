@@ -79,6 +79,16 @@ test('alpha job skips the release branch and prepares manifests with build:snaps
   assert.match(alphaJob, /buildScript: build:snapshot\n/);
 });
 
+/** Same parsing as `extractPublishedPackages` in the-guild-org/changesets-snapshot-action. */
+function packagesInSnapshotComment(stdout) {
+  return stdout
+    .split('\n')
+    .map(line => line.match(/New tag:\s+(@[^/]+\/[^@]+|[^/]+)@([^\s]+)/))
+    .filter(Boolean)
+    .map(([, name, version]) => `${name}@${version}`)
+    .sort();
+}
+
 /** Run the snapshot job commands that follow `changeset version --snapshot`. */
 async function publishSnapshot(t, packages) {
   const root = createWorkspace(t, packages);
@@ -88,7 +98,7 @@ async function publishSnapshot(t, packages) {
   }
   const userconfig = join(root, '.npmrc');
   writeFileSync(userconfig, `//${new URL(registry.url).host}/:_authToken=test\n`);
-  await execFileAsync(
+  const { stdout } = await execFileAsync(
     process.execPath,
     [changesetBin, 'publish', '--no-git-tag', '--tag', 'alpha'],
     {
@@ -103,11 +113,14 @@ async function publishSnapshot(t, packages) {
       },
     },
   );
-  return Object.fromEntries(registry.uploads.map(pkg => [pkg.name, pkg]));
+  return {
+    uploaded: Object.fromEntries(registry.uploads.map(pkg => [pkg.name, pkg])),
+    commented: packagesInSnapshotComment(stdout),
+  };
 }
 
 test('snapshot publish uploads only snapshots, without workspace ranges', async t => {
-  const uploaded = await publishSnapshot(t, {
+  const { uploaded, commented } = await publishSnapshot(t, {
     delegate: { version: '14.0.8' },
     stitch: {
       version: `12.0.18${SNAPSHOT}`,
@@ -124,12 +137,17 @@ test('snapshot publish uploads only snapshots, without workspace ranges', async 
     '@fixture/delegate': '^14.0.8',
     '@fixture/wrap': `^12.0.10${SNAPSHOT}`,
   });
+  assert.deepEqual(commented, [
+    `@fixture/stitch@12.0.18${SNAPSHOT}`,
+    `@fixture/wrap@12.0.10${SNAPSHOT}`,
+  ]);
 });
 
 test('snapshot publish uploads nothing for a release commit without snapshots', async t => {
-  const uploaded = await publishSnapshot(t, {
+  const { uploaded, commented } = await publishSnapshot(t, {
     delegate: { version: '14.0.8' },
     wrap: { version: '12.0.9', dependencies: { '@fixture/delegate': 'workspace:*' } },
   });
   assert.deepEqual(uploaded, {});
+  assert.deepEqual(commented, []);
 });

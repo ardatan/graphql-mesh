@@ -25,3 +25,17 @@ index efd1ff9fdc67ba93feda00851d9485561708a813..f6955233645fd546007f2b4f688121b5
  	if (tarballPath) return {
  		...resultBase,
  		result: "failed",
+diff --git a/dist/publish.mjs b/dist/publish.mjs
+index 43ae761..b437f35 100644
+--- a/dist/publish.mjs
++++ b/dist/publish.mjs
+@@ -212,6 +212,9 @@ for every package being published after this!
+ ${formatPackageList(successfulNpmPublishes)}`;
+ 			if (sequential) log.success(message);
+ 			else p.stop(message);
++			// The snapshot action publishes with --no-git-tag and builds its pull request
++			// comment from the "New tag:" lines Changesets 2.x printed.
++			if (options?.gitTag === false) for (const { name, version } of successfulNpmPublishes) console.log(`New tag: ${name}@${version}`);
+ 			if (options?.gitTag ?? true) gitTagReleases.push(...successfulNpmPublishes.map((result) => ({
+ 				kind: "tag-only",
+ 				...result
