@@ -62,7 +62,7 @@
     "prebuild": "yarn clean && yarn generate-config-schema",
     "prettier": "prettier --write --list-different .",
     "prettier:check": "prettier --check .",
-    "release": "yarn build && yarn rewrite-workspace-protocol && yarn check-publish-manifests && changeset publish",
+    "release": "yarn build && yarn rewrite-workspace-protocol && yarn check-publish-manifests && node scripts/publish-changeset.mjs",
     "rewrite-workspace-protocol": "node scripts/rewrite-workspace-protocol.mjs",
     "scan-npm-workspace-leaks": "node scripts/scan-npm-workspace-leaks.mjs",
     "test": "cross-env \"JEST=1\" jest --forceExit --no-watchman",

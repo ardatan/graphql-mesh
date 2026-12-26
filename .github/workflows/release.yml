@@ -67,9 +67,35 @@ jobs:
       githubToken: ${{ secrets.GITHUB_TOKEN }}
       npmToken: ${{ secrets.NODE_AUTH_TOKEN }}
 
+  resolve-release-packages:
+    name: Resolve published packages
+    needs: [stable]
+    # Rebuild the package list from this commit's version bumps and the npm
+    # registry. The reusable stable workflow still fills publishedPackages from
+    # `New tag:` stdout, which Changesets 3 no longer prints.
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.resolve.outputs.published }}
+      publishedPackages: ${{ steps.resolve.outputs.publishedPackages }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 2
+      - name: Set up env
+        uses: the-guild-org/shared-config/setup@v1
+        with:
+          node-version-file: .node-version
+      - name: Resolve published packages
+        id: resolve
+        run: node scripts/resolve-release-packages.mjs
+
   github-aggregate-release:
     name: GitHub aggregate Release (dated, clipped)
-    needs: [stable]
+    needs: [stable, resolve-release-packages]
     # Run after every successful master publish, including a no-op publish, so a
     # previous aggregate failure can be recovered from the pending draft or from
     # the mesh-aggregate-recovery ref written before the Releases lookup.
@@ -91,7 +117,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          PUBLISHED_PACKAGES: ${{ needs.stable.outputs.publishedPackages }}
+          PUBLISHED_PACKAGES: ${{ needs.resolve-release-packages.outputs.publishedPackages }}
         run: |
           # Match shared-config release-stable date title ("Month D, YYYY" UTC).
           export GITHUB_RELEASE_NAME
@@ -100,10 +126,11 @@ jobs:
 
   docker-hive-external-composition:
     name: Docker image (@graphql-mesh/hive-external-composition)
-    needs: [stable]
+    needs: [stable, resolve-release-packages]
     if: >-
-      github.ref == 'refs/heads/master' && needs.stable.outputs.published == 'true' &&
-      contains(needs.stable.outputs.publishedPackages, '@graphql-mesh/hive-external-composition')
+      github.ref == 'refs/heads/master' && needs.resolve-release-packages.outputs.published ==
+      'true' && contains(needs.resolve-release-packages.outputs.publishedPackages,
+      '@graphql-mesh/hive-external-composition')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -113,7 +140,7 @@ jobs:
         id: meta
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          PUBLISHED_PACKAGES: ${{ needs.stable.outputs.publishedPackages }}
+          PUBLISHED_PACKAGES: ${{ needs.resolve-release-packages.outputs.publishedPackages }}
         with:
           script: |
             const published = JSON.parse(process.env.PUBLISHED_PACKAGES || '[]');
