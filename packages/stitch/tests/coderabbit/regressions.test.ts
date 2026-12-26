@@ -1977,7 +1977,10 @@ describe('CodeRabbit stitch regressions', () => {
       expect(ctx.entityByRepHash.size).toBe(0);
     });
 
-    function sharedRootSchemas() {
+    function sharedRootSchemas(
+      itemA: () => unknown = () => ({ a: 'from-a' }),
+      itemB: () => unknown = () => null,
+    ) {
       const schemaA = makeExecutableSchema({
         typeDefs: /* GraphQL */ `
           type Item {
@@ -1989,7 +1992,7 @@ describe('CodeRabbit stitch regressions', () => {
         `,
         resolvers: {
           Query: {
-            item: () => ({ a: 'from-a' }),
+            item: itemA,
           },
         },
       });
@@ -2006,7 +2009,7 @@ describe('CodeRabbit stitch regressions', () => {
           Query: {
             item: async () => {
               await Promise.resolve();
-              return null;
+              return itemB();
             },
           },
         },
@@ -2061,6 +2064,63 @@ describe('CodeRabbit stitch regressions', () => {
         item: { a: 'from-a', b: null },
       });
     });
+
+    const returnsNull = () => null;
+    const throwsError = () => {
+      throw new Error('item failed');
+    };
+
+    it.each([
+      {
+        name: 'both owners return null',
+        itemA: returnsNull,
+        itemB: returnsNull,
+        source: '{ item { a b } }',
+        data: { item: null },
+      },
+      {
+        name: 'both owners return null for an aliased field',
+        itemA: returnsNull,
+        itemB: returnsNull,
+        source: '{ renamed: item { a b } }',
+        data: { renamed: null },
+      },
+      {
+        name: 'the first owner fails and the second returns null',
+        itemA: throwsError,
+        itemB: returnsNull,
+        source: '{ item { a b } }',
+        data: { item: null },
+        errorPaths: [['item']],
+      },
+      {
+        name: 'the first owner returns null and the second fails',
+        itemA: returnsNull,
+        itemB: throwsError,
+        source: '{ item { a b } }',
+        data: { item: null },
+        errorPaths: [['item']],
+      },
+      {
+        name: 'the first owner returns null and the second returns data',
+        itemA: returnsNull,
+        itemB: () => ({ b: 'from-b' }),
+        source: '{ item { a b } }',
+        data: { item: { a: null, b: 'from-b' } },
+      },
+    ])(
+      'shared-root sets the only root field when $name',
+      async ({ itemA, itemB, source, data, errorPaths = [] }) => {
+        const { getBackboneExecutorBySchema } = await import('../../src/backbone/index.js');
+        const result = (await getBackboneExecutorBySchema(sharedRootSchemas(itemA, itemB))({
+          document: parse(source),
+          variables: {},
+          context: {},
+        })) as { data?: unknown; errors?: Array<{ path?: unknown }> };
+        expect(result.data).toEqual(data);
+        expect((result.errors ?? []).map(error => error.path)).toEqual(errorPaths);
+      },
+    );
 
     it('leanWire root assign preserves non-null and uses own-property writes', () => {
       // Mirrors leanSchedule runRootFetch assign + setOwnDataField (not reachable

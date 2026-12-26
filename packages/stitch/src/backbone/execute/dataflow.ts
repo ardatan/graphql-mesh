@@ -338,9 +338,9 @@ export function runSameKeyRootFetches(
       }
       if (merged !== undefined) {
         ctx.data[responseKey] = merged;
-      } else if (parts.some(part => part.errors.length)) {
+      } else if (parts.some(part => part.data === null || part.errors.length)) {
         // Every sibling failed or returned null - expose null for nullability
-        // bubbling in finalizeRootResult.
+        // bubbling in finalizeRootResult. An absent key stays absent.
         ctx.data[responseKey] = null;
       }
     },
