@@ -1,16 +1,26 @@
-import { UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT } from '@graphql-tools/delegate';
+import { Kind, type FieldNode, type SelectionSetNode } from 'graphql';
+import {
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
+} from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { gateFromDirectives } from '../plan/projection/gates.js';
 import { freshWaits, type ScheduledNode } from '../planDependencies.js';
 import { evaluateRunIf } from '../runIf.js';
+import { isMarkedPlannerStitchKeyInject } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode, QueryPlanNodes } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
+import { createEntityReuseStore, registerReuseProducer } from './entityReuse.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { executeIslandNode } from './islandNode.js';
-import { mergeRootValues } from './mergeResults.js';
+import { fragmentApplies } from './leafKeys.js';
+import { mergeRootValues, stampSubschema } from './mergeResults.js';
+import { readRuntimeTypename } from './runtimeTypename.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
+const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 
 export { allMaybePromises, awaitMaybePromises, getSubschemaExecutor } from './executors.js';
@@ -31,6 +41,115 @@ export function rootResponseKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>)
     return null;
   }
   return node.rootField.alias?.value ?? node.rootField.name.value;
+}
+
+/** Root fields this Fetch writes itself (not per-parent `@resolveTo` nodes). */
+function writtenRootFields(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): readonly FieldNode[] {
+  if (!node.rootField || node.resolveToWrite) {
+    return [];
+  }
+  return (node.rootFields?.length ?? 0) > 1 ? node.rootFields! : [node.rootField];
+}
+
+function rootResponseKeys(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string[] {
+  return writtenRootFields(node).map(field => field.alias?.value ?? field.name.value);
+}
+
+/** Active fields of `selectionSet` for the runtime type of `value`. */
+function* activeFields(
+  selectionSet: SelectionSetNode,
+  value: Record<string, unknown>,
+  ctx: BackboneExecutionContext,
+): Generator<FieldNode> {
+  for (const selection of selectionSet.selections) {
+    const gate = gateFromDirectives(selection.directives);
+    if (gate === 'omit' || !evaluateRunIf(gate, ctx.variableValues, ctx.variableCoercers)) {
+      continue;
+    }
+    if (selection.kind === Kind.FIELD) {
+      yield selection;
+      continue;
+    }
+    const fragment =
+      selection.kind === Kind.FRAGMENT_SPREAD ? ctx.fragments[selection.name.value] : selection;
+    if (
+      fragment != null &&
+      fragmentApplies(ctx.schema, readRuntimeTypename(value), fragment.typeCondition?.name.value)
+    ) {
+      yield* activeFields(fragment.selectionSet, value, ctx);
+    }
+  }
+}
+
+/** True when `value` is null, or lacks a field that `selectionSet` asks for at any depth. */
+function selectionHasHole(
+  value: any,
+  selectionSet: SelectionSetNode | undefined,
+  ctx: BackboneExecutionContext,
+): boolean {
+  if (value == null) {
+    return true;
+  }
+  if (selectionSet == null || typeof value !== 'object') {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some(item => selectionHasHole(item, selectionSet, ctx));
+  }
+  for (const field of activeFields(selectionSet, value, ctx)) {
+    if (field.name.value === '__typename' || isMarkedPlannerStitchKeyInject(field)) {
+      continue;
+    }
+    if (selectionHasHole(value[field.alias?.value ?? field.name.value], field.selectionSet, ctx)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when siblings did not repair what failed at `path`. The failed Fetch's own
+ * selection decides: a sibling can return the same object or list without the
+ * fields that only the failed subgraph owns.
+ */
+function errorExplainsHole(
+  value: any,
+  selectionSet: SelectionSetNode | undefined,
+  path: ReadonlyArray<string | number>,
+  index: number,
+  ctx: BackboneExecutionContext,
+): boolean {
+  if (value == null) {
+    return true;
+  }
+  if (index === path.length) {
+    return selectionHasHole(value, selectionSet, ctx);
+  }
+  const segment = path[index]!;
+  if (Array.isArray(value)) {
+    // A whole-root failure expanded onto its leaves has no list index.
+    return typeof segment === 'string'
+      ? value.some(item => errorExplainsHole(item, selectionSet, path, index, ctx))
+      : errorExplainsHole(value[segment], selectionSet, path, index + 1, ctx);
+  }
+  let childSelection: SelectionSetNode | undefined;
+  if (selectionSet != null && typeof value === 'object') {
+    const matches: FieldNode[] = [];
+    for (const field of activeFields(selectionSet, value, ctx)) {
+      if ((field.alias?.value ?? field.name.value) === segment) {
+        matches.push(field);
+      }
+    }
+    if (!matches.length) {
+      // The path names a skipped or renamed field, so only the object can tell.
+      return selectionHasHole(value, selectionSet, ctx);
+    }
+    const selections = matches.flatMap(field => field.selectionSet?.selections ?? []);
+    if (selections.length) {
+      childSelection = { kind: Kind.SELECTION_SET, selections };
+    }
+  }
+  return errorExplainsHole(value[segment], childSelection, path, index + 1, ctx);
 }
 
 export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
@@ -126,6 +245,48 @@ export function failedFetchExplainsHole(
   return false;
 }
 
+type IsolatedRootPart = {
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+  data: Record<string, any>;
+  errors: any[];
+};
+
+/**
+ * Run each root Fetch on its own `data` / `errors`, so siblings cannot overwrite
+ * each other before the merge. Everything else a Fetch leaves for later nodes
+ * must reach `ctx`: a store created lazily on the copy would be lost.
+ */
+function runIsolatedRootFetches(
+  fetches: Array<Extract<QueryPlanNode, { kind: 'Fetch' }>>,
+  ctx: BackboneExecutionContext,
+): MaybePromise<IsolatedRootPart[]> {
+  if (!ctx.leanSkipHashRemember) {
+    ctx.entityByRepHash ??= createEntityReuseStore();
+  }
+  const jobs = fetches.map(fetch => {
+    const childCtx: BackboneExecutionContext = {
+      ...ctx,
+      data: {},
+      errors: [],
+      reuseProducersById: undefined,
+    };
+    return handleMaybePromise(
+      () => executeFetchNode(fetch, childCtx),
+      (): IsolatedRootPart => {
+        // The merge may drop this Fetch's errors as repaired. Its own objects still
+        // hold the failed nulls, so a later node must not copy from them.
+        if (!childCtx.errors.length && childCtx.reuseProducersById != null) {
+          for (const [nodeId, objects] of childCtx.reuseProducersById) {
+            registerReuseProducer(ctx, nodeId, objects);
+          }
+        }
+        return { fetch, data: childCtx.data, errors: childCtx.errors };
+      },
+    );
+  });
+  return allMaybePromises(jobs);
+}
+
 /**
  * Shared-root Parallel: isolate per-subgraph errors then deep-merge (provides /
  * union-intersection - one owner errors while another returns data).
@@ -146,24 +307,10 @@ export function runSameKeyRootFetches(
     return;
   }
   const responseKey = rootResponseKey(runnable[0]!)!;
-  const jobs = runnable.map(child => {
-    const childErrors: any[] = [];
-    const childCtx: BackboneExecutionContext = {
-      ...ctx,
-      data: {},
-      errors: childErrors,
-    };
-    return handleMaybePromise(
-      () => executeFetchNode(child, childCtx),
-      () => ({
-        data: childCtx.data[responseKey],
-        errors: childErrors,
-      }),
-    );
-  });
   return handleMaybePromise(
-    () => allMaybePromises(jobs),
-    (parts: Array<{ data: any; errors: any[] }>) => {
+    () => runIsolatedRootFetches(runnable, ctx),
+    results => {
+      const parts = results.map(({ data, errors }) => ({ data: data[responseKey], errors }));
       let merged: any;
       for (const part of parts) {
         // Errors-only siblings set `data[responseKey] = null`; skip that null
@@ -198,6 +345,157 @@ export function runSameKeyRootFetches(
       }
     },
   );
+}
+
+/**
+ * Isolated merge for root Fetches that share a response key with a multi-root
+ * Fetch. Same hole recovery as {@link runSameKeyRootFetches}, applied per key.
+ */
+function runOverlappingRootFetches(
+  fetches: Array<Extract<QueryPlanNode, { kind: 'Fetch' }>>,
+  ctx: BackboneExecutionContext,
+): MaybePromise<void> {
+  const runnable = fetches.filter(child =>
+    evaluateRunIf(child.runIf, ctx.variableValues, ctx.variableCoercers),
+  );
+  if (!runnable.length) {
+    return;
+  }
+  return handleMaybePromise(
+    () => runIsolatedRootFetches(runnable, ctx),
+    parts => {
+      for (const part of parts) {
+        // Projection reads this stamp to tell subgraph leaves from local values.
+        const subschema = (part.data as any)[OBJECT_SUBSCHEMA_SYMBOL];
+        if (subschema !== undefined) {
+          stampSubschema(ctx.data, subschema, undefined, ctx.wireFinalResult === true);
+        }
+      }
+      const writers = new Map<string, number[]>();
+      for (let i = 0; i < runnable.length; i++) {
+        for (const key of rootResponseKeys(runnable[i]!)) {
+          let list = writers.get(key);
+          if (list == null) {
+            list = [];
+            writers.set(key, list);
+          }
+          list.push(i);
+        }
+      }
+      for (const [key, indices] of writers) {
+        let merged: any;
+        for (const index of indices) {
+          const value = parts[index]!.data[key];
+          if (value != null) {
+            merged = mergeRootValues(merged, value);
+          }
+        }
+        if (merged !== undefined) {
+          ctx.data[key] = merged;
+        } else if (
+          indices.some(
+            index => Object.hasOwn(parts[index]!.data, key) || parts[index]!.errors.length,
+          )
+        ) {
+          ctx.data[key] = null;
+        }
+      }
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i]!;
+        if (!part.errors.length) {
+          continue;
+        }
+        const kept: any[] = [];
+        for (const error of part.errors) {
+          const key = error?.path?.[0];
+          const indices = typeof key === 'string' ? writers.get(key) : undefined;
+          if (indices != null && indices.length > 1) {
+            const field = writtenRootFields(part.fetch).find(
+              candidate => (candidate.alias?.value ?? candidate.name.value) === key,
+            );
+            if (errorExplainsHole(ctx.data[key], field?.selectionSet, error.path, 1, ctx)) {
+              kept.push(error);
+            }
+            continue;
+          }
+          kept.push(error);
+        }
+        if (!kept.length) {
+          continue;
+        }
+        ctx.errors.push(...kept);
+        for (const error of kept) {
+          const key = error?.path?.[0];
+          if (typeof key !== 'string') {
+            continue;
+          }
+          const merged = ctx.data[key];
+          if (merged != null && typeof merged === 'object') {
+            const existing = (merged as any)[UNPATHED_ERRORS_SYMBOL] as any[] | undefined;
+            (merged as any)[UNPATHED_ERRORS_SYMBOL] = existing?.length
+              ? [...existing, error]
+              : [error];
+          }
+        }
+      }
+    },
+  );
+}
+
+function clusterRootFetches(
+  items: Array<{
+    index: number;
+    node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+  }>,
+): Array<
+  Array<{
+    index: number;
+    node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+  }>
+> {
+  const parent = items.map((_, i) => i);
+  const find = (i: number): number => {
+    let root = i;
+    while (parent[root] !== root) {
+      root = parent[root]!;
+    }
+    let cursor = i;
+    while (parent[cursor] !== root) {
+      const next = parent[cursor]!;
+      parent[cursor] = root;
+      cursor = next;
+    }
+    return root;
+  };
+  const union = (a: number, b: number) => {
+    const pa = find(a);
+    const pb = find(b);
+    if (pa !== pb) {
+      parent[pb] = pa;
+    }
+  };
+  const owner = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    for (const key of rootResponseKeys(items[i]!.node)) {
+      const prev = owner.get(key);
+      if (prev == null) {
+        owner.set(key, i);
+      } else {
+        union(prev, i);
+      }
+    }
+  }
+  const groups = new Map<number, typeof items>();
+  for (let i = 0; i < items.length; i++) {
+    const root = find(i);
+    let list = groups.get(root);
+    if (list == null) {
+      list = [];
+      groups.set(root, list);
+    }
+    list.push(items[i]!);
+  }
+  return [...groups.values()];
 }
 
 /**
@@ -343,40 +641,39 @@ export function executeDataflowPlan(
           continue;
         }
 
-        const rootGroups = new Map<
-          string,
-          Array<{
-            index: number;
-            node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
-          }>
-        >();
+        const rootItems: Array<{
+          index: number;
+          node: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+        }> = [];
         const rest: Array<{ index: number; node: ExecutableNode }> = [];
         for (const index of flush) {
           const node = nodes[index]!;
-          if (node.kind === 'Fetch') {
-            const key = rootResponseKey(node);
-            if (key != null) {
-              let list = rootGroups.get(key);
-              if (!list) {
-                list = [];
-                rootGroups.set(key, list);
-              }
-              list.push({ index, node });
-              continue;
-            }
+          if (node.kind === 'Fetch' && rootResponseKeys(node).length) {
+            rootItems.push({ index, node });
+            continue;
           }
           rest.push({ index, node });
         }
 
-        for (const group of rootGroups.values()) {
+        for (const group of clusterRootFetches(rootItems)) {
           if (group.length > 1) {
+            const classicSameKey = group.every(
+              item =>
+                rootResponseKey(item.node) != null &&
+                rootResponseKey(item.node) === rootResponseKey(group[0]!.node),
+            );
             track(
               group.map(g => g.index),
               () =>
-                runSameKeyRootFetches(
-                  group.map(g => g.node),
-                  ctx,
-                ),
+                classicSameKey
+                  ? runSameKeyRootFetches(
+                      group.map(g => g.node),
+                      ctx,
+                    )
+                  : runOverlappingRootFetches(
+                      group.map(g => g.node),
+                      ctx,
+                    ),
             );
           } else {
             rest.push(group[0]!);

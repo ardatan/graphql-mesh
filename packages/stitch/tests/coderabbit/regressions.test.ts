@@ -17,15 +17,133 @@ import {
   type FieldNode,
   type OperationDefinitionNode,
 } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
+import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { parseSelectionSet } from '@graphql-tools/utils';
+import { parseSelectionSet, type ExecutionRequest } from '@graphql-tools/utils';
+import { mergeRootValues } from '../../src/backbone/execute/mergeResults.js';
+import {
+  applyValuesFromResultsOnce,
+  remapBatchAliasErrors,
+} from '../../src/backbone/execute/valuesFromResults.js';
+import {
+  buildQueryPlan,
+  collectExecutableNodes,
+  getBackboneExecutorBySchema,
+} from '../../src/backbone/index.js';
+import {
+  buildBatchedMergeDocument,
+  restoreMergeFieldAliases,
+} from '../../src/backbone/mergeEntry.js';
 import { entryPointAppliesToParent } from '../../src/entryPointAppliesToParent.js';
 import { mergeDirectives } from '../../src/mergeDirectives.js';
 import { resolveLocalFieldResult } from '../../src/resolveLocalFieldResult.js';
 import { forwardArgsToSelectionSet } from '../../src/selectionSetArgs.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 import { ValidationLevel } from '../../src/types.js';
+import { planTree } from '../backbone/planTree.js';
+
+function planNodes(schema: Parameters<typeof buildQueryPlan>[0], source: string) {
+  const document = parse(source);
+  const plan = buildQueryPlan(schema, document.definitions[0] as OperationDefinitionNode, {});
+  const nodes: any[] = [];
+  collectExecutableNodes(planTree(plan), nodes, {});
+  return { plan, nodes };
+}
+
+function mixedBatchSchemas({
+  valuesFromResults = results => [...results].reverse(),
+  executor,
+}: {
+  valuesFromResults?: (results: any[]) => any[];
+  executor?: (request: ExecutionRequest) => any;
+} = {}) {
+  const entities = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      scalar _Any
+      type User {
+        id: ID!
+        note: String
+      }
+      type Product {
+        upc: ID!
+        note: Int
+      }
+      union _Entity = User | Product
+      type Query {
+        _entities(representations: [_Any!]!): [_Entity]!
+      }
+    `,
+    resolvers: {
+      Query: {
+        _entities: (
+          _: unknown,
+          { representations }: { representations: Array<Record<string, string>> },
+        ) =>
+          [...representations]
+            .reverse()
+            .map(rep =>
+              rep.__typename === 'User'
+                ? { __typename: 'User', id: rep.id, note: `user-${rep.id}` }
+                : { __typename: 'Product', upc: rep.upc, note: Number(rep.upc === 'b' ? 2 : 1) },
+            ),
+      },
+      Product: {
+        note: (product: { upc: string; note: number }) => {
+          if (product.upc === 'b') {
+            throw new Error('product-b-failed');
+          }
+          return product.note;
+        },
+      },
+    },
+  });
+  const roots = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type User {
+        id: ID!
+      }
+      type Product {
+        upc: ID!
+      }
+      type Query {
+        users: [User!]!
+        products: [Product!]!
+      }
+    `,
+    resolvers: {
+      Query: {
+        users: () => [{ id: 'u1' }, { id: 'u2' }],
+        products: () => [{ upc: 'a' }, { upc: 'b' }],
+      },
+    },
+  });
+  return stitchSchemas({
+    subschemas: [
+      {
+        schema: entities,
+        executor: executor ?? createDefaultExecutor(entities),
+        merge: {
+          User: {
+            selectionSet: '{ id }',
+            fieldName: '_entities',
+            key: ({ id }: { id: string }) => ({ __typename: 'User', id }),
+            argsFromKeys: (representations: readonly unknown[]) => ({ representations }),
+            valuesFromResults,
+          },
+          Product: {
+            selectionSet: '{ upc }',
+            fieldName: '_entities',
+            key: ({ upc }: { upc: string }) => ({ __typename: 'Product', upc }),
+            argsFromKeys: (representations: readonly unknown[]) => ({ representations }),
+            valuesFromResults,
+          },
+        },
+      },
+      { schema: roots, executor: createDefaultExecutor(roots) },
+    ],
+    typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+  });
+}
 
 describe('CodeRabbit stitch regressions', () => {
   describe('selectionSetArgs own-property mapping', () => {
@@ -2662,6 +2780,850 @@ describe('CodeRabbit stitch regressions', () => {
       expect(parent.upc).toBe('Table');
       const key = ((obj: { upc: string }) => obj.upc)(keyed as { upc: string });
       expect(key).toBe('1');
+    });
+  });
+
+  describe('deferred runtime follow-ups', () => {
+    it('compiled batch restore maps follow valuesFromResults provenance', async () => {
+      const schema = mixedBatchSchemas();
+      const source = /* GraphQL */ `
+        {
+          users {
+            id
+            note
+          }
+          products {
+            upc
+            note
+          }
+        }
+      `;
+      const { plan } = planNodes(schema, source);
+      expect(plan.plan?.mode).toBe('syncTopo');
+      // `info` keeps lean wire off so the compiled BatchFetch runner handles the hop.
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = (await executor({
+        document: parse(source),
+        variables: {},
+        context: {},
+        info: { schema } as any,
+      })) as { data?: unknown; errors?: Array<{ message: string; path?: readonly unknown[] }> };
+      expect(result.data).toEqual({
+        users: [
+          { id: 'u1', note: 'user-u1' },
+          { id: 'u2', note: 'user-u2' },
+        ],
+        products: [
+          { upc: 'a', note: 1 },
+          { upc: 'b', note: null },
+        ],
+      });
+      expect(result.errors?.some(error => error.message === 'product-b-failed')).toBe(true);
+      expect(
+        result.errors?.some(error =>
+          error.path?.some(
+            segment => String(segment).startsWith('a') && String(segment).includes('_'),
+          ),
+        ),
+      ).toBe(false);
+      expect(result.errors?.some(error => error.path?.includes('note'))).toBe(true);
+    });
+
+    it('raw batch restore maps follow valuesFromResults provenance', async () => {
+      const schema = mixedBatchSchemas();
+      const source = /* GraphQL */ `
+        query ($on: Boolean!) {
+          users {
+            id
+            note @include(if: $on)
+          }
+          products {
+            upc
+            note @include(if: $on)
+          }
+        }
+      `;
+      const { nodes } = planNodes(schema, source);
+      expect(nodes.some(node => node.kind === 'BatchFetch')).toBe(true);
+      // `@include` keeps compilation off; `info` keeps lean wire off so the raw
+      // BatchFetch runner handles the hop.
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = (await executor({
+        document: parse(source),
+        variables: { on: true },
+        context: {},
+        info: { schema } as any,
+      })) as { data?: unknown; errors?: Array<{ message: string; path?: readonly unknown[] }> };
+      expect(result.data).toEqual({
+        users: [
+          { id: 'u1', note: 'user-u1' },
+          { id: 'u2', note: 'user-u2' },
+        ],
+        products: [
+          { upc: 'a', note: 1 },
+          { upc: 'b', note: null },
+        ],
+      });
+      expect(result.errors?.some(error => error.message === 'product-b-failed')).toBe(true);
+      expect(
+        result.errors?.some(error =>
+          error.path?.some(
+            segment => String(segment).startsWith('a') && String(segment).includes('_'),
+          ),
+        ),
+      ).toBe(false);
+      expect(result.errors?.some(error => error.path?.includes('note'))).toBe(true);
+    });
+
+    it('keeps nested merge-key fields on the producer a later entity fetch waits on', async () => {
+      const catalog = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Product {
+            id: ID!
+            name: String
+          }
+          type Query {
+            product(id: ID!): Product
+          }
+        `,
+        resolvers: { Query: { product: () => ({ id: 'p1', name: 'Hat' }) } },
+      });
+      const details = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Organization {
+            id: ID!
+            code: String
+          }
+          type Product {
+            id: ID!
+            organization: Organization
+          }
+          type Query {
+            productById(id: ID!): Product
+          }
+        `,
+        resolvers: {
+          Query: {
+            productById: () => ({ id: 'p1', organization: { id: 'org-1', code: 'ACME' } }),
+          },
+        },
+      });
+      const stock = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Organization {
+            id: ID!
+          }
+          type Product {
+            organization: Organization
+            stock: Int
+          }
+          type Query {
+            productByOrg(orgId: ID!): Product
+          }
+        `,
+        resolvers: {
+          Query: {
+            productByOrg: (_: unknown, { orgId }: { orgId: string }) => ({
+              organization: { id: orgId },
+              stock: orgId === 'org-1' ? 7 : -1,
+            }),
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          { name: 'Catalog', schema: catalog, executor: createDefaultExecutor(catalog) },
+          {
+            name: 'Details',
+            schema: details,
+            executor: createDefaultExecutor(details),
+            merge: {
+              Product: {
+                selectionSet: '{ id }',
+                fieldName: 'productById',
+                args: (original: { id: string }) => ({ id: original.id }),
+              },
+            },
+          },
+          {
+            name: 'Stock',
+            schema: stock,
+            executor: createDefaultExecutor(stock),
+            merge: {
+              Product: {
+                selectionSet: '{ organization { id } }',
+                fieldName: 'productByOrg',
+                args: (original: { organization: { id: string } }) => ({
+                  orgId: original.organization.id,
+                }),
+              },
+            },
+          },
+        ],
+        typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+      });
+      const source = /* GraphQL */ `
+        {
+          product(id: "p1") {
+            name
+            organization {
+              code
+            }
+            stock
+          }
+        }
+      `;
+      const { nodes } = planNodes(schema, source);
+      const later = nodes.find(
+        node => node.entityTypeName === 'Product' && node.subschema?.name === 'Stock',
+      );
+      expect(later?.dependsOn?.length).toBeGreaterThan(0);
+      const producer = nodes.find(node => node.id === later.dependsOn[0]);
+      expect(print(producer.selectionSet)).toMatch(/organization\s*\{[^}]*\bid\b/);
+      const result = await graphql({ schema, source });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        product: { name: 'Hat', organization: { code: 'ACME' }, stock: 7 },
+      });
+    });
+
+    it('drops a merged-root sibling error when the overlapping field is filled', async () => {
+      const accounts = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type User {
+            id: ID!
+            email: String
+          }
+          type Query {
+            userById(id: ID!): User
+            ping: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            userById: () => ({ id: '5', email: null }),
+            ping: () => 'pong',
+          },
+          User: {
+            email: () => {
+              throw new Error('accounts email failed');
+            },
+          },
+        },
+      });
+      const profiles = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type User {
+            id: ID!
+            email: String
+          }
+          type Query {
+            userById(id: ID!): User
+          }
+        `,
+        resolvers: {
+          Query: {
+            userById: () => ({ id: '5', email: 'healthy@example.com' }),
+          },
+        },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          { name: 'Accounts', schema: accounts, executor: createDefaultExecutor(accounts) },
+          { name: 'Profiles', schema: profiles, executor: createDefaultExecutor(profiles) },
+        ],
+        typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+      });
+      const source = /* GraphQL */ `
+        {
+          ping
+          userById(id: "5") {
+            id
+            email
+          }
+        }
+      `;
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = (await executor({
+        document: parse(source),
+        variables: {},
+        context: {},
+      })) as { data?: unknown; errors?: Array<{ message: string }> };
+      expect(result.data).toEqual({
+        ping: 'pong',
+        userById: { id: '5', email: 'healthy@example.com' },
+      });
+      expect(result.errors ?? []).toEqual([]);
+    });
+
+    describe('merged root that shares a response key with another subgraph', () => {
+      const typeDefs = /* GraphQL */ `
+        type Profile {
+          email: String
+        }
+        type User {
+          id: ID!
+          email: String
+          nick: String
+          profile: Profile
+        }
+      `;
+      const fail = () => {
+        throw new Error('accounts failed');
+      };
+
+      async function run(
+        accountsOnlyField: string,
+        accountsQuery: Record<string, () => unknown>,
+        profilesQuery: Record<string, () => unknown>,
+        source: string,
+        scalars: Record<string, GraphQLScalarType> = {},
+      ) {
+        const scalarDefs = Object.keys(scalars).map(name => `scalar ${name}`);
+        const build = (extraField: string, Query: Record<string, () => unknown>) =>
+          makeExecutableSchema({
+            typeDefs: [
+              ...scalarDefs,
+              typeDefs,
+              `type Query { ${extraField} userById: User users: [User] }`,
+            ],
+            resolvers: { ...scalars, Query },
+          });
+        const accounts = build(accountsOnlyField, accountsQuery);
+        const profiles = build('', profilesQuery);
+        const schema = stitchSchemas({
+          subschemas: [
+            { name: 'Accounts', schema: accounts, executor: createDefaultExecutor(accounts) },
+            { name: 'Profiles', schema: profiles, executor: createDefaultExecutor(profiles) },
+          ],
+          resolvers: scalars,
+          typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+        });
+        const result = (await getBackboneExecutorBySchema(schema)({
+          document: parse(source),
+          variables: {},
+          context: {},
+        })) as { data?: unknown; errors?: GraphQLError[] };
+        return {
+          // Wire output: a list slot that only one subgraph fills can be undefined in memory.
+          data: JSON.parse(JSON.stringify(result.data)),
+          errorPaths: (result.errors ?? []).map(error => error.path),
+        };
+      }
+
+      it('does not serialize a subgraph scalar root a second time', async () => {
+        const millis = 1700000000000;
+        const EpochMillis = new GraphQLScalarType({
+          name: 'EpochMillis',
+          serialize(value) {
+            if (typeof value !== 'number') {
+              throw new TypeError('EpochMillis.serialize expects number');
+            }
+            return new Date(value).toISOString();
+          },
+        });
+        const result = await run(
+          'now: EpochMillis',
+          { now: () => millis, userById: () => ({ id: '5' }) },
+          { userById: () => ({ id: '5', email: 'e' }) },
+          '{ now userById { id email } }',
+          { EpochMillis },
+        );
+        expect(result).toEqual({
+          data: { now: new Date(millis).toISOString(), userById: { id: '5', email: 'e' } },
+          errorPaths: [],
+        });
+      });
+
+      it('keeps explicit nulls that no writer replaces', async () => {
+        const result = await run(
+          'ping: String',
+          { ping: () => null, userById: () => null },
+          { userById: () => null },
+          '{ ping userById { id } }',
+        );
+        expect(result).toEqual({ data: { ping: null, userById: null }, errorPaths: [] });
+      });
+
+      it.each([
+        {
+          name: 'keeps the error of an unrecovered nested field',
+          accounts: { userById: () => ({ id: '5', profile: { email: fail } }) },
+          profiles: { userById: () => ({ id: '5', profile: { email: null } }) },
+          selection: 'userById { id profile { email } }',
+          data: { userById: { id: '5', profile: { email: null } } },
+          errorPaths: [['userById', 'profile', 'email']],
+        },
+        {
+          name: 'keeps the error of an unrecovered list item field',
+          accounts: { users: () => [{ id: '1', email: fail }] },
+          profiles: { users: () => [{ id: '1', email: null }] },
+          selection: 'users { id email }',
+          data: { users: [{ id: '1', email: null }] },
+          errorPaths: [['users', 0, 'email']],
+        },
+        {
+          name: 'keeps the error of a list item the other subgraph does not return',
+          accounts: { users: () => [{ id: '1' }, new Error('accounts failed')] },
+          profiles: { users: () => [{ id: '1' }] },
+          selection: 'users { id }',
+          data: { users: [{ id: '1' }, null] },
+          errorPaths: [['users', 1]],
+        },
+        {
+          name: 'drops the error of a recovered field next to an unrelated null',
+          accounts: { userById: () => ({ id: '5', email: fail, nick: null }) },
+          profiles: { userById: () => ({ id: '5', email: 'e', nick: null }) },
+          selection: 'userById { id email nick }',
+          data: { userById: { id: '5', email: 'e', nick: null } },
+          errorPaths: [],
+        },
+        {
+          name: 'drops the error of a recovered list root',
+          accounts: { users: fail },
+          profiles: { users: () => [{ id: '1', email: 'e' }] },
+          selection: 'users { id email }',
+          data: { users: [{ id: '1', email: 'e' }] },
+          errorPaths: [],
+        },
+      ])('$name', async ({ accounts, profiles, selection, data, errorPaths }) => {
+        const result = await run(
+          'ping: String',
+          { ping: () => 'pong', ...accounts },
+          profiles,
+          `{ ping ${selection} }`,
+        );
+        expect(result).toEqual({ data: { ping: 'pong', ...data }, errorPaths });
+      });
+
+      describe('when each subgraph owns different fields', () => {
+        type Resolvers = Record<string, unknown>;
+        const byIds = (user: (id: string) => object) => ({
+          _users: (_root: unknown, { ids }: { ids: string[] }) => ids.map(user),
+        });
+
+        async function runSplit(
+          source: string,
+          options: {
+            accounts: Resolvers;
+            profiles: Resolvers;
+            slow?: string;
+            /** Lets the gateway look users up in Accounts by id. */
+            mergeAccounts?: boolean;
+            /** Lets Profiles resolve `User.email` too. */
+            shareEmail?: boolean;
+          },
+        ) {
+          const requests: string[] = [];
+          const lookup = 'type Query { _users(ids: [ID!]!): [User] }';
+          const roots = 'extend type Query { userById: User users: [User] }';
+          const build = (name: string, typeDefs: string[], Query: Resolvers, merged: boolean) => {
+            const schema = makeExecutableSchema({
+              typeDefs: [lookup, ...typeDefs],
+              resolvers: { Query },
+            });
+            const execute = createDefaultExecutor(schema);
+            return {
+              name,
+              schema,
+              executor: async (request: ExecutionRequest) => {
+                const query = print(request.document).replace(/\s+/g, ' ');
+                requests.push(`${name} ${JSON.stringify(request.variables ?? {})} ${query}`);
+                if (name === options.slow) {
+                  await new Promise(resolve => setTimeout(resolve, 10));
+                }
+                return execute(request);
+              },
+              ...(merged && {
+                merge: {
+                  User: {
+                    selectionSet: '{ id }',
+                    fieldName: '_users',
+                    key: ({ id }: { id: string }) => id,
+                    argsFromKeys: (ids: readonly string[]) => ({ ids }),
+                  },
+                },
+              }),
+            };
+          };
+          const schema = stitchSchemas({
+            subschemas: [
+              build(
+                'Accounts',
+                [
+                  roots,
+                  'extend type Query { ping: String }',
+                  'type Profile { email: String }',
+                  'type User { id: ID! email: String profile: Profile friends: [User] }',
+                ],
+                {
+                  ping: () => 'pong',
+                  ...byIds(id => ({ id, email: 'fetched' })),
+                  ...options.accounts,
+                },
+                options.mergeAccounts === true,
+              ),
+              build(
+                'Profiles',
+                [
+                  roots,
+                  'type Profile { nick: String }',
+                  `type User {
+                    id: ID!
+                    nick: String
+                    profile: Profile
+                    friends: [User]
+                    ${options.shareEmail ? 'email: String' : ''}
+                  }`,
+                ],
+                options.profiles,
+                false,
+              ),
+              build(
+                'Reviews',
+                ['type User { id: ID! bio: String bestFriend: User }'],
+                byIds(id => ({ id, bio: `bio-${id}`, bestFriend: { id } })),
+                true,
+              ),
+            ],
+            typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+          });
+          const result = (await getBackboneExecutorBySchema(schema)({
+            document: parse(source),
+            variables: {},
+            context: {},
+          })) as { data?: unknown; errors?: GraphQLError[] };
+          return {
+            data: JSON.parse(JSON.stringify(result.data)),
+            errorPaths: (result.errors ?? []).map(error => error.path),
+            requests,
+          };
+        }
+
+        const user = {
+          accounts: {
+            userById: () => ({ id: '5', email: 'a@x', friends: [{ id: '7', email: 'f@x' }] }),
+          },
+          profiles: {
+            userById: () => ({ id: '5', nick: 'n', friends: [{ id: '7', nick: 'fn' }] }),
+          },
+        };
+
+        it.each([
+          { name: 'overlapping roots', ping: 'ping', slow: 'Accounts' },
+          { name: 'overlapping roots', ping: 'ping', slow: 'Profiles' },
+          { name: 'a single shared root', ping: '', slow: 'Accounts' },
+          { name: 'a single shared root', ping: '', slow: 'Profiles' },
+        ])(
+          'looks up by the merge key when an alias hides it on $name ($slow is slow)',
+          async ({ ping, slow }) => {
+            const { data, errorPaths, requests } = await runSplit(
+              `{ ${ping} userById { id: email nick bio friends { id: email nick bio } } }`,
+              { ...user, slow },
+            );
+            expect(data.userById).toEqual({
+              id: 'a@x',
+              nick: 'n',
+              bio: 'bio-5',
+              friends: [{ id: 'f@x', nick: 'fn', bio: 'bio-7' }],
+            });
+            expect(errorPaths).toEqual([]);
+            expect(requests.filter(request => request.includes('@x'))).toEqual([]);
+          },
+        );
+
+        it('looks up by the merge key when an alias hides it on a root with one owner', async () => {
+          const { data } = await runSplit('{ userById { id: email bio } }', user);
+          expect(data).toEqual({ userById: { id: 'a@x', bio: 'bio-5' } });
+        });
+
+        it.each([
+          {
+            name: 'keeps the error of a list whose items lack the failed fields',
+            accounts: { users: fail },
+            profiles: { users: () => [{ id: '1', nick: 'n' }] },
+            selection: 'users { id email nick }',
+            data: { users: [{ id: '1', email: null, nick: 'n' }] },
+            errorPaths: [['users']],
+          },
+          {
+            name: 'drops the error of a list whose items are complete',
+            accounts: { users: fail },
+            profiles: { users: () => [{ id: '1', nick: 'n' }] },
+            selection: 'users { id nick email @skip(if: true) }',
+            data: { users: [{ id: '1', nick: 'n' }] },
+            errorPaths: [],
+          },
+          {
+            name: 'keeps the root error when a nested object lacks the failed fields',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', profile: { nick: 'n' } }) },
+            selection: 'userById { id profile { email nick } }',
+            data: { userById: { id: '5', profile: { email: null, nick: 'n' } } },
+            errorPaths: [['userById']],
+          },
+          {
+            name: 'keeps the error of an object the other subgraph fills only in part',
+            accounts: { userById: () => ({ id: '5', profile: fail }) },
+            profiles: { userById: () => ({ id: '5', profile: { nick: 'n' } }) },
+            selection: 'userById { id profile { email nick } }',
+            data: { userById: { id: '5', profile: { email: null, nick: 'n' } } },
+            errorPaths: [['userById', 'profile']],
+          },
+          {
+            name: 'keeps the root error when the failed fields are inside a fragment',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', nick: 'n' }) },
+            selection: 'userById { nick ... on User { email } }',
+            data: { userById: { nick: 'n', email: null } },
+            errorPaths: [['userById']],
+          },
+          {
+            name: 'drops the error of a skipped field when the failed subgraph has merge keys',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', nick: 'n' }) },
+            mergeAccounts: true,
+            selection: 'userById { id nick email @skip(if: true) }',
+            data: { userById: { id: '5', nick: 'n' } },
+            errorPaths: [],
+          },
+          {
+            name: 'keeps the merged object when a later lookup returns null for it',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', profile: { nick: 'n' } }) },
+            mergeAccounts: true,
+            selection: 'userById { id profile { email nick } }',
+            data: { userById: { id: '5', profile: { email: null, nick: 'n' } } },
+            errorPaths: [['userById', 'profile']],
+          },
+        ])('$name', async ({ selection, data, errorPaths, ...options }) => {
+          const result = await runSplit(`{ ping ${selection} }`, options);
+          expect(result.data).toEqual({ ping: 'pong', ...data });
+          expect(result.errorPaths).toEqual(errorPaths);
+        });
+
+        it.each(['ping', ''])(
+          'reuses an entity that a merged root already fetched (%j)',
+          async ping => {
+            const { data, requests } = await runSplit(
+              `{ ${ping} userById { id email nick bestFriend { id email } } }`,
+              { ...user, mergeAccounts: true },
+            );
+            expect(data.userById.bestFriend).toEqual({ id: '5', email: 'a@x' });
+            expect(requests.filter(request => request.startsWith('Accounts'))).toHaveLength(1);
+          },
+        );
+
+        it.each(['ping', ''])(
+          'does not reuse a failed field whose error the merge dropped (%j)',
+          async ping => {
+            const { data, errorPaths } = await runSplit(
+              `{ ${ping} userById { id email bestFriend { id email } } }`,
+              {
+                accounts: { userById: () => ({ id: '5', email: fail }) },
+                profiles: { userById: () => ({ id: '5', email: 'e' }) },
+                mergeAccounts: true,
+                shareEmail: true,
+              },
+            );
+            expect(data.userById).toEqual({
+              id: '5',
+              email: 'e',
+              bestFriend: { id: '5', email: 'fetched' },
+            });
+            expect(errorPaths).toEqual([]);
+          },
+        );
+      });
+    });
+
+    describe('batch error paths when valuesFromResults hides the row owner', () => {
+      const copyRows = (rows: any[]) => rows.map(row => ({ ...row }));
+      const sameRows = (rows: any[]) => rows;
+
+      it.each([
+        { name: 'compiled, copied rows', raw: false, nullRow: false },
+        { name: 'raw, copied rows', raw: true, nullRow: false },
+        { name: 'compiled, null row', raw: false, nullRow: true },
+        { name: 'raw, null row', raw: true, nullRow: true },
+      ])('restores the client field name ($name)', async ({ raw, nullRow }) => {
+        const schema = mixedBatchSchemas({
+          valuesFromResults: nullRow ? sameRows : copyRows,
+          executor: request => {
+            expect(print(request.document)).toContain('a1_note: note');
+            const { representations } = request.variables as { representations: any[] };
+            const _entities: any[] = representations.map(rep => ({
+              ...rep,
+              [rep.__typename === 'User' ? 'a0_note' : 'a1_note']: null,
+            }));
+            if (nullRow) {
+              _entities[3] = null;
+            }
+            return {
+              data: { _entities },
+              errors: [new GraphQLError('note failed', { path: ['_entities', 3, 'a1_note'] })],
+            };
+          },
+        });
+        // `@include` selects the raw runner, see the provenance cases above.
+        const note = raw ? 'note @include(if: $on)' : 'note';
+        const result = (await getBackboneExecutorBySchema(schema)({
+          document: parse(
+            `query ${raw ? '($on: Boolean!)' : ''} { users { id ${note} } products { upc ${note} } }`,
+          ),
+          variables: raw ? { on: true } : {},
+          context: {},
+          info: { schema } as any,
+        })) as { errors?: GraphQLError[] };
+        expect(result.errors?.map(error => error.path)).toEqual([['_entities', 3, 'note']]);
+      });
+
+      function remappedPaths(
+        rows: any[],
+        valuesFromResults: (rows: any[]) => any[],
+        errorIndices: number[],
+      ) {
+        const { rawToKeyIndices } = applyValuesFromResultsOnce(valuesFromResults, rows, rows, true);
+        const errors: GraphQLError[] = [];
+        remapBatchAliasErrors(
+          { errors } as any,
+          errorIndices.map(i => new GraphQLError('failed', { path: ['_entities', i, 'note'] })),
+          '_entities',
+          [{ keyOffset: 0, keyCount: rows.length, aliasIndex: 0 }],
+          [{}],
+          rawToKeyIndices,
+        );
+        return errors.map(error => error.path);
+      }
+
+      it('reports the error for every key that consumes the failed row', () => {
+        const [rowA, rowB] = [{ id: 'a' }, { id: 'b' }];
+        expect(remappedPaths([rowA, rowB], () => [rowA, rowA], [0])).toEqual([
+          ['_entities', 0, 'note'],
+          ['_entities', 1, 'note'],
+        ]);
+      });
+
+      it('does not spread an error across keys that share one row object', () => {
+        const [row, other] = [{ id: 'a' }, { id: 'b' }];
+        expect(remappedPaths([row, row], sameRows, [1])).toEqual([['_entities', 1, 'note']]);
+        // Reordered in place: a repeated row has no known owner and keeps its
+        // subgraph index, while the distinct row (raw 2) still maps to key 0.
+        expect(remappedPaths([row, row, other], rows => rows.reverse(), [1, 2])).toEqual([
+          ['_entities', 1, 'note'],
+          ['_entities', 0, 'note'],
+        ]);
+      });
+    });
+
+    it('does not keep a non-owning scalar when shared-root payloads partially overlap', async () => {
+      expect(
+        mergeRootValues({ id: 'non-owner', left: 'L' }, { id: 'owner', right: 'R' }),
+      ).toMatchObject({ id: 'owner', left: 'L', right: 'R' });
+
+      const left = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type User {
+            id: ID!
+            left: String
+          }
+          type Query {
+            userById(id: ID!): User
+          }
+        `,
+        resolvers: { Query: { userById: () => ({ id: 'non-owner', left: 'L' }) } },
+      });
+      const right = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type User {
+            id: ID!
+            right: String
+          }
+          type Query {
+            userById(id: ID!): User
+          }
+        `,
+        resolvers: { Query: { userById: () => ({ id: 'owner', right: 'R' }) } },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          { name: 'Left', schema: left, executor: createDefaultExecutor(left) },
+          { name: 'Right', schema: right, executor: createDefaultExecutor(right) },
+        ],
+        typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+      });
+      const executor = getBackboneExecutorBySchema(schema);
+      const result = (await executor({
+        document: parse(/* GraphQL */ `
+          {
+            userById(id: "5") {
+              id
+              left
+              right
+            }
+          }
+        `),
+        variables: {},
+        context: {},
+      })) as { data?: { userById?: { id?: string } } };
+      expect(result.data?.userById?.id).toBe('owner');
+    });
+
+    it('writes restore entries as own properties for a __proto__ response key', () => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          scalar _Any
+          type EntityA {
+            id: ID!
+            name: String
+          }
+          type EntityB {
+            id: ID!
+            name: Int
+          }
+          union _Entity = EntityA | EntityB
+          type Query {
+            _entities(representations: [_Any!]!): [_Entity]!
+          }
+        `,
+      });
+      const built = buildBatchedMergeDocument(
+        schema,
+        {
+          fieldName: '_entities',
+          key: (parent: { id: string }) => parent.id,
+          argsFromKeys: (keys: readonly unknown[]) => ({ representations: keys }),
+        },
+        [
+          {
+            entityTypeName: 'EntityA',
+            selectionSet: parseSelectionSet('{ __proto__: name }'),
+          },
+          {
+            entityTypeName: 'EntityB',
+            selectionSet: parseSelectionSet('{ __proto__: name }'),
+          },
+        ],
+      );
+      expect(built).not.toBeNull();
+      const restore = built!.fieldAliasRestores?.[0];
+      expect(restore).toBeDefined();
+      const aliasName = Object.keys(restore!.renames ?? {})[0];
+      expect(aliasName).toBeDefined();
+      expect(Object.prototype.hasOwnProperty.call(restore!.renames, aliasName!)).toBe(true);
+      expect(restore!.renames![aliasName!]).toBe('__proto__');
+
+      const payload: Record<string, unknown> = {};
+      Object.defineProperty(payload, aliasName!, {
+        value: 'kept',
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+      restoreMergeFieldAliases(payload, restore);
+      expect(Object.getPrototypeOf(payload)).toBe(Object.prototype);
+      expect(Object.prototype.hasOwnProperty.call(payload, '__proto__')).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(payload, '__proto__')?.value).toBe('kept');
     });
   });
 });

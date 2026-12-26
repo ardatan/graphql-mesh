@@ -76,6 +76,10 @@ export function leanMergeEntityIntoParent(
       leanMergeEntityIntoParent(prior, next as Record<string, any>, subschema, resolveTypename);
       continue;
     }
+    // Another subgraph already filled this object; a null adds nothing to it.
+    if (next == null && prior != null && typeof prior === 'object') {
+      continue;
+    }
     // Shareable lists: keep parent list when lengths match and only typenames
     // differ (classic mergeShareableArrays / mergeEntityValuesInPlace) - assign
     // otherwise. Exclusive union members (different __typename) keep the
