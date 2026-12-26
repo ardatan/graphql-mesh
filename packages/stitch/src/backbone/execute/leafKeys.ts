@@ -1,7 +1,7 @@
 import { isObjectType, isTypeSubTypeOf, type GraphQLSchema } from 'graphql';
 import type { StitchLeafKeyNode } from '../types.js';
 
-function fragmentApplies(
+export function fragmentApplies(
   schema: GraphQLSchema | undefined,
   runtimeTypeName: string | undefined,
   typeConditionName: string | undefined,

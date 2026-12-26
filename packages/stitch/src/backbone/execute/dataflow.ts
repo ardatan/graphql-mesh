@@ -1,17 +1,23 @@
+import { Kind, type FieldNode, type SelectionSetNode } from 'graphql';
 import {
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { gateFromDirectives } from '../plan/projection/gates.js';
 import { freshWaits, type ScheduledNode } from '../planDependencies.js';
 import { evaluateRunIf } from '../runIf.js';
+import { isMarkedPlannerStitchKeyInject } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode, QueryPlanNodes } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
+import { createEntityReuseStore, registerReuseProducer } from './entityReuse.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { executeIslandNode } from './islandNode.js';
+import { fragmentApplies } from './leafKeys.js';
 import { mergeRootValues, stampSubschema } from './mergeResults.js';
+import { readRuntimeTypename } from './runtimeTypename.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
@@ -37,89 +43,113 @@ export function rootResponseKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>)
   return node.rootField.alias?.value ?? node.rootField.name.value;
 }
 
-function rootResponseKeys(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string[] {
+/** Root fields this Fetch writes itself (not per-parent `@resolveTo` nodes). */
+function writtenRootFields(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): readonly FieldNode[] {
   if (!node.rootField || node.resolveToWrite) {
     return [];
   }
-  if ((node.rootFields?.length ?? 0) > 1) {
-    return node.rootFields!.map(field => field.alias?.value ?? field.name.value);
-  }
-  const key = rootResponseKey(node);
-  return key == null ? [] : [key];
+  return (node.rootFields?.length ?? 0) > 1 ? node.rootFields! : [node.rootField];
 }
 
-function selectionTopKeys(
-  selectionSet:
-    | {
-        selections: ReadonlyArray<{
-          kind: string;
-          name?: { value: string };
-          alias?: { value: string } | null;
-        }>;
-      }
-    | undefined,
-): string[] {
-  const names: string[] = [];
-  if (selectionSet == null) {
-    return names;
-  }
-  for (const sel of selectionSet.selections) {
-    if (sel.kind === 'Field' && sel.name?.value !== '__typename') {
-      names.push(sel.alias?.value ?? sel.name!.value);
+function rootResponseKeys(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string[] {
+  return writtenRootFields(node).map(field => field.alias?.value ?? field.name.value);
+}
+
+/** Active fields of `selectionSet` for the runtime type of `value`. */
+function* activeFields(
+  selectionSet: SelectionSetNode,
+  value: Record<string, unknown>,
+  ctx: BackboneExecutionContext,
+): Generator<FieldNode> {
+  for (const selection of selectionSet.selections) {
+    const gate = gateFromDirectives(selection.directives);
+    if (gate === 'omit' || !evaluateRunIf(gate, ctx.variableValues, ctx.variableCoercers)) {
+      continue;
+    }
+    if (selection.kind === Kind.FIELD) {
+      yield selection;
+      continue;
+    }
+    const fragment =
+      selection.kind === Kind.FRAGMENT_SPREAD ? ctx.fragments[selection.name.value] : selection;
+    if (
+      fragment != null &&
+      fragmentApplies(ctx.schema, readRuntimeTypename(value), fragment.typeCondition?.name.value)
+    ) {
+      yield* activeFields(fragment.selectionSet, value, ctx);
     }
   }
-  return names;
 }
 
-function topKeysForFetchKey(
-  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
-  responseKey: string,
-): readonly string[] {
-  if ((fetch.rootFields?.length ?? 0) > 1) {
-    const field = fetch.rootFields!.find(
-      candidate => (candidate.alias?.value ?? candidate.name.value) === responseKey,
-    );
-    return selectionTopKeys(field?.selectionSet);
-  }
-  return rootFetchTopFields(fetch);
-}
-
-function keyExplainsHole(
-  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>,
-  responseKey: string,
-  merged: any,
+/** True when `value` is null, or lacks a field that `selectionSet` asks for at any depth. */
+function selectionHasHole(
+  value: any,
+  selectionSet: SelectionSetNode | undefined,
+  ctx: BackboneExecutionContext,
 ): boolean {
-  if (merged == null) {
+  if (value == null) {
     return true;
   }
-  if (Array.isArray(merged)) {
+  if (selectionSet == null || typeof value !== 'object') {
     return false;
   }
-  if (typeof merged !== 'object') {
-    return false;
+  if (Array.isArray(value)) {
+    return value.some(item => selectionHasHole(item, selectionSet, ctx));
   }
-  for (const name of topKeysForFetchKey(fetch, responseKey)) {
-    if (merged[name] == null) {
+  for (const field of activeFields(selectionSet, value, ctx)) {
+    if (field.name.value === '__typename' || isMarkedPlannerStitchKeyInject(field)) {
+      continue;
+    }
+    if (selectionHasHole(value[field.alias?.value ?? field.name.value], field.selectionSet, ctx)) {
       return true;
     }
   }
   return false;
 }
 
-/** True when the value at `path` (or any ancestor of it) is null or missing. */
-function pathIsHole(value: any, path: ReadonlyArray<string | number>, index: number): boolean {
+/**
+ * True when siblings did not repair what failed at `path`. The failed Fetch's own
+ * selection decides: a sibling can return the same object or list without the
+ * fields that only the failed subgraph owns.
+ */
+function errorExplainsHole(
+  value: any,
+  selectionSet: SelectionSetNode | undefined,
+  path: ReadonlyArray<string | number>,
+  index: number,
+  ctx: BackboneExecutionContext,
+): boolean {
   if (value == null) {
     return true;
   }
   if (index === path.length) {
-    return false;
+    return selectionHasHole(value, selectionSet, ctx);
   }
   const segment = path[index]!;
-  // A whole-root failure expanded onto its leaves has no list index.
-  if (Array.isArray(value) && typeof segment === 'string') {
-    return value.some(item => pathIsHole(item, path, index));
+  if (Array.isArray(value)) {
+    // A whole-root failure expanded onto its leaves has no list index.
+    return typeof segment === 'string'
+      ? value.some(item => errorExplainsHole(item, selectionSet, path, index, ctx))
+      : errorExplainsHole(value[segment], selectionSet, path, index + 1, ctx);
   }
-  return pathIsHole(value[segment], path, index + 1);
+  let childSelection: SelectionSetNode | undefined;
+  if (selectionSet != null && typeof value === 'object') {
+    const matches: FieldNode[] = [];
+    for (const field of activeFields(selectionSet, value, ctx)) {
+      if ((field.alias?.value ?? field.name.value) === segment) {
+        matches.push(field);
+      }
+    }
+    if (!matches.length) {
+      // The path names a skipped or renamed field, so only the object can tell.
+      return selectionHasHole(value, selectionSet, ctx);
+    }
+    const selections = matches.flatMap(field => field.selectionSet?.selections ?? []);
+    if (selections.length) {
+      childSelection = { kind: Kind.SELECTION_SET, selections };
+    }
+  }
+  return errorExplainsHole(value[segment], childSelection, path, index + 1, ctx);
 }
 
 export function entityPathKey(node: Extract<QueryPlanNode, { kind: 'Fetch' }>): string | null {
@@ -215,6 +245,48 @@ export function failedFetchExplainsHole(
   return false;
 }
 
+type IsolatedRootPart = {
+  fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>;
+  data: Record<string, any>;
+  errors: any[];
+};
+
+/**
+ * Run each root Fetch on its own `data` / `errors`, so siblings cannot overwrite
+ * each other before the merge. Everything else a Fetch leaves for later nodes
+ * must reach `ctx`: a store created lazily on the copy would be lost.
+ */
+function runIsolatedRootFetches(
+  fetches: Array<Extract<QueryPlanNode, { kind: 'Fetch' }>>,
+  ctx: BackboneExecutionContext,
+): MaybePromise<IsolatedRootPart[]> {
+  if (!ctx.leanSkipHashRemember) {
+    ctx.entityByRepHash ??= createEntityReuseStore();
+  }
+  const jobs = fetches.map(fetch => {
+    const childCtx: BackboneExecutionContext = {
+      ...ctx,
+      data: {},
+      errors: [],
+      reuseProducersById: undefined,
+    };
+    return handleMaybePromise(
+      () => executeFetchNode(fetch, childCtx),
+      (): IsolatedRootPart => {
+        // The merge may drop this Fetch's errors as repaired. Its own objects still
+        // hold the failed nulls, so a later node must not copy from them.
+        if (!childCtx.errors.length && childCtx.reuseProducersById != null) {
+          for (const [nodeId, objects] of childCtx.reuseProducersById) {
+            registerReuseProducer(ctx, nodeId, objects);
+          }
+        }
+        return { fetch, data: childCtx.data, errors: childCtx.errors };
+      },
+    );
+  });
+  return allMaybePromises(jobs);
+}
+
 /**
  * Shared-root Parallel: isolate per-subgraph errors then deep-merge (provides /
  * union-intersection - one owner errors while another returns data).
@@ -235,24 +307,10 @@ export function runSameKeyRootFetches(
     return;
   }
   const responseKey = rootResponseKey(runnable[0]!)!;
-  const jobs = runnable.map(child => {
-    const childErrors: any[] = [];
-    const childCtx: BackboneExecutionContext = {
-      ...ctx,
-      data: {},
-      errors: childErrors,
-    };
-    return handleMaybePromise(
-      () => executeFetchNode(child, childCtx),
-      () => ({
-        data: childCtx.data[responseKey],
-        errors: childErrors,
-      }),
-    );
-  });
   return handleMaybePromise(
-    () => allMaybePromises(jobs),
-    (parts: Array<{ data: any; errors: any[] }>) => {
+    () => runIsolatedRootFetches(runnable, ctx),
+    results => {
+      const parts = results.map(({ data, errors }) => ({ data: data[responseKey], errors }));
       let merged: any;
       for (const part of parts) {
         // Errors-only siblings set `data[responseKey] = null`; skip that null
@@ -303,31 +361,9 @@ function runOverlappingRootFetches(
   if (!runnable.length) {
     return;
   }
-  const jobs = runnable.map(child => {
-    const childErrors: any[] = [];
-    const childCtx: BackboneExecutionContext = {
-      ...ctx,
-      data: {},
-      errors: childErrors,
-    };
-    return handleMaybePromise(
-      () => executeFetchNode(child, childCtx),
-      () => ({
-        data: childCtx.data,
-        errors: childErrors,
-        fetch: child,
-      }),
-    );
-  });
   return handleMaybePromise(
-    () => allMaybePromises(jobs),
-    (
-      parts: Array<{
-        data: Record<string, any>;
-        errors: any[];
-        fetch: Extract<QueryPlanNode, { kind: 'Fetch' }>;
-      }>,
-    ) => {
+    () => runIsolatedRootFetches(runnable, ctx),
+    parts => {
       for (const part of parts) {
         // Projection reads this stamp to tell subgraph leaves from local values.
         const subschema = (part.data as any)[OBJECT_SUBSCHEMA_SYMBOL];
@@ -374,12 +410,10 @@ function runOverlappingRootFetches(
           const key = error?.path?.[0];
           const indices = typeof key === 'string' ? writers.get(key) : undefined;
           if (indices != null && indices.length > 1) {
-            const merged = ctx.data[key];
-            const isHole =
-              error.path.length > 1
-                ? pathIsHole(merged, error.path, 1)
-                : keyExplainsHole(part.fetch, key, merged);
-            if (isHole) {
+            const field = writtenRootFields(part.fetch).find(
+              candidate => (candidate.alias?.value ?? candidate.name.value) === key,
+            );
+            if (errorExplainsHole(ctx.data[key], field?.selectionSet, error.path, 1, ctx)) {
               kept.push(error);
             }
             continue;

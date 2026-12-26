@@ -3195,6 +3195,246 @@ describe('CodeRabbit stitch regressions', () => {
         );
         expect(result).toEqual({ data: { ping: 'pong', ...data }, errorPaths });
       });
+
+      describe('when each subgraph owns different fields', () => {
+        type Resolvers = Record<string, unknown>;
+        const byIds = (user: (id: string) => object) => ({
+          _users: (_root: unknown, { ids }: { ids: string[] }) => ids.map(user),
+        });
+
+        async function runSplit(
+          source: string,
+          options: {
+            accounts: Resolvers;
+            profiles: Resolvers;
+            slow?: string;
+            /** Lets the gateway look users up in Accounts by id. */
+            mergeAccounts?: boolean;
+            /** Lets Profiles resolve `User.email` too. */
+            shareEmail?: boolean;
+          },
+        ) {
+          const requests: string[] = [];
+          const lookup = 'type Query { _users(ids: [ID!]!): [User] }';
+          const roots = 'extend type Query { userById: User users: [User] }';
+          const build = (name: string, typeDefs: string[], Query: Resolvers, merged: boolean) => {
+            const schema = makeExecutableSchema({
+              typeDefs: [lookup, ...typeDefs],
+              resolvers: { Query },
+            });
+            const execute = createDefaultExecutor(schema);
+            return {
+              name,
+              schema,
+              executor: async (request: ExecutionRequest) => {
+                const query = print(request.document).replace(/\s+/g, ' ');
+                requests.push(`${name} ${JSON.stringify(request.variables ?? {})} ${query}`);
+                if (name === options.slow) {
+                  await new Promise(resolve => setTimeout(resolve, 10));
+                }
+                return execute(request);
+              },
+              ...(merged && {
+                merge: {
+                  User: {
+                    selectionSet: '{ id }',
+                    fieldName: '_users',
+                    key: ({ id }: { id: string }) => id,
+                    argsFromKeys: (ids: readonly string[]) => ({ ids }),
+                  },
+                },
+              }),
+            };
+          };
+          const schema = stitchSchemas({
+            subschemas: [
+              build(
+                'Accounts',
+                [
+                  roots,
+                  'extend type Query { ping: String }',
+                  'type Profile { email: String }',
+                  'type User { id: ID! email: String profile: Profile friends: [User] }',
+                ],
+                {
+                  ping: () => 'pong',
+                  ...byIds(id => ({ id, email: 'fetched' })),
+                  ...options.accounts,
+                },
+                options.mergeAccounts === true,
+              ),
+              build(
+                'Profiles',
+                [
+                  roots,
+                  'type Profile { nick: String }',
+                  `type User {
+                    id: ID!
+                    nick: String
+                    profile: Profile
+                    friends: [User]
+                    ${options.shareEmail ? 'email: String' : ''}
+                  }`,
+                ],
+                options.profiles,
+                false,
+              ),
+              build(
+                'Reviews',
+                ['type User { id: ID! bio: String bestFriend: User }'],
+                byIds(id => ({ id, bio: `bio-${id}`, bestFriend: { id } })),
+                true,
+              ),
+            ],
+            typeMergingOptions: { validationSettings: { validationLevel: ValidationLevel.Off } },
+          });
+          const result = (await getBackboneExecutorBySchema(schema)({
+            document: parse(source),
+            variables: {},
+            context: {},
+          })) as { data?: unknown; errors?: GraphQLError[] };
+          return {
+            data: JSON.parse(JSON.stringify(result.data)),
+            errorPaths: (result.errors ?? []).map(error => error.path),
+            requests,
+          };
+        }
+
+        const user = {
+          accounts: {
+            userById: () => ({ id: '5', email: 'a@x', friends: [{ id: '7', email: 'f@x' }] }),
+          },
+          profiles: {
+            userById: () => ({ id: '5', nick: 'n', friends: [{ id: '7', nick: 'fn' }] }),
+          },
+        };
+
+        it.each([
+          { name: 'overlapping roots', ping: 'ping', slow: 'Accounts' },
+          { name: 'overlapping roots', ping: 'ping', slow: 'Profiles' },
+          { name: 'a single shared root', ping: '', slow: 'Accounts' },
+          { name: 'a single shared root', ping: '', slow: 'Profiles' },
+        ])(
+          'looks up by the merge key when an alias hides it on $name ($slow is slow)',
+          async ({ ping, slow }) => {
+            const { data, errorPaths, requests } = await runSplit(
+              `{ ${ping} userById { id: email nick bio friends { id: email nick bio } } }`,
+              { ...user, slow },
+            );
+            expect(data.userById).toEqual({
+              id: 'a@x',
+              nick: 'n',
+              bio: 'bio-5',
+              friends: [{ id: 'f@x', nick: 'fn', bio: 'bio-7' }],
+            });
+            expect(errorPaths).toEqual([]);
+            expect(requests.filter(request => request.includes('@x'))).toEqual([]);
+          },
+        );
+
+        it('looks up by the merge key when an alias hides it on a root with one owner', async () => {
+          const { data } = await runSplit('{ userById { id: email bio } }', user);
+          expect(data).toEqual({ userById: { id: 'a@x', bio: 'bio-5' } });
+        });
+
+        it.each([
+          {
+            name: 'keeps the error of a list whose items lack the failed fields',
+            accounts: { users: fail },
+            profiles: { users: () => [{ id: '1', nick: 'n' }] },
+            selection: 'users { id email nick }',
+            data: { users: [{ id: '1', email: null, nick: 'n' }] },
+            errorPaths: [['users']],
+          },
+          {
+            name: 'drops the error of a list whose items are complete',
+            accounts: { users: fail },
+            profiles: { users: () => [{ id: '1', nick: 'n' }] },
+            selection: 'users { id nick email @skip(if: true) }',
+            data: { users: [{ id: '1', nick: 'n' }] },
+            errorPaths: [],
+          },
+          {
+            name: 'keeps the root error when a nested object lacks the failed fields',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', profile: { nick: 'n' } }) },
+            selection: 'userById { id profile { email nick } }',
+            data: { userById: { id: '5', profile: { email: null, nick: 'n' } } },
+            errorPaths: [['userById']],
+          },
+          {
+            name: 'keeps the error of an object the other subgraph fills only in part',
+            accounts: { userById: () => ({ id: '5', profile: fail }) },
+            profiles: { userById: () => ({ id: '5', profile: { nick: 'n' } }) },
+            selection: 'userById { id profile { email nick } }',
+            data: { userById: { id: '5', profile: { email: null, nick: 'n' } } },
+            errorPaths: [['userById', 'profile']],
+          },
+          {
+            name: 'keeps the root error when the failed fields are inside a fragment',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', nick: 'n' }) },
+            selection: 'userById { nick ... on User { email } }',
+            data: { userById: { nick: 'n', email: null } },
+            errorPaths: [['userById']],
+          },
+          {
+            name: 'drops the error of a skipped field when the failed subgraph has merge keys',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', nick: 'n' }) },
+            mergeAccounts: true,
+            selection: 'userById { id nick email @skip(if: true) }',
+            data: { userById: { id: '5', nick: 'n' } },
+            errorPaths: [],
+          },
+          {
+            name: 'keeps the merged object when a later lookup returns null for it',
+            accounts: { userById: fail },
+            profiles: { userById: () => ({ id: '5', profile: { nick: 'n' } }) },
+            mergeAccounts: true,
+            selection: 'userById { id profile { email nick } }',
+            data: { userById: { id: '5', profile: { email: null, nick: 'n' } } },
+            errorPaths: [['userById', 'profile']],
+          },
+        ])('$name', async ({ selection, data, errorPaths, ...options }) => {
+          const result = await runSplit(`{ ping ${selection} }`, options);
+          expect(result.data).toEqual({ ping: 'pong', ...data });
+          expect(result.errorPaths).toEqual(errorPaths);
+        });
+
+        it.each(['ping', ''])(
+          'reuses an entity that a merged root already fetched (%j)',
+          async ping => {
+            const { data, requests } = await runSplit(
+              `{ ${ping} userById { id email nick bestFriend { id email } } }`,
+              { ...user, mergeAccounts: true },
+            );
+            expect(data.userById.bestFriend).toEqual({ id: '5', email: 'a@x' });
+            expect(requests.filter(request => request.startsWith('Accounts'))).toHaveLength(1);
+          },
+        );
+
+        it.each(['ping', ''])(
+          'does not reuse a failed field whose error the merge dropped (%j)',
+          async ping => {
+            const { data, errorPaths } = await runSplit(
+              `{ ${ping} userById { id email bestFriend { id email } } }`,
+              {
+                accounts: { userById: () => ({ id: '5', email: fail }) },
+                profiles: { userById: () => ({ id: '5', email: 'e' }) },
+                mergeAccounts: true,
+                shareEmail: true,
+              },
+            );
+            expect(data.userById).toEqual({
+              id: '5',
+              email: 'e',
+              bestFriend: { id: '5', email: 'fetched' },
+            });
+            expect(errorPaths).toEqual([]);
+          },
+        );
+      });
     });
 
     describe('batch error paths when valuesFromResults hides the row owner', () => {

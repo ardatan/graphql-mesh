@@ -19,6 +19,7 @@ import {
 } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
+import { STITCH_KEY_VALUES } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
 import { liftEmbeddedFieldErrors } from './errors.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
@@ -31,13 +32,34 @@ import {
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
 
+/** Same precedence as mergeDeep: the right side wins unless it is null. */
+function mergeStitchKeyValues(left: object | undefined, right: object | undefined, merged: object) {
+  const leftKeys = (left as any)?.[STITCH_KEY_VALUES] as Record<string, unknown> | undefined;
+  const rightKeys = (right as any)?.[STITCH_KEY_VALUES] as Record<string, unknown> | undefined;
+  if (leftKeys == null && rightKeys == null) {
+    return;
+  }
+  const keys: Record<string, unknown> = Object.assign(Object.create(null), leftKeys);
+  for (const name in rightKeys) {
+    if (keys[name] == null || rightKeys[name] != null) {
+      keys[name] = rightKeys[name];
+    }
+  }
+  Object.defineProperty(merged, STITCH_KEY_VALUES, {
+    value: keys,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+}
+
 /**
  * After mergeDeep rebuilds nested objects without Symbols, restore runtime
- * typename metadata from the original left/right trees onto every rebuilt
- * object (including array elements). String keys only — never walk subschema
- * symbol graphs.
+ * typename metadata and stamped merge keys from the original left/right trees
+ * onto every rebuilt object (including array elements). String keys only —
+ * never walk subschema symbol graphs.
  */
-function restoreRuntimeTypenameMetaDeep(
+function restoreMergedMetaDeep(
   left: unknown,
   right: unknown,
   merged: unknown,
@@ -54,22 +76,22 @@ function restoreRuntimeTypenameMetaDeep(
     const indexAligned = leftArr.length === rightArr.length && merged.length === leftArr.length;
     if (indexAligned) {
       for (let i = 0; i < merged.length; i++) {
-        restoreRuntimeTypenameMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
+        restoreMergedMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
       }
       return;
     }
     if (merged.length === leftArr.length + rightArr.length) {
       for (let i = 0; i < leftArr.length; i++) {
-        restoreRuntimeTypenameMetaDeep(leftArr[i], undefined, merged[i], seen);
+        restoreMergedMetaDeep(leftArr[i], undefined, merged[i], seen);
       }
       for (let i = 0; i < rightArr.length; i++) {
-        restoreRuntimeTypenameMetaDeep(undefined, rightArr[i], merged[leftArr.length + i], seen);
+        restoreMergedMetaDeep(undefined, rightArr[i], merged[leftArr.length + i], seen);
       }
       return;
     }
     // Fallback: restore from whichever side has an element at this index.
     for (let i = 0; i < merged.length; i++) {
-      restoreRuntimeTypenameMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
+      restoreMergedMetaDeep(leftArr[i], rightArr[i], merged[i], seen);
     }
     return;
   }
@@ -96,13 +118,16 @@ function restoreRuntimeTypenameMetaDeep(
     right != null && typeof right === 'object' && !Array.isArray(right)
       ? (right as Record<string, unknown>)
       : undefined;
+  if (merged !== left && merged !== right) {
+    mergeStitchKeyValues(leftObj, rightObj, merged);
+  }
   for (const key of Object.keys(target)) {
     if (isDangerousObjectKey(key)) {
       continue;
     }
     const child = target[key];
     if (child != null && typeof child === 'object') {
-      restoreRuntimeTypenameMetaDeep(leftObj?.[key], rightObj?.[key], child, seen);
+      restoreMergedMetaDeep(leftObj?.[key], rightObj?.[key], child, seen);
     }
   }
 }
@@ -637,7 +662,13 @@ export function mergeEntityIntoParentOne(
       if (isDangerousObjectKey(key) || key === '__typename') {
         continue;
       }
-      parent[key] = resolverResult[key];
+      const next = resolverResult[key];
+      const prior = parent[key];
+      // Another subgraph already filled this object; a null adds nothing to it.
+      if (next == null && prior != null && typeof prior === 'object') {
+        continue;
+      }
+      parent[key] = next;
     }
     mergeRuntimeTypenameFrom(
       parent,
@@ -781,6 +812,12 @@ function keepExistingScalarsWhenIncomingAddsNothing(
     }
     merged[key] = prior;
   }
+  const priorKeys = (existing as any)[STITCH_KEY_VALUES] as Record<string, unknown> | undefined;
+  for (const name in priorKeys) {
+    if (priorKeys[name] != null) {
+      (merged as any)[STITCH_KEY_VALUES][name] = priorKeys[name];
+    }
+  }
 }
 
 /**
@@ -815,7 +852,7 @@ export function mergeRootValues(existing: any, incoming: any): any {
     if (merged && typeof merged === 'object') {
       // Reconcile runtime / client-owned typename metadata from the originals
       // (never use merged.__typename to decide). Walk nested rebuilds too.
-      restoreRuntimeTypenameMetaDeep(existing, incoming, merged);
+      restoreMergedMetaDeep(existing, incoming, merged);
       const sourceSub =
         (existing as any)[OBJECT_SUBSCHEMA_SYMBOL] ?? (incoming as any)[OBJECT_SUBSCHEMA_SYMBOL];
       if (sourceSub) {
