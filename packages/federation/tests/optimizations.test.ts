@@ -1413,3 +1413,209 @@ it('does not resolve stub types', async () => {
     },
   });
 });
+
+describe('entities that reenter through abstract types', () => {
+  const REVIEWS = [
+    { id: 'r1', authorId: 'u1', item: { __typename: 'Book', id: 'b1' } },
+    { id: 'r2', authorId: 'u1', item: { __typename: 'Toy', id: 't1' } },
+  ];
+  const reviewsOf = ({ id }: { id: string }) => REVIEWS.filter(r => r.item.id === id);
+
+  async function run(query: string) {
+    const social = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            socialVersion: String
+          }
+          type Review {
+            id: ID!
+            author: User
+            item: Item
+            subject: Subject
+          }
+          interface Item {
+            id: ID!
+            rating: Int
+            reviews: [Review!]
+          }
+          union Subject = Book | Toy
+          type Book implements Item @key(fields: "id") {
+            id: ID!
+            rating: Int
+            reviews: [Review!]
+          }
+          type Toy implements Item @key(fields: "id") {
+            id: ID!
+            rating: Int
+            reviews: [Review!]
+          }
+          type User @key(fields: "id") {
+            id: ID!
+            reviews: [Review!]
+          }
+        `),
+        resolvers: {
+          Review: {
+            author: (review: (typeof REVIEWS)[number]) => ({ id: review.authorId }),
+            subject: (review: (typeof REVIEWS)[number]) => review.item,
+          },
+          Book: { rating: () => 5, reviews: reviewsOf },
+          Toy: { rating: () => 3, reviews: reviewsOf },
+          User: {
+            reviews: ({ id }: { id: string }) => REVIEWS.filter(r => r.authorId === id),
+          },
+        },
+      },
+    ]);
+    const catalog = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            book: Book
+          }
+          type Book @key(fields: "id") {
+            id: ID!
+            title: String
+          }
+          type Toy @key(fields: "id") {
+            id: ID!
+            title: String
+          }
+        `),
+        resolvers: {
+          Query: { book: () => ({ id: 'b1' }) },
+          Book: { title: ({ id }: { id: string }) => `title of ${id}` },
+          Toy: { title: ({ id }: { id: string }) => `title of ${id}` },
+        },
+      },
+    ]);
+    const accounts = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            accountsVersion: String
+          }
+          type User @key(fields: "id") {
+            id: ID!
+            name: String
+          }
+        `),
+        resolvers: { User: { name: ({ id }: { id: string }) => `name of ${id}` } },
+      },
+    ]);
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: { social, catalog, accounts },
+    });
+    return normalizedExecutor({ schema, document: parse(query) });
+  }
+
+  it('keeps interface fields and reads the fields other subgraphs own', async () => {
+    const result = await run(/* GraphQL */ `
+      {
+        book {
+          reviews {
+            author {
+              name
+              reviews {
+                item {
+                  rating
+                  reviews {
+                    id
+                    author {
+                      name
+                    }
+                  }
+                  ... on Book {
+                    title
+                  }
+                  ... on Toy {
+                    title
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    `);
+    expect(result).toEqual({
+      data: {
+        book: {
+          reviews: [
+            {
+              author: {
+                name: 'name of u1',
+                reviews: [
+                  {
+                    item: {
+                      rating: 5,
+                      reviews: [{ id: 'r1', author: { name: 'name of u1' } }],
+                      title: 'title of b1',
+                    },
+                  },
+                  {
+                    item: {
+                      rating: 3,
+                      reviews: [{ id: 'r2', author: { name: 'name of u1' } }],
+                      title: 'title of t1',
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it('keeps union member fields and reads the fields other subgraphs own', async () => {
+    const result = await run(/* GraphQL */ `
+      {
+        book {
+          reviews {
+            author {
+              name
+              reviews {
+                subject {
+                  ... on Book {
+                    title
+                    reviews {
+                      id
+                    }
+                  }
+                  ... on Toy {
+                    rating
+                    reviews {
+                      author {
+                        name
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    `);
+    expect(result).toEqual({
+      data: {
+        book: {
+          reviews: [
+            {
+              author: {
+                name: 'name of u1',
+                reviews: [
+                  { subject: { title: 'title of b1', reviews: [{ id: 'r1' }] } },
+                  { subject: { rating: 3, reviews: [{ author: { name: 'name of u1' } }] } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+});
