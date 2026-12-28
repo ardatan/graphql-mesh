@@ -1,7 +1,3 @@
-import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
-import { restoreMergeFieldErrorPath, type MergeFieldAliasRestore } from '../mergeEntry.js';
-import type { BackboneExecutionContext } from '../types.js';
-
 /** Marks a row reference that the executor returned at several positions. */
 const REPEATED_RAW = -1;
 
@@ -20,7 +16,7 @@ export function applyValuesFromResultsOnce(
   needsProvenance: boolean,
 ): {
   entities: any;
-  /** null = identity (no callback) or happy-path (no error remap). */
+  /** null = rows are in key order, or happy-path (no error remap). */
   rawToKeyIndices: Map<number, number[]> | null;
 } {
   if (valuesFromResults == null) {
@@ -39,40 +35,31 @@ export function applyValuesFromResultsOnce(
     return { entities: valuesFromResults(entities, keys), rawToKeyIndices: new Map() };
   }
   const rawLen = entities.length;
+  // Snapshot: the mapper may reorder in place.
+  const raw = entities.slice();
   const rawByObj = new WeakMap<object, number>();
-  // Snapshot taken only for repeated references: the mapper may reorder in place.
-  let rawWithRepeats: any[] | undefined;
   for (let i = 0; i < rawLen; i++) {
-    const item = entities[i];
+    const item = raw[i];
     if (item != null && typeof item === 'object') {
-      if (rawByObj.has(item)) {
-        rawWithRepeats ??= entities.slice();
-        rawByObj.set(item, REPEATED_RAW);
-      } else {
-        rawByObj.set(item, i);
-      }
+      rawByObj.set(item, rawByObj.has(item) ? REPEATED_RAW : i);
     }
   }
   const mapped = valuesFromResults(entities, keys);
   if (!Array.isArray(mapped)) {
     return { entities: mapped, rawToKeyIndices: new Map() };
   }
-  // Identity cannot tell repeated references apart, so position decides, and
-  // only when the mapper left every row where it was.
-  const keptPositions =
-    rawWithRepeats != null &&
-    mapped.length === rawLen &&
-    rawWithRepeats.every((item, i) => item === mapped[i]);
+  // Identity cannot tell null rows or repeated references apart, so position
+  // decides, and only when the mapper left every row where it was.
+  if (mapped.length === rawLen && raw.every((item, i) => item === mapped[i])) {
+    return { entities: mapped, rawToKeyIndices: null };
+  }
   const rawToKeyIndices = new Map<number, number[]>();
   for (let keyIdx = 0; keyIdx < mapped.length; keyIdx++) {
     const item = mapped[keyIdx];
     if (item == null || typeof item !== 'object') {
       continue;
     }
-    let rawIdx = rawByObj.get(item);
-    if (rawIdx === REPEATED_RAW && keptPositions) {
-      rawIdx = keyIdx;
-    }
+    const rawIdx = rawByObj.get(item);
     if (rawIdx == null || rawIdx === REPEATED_RAW) {
       continue;
     }
@@ -83,91 +70,16 @@ export function applyValuesFromResultsOnce(
     }
     list.push(keyIdx);
   }
+  // A moved null row still has a known owner when there is only one.
+  const rawNull = onlyNullIndex(raw);
+  const mappedNull = onlyNullIndex(mapped);
+  if (rawNull != null && mappedNull != null) {
+    rawToKeyIndices.set(rawNull, [mappedNull]);
+  }
   return { entities: mapped, rawToKeyIndices };
 }
 
-type BatchAliasPrep = {
-  keyOffset: number;
-  keyCount: number;
-  aliasIndex: number;
-};
-
-/**
- * Client path for an error whose row has no known owner (null row, copied row).
- * Generated aliases carry their entity alias index, so at most one restore map
- * normally applies. Returns undefined when none or several disagree.
- */
-function restoreUnownedErrorSuffix(
-  suffix: ReadonlyArray<string | number>,
-  prepared: readonly BatchAliasPrep[],
-  aliases: ReadonlyArray<{ fieldAliasRestore?: MergeFieldAliasRestore }>,
-): Array<string | number> | undefined {
-  let found: Array<string | number> | undefined;
-  for (const prep of prepared) {
-    const restored = restoreMergeFieldErrorPath(
-      suffix,
-      aliases[prep.aliasIndex]?.fieldAliasRestore,
-    );
-    if (restored.every((segment, i) => segment === suffix[i])) {
-      continue;
-    }
-    if (found != null && restored.some((segment, i) => segment !== found![i])) {
-      return undefined;
-    }
-    found = restored;
-  }
-  return found;
-}
-
-/**
- * Remap compiled/raw BatchFetch errors after `valuesFromResults`. The subgraph
- * path index belongs to the raw list; restore maps follow request-key order.
- */
-export function remapBatchAliasErrors(
-  ctx: BackboneExecutionContext,
-  errors: NonNullable<ExecutionResult['errors']>,
-  fieldName: string,
-  prepared: readonly BatchAliasPrep[],
-  aliases: ReadonlyArray<{ fieldAliasRestore?: MergeFieldAliasRestore }>,
-  rawToKeyIndices: Map<number, number[]> | null,
-): void {
-  for (const error of errors) {
-    const path = error.path;
-    if (path?.length && path[0] === fieldName && typeof path[1] === 'number') {
-      const rawIdx = path[1];
-      const absKeyIndices =
-        rawToKeyIndices == null ? [rawIdx] : (rawToKeyIndices.get(rawIdx) ?? []);
-      if (absKeyIndices.length === 0) {
-        const suffix = restoreUnownedErrorSuffix(path.slice(2), prepared, aliases);
-        ctx.errors.push(
-          suffix == null ? error : relocatedError(error, [fieldName, rawIdx, ...suffix]),
-        );
-        continue;
-      }
-      for (const absKeyIdx of absKeyIndices) {
-        let restore: MergeFieldAliasRestore | undefined;
-        for (const prep of prepared) {
-          if (absKeyIdx >= prep.keyOffset && absKeyIdx < prep.keyOffset + prep.keyCount) {
-            restore = aliases[prep.aliasIndex]?.fieldAliasRestore;
-            break;
-          }
-        }
-        if (restore) {
-          ctx.errors.push(
-            relocatedError(error, [
-              fieldName,
-              absKeyIdx,
-              ...restoreMergeFieldErrorPath(path.slice(2), restore),
-            ]),
-          );
-        } else if (absKeyIdx === rawIdx) {
-          ctx.errors.push(error);
-        } else {
-          ctx.errors.push(relocatedError(error, [fieldName, absKeyIdx, ...path.slice(2)]));
-        }
-      }
-      continue;
-    }
-    ctx.errors.push(error);
-  }
+function onlyNullIndex(rows: readonly any[]): number | undefined {
+  const index = rows.findIndex(row => row == null);
+  return index >= 0 && rows.findLastIndex(row => row == null) === index ? index : undefined;
 }

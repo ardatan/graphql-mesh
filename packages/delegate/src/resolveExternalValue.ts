@@ -4,6 +4,7 @@ import {
   isCompositeType,
   isLeafType,
   isListType,
+  isNonNullType,
   locatedError,
   responsePathAsArray,
   type GraphQLCompositeType,
@@ -54,7 +55,13 @@ export function resolveExternalValue<TContext extends Record<string, any>>(
   if (result == null) {
     // Only path-matching / genuinely unpathed errors — do not let a sibling
     // field's located error be consumed by an earlier null leaf.
-    return reportUnpathedErrorsViaNull(errorsMatchingResponsePath(unpathedErrors, info));
+    const reported = reportUnpathedErrorsViaNull(errorsMatchingResponsePath(unpathedErrors, info));
+    if (reported != null || !unpathedErrors.length || !isNonNullType(returnType)) {
+      return reported;
+    }
+    // This null fails the parent object, so graphql-js can skip the field that
+    // owns the error. Report that error here, or only a generic one is left.
+    return reportUnpathedErrorsViaNull(errorsWithinParent(unpathedErrors, info));
   }
 
   if (isLeafType(type)) {
@@ -285,6 +292,15 @@ function errorsMatchingResponsePath(
     }
     return true;
   });
+}
+
+/** Located errors at or below the object that owns the current field. */
+function errorsWithinParent(
+  errors: Array<GraphQLError>,
+  info: GraphQLResolveInfo | undefined,
+): Array<GraphQLError> {
+  const parentPath = info?.path?.prev ? responsePathAsArray(info.path.prev) : [];
+  return errors.filter(error => parentPath.every((key, i) => key === error.path?.[i]));
 }
 
 function locateForNullLeaf(error: GraphQLError): GraphQLError {
