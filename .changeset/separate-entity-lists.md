@@ -41,4 +41,8 @@ query ($representations_0: [_Any!]!, $representations_1: [_Any!]!) {
 }
 ```
 
+A non-null field with `@requires` also gets its own list when another entity needs the same input but
+did not ask for that field. The input can be `null`, and a field that fails on it would turn the whole
+entity into `null`.
+
 Entities still share one list when that is safe, so other requests do not change.
