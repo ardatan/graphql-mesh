@@ -26,4 +26,4 @@ merge callback reads the alias of the path that fetched its requirement, so two 
 the same requirement under different aliases. The same holds below fragments on an ancestor, as in
 `{ items { ... on Book { author { price(currency: 3) title } } } }`, where each ancestor type can
 use its own alias. A client alias of the same variant does not hide that requirement from the
-callback.
+callback, and neither does a selection of that variant behind `@skip` or `@include`.

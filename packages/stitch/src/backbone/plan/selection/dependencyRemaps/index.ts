@@ -1,12 +1,17 @@
 import type { SelectionSetNode } from 'graphql';
+import { andRunIf } from '../../../runIf.js';
 import type { PathSegment, PlanDraftNode, StitchScopedDependencyRemaps } from '../../../types.js';
 import type { PlanCtx } from '../../resolveTo/deps.js';
-import { fieldNamesIn, globalRemaps, remapsOnPath, scopedRemaps, type Remaps } from './onPath.js';
-import { nodeScope, producersOf, type Producer } from './scopes.js';
+import type { Remaps } from './decide.js';
+import type { Gate } from './gates.js';
+import { fieldNamesIn, globalRemaps, remapsOnPath, scopedRemaps } from './onPath.js';
+import { producersOf, type Producer } from './producers.js';
+import { nodeScope, type Guards } from './scopes.js';
 
 function withRemaps<T extends object>(
   node: T,
-  guards: Parameters<typeof nodeScope>[0],
+  guards: Guards,
+  gate: Gate,
   planCtx: PlanCtx,
   producers: Producer[],
   typeName: string,
@@ -30,7 +35,7 @@ function withRemaps<T extends object>(
       const consumer = nodeScope(guards, path.length, typeName, planCtx.schema);
       return [
         path,
-        remapsOnPath(planCtx, producers, typeName, fieldNames, path, consumer),
+        remapsOnPath(planCtx, producers, typeName, selectionSet, path, consumer, gate),
       ] as const;
     });
     const all = byPath.flatMap(([, entries]) => entries);
@@ -81,6 +86,7 @@ export function stampDependencyRemaps(root: PlanDraftNode, planCtx: PlanCtx): Pl
           ? withRemaps(
               next,
               node,
+              node.runIf,
               planCtx,
               producers,
               node.entityTypeName,
@@ -96,6 +102,7 @@ export function stampDependencyRemaps(root: PlanDraftNode, planCtx: PlanCtx): Pl
             withRemaps(
               alias,
               node,
+              andRunIf(node.runIf, alias.runIf),
               planCtx,
               producers,
               alias.entityTypeName,

@@ -1,23 +1,26 @@
 import { isUnionType, Kind, type FieldNode, type SelectionSetNode } from 'graphql';
+import { andRunIf } from '../../../runIf.js';
 import type { PathSegment, StitchScopedDependencyRemaps } from '../../../types.js';
 import { selectionCovers } from '../../optimize/annotateCore.js';
-import { RESOLVE_TO_RSS_ALIAS_PREFIX } from '../../resolveTo/config.js';
 import type { FieldNodesByFieldTable, PlanCtx } from '../../resolveTo/deps.js';
 import { fieldsConflict, responseNameOf } from '../conflicts.js';
 import {
+  decideRemaps,
+  sortedSuppliers,
+  type Entry,
+  type Occurrence,
+  type Owner,
+  type Remaps,
+} from './decide.js';
+import { anyGate, nestedGate, type Gate } from './gates.js';
+import { producedFieldsAt, type Producer } from './producers.js';
+import {
   concreteTypesOf,
   fieldsAtPath,
-  producedFieldsAt,
   typesAlongPath,
-  type Producer,
   type ScopedField,
   type TypeScope,
 } from './scopes.js';
-
-export type Remaps = Record<string, string>;
-/** Concrete types at each depth that varies. Types in one set share the same suppliers. */
-type Types = ReadonlyMap<number, ReadonlySet<string>>;
-type Entry = { types: Types; remaps: Remaps };
 
 export function fieldNamesIn(selectionSet: SelectionSetNode, into: Set<string> = new Set()) {
   for (const sel of selectionSet.selections) {
@@ -44,18 +47,6 @@ function supplies(field: FieldNode, dep: FieldNode, planCtx: PlanCtx): boolean {
   );
 }
 
-/**
- * One response name that holds the same requirement. The name the callback expects wins,
- * then an alias the planner allocated for the requirement, then any other equivalent alias.
- */
-function chosenName(names: ReadonlySet<string>, expected: string): string {
-  if (!names.size || names.has(expected)) {
-    return expected;
-  }
-  const sorted = [...names].sort();
-  return sorted.find(name => name.startsWith(RESOLVE_TO_RSS_ALIAS_PREFIX)) ?? sorted[0]!;
-}
-
 function depsOf(planCtx: PlanCtx, typeName: string, fieldName: string): FieldNode[] {
   const base = planCtx.stitchingInfo.fieldNodesByField as FieldNodesByFieldTable | undefined;
   return (
@@ -72,62 +63,16 @@ function expectedName(dep: FieldNode, table: Remaps | undefined): string {
   return Object.entries(table).find(([, to]) => to === name)?.[0] ?? name;
 }
 
-function inScope(scope: TypeScope, types: Types): boolean {
-  for (const [depth, chosen] of types) {
-    const allowed = scope.get(depth);
-    if (allowed && !allowed.has(chosen.values().next().value!)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Combinations of the concrete types at the depths where some scope narrows them. */
-function typeCombinations(
-  planCtx: PlanCtx,
-  typeName: string,
-  path: PathSegment[],
-  consumer: TypeScope,
-  fields: ScopedField[],
-): Types[] {
-  const along = typesAlongPath(path, planCtx);
-  let combinations: Types[] = [new Map()];
-  for (let depth = 1; depth <= path.length; depth++) {
-    const scopes = fields.flatMap(({ scope }) => scope.get(depth) ?? []);
-    if (!scopes.length) {
-      continue;
-    }
-    if (depth === path.length && isUnionType(planCtx.schema.getType(typeName))) {
-      continue;
-    }
-    const all =
-      consumer.get(depth) ??
-      (along[depth]!.size ? along[depth]! : new Set(scopes.flatMap(scope => [...scope])));
-    // Types that the same scopes admit behave alike, so they share one combination.
-    const groups = new Map<string, Set<string>>();
-    for (const type of all) {
-      const key = scopes.map(scope => (scope.has(type) ? '1' : '0')).join('');
-      const group = groups.get(key) ?? new Set<string>();
-      group.add(type);
-      groups.set(key, group);
-    }
-    if (groups.size > 1) {
-      combinations = combinations.flatMap(combo =>
-        [...groups.values()].map(group => new Map(combo).set(depth, group)),
-      );
-    }
-  }
-  return combinations;
-}
-
 export function remapsOnPath(
   planCtx: PlanCtx,
   producers: Producer[],
   typeName: string,
-  fieldNames: Set<string>,
+  selectionSet: SelectionSetNode,
   path: PathSegment[],
   consumer: TypeScope,
+  gate: Gate,
 ): Entry[] {
+  const fieldNames = fieldNamesIn(selectionSet);
   const entityTypes = concreteTypesOf(planCtx.schema, typeName);
   const produced = producedFieldsAt(producers, path, planCtx).filter(({ scope }) => {
     for (const [depth, allowed] of scope) {
@@ -138,99 +83,86 @@ export function remapsOnPath(
     }
     return true;
   });
-  const owners = [...fieldNames].flatMap(fieldName => {
+  let id = 0;
+  const occurrence = ({ field, scope, gate }: ScopedField): Occurrence => ({
+    id: id++,
+    name: responseNameOf(field),
+    scope,
+    gate,
+  });
+  const selected = fieldsAtPath(planCtx.operation.selectionSet, 0, path, new Map(), planCtx);
+  const fetched = fieldsAtPath(selectionSet, path.length, path, new Map(), planCtx, gate);
+  const owners: Owner[] = [];
+  for (const fieldName of fieldNames) {
     const deps = depsOf(planCtx, typeName, fieldName);
     if (!deps.length) {
-      return [];
-    }
-    const table = planCtx.resolveToRssRemaps.get(`${typeName}.${fieldName}`);
-    return [
-      {
-        fieldName,
-        deps: deps.map(dep => ({
-          expected: expectedName(dep, table),
-          suppliers: produced.filter(({ field }) => supplies(field, dep, planCtx)),
-        })),
-      },
-    ];
-  });
-  const selected = fieldsAtPath(planCtx.operation.selectionSet, 0, path, new Map(), planCtx).filter(
-    ({ field }) => fieldNames.has(field.name.value),
-  );
-  const relevant = [
-    ...selected,
-    ...owners.flatMap(owner => owner.deps.flatMap(dep => dep.suppliers)),
-  ];
-  const out: Entry[] = [];
-  for (const types of typeCombinations(planCtx, typeName, path, consumer, relevant)) {
-    const remaps: Remaps = Object.create(null);
-    const seen = new Map<string, string>();
-    const ambiguous = new Set<string>();
-    let anyOwner = false;
-    for (const owner of owners) {
-      const own = selected.filter(({ field }) => field.name.value === owner.fieldName);
-      if (own.length && !own.some(({ scope }) => inScope(scope, types))) {
-        continue;
-      }
-      anyOwner = true;
-      for (const { expected, suppliers } of owner.deps) {
-        const names = new Set(
-          suppliers
-            .filter(({ scope }) => inScope(scope, types))
-            .map(({ field }) => responseNameOf(field)),
-        );
-        const supplied = chosenName(names, expected);
-        const previous = seen.get(expected);
-        if (previous != null && previous !== supplied) {
-          ambiguous.add(expected);
-        }
-        seen.set(expected, supplied);
-        if (supplied !== expected) {
-          remaps[expected] = supplied;
-        }
-      }
-    }
-    if (!anyOwner) {
       continue;
     }
-    for (const name of ambiguous) {
-      delete remaps[name];
-    }
-    out.push({ types, remaps });
+    const table = planCtx.resolveToRssRemaps.get(`${typeName}.${fieldName}`);
+    const own = selected.filter(({ field }) => field.name.value === fieldName);
+    const ownFetched = fetched.filter(({ field }) => field.name.value === fieldName);
+    owners.push({
+      index: owners.length,
+      selected: own.length ? own.map(occurrence) : undefined,
+      gate: ownFetched.length ? anyGate(ownFetched.map(f => f.gate)) : gate,
+      deps: deps.map(dep => {
+        const expected = expectedName(dep, table);
+        const suppliers = produced
+          .filter(({ field }) => supplies(field, dep, planCtx))
+          .map(supplier => {
+            const found = occurrence(supplier);
+            if (dep.selectionSet && supplier.field.selectionSet) {
+              const inner = nestedGate(
+                supplier.field.selectionSet,
+                dep.selectionSet,
+                planCtx.fragments,
+              );
+              found.gate = andRunIf(found.gate, inner);
+            }
+            return found;
+          });
+        return { expected, suppliers: sortedSuppliers(suppliers, expected) };
+      }),
+    });
   }
-  return out;
+  if (!owners.length) {
+    return [];
+  }
+  const along = typesAlongPath(path, planCtx);
+  const union = isUnionType(planCtx.schema.getType(typeName));
+  return decideRemaps(
+    owners,
+    depth => (union && depth === path.length ? undefined : (consumer.get(depth) ?? along[depth]!)),
+    path.length,
+  );
 }
 
 export function scopedRemaps(
   path: PathSegment[],
   entries: Entry[],
 ): StitchScopedDependencyRemaps[] {
-  const groups = new Map<string, { remaps: Remaps; members: Types[] }>();
+  const out: StitchScopedDependencyRemaps[] = [];
   for (const { types, remaps } of entries) {
     if (!Object.keys(remaps).length) {
       continue;
     }
+    const guards = [...types].map(([depth, allowed]) => ({ depth, types: allowed }));
     const key = JSON.stringify(remaps);
-    const group = groups.get(key) ?? { remaps, members: [] };
-    group.members.push(types);
-    groups.set(key, group);
-  }
-  const out: StitchScopedDependencyRemaps[] = [];
-  for (const { remaps, members } of groups.values()) {
-    const depths = [...members[0]!.keys()];
-    if (depths.length === 1) {
-      const depth = depths[0]!;
-      const types = new Set(members.flatMap(member => [...member.get(depth)!]));
-      out.push({ path, guards: [{ depth, types }], remaps });
+    const twin =
+      guards.length === 1
+        ? out.find(
+            o =>
+              o.guards.length === 1 &&
+              o.guards[0]!.depth === guards[0]!.depth &&
+              JSON.stringify(o.remaps) === key,
+          )
+        : undefined;
+    if (twin) {
+      const { depth, types: before } = twin.guards[0]!;
+      twin.guards = [{ depth, types: new Set([...before, ...guards[0]!.types]) }];
       continue;
     }
-    for (const member of members) {
-      const guards = depths.map(depth => ({
-        depth,
-        types: member.get(depth)!,
-      }));
-      out.push({ path, guards, remaps });
-    }
+    out.push({ path, guards, remaps });
   }
   return out;
 }
