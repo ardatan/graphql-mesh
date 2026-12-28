@@ -1000,19 +1000,60 @@ export interface PreparePlanDocumentsOptions {
   gatewaySchema?: GraphQLSchema;
 }
 
+function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
+  return {
+    operation: planCtx.operation,
+    fragments: planCtx.fragments,
+    fieldNodesByField: planFieldNodesByField(planCtx),
+    stitchingInfo: planCtx.stitchingInfo,
+    gatewaySchema: planCtx.schema,
+  };
+}
+
+function requestedEntitySelection(
+  subschema: Subschema,
+  selectionSet: SelectionSetNode,
+  entityTypeName: string,
+  options: PreparePlanDocumentsOptions,
+): SelectionSetNode {
+  return flattenSameTypeSelections(
+    filterSelectionSetForSubschema(
+      selectionSet,
+      entityTypeName,
+      targetSchema(subschema),
+      options.fragments,
+      options.fieldNodesByField,
+      providedLeafFilterFor(subschema, options.stitchingInfo, options.gatewaySchema),
+    ),
+    entityTypeName,
+  );
+}
+
+/**
+ * What an entity Fetch puts in its request. The planned selection can also name
+ * fields the subgraph does not have, and leave out keys the request adds.
+ */
+export function entityFetchRequestSelection(
+  subschema: Subschema,
+  selectionSet: SelectionSetNode,
+  entityTypeName: string,
+  planCtx: PlanCtx,
+): SelectionSetNode {
+  return requestedEntitySelection(
+    subschema,
+    selectionSet,
+    entityTypeName,
+    prepareOptionsFor(planCtx),
+  );
+}
+
 /**
  * Attach prebuilt subgraph documents (Hive QP model).
  * Original selectionSets stay intact for Transformer fallback on nested/abstract.
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
 export function preparePlanDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
-  return preparePlanDocumentsWithOptions(root, {
-    operation: planCtx.operation,
-    fragments: planCtx.fragments,
-    fieldNodesByField: planFieldNodesByField(planCtx),
-    stitchingInfo: planCtx.stitchingInfo,
-    gatewaySchema: planCtx.schema,
-  });
+  return preparePlanDocumentsWithOptions(root, prepareOptionsFor(planCtx));
 }
 
 function preparePlanDocumentsWithOptions(
@@ -1089,16 +1130,11 @@ function preparePlanDocumentsWithOptions(
       };
     }
     const schema = targetSchema(root.subschema);
-    const filtered = flattenSameTypeSelections(
-      filterSelectionSetForSubschema(
-        root.selectionSet,
-        root.entityTypeName,
-        schema,
-        fragments,
-        fieldNodesByField,
-        providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
-      ),
+    const filtered = requestedEntitySelection(
+      root.subschema,
+      root.selectionSet,
       root.entityTypeName,
+      options,
     );
     const entry = getBatchedMergeEntry(root.subschema, root.entityTypeName);
     const built =
