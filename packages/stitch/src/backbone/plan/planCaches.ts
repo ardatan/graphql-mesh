@@ -15,6 +15,7 @@ export type PlanCaches = {
   mergeIndex?: MergeFieldIndex;
   fetchMemo: WeakMap<EntityFetch, FetchPlanMemo>;
   dependsOn: WeakMap<EntityFetch, WeakMap<EntityFetch, boolean>>;
+  reusedResponseNames?: ReadonlySet<string>;
 };
 
 type FetchPlanMemo = {
@@ -222,6 +223,13 @@ export function memoSelectedFieldNames(
     memo.selectedFieldNames = compute();
   }
   return memo.selectedFieldNames;
+}
+
+export function memoReusedResponseNames(
+  planCtx: PlanCtx,
+  compute: () => ReadonlySet<string>,
+): ReadonlySet<string> {
+  return (cachesOf(planCtx).reusedResponseNames ??= compute());
 }
 
 export function memoFetchDependsOn(
