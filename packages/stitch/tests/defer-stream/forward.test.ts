@@ -5,7 +5,7 @@ import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor'
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable, type ExecutionResult } from '@graphql-tools/utils';
 import { wrapSchema } from '@graphql-tools/wrap';
-import { stitchSchemas } from '../src/index.js';
+import { stitchSchemas } from '../../src/index.js';
 
 describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
   it('streams nested deferred fields from a defer-capable subgraph', async () => {

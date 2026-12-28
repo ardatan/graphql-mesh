@@ -195,16 +195,17 @@ export interface SubschemaConfig<K = any, V = any, C = K, TContext = Record<stri
    * from its executor are merged into the gateway result.
    *
    * When omitted, a local executable schema with no `executor` also receives
-   * `@defer`, because Mesh runs that schema with an executor that can stream.
-   * Deferred resolvers then see the object the schema returned. A subschema
-   * that takes part in type merging still omits deferred selections until
-   * mixed fragments can be split.
+   * `@defer`, because Stitching runs that schema with an executor that can stream.
+   * Deferred resolvers then see the object the schema returned, and fields of
+   * other subschemas are loaded by key.
    *
-   * When omitted and `executor` is set, deferred selections stay in the
-   * request without `@defer`. The parent is complete, and the first payload
-   * waits for those fields. Set `defer: true` when the executor can stream.
+   * When `executor` is set and the subschema takes part in type merging,
+   * deferred selections are omitted from the request and resolved later by
+   * key. Without type merging, they stay in the request without `@defer`. The
+   * parent is complete, and the first payload waits for those fields. Set
+   * `defer: true` when the executor can stream.
    *
-   * When false, `@defer` is owned by the gateway.
+   * When false, `@defer` is not forwarded to the subschema.
    */
   defer?: boolean;
 }

@@ -5,7 +5,7 @@ import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor'
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable, type ExecutionResult, type Executor } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { stitchSchemas } from '../src/index.js';
+import { stitchSchemas } from '../../src/index.js';
 
 interface Part {
   id: string;
@@ -42,6 +42,7 @@ const partsSchema = makeExecutableSchema({
       part(id: ID!): Part
       parts: [Part]
       partsByIds(ids: [ID!]!): [Part]
+      partById(id: ID!): Part
     }
     type Mutation {
       touch(id: ID!): Part
@@ -52,6 +53,7 @@ const partsSchema = makeExecutableSchema({
       part: (_root, { id }) => parts[id],
       parts: () => Object.values(parts),
       partsByIds: (_root, { ids }) => ids.map((id: string) => parts[id]),
+      partById: (_root, { id }) => parts[id],
     },
     Mutation: { touch: (_root, { id }) => parts[id] },
     Part: {
@@ -84,17 +86,21 @@ const pricesSchema = makeExecutableSchema({
       sku: String
       price: Int
       unpriced: String
+      offers: [Int]
     }
     type Query {
       pricesByIds(ids: [ID!]!): [Part]
+      priceById(id: ID!): Part
     }
   `,
   resolvers: {
     Query: {
+      priceById: (_root, { id }) => ({ id, sku: `sku-${id}`, price: Number(id) * 10 }),
       pricesByIds: (_root, { ids }) =>
         ids.map((id: string) => ({ id, sku: `sku-${id}`, price: Number(id) * 10 })),
     },
     Part: {
+      offers: () => [1, 2, 3],
       unpriced: () => {
         throw new Error('broken in prices');
       },
@@ -124,6 +130,10 @@ interface GatewayOptions {
   mergeParts?: boolean;
   /** Cancel the response of the first subschema after its first payload. */
   cancelParts?: boolean;
+  /** Use the schemas as they are, without an `executor` or `defer: true`. */
+  local?: boolean;
+  /** Load entities one by one with `args`, and forward `@defer` to both subschemas. */
+  single?: boolean;
 }
 
 async function* cancelAfterFirstPayload(result: AsyncIterable<ExecutionResult>) {
@@ -133,7 +143,12 @@ async function* cancelAfterFirstPayload(result: AsyncIterable<ExecutionResult>) 
   }
 }
 
-function createGateway({ mergeParts = true, cancelParts = false }: GatewayOptions = {}) {
+function createGateway({
+  mergeParts = true,
+  cancelParts = false,
+  local = false,
+  single = false,
+}: GatewayOptions = {}) {
   const requests = { parts: [] as string[], prices: [] as string[], stock: [] as string[] };
   const createExecutor = (name: keyof typeof requests, schema: typeof partsSchema): Executor => {
     const executor = executorFromSchema(schema);
@@ -156,22 +171,33 @@ function createGateway({ mergeParts = true, cancelParts = false }: GatewayOption
       argsFromKeys: (keys: readonly string[]) => ({ [`${key}s`]: keys }),
     },
   });
+  const mergeOne = (fieldName: string) => ({
+    Part: {
+      selectionSet: '{ id }',
+      fieldName,
+      args: ({ id }: { id: string }) => ({ id }),
+    },
+  });
   const schema = stitchSchemas({
     subschemas: [
       {
         schema: partsSchema,
-        defer: true,
-        executor: createExecutor('parts', partsSchema),
-        merge: mergeParts ? mergePart('id', 'partsByIds') : undefined,
+        ...(local ? {} : { defer: true, executor: createExecutor('parts', partsSchema) }),
+        merge: single
+          ? mergeOne('partById')
+          : mergeParts
+            ? mergePart('id', 'partsByIds')
+            : undefined,
       },
       {
         schema: pricesSchema,
-        executor: createExecutor('prices', pricesSchema),
-        merge: mergePart('id', 'pricesByIds'),
+        executor: local ? undefined : createExecutor('prices', pricesSchema),
+        defer: single || undefined,
+        merge: single ? mergeOne('priceById') : mergePart('id', 'pricesByIds'),
       },
       {
         schema: stockSchema,
-        executor: createExecutor('stock', stockSchema),
+        executor: local ? undefined : createExecutor('stock', stockSchema),
         merge: mergePart('sku', 'stockBySkus'),
       },
     ],
@@ -373,6 +399,13 @@ describe('nested directives in a list that is streamed from the root', () => {
     await expectSameResultWithoutDirectives(query);
   });
 
+  it.each([false, true])('keeps the data of deeper nesting (single merges: %s)', async single => {
+    await expectSameResultWithoutDirectives(
+      '{ parts @stream { id ... @defer { linked @stream { name ... @defer { weight price } } } } }',
+      { single },
+    );
+  });
+
   it('does not defer in the subgraph when the type has no key', async () => {
     const { requests } = await expectSameResultWithoutDirectives(
       '{ parts @stream(initialCount: 1) { id ... @defer { name weight } } }',
@@ -380,5 +413,42 @@ describe('nested directives in a list that is streamed from the root', () => {
     );
     expect(requests.parts).toEqual([expect.stringContaining('@stream')]);
     expect(requests.parts[0]).not.toContain('@defer');
+  });
+});
+
+describe('local schemas in a gateway with type merging', () => {
+  describe.each([true, false])('with a key for the type: %s', mergeParts => {
+    it.each([
+      ['a local field', '{ part(id: 1) { id ... @defer { label } } }'],
+      ['fields of both subschemas', '{ part(id: 1) { id ... @defer { label price } } }'],
+      ['no key beside the fragment', '{ part(id: 1) { name ... @defer { label price } } }'],
+      ['nothing beside the fragment', '{ part(id: 1) { ... @defer { label price } } }'],
+      ['a list', '{ parts { id ... @defer { label price } } }'],
+      ['a nested object', '{ part(id: 1) { id ... @defer { box { content { label price } } } } }'],
+      ['a key that needs another key', '{ part(id: 1) { name ... @defer { label stock } } }'],
+      ['@stream in the fragment', '{ part(id: 1) { id ... @defer { tags @stream price } } }'],
+      ['a mutation', 'mutation { touch(id: 1) { id ... @defer { label price } } }'],
+    ])('%s', async (_name, query) => {
+      await expectSameResultWithoutDirectives(query, { mergeParts, local: true });
+    });
+
+    it('does not wait for a slow field', async () => {
+      const { payloads } = await expectSameResultWithoutDirectives(
+        '{ part(id: 1) { id ... @defer { weight price } } }',
+        { mergeParts, local: true },
+      );
+      expect(payloads[0]).toEqual({ data: { part: { id: '1' } }, hasNext: true });
+    });
+  });
+});
+
+describe('@stream on a list that is loaded by key', () => {
+  it.each([
+    '{ part(id: 1) { name offers @stream(initialCount: 1) } }',
+    '{ part(id: 1) { name ... @defer { offers @stream(initialCount: 1) } } }',
+  ])('%s', async query => {
+    const { requests } = await expectSameResultWithoutDirectives(query, { single: true });
+    expect(requests.prices).toHaveLength(1);
+    expect(requests.prices[0]).not.toMatch(/offers @stream/);
   });
 });

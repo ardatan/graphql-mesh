@@ -33,7 +33,7 @@ import {
   TransformQuery,
   WrapFields,
 } from '@graphql-tools/wrap';
-import { stitchSchemas } from '../src/index.js';
+import { stitchSchemas } from '../../src/index.js';
 
 function mergeIncrementalResults(values: ExecutionResult[]) {
   const result: ExecutionResult = {};

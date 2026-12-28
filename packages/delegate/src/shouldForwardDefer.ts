@@ -5,13 +5,9 @@ import { type DelegationContext, type StitchingInfo } from './types.js';
 /**
  * Whether `@defer` stays in the request sent to this subschema.
  *
- * `defer: true` keeps the current forward path. A local executable schema with
- * no `executor` is run by Stitching's own executor, which can stream `@defer`, so
- * the deferred fields are resolved inside that schema with the object it
- * returned. Subscriptions stay gateway-owned. A subschema that takes part in
- * type merging also stays gateway-owned until mixed fragments can be split:
- * forwarding there leaves fields of other subschemas waiting on a patch that
- * never arrives.
+ * `defer: true` forwards it. A local executable schema with no `executor` is run by Stitching's own
+ * executor, which can stream `@defer`, so the deferred fields are resolved inside that schema with
+ * the object it returned. Fields of other subschemas are loaded by key.
  */
 export function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
   // Subscription results are already a stream of events. A forwarded `@defer`
@@ -20,13 +16,33 @@ export function shouldForwardDefer(delegationContext: DelegationContext<any>): b
     return false;
   }
   const config = delegationContext.subschemaConfig;
-  if (config?.defer != null) {
-    return config.defer;
-  }
-  if (config?.executor != null) {
+  const forward = config?.defer ?? config?.executor == null;
+  return forward && !isMergeRequest(delegationContext);
+}
+
+/**
+ * The result of a request that loads more fields of an entity is copied onto the entity, so later
+ * payloads of that request would not arrive there.
+ */
+function isMergeRequest({
+  skipTypeMerging,
+  subschemaConfig,
+  fieldName,
+}: DelegationContext<any>): boolean {
+  const merge = subschemaConfig?.merge;
+  if (!skipTypeMerging || merge == null) {
     return false;
   }
-  return !subschemaTakesPartInTypeMerging(delegationContext);
+  for (const typeName in merge) {
+    const config = merge[typeName];
+    if (
+      config?.fieldName === fieldName ||
+      config?.entryPoints?.some(entryPoint => entryPoint.fieldName === fieldName)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -40,14 +56,11 @@ export function shouldForwardDefer(delegationContext: DelegationContext<any>): b
 export function shouldRequestDeferredFieldsWithParent(
   delegationContext: DelegationContext<any>,
 ): boolean {
-  if (shouldForwardDefer(delegationContext)) {
+  const config = delegationContext.subschemaConfig;
+  if (config?.executor == null || config.defer === true) {
     return false;
   }
   if (delegationContext.operation === 'subscription') {
-    return false;
-  }
-  const config = delegationContext.subschemaConfig;
-  if (config?.defer === true || config?.executor == null) {
     return false;
   }
   return !subschemaTakesPartInTypeMerging(delegationContext);

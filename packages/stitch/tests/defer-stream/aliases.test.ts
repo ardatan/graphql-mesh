@@ -1,0 +1,199 @@
+import { parse } from 'graphql';
+import _ from 'lodash';
+import { normalizedExecutor } from '@graphql-tools/executor';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import { isAsyncIterable, type ExecutionResult } from '@graphql-tools/utils';
+import { RenameObjectFields } from '@graphql-tools/wrap';
+import { stitchSchemas } from '../../src/index.js';
+import { collectIncremental, mergeIncrementalResults } from './helpers.js';
+
+describe('deferred field whose name is another field alias', () => {
+  const schema = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        book: Book
+        books: [Book]
+        bookById(id: ID!): Book
+      }
+      type Book {
+        id: ID!
+        kind: String
+        title: String
+        stock: Int
+        tag(n: Int, m: Int): String
+        author: Author
+      }
+      type Author {
+        id: ID!
+        name: String
+        title: String
+      }
+    `,
+    resolvers: {
+      Query: {
+        book: () => ({ id: 'b1' }),
+        books: () => [{ id: 'b1' }, { id: 'b2' }],
+        bookById: (_, { id }) => ({ id }),
+      },
+      Book: {
+        id: book => book.id,
+        kind: book => `kind-${book.id}`,
+        title: book => `title-${book.id}`,
+        stock: () => 7,
+        tag: (_, { n, m }) => `t${n ?? 0}${m == null ? '' : `-${m}`}`,
+        author: book => ({ id: `a-${book.id}` }),
+      },
+      Author: {
+        id: author => author.id,
+        name: author => `name-${author.id}`,
+        title: author => `title-${author.id}`,
+      },
+    },
+  });
+  const gatewaySchema = stitchSchemas({
+    subschemas: [schema],
+  });
+
+  async function execute(query: string) {
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse(query),
+    });
+    if (!isAsyncIterable(result)) {
+      return result as ExecutionResult;
+    }
+    const { values } = await collectIncremental(result);
+    return mergeIncrementalResults(values);
+  }
+
+  it('returns the deferred field value when a sibling alias reuses that field name', async () => {
+    await expect(execute('{ book { id title: kind ... @defer { x: title } } }')).resolves.toEqual({
+      data: { book: { id: 'b1', title: 'kind-b1', x: 'title-b1' } },
+    });
+  });
+
+  it('returns the same value without the alias and without @defer', async () => {
+    await expect(execute('{ book { id kind ... @defer { title } } }')).resolves.toEqual({
+      data: { book: { id: 'b1', kind: 'kind-b1', title: 'title-b1' } },
+    });
+    await expect(execute('{ book { id title: kind x: title } }')).resolves.toEqual({
+      data: { book: { id: 'b1', title: 'kind-b1', x: 'title-b1' } },
+    });
+    await expect(execute('{ book { id kind title } }')).resolves.toEqual({
+      data: { book: { id: 'b1', kind: 'kind-b1', title: 'title-b1' } },
+    });
+  });
+
+  it('keeps nested, list, and streamed deferred aliases apart', async () => {
+    await expect(
+      execute('{ book { author { id title: name ... @defer { x: title } } } }'),
+    ).resolves.toEqual({
+      data: { book: { author: { id: 'a-b1', title: 'name-a-b1', x: 'title-a-b1' } } },
+    });
+    await expect(execute('{ books { id title: kind ... @defer { x: title } } }')).resolves.toEqual({
+      data: {
+        books: [
+          { id: 'b1', title: 'kind-b1', x: 'title-b1' },
+          { id: 'b2', title: 'kind-b2', x: 'title-b2' },
+        ],
+      },
+    });
+    await expect(
+      execute('{ books @stream(initialCount: 1) { id title: kind ... @defer { x: title } } }'),
+    ).resolves.toEqual({
+      data: {
+        books: [
+          { id: 'b1', title: 'kind-b1', x: 'title-b1' },
+          { id: 'b2', title: 'kind-b2', x: 'title-b2' },
+        ],
+      },
+    });
+  });
+
+  it('does not read a deferred field from an alias of a different type', async () => {
+    await expect(execute('{ book { stock: id ... @defer { x: stock } } }')).resolves.toEqual({
+      data: { book: { stock: 'b1', x: 7 } },
+    });
+  });
+
+  it('returns the deferred field for its own arguments', async () => {
+    await expect(
+      execute('{ book { id tag(n: 1) ... @defer { other: tag(n: 2) } } }'),
+    ).resolves.toEqual({
+      data: { book: { id: 'b1', tag: 't1', other: 't2' } },
+    });
+    await expect(execute('{ book { id tag ... @defer { other: tag(n: 2) } } }')).resolves.toEqual({
+      data: { book: { id: 'b1', tag: 't0', other: 't2' } },
+    });
+    await expect(execute('{ book { id tag(n: 1) ... @defer { other: tag } } }')).resolves.toEqual({
+      data: { book: { id: 'b1', tag: 't1', other: 't0' } },
+    });
+    await expect(
+      execute('{ book { id tag(n: 1, m: 2) ... @defer { other: tag(m: 2, n: 1) } } }'),
+    ).resolves.toEqual({
+      data: { book: { id: 'b1', tag: 't1-2', other: 't1-2' } },
+    });
+
+    const merged = stitchSchemas({
+      subschemas: [
+        {
+          schema,
+          merge: {
+            Book: {
+              selectionSet: '{ id }',
+              fieldName: 'bookById',
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema: merged,
+      document: parse('{ book { id tag(n: 1) ... @defer { other: tag(n: 2) } } }'),
+    });
+    const { values } = await collectIncremental(result);
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: { book: { id: 'b1', tag: 't1', other: 't2' } },
+    });
+  });
+
+  it('keeps a renamed deferred field apart from an alias of that new name', async () => {
+    const renamed = stitchSchemas({
+      subschemas: [
+        {
+          schema,
+          transforms: [
+            new RenameObjectFields((typeName, fieldName) =>
+              typeName === 'Book' && fieldName === 'title' ? 'label' : fieldName,
+            ),
+          ],
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema: renamed,
+      document: parse('{ book { id label: kind ... @defer { x: label } } }'),
+    });
+    const { values } = await collectIncremental(result);
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: { book: { id: 'b1', label: 'kind-b1', x: 'title-b1' } },
+    });
+  });
+
+  it('still resolves an aliased field from plain data keyed by the field name', async () => {
+    const local = stitchSchemas({
+      subschemas: [schema],
+      resolvers: {
+        Query: {
+          book: () => ({ id: 'b1', kind: 'KIND', title: 'TITLE' }),
+        },
+      },
+    });
+    const result = await normalizedExecutor({
+      schema: local,
+      document: parse('{ book { shown: title } }'),
+    });
+    expect(result).toEqual({ data: { book: { shown: 'TITLE' } } });
+  });
+});
