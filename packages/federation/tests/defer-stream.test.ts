@@ -11,6 +11,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { useDeferStream } from '@graphql-yoga/plugin-defer-stream';
 import { AsyncDisposableStack } from '@whatwg-node/disposablestack';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
+import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 import { assertAsyncIterable, composeLocalSchemasWithApollo } from './helpers';
 
 function mergeIncrementalResults(values: ExecutionResult[]) {
@@ -732,5 +733,100 @@ describe('Defer/Stream - scalar streaming via HTTP', () => {
         alphabet: letters,
       },
     });
+  });
+});
+
+describe('Defer/Stream with entity merges', () => {
+  it('streams a list whose item fields come from another subgraph', async () => {
+    const parts = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            part: Part
+          }
+          type Part @key(fields: "id") {
+            id: ID!
+            makers: [Maker]
+          }
+          type Maker @key(fields: "id") {
+            id: ID!
+          }
+        `),
+        resolvers: {
+          Query: {
+            part: () => ({ id: '1', makers: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }] }),
+          },
+          Part: {
+            __resolveReference: (part: { id: string }) => ({
+              id: part.id,
+              makers: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }],
+            }),
+          },
+          Maker: {
+            __resolveReference: (maker: { id: string }) => maker,
+          },
+        },
+      },
+    ]);
+    const catalog = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Maker @key(fields: "id") {
+            id: ID!
+            title: String
+          }
+        `),
+        resolvers: {
+          Maker: {
+            __resolveReference: (maker: { id: string }) => ({
+              id: maker.id,
+              title: `${maker.id}-title`,
+            }),
+          },
+        },
+      },
+    ]);
+    const requests: string[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: { parts, catalog },
+      onSubgraphExecute(subgraph, request) {
+        requests.push(`${subgraph} ${print(request.document)}`);
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          part {
+            makers @stream(initialCount: 1) {
+              title
+            }
+          }
+        }
+      `),
+    });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      if (value.incremental?.some(v => v.errors?.length)) {
+        throw new Error(`Unexpected on incremental response: ${inspect(value, false, Infinity)}`);
+      }
+      if (value.errors) {
+        throw new Error(`Unexpected error: ${inspect(value.errors, false, Infinity)}`);
+      }
+      values.push(value);
+    }
+    expect(values[0]).toMatchObject({
+      data: { part: { makers: [{ title: 'm1-title' }] } },
+      hasNext: true,
+    });
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: {
+        part: {
+          makers: [{ title: 'm1-title' }, { title: 'm2-title' }, { title: 'm3-title' }],
+        },
+      },
+    });
+    expect(requests.filter(query => query.includes('_entities')).join('\n')).not.toMatch(/@stream/);
   });
 });
