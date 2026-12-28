@@ -558,6 +558,17 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           ) {
             return classicDefaultMergedResolver(parent, args, context, info);
           }
+          // Subscriptions still run previous resolvers first. A deferred field of
+          // another subschema is absent from the event, so load it afterwards.
+          if (!skipTypeMerging && info?.operation?.operation === 'subscription') {
+            return handleMaybePromise(
+              () => resolvePrevious(parent, args, context, info),
+              result =>
+                result !== undefined
+                  ? result
+                  : classicDefaultMergedResolver(parent, args, context, info),
+            );
+          }
         }
         return resolvePrevious(parent, args, context, info);
       };
