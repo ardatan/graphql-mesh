@@ -1912,6 +1912,28 @@ describe('@provides fields below fragments', () => {
     },
   );
 
+  it('requests a provided field below the first of two fragments on the same type', async () => {
+    const { data, subgraphs } = await run(
+      '{ toys { reviews { item { ... on Toy { reviews { author { nick } } } ... on Toy { reviews { author { id } } } } } } }',
+    );
+    expect(data).toEqual({
+      toys: [
+        {
+          reviews: expectedReviews('t', id => ({
+            item: id.endsWith('t')
+              ? {
+                  reviews: expectedReviews(id, innerId => ({
+                    author: { id: `${innerId}-user`, nick: `nick of ${innerId}-user` },
+                  })),
+                }
+              : {},
+          })),
+        },
+      ],
+    });
+    expect(subgraphs).toEqual(['catalog', 'social']);
+  });
+
   it.each([
     ['first', 'pick { ... on Item { ... on Toy { id title } } } pick { id }'],
     ['last', 'pick { id } pick { ... on Item { ... on Toy { id title } } }'],
