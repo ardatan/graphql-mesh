@@ -48,7 +48,7 @@
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "graphql-compose": "^9.3.1",
     "graphql-scalars": "^2.0.1",
     "json-machete": "^0.98.2",
