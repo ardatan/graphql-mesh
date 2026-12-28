@@ -651,6 +651,9 @@ describe('Defer/Stream within stitching', () => {
         }
         type Subscription {
           touched: Part
+          touchedTwice: Part
+          touchedMany: [Part]
+          missingTouched: Part
         }
         interface Node {
           id: ID!
@@ -698,6 +701,22 @@ describe('Defer/Stream within stitching', () => {
           touched: {
             async *subscribe() {
               yield { touched: parts[0] };
+            },
+          },
+          touchedTwice: {
+            async *subscribe() {
+              yield { touchedTwice: parts[0] };
+              yield { touchedTwice: parts[1] };
+            },
+          },
+          touchedMany: {
+            async *subscribe() {
+              yield { touchedMany: [parts[0], null, parts[1]] };
+            },
+          },
+          missingTouched: {
+            async *subscribe() {
+              yield { missingTouched: null };
             },
           },
         },
@@ -830,6 +849,18 @@ describe('Defer/Stream within stitching', () => {
       'field of another subgraph without the key': '{ part { nick ... @defer { price } } }',
       'subscription with a deferred object of both subgraphs':
         'subscription { touched { ... @defer { maker { title } } } }',
+      'subscription field of another subgraph':
+        'subscription { touched { id ... @defer { price } } }',
+      'subscription field of another subgraph without the key':
+        'subscription { touched { ... @defer { price } } }',
+      'subscription field of another subgraph beside a local field':
+        'subscription { touched { name ... @defer { nick price } } }',
+      'subscription fields of both subgraphs':
+        'subscription { touched { ... @defer { name price } } }',
+      'subscription alias of another subgraph':
+        'subscription { touched { id ... @defer { p: price } } }',
+      'subscription list': 'subscription { touchedMany { id ... @defer { price } } }',
+      'subscription null parent': 'subscription { missingTouched { id ... @defer { price } } }',
       'field of another subgraph': '{ part { ... @defer { price } } }',
       'fields of both subgraphs': '{ parts { ... @defer { name price } } }',
       'nested object of both subgraphs': '{ part { name maker { ... @defer { title } } } }',
@@ -914,18 +945,91 @@ describe('Defer/Stream within stitching', () => {
       }
     });
 
-    // Subscription events do not load fields of another subschema later, so these must not succeed
-    // without the data.
-    it.each([
-      'subscription { touched { ... @defer { price } } }',
-      'subscription { touched { ... @defer { name price } } }',
-      'subscription { touched { ... @defer { name } ... @defer { price } } }',
-      'subscription { touched { ...F ... @defer { price } } } fragment F on Part { ... @defer { name } }',
-    ])('fails when a field of another subgraph cannot be loaded: %s', async query => {
+    it('loads a deferred field of another subgraph after each subscription event', async () => {
       const { schema } = createGateway();
-      const { data, messages } = await execute(schema, query);
-      expect(data).toBeUndefined();
-      expect(messages).toHaveLength(1);
+      const result = await normalizedExecutor({
+        schema,
+        document: parse('subscription { touchedTwice { id ... @defer { price } } }'),
+      });
+      expect(isAsyncIterable(result)).toBe(true);
+      const values: ExecutionResult[] = [];
+      for await (const value of result as AsyncIterable<ExecutionResult>) {
+        values.push(value);
+      }
+      expect(values[0]).toEqual({ data: { touchedTwice: { id: '1' } }, hasNext: true });
+      expect(values[1]).toMatchObject({
+        incremental: [{ data: { price: 10 }, path: ['touchedTwice'] }],
+      });
+      expect(values[2]).toEqual({ data: { touchedTwice: { id: '2' } }, hasNext: true });
+      expect(values[3]).toMatchObject({
+        incremental: [{ data: { price: 20 }, path: ['touchedTwice'] }],
+      });
+    });
+
+    it('reports a later subgraph error on the subscription event that failed', async () => {
+      const { schema } = createGateway();
+      const { data, errors } = await execute(
+        schema,
+        'subscription { touched { id ... @defer { stock } } }',
+      );
+      expect(data).toEqual({ touched: { id: '1', stock: null } });
+      expect(errors?.map(error => ({ message: error.message, path: error.path }))).toEqual([
+        { message: 'no stock', path: ['touched', 'stock'] },
+      ]);
+    });
+
+    it('keeps the requests of a subscription that does not defer', async () => {
+      const { schema, requests } = createGateway({ batch: true });
+      await execute(schema, 'subscription { touched { id price } }');
+      expect(requests).toEqual([
+        'subscription { touched { __typename id } }',
+        'query ($ids: [ID!]!) { pricesByIds(ids: $ids) { price } }',
+      ]);
+    });
+
+    it('loads deferred fields later when the subscription subgraph has defer: true', async () => {
+      const requests: string[] = [];
+      const partsExecutor = executorFromSchema(partsSchema);
+      const pricesExecutor = executorFromSchema(pricesSchema);
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: buildSchema(printSchema(partsSchema)),
+            defer: true,
+            executor: request => {
+              requests.push(print(request.document).replace(/\s+/g, ' '));
+              return partsExecutor(request);
+            },
+            merge: {
+              Part: {
+                selectionSet: '{ id }',
+                fieldName: 'partsByIds',
+                key: ({ id }) => id,
+                argsFromKeys: ids => ({ ids }),
+              },
+            },
+          },
+          {
+            schema: buildSchema(printSchema(pricesSchema)),
+            executor: pricesExecutor,
+            merge: {
+              Part: {
+                selectionSet: '{ id }',
+                fieldName: 'pricesByIds',
+                key: ({ id }) => id,
+                argsFromKeys: ids => ({ ids }),
+              },
+            },
+          },
+        ],
+      });
+      const { first, data } = await execute(
+        schema,
+        'subscription { touched { id ... @defer { price } } }',
+      );
+      expect(first).toEqual({ data: { touched: { id: '1' } }, hasNext: true });
+      expect(data).toEqual({ touched: { id: '1', price: 10 } });
+      expect(requests[0]).toBe('subscription { touched { id } }');
     });
 
     it('does not change requests that already have the key', async () => {

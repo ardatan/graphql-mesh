@@ -77,18 +77,11 @@ export function prepareDeferredSelections(
   const variableValues = getCoercedVariableValues(info.variableValues) ?? {};
   const includeVariableValues = getVariableValues(info.variableValues);
   const forwardDefer = shouldForwardDefer(delegationContext);
-  const isSubscription = info.operation.operation === 'subscription';
   const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
   for (const definition of document.definitions) {
     if (definition.kind === Kind.FRAGMENT_DEFINITION) {
       fragments[definition.name.value] = definition;
     }
-  }
-
-  // Fields of another subschema are not loaded later for subscription events. Changing the request
-  // would turn the error for a selection without data into a silent `null`.
-  if (isSubscription && (forwardDefer || defersFieldOfAnotherSubschema())) {
-    return document;
   }
 
   return {
@@ -125,46 +118,6 @@ export function prepareDeferredSelections(
       schema.getType(getNamedType(returnType).name) ??
       getNamedType(getDefinedRootType(schema, operation).getFields()[rootField.name.value]?.type)
     );
-  }
-
-  function defersFieldOfAnotherSubschema(): boolean {
-    return document.definitions.some(
-      definition =>
-        definition.kind === Kind.OPERATION_DEFINITION &&
-        definition.selectionSet.selections.some(selection => {
-          const type =
-            selection.kind === Kind.FIELD && getDelegatedType(definition.operation, selection);
-          return type && hasDeferredFieldOfAnotherSubschema(selection as FieldNode, type);
-        }),
-    );
-  }
-
-  function hasDeferredFieldOfAnotherSubschema(
-    { selectionSet }: FieldNode,
-    parentType: GraphQLNamedType,
-  ): boolean {
-    let found = false;
-    walkFields(selectionSet?.selections ?? [], parentType, ({ field, type, deferred }) => {
-      const fieldName = field.name.value;
-      if (found || fieldName === '__typename') {
-        return;
-      }
-      const fieldType = getNamedType(getFieldMap(type)?.[fieldName]?.type);
-      found =
-        (deferred &&
-          getObjectTypes(type).some(
-            objectType =>
-              !objectType.getFields()[fieldName] &&
-              isFieldOfAnySubschema(objectType.name, fieldName),
-          )) ||
-        (fieldType != null && hasDeferredFieldOfAnotherSubschema(field, fieldType));
-    });
-    return found;
-  }
-
-  function isFieldOfAnySubschema(typeName: string, fieldName: string): boolean {
-    const typeMaps = stitchingInfo?.mergedTypes[typeName]?.typeMaps.values() ?? [];
-    return Array.from(typeMaps).some(typeMap => getFieldMap(typeMap[typeName])?.[fieldName]);
   }
 
   function withSelectionSet<TNode extends FieldNode | FragmentDefinitionNode>(
@@ -384,10 +337,6 @@ export function prepareDeferredSelections(
 
   /** Keys the gateway can use to load more fields of this type from the same subschema. */
   function getKeySelectionSets(typeName: string): SelectionSetNode[] | undefined {
-    if (isSubscription) {
-      // Missing fields of subscription events are not loaded later, not even with a key.
-      return undefined;
-    }
     const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
     if (!mergedTypeInfo?.resolvers.get(subschema)) {
       return undefined;

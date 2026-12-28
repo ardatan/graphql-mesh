@@ -528,9 +528,6 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           // Classic @defer/@stream: gateway-owned deferred selections are
           // omitted from the initial subgraph response, so the key is missing.
           // Classic DMR runs mergeFields / resolveMissingFieldFromSourceSubschema.
-          // Subscription must NOT take this path — missing keys fall through
-          // to local / previous resolvers (Comment.post → Post.title merge
-          // still runs above when the key is present).
           if (!skipTypeMerging && info?.operation?.operation !== 'subscription') {
             return classicDefaultMergedResolver(parent, args, context, info);
           }
@@ -548,6 +545,17 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           });
           if (match) {
             throw match;
+          }
+          // Subscriptions still run previous resolvers first. A deferred field of
+          // another subschema is absent from the event, so load it afterwards.
+          if (!skipTypeMerging && info?.operation?.operation === 'subscription') {
+            return handleMaybePromise(
+              () => resolvePrevious(parent, args, context, info),
+              result =>
+                result !== undefined
+                  ? result
+                  : classicDefaultMergedResolver(parent, args, context, info),
+            );
           }
         }
         return resolvePrevious(parent, args, context, info);

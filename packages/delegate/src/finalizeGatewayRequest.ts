@@ -1628,6 +1628,11 @@ function isOperationRootType(
 }
 
 export function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
+  // Subscription results are already a stream of events. A forwarded `@defer`
+  // patch arrives as another event, so the gateway keeps `@defer` itself.
+  if (delegationContext.operation === 'subscription') {
+    return false;
+  }
   const config = delegationContext.subschemaConfig as { defer?: boolean } | undefined;
   return config?.defer === true;
 }
