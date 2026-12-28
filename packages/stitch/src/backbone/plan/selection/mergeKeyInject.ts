@@ -50,6 +50,9 @@ export function mergeKeyFieldForInjection(
  * independently gated occurrences of the same response key can coexist as
  * separate scopes (GraphQL OR). Optional type condition keeps concrete arms
  * valid under abstract parents.
+ *
+ * GraphQL allows each directive once per location, so a second `@include` or
+ * `@skip` goes on a fragment nested inside the first (GraphQL AND).
  */
 export function wrapFieldWithSkipIncludeGates(
   field: FieldNode,
@@ -60,6 +63,17 @@ export function wrapFieldWithSkipIncludeGates(
     return field;
   }
   const nonGates = (field.directives ?? []).filter(d => !isSkipOrIncludeDirective(d));
+  const outer: DirectiveNode[] = [];
+  const nested: DirectiveNode[] = [];
+  const seen = new Set<string>();
+  for (const gate of gates) {
+    const key = skipIncludeGateKey(gate);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    (outer.some(d => d.name.value === gate.name.value) ? nested : outer).push(gate);
+  }
   return {
     kind: Kind.INLINE_FRAGMENT,
     typeCondition: typeConditionName
@@ -68,13 +82,16 @@ export function wrapFieldWithSkipIncludeGates(
           name: { kind: Kind.NAME, value: typeConditionName },
         }
       : undefined,
-    directives: gates,
-    selectionSet: selectionSetOf([
-      {
-        ...field,
-        directives: nonGates.length ? nonGates : undefined,
-      },
-    ]),
+    directives: outer,
+    selectionSet: wrapSelectionsWithGateDirectives(
+      [
+        {
+          ...field,
+          directives: nonGates.length ? nonGates : undefined,
+        },
+      ],
+      nested,
+    ),
   };
 }
 
@@ -238,5 +255,5 @@ export function restampSkipIncludeFromOriginals(
     changed = true;
     return { ...sel, directives: [...(sel.directives ?? []), ...extra] };
   });
-  return changed ? { ...selectionSet, selections } : selectionSet;
+  return changed ? selectionSetOf(selections) : selectionSet;
 }

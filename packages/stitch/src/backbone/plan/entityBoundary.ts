@@ -17,6 +17,7 @@ import { fieldAvailableOnSubschema, isEntityBoundaryType } from './ownership.js'
 import { fieldNamesFromProvidesSelectionSet, providesTypeConditionMatches } from './provides.js';
 import { planFieldNodesByField } from './resolveTo/deps.js';
 import type { PlanCtx } from './resolveTo/deps.js';
+import { fieldNodeKey } from './selection/fieldNodeKey.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
 import { mergeKeyFieldForInjection } from './selection/mergeKeyInject.js';
 import { selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
@@ -126,6 +127,7 @@ export function shallowEntityBoundarySelections(
   let hasTypename = false;
   const pathForChildren = entityPath.includes(typeName) ? entityPath : [...entityPath, typeName];
   const interfaceFieldsOwnedElsewhere: FieldNode[] = [];
+  const injectedDeps = new Map<string, FieldNode>();
 
   const injectFieldDeps = (ownerTypeName: string, fieldName: string): void => {
     // Gateway-local / computed field deps that *are* fetchable here
@@ -138,6 +140,14 @@ export function shallowEntityBoundarySelections(
       kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
     );
     for (const dep of deps) {
+      const added = injectedDeps.get(fieldNodeKey(dep));
+      if (added && dep.selectionSet) {
+        // `maker { name }` for one field and `maker { code }` for another.
+        const merged = mergeFieldNodes(added, dep);
+        kept[kept.indexOf(added)] = merged;
+        injectedDeps.set(fieldNodeKey(dep), merged);
+        continue;
+      }
       if (dep.name.value === '__typename' || keptNames.has(dep.name.value)) {
         continue;
       }
@@ -146,6 +156,7 @@ export function shallowEntityBoundarySelections(
       }
       // Keep composite key subtrees (e.g. warehouse { code }) when injecting deps.
       kept.push(dep);
+      injectedDeps.set(fieldNodeKey(dep), dep);
       keptNames.add(dep.name.value);
     }
   };

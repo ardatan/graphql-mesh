@@ -1,4 +1,4 @@
-import { parse } from 'graphql';
+import { parse, print, validate } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
@@ -106,6 +106,108 @@ function interfaceItems({ interfaceId = true, toyKey = 'id' } = {}) {
   };
 }
 
+/** `title` and `label` need different fields of `maker`, which only `social` can resolve. */
+function itemsRequiringMaker() {
+  const catalogType = (name: string) => /* GraphQL */ `
+    type ${name} implements Item @key(fields: "id") {
+      id: ID!
+      maker: Maker @external
+      title: String @requires(fields: "maker { name }")
+      label: String @requires(fields: "maker { code }")
+      nameOfOrigin: String @requires(fields: "maker { origin { name } }")
+      codeOfOrigin: String @requires(fields: "maker { origin { code } }")
+    }
+  `;
+  const maker = ({ id }: { id: string }) => ({
+    name: `name ${id}`,
+    code: `code ${id}`,
+    origin: { name: `origin name ${id}`, code: `origin code ${id}` },
+  });
+  const catalogResolvers = {
+    title: (parent: any) => parent.maker.name,
+    label: (parent: any) => parent.maker.code,
+    nameOfOrigin: (parent: any) => parent.maker.origin.name,
+    codeOfOrigin: (parent: any) => parent.maker.origin.code,
+  };
+  return {
+    accounts: interfaceItems().accounts,
+    social: {
+      typeDefs: /* GraphQL */ `
+        type Query {
+          item: Item
+          reviews: [Review]
+        }
+        type Review {
+          item: Item
+        }
+        type Origin {
+          name: String
+          code: String
+        }
+        type Maker {
+          name: String
+          code: String
+          origin: Origin
+        }
+        interface Item {
+          id: ID!
+        }
+        type Book implements Item @key(fields: "id") {
+          id: ID!
+          maker: Maker
+        }
+        type Toy implements Item @key(fields: "id") {
+          id: ID!
+          maker: Maker
+        }
+        type User @key(fields: "id") {
+          id: ID!
+          item: Item
+          items: [Item]
+          book: Book
+        }
+      `,
+      resolvers: {
+        Query: { item: () => book, reviews: () => [{ item: book }, { item: toy }] },
+        Book: { maker },
+        Toy: { maker },
+        User: { item: () => book, items: () => [book, toy], book: () => book },
+      },
+    },
+    catalog: {
+      typeDefs: /* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/federation/v2.3"
+            import: ["@key", "@external", "@requires"]
+          )
+        type Query {
+          catalogVersion: String
+        }
+        type Origin {
+          name: String @external
+          code: String @external
+        }
+        type Maker {
+          name: String @external
+          code: String @external
+          origin: Origin @external
+        }
+        interface Item {
+          id: ID!
+          title: String
+          label: String
+          nameOfOrigin: String
+          codeOfOrigin: String
+        }
+        ${catalogType('Book')}
+        ${catalogType('Toy')}
+      `,
+      resolvers: { Book: catalogResolvers, Toy: catalogResolvers },
+    },
+  };
+}
+
 type Subgraphs = Record<string, { typeDefs: string; resolvers: any }>;
 
 async function run(subgraphs: Subgraphs, query: string, variableValues?: Record<string, unknown>) {
@@ -125,6 +227,10 @@ async function run(subgraphs: Subgraphs, query: string, variableValues?: Record<
       const executor = createDefaultExecutor(schemas[name]!);
       subschemaConfig.executor = request => {
         fetches.push(name);
+        const [invalid] = validate(schemas[name]!, parse(print(request.document)));
+        if (invalid) {
+          throw invalid;
+        }
         return executor(request);
       };
     },
@@ -347,4 +453,125 @@ describe('interface fields that only another subgraph has', () => {
       fetches: ['accounts', 'social'],
     });
   });
+
+  const onOff = [
+    { a: true, b: true },
+    { a: true, b: false },
+    { a: false, b: true },
+    { a: false, b: false },
+  ];
+
+  it.each(
+    [
+      {
+        query: `query ($a: Boolean!, $b: Boolean!) {
+          me { item { ... on Item @include(if: $a) { title @include(if: $b) } } }
+        }`,
+        includes: (a: boolean, b: boolean) => a && b,
+      },
+      {
+        query: `query ($a: Boolean!, $b: Boolean!) {
+          me { item { ... on Item @skip(if: $a) { title @skip(if: $b) } } }
+        }`,
+        includes: (a: boolean, b: boolean) => !a && !b,
+      },
+      {
+        query: `query ($a: Boolean!, $b: Boolean!) {
+          me { item { ... @include(if: $a) { ... on Item @skip(if: $b) { title @include(if: $a) } } } }
+        }`,
+        includes: (a: boolean, b: boolean) => a && !b,
+      },
+    ].flatMap(testCase => onOff.map(variables => ({ ...testCase, ...variables }))),
+  )(
+    'combines repeated conditions with a: $a and b: $b in $query',
+    async ({ query, includes, a, b }) => {
+      const included = includes(a, b);
+      const plain = await run(interfaceItems(), query, { a, b });
+      expect(plain).toEqual({
+        result: { data: { me: { item: included ? { title: 'title of b1' } : {} } } },
+        fetches: included ? nested : ['accounts', 'social'],
+      });
+      const required = await run(itemsRequiringMaker(), query, { a, b });
+      expect(required.result).toEqual({
+        data: { me: { item: included ? { title: 'name b1' } : {} } },
+      });
+    },
+  );
+
+  it.each(onOff)(
+    'combines repeated conditions below a root field with a: $a and b: $b',
+    async ({ a, b }) => {
+      const { result } = await run(
+        interfaceItems(),
+        `query ($a: Boolean!, $b: Boolean!) {
+          me { id ... @include(if: $a) { item @include(if: $b) { id } } }
+        }`,
+        { a, b },
+      );
+      expect(result).toEqual({
+        data: { me: { id: 'u1', ...(a && b ? { item: { id: 'b1' } } : {}) } },
+      });
+    },
+  );
+
+  const bookLabels = { title: 'name b1', label: 'code b1' };
+  const toyLabels = { title: 'name t1', label: 'code t1' };
+
+  it.each([
+    {
+      name: 'an interface field',
+      query: '{ me { item { title label } } }',
+      data: { me: { item: bookLabels } },
+      fetches: nested,
+    },
+    {
+      name: 'a list',
+      query: '{ me { items { title label } } }',
+      data: { me: { items: [bookLabels, toyLabels] } },
+      fetches: nested,
+    },
+    {
+      name: 'a list below a root field',
+      query: '{ reviews { item { title label } } }',
+      data: { reviews: [{ item: bookLabels }, { item: toyLabels }] },
+      fetches: root,
+    },
+    {
+      name: 'a root field',
+      query: '{ item { title label } }',
+      data: { item: bookLabels },
+      fetches: root,
+    },
+    {
+      name: 'an object type',
+      query: '{ me { book { title label } } }',
+      data: { me: { book: bookLabels } },
+      fetches: nested,
+    },
+    {
+      name: 'a deeper requirement',
+      query: '{ me { item { nameOfOrigin codeOfOrigin } } }',
+      data: { me: { item: { nameOfOrigin: 'origin name b1', codeOfOrigin: 'origin code b1' } } },
+      fetches: nested,
+    },
+    {
+      name: 'fields with the same condition',
+      query: `query ($a: Boolean = true) {
+        me { item { title @include(if: $a) label @include(if: $a) } }
+      }`,
+      data: { me: { item: bookLabels } },
+      fetches: nested,
+    },
+    {
+      name: 'a field with a condition next to one without',
+      query: 'query ($a: Boolean = true) { me { item { title label @include(if: $a) } } }',
+      data: { me: { item: bookLabels } },
+      fetches: nested,
+    },
+  ])(
+    'gets different parts of a composite requirement in one request for $name',
+    async ({ query, data, fetches }) => {
+      expect(await run(itemsRequiringMaker(), query)).toEqual({ result: { data }, fetches });
+    },
+  );
 });

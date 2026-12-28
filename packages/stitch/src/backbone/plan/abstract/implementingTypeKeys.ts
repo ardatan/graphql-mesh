@@ -7,11 +7,12 @@ import {
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { filterSelectionTreeForSubschema } from '../depsExpandMore.js';
-import { directivesIdentity } from '../optimize/fetchKeys.js';
+import { selectionCovers } from '../optimize/annotateCore.js';
 import { fieldAvailableOnSubschema } from '../ownership.js';
 import { isolateResolveToDepAgainstSelection, planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
+import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
 import {
   collectOccupiedResponseKeys,
   findFieldOccupyingResponseKey,
@@ -24,6 +25,7 @@ import {
 import { selectionSetHasUnaliasedField } from '../selection/selectionSetHas.js';
 import { selectionSetOf } from '../selection/setBasics.js';
 import { skipIncludeGatesOf } from '../selection/skipIncludeDeep.js';
+import { skipIncludeGateKey } from '../selection/skipIncludeStamp.js';
 import { concretesOnSubschema } from './expandHelpers.js';
 
 /** A key under `@skip` or `@include` may be absent at run time, so it covers nothing. */
@@ -40,6 +42,13 @@ function unconditionalSelections(selectionSet: SelectionSetNode): SelectionSetNo
     );
   }
   return selectionSetOf(selections);
+}
+
+function dependencyCovers(have: FieldNode, needed: FieldNode): boolean {
+  return (
+    !needed.selectionSet ||
+    (!!have.selectionSet && selectionCovers(have.selectionSet, needed.selectionSet))
+  );
 }
 
 /**
@@ -108,17 +117,23 @@ export function implementingTypeKeySelections(
         }
         const depName = dep.name.value;
         const plainKey = fieldNodeKey(dep);
-        const depKey = gates.length ? `${plainKey} ${directivesIdentity(gates)}` : plainKey;
+        const depKey = [plainKey, ...new Set(gates.map(skipIncludeGateKey))].sort().join(' ');
+        const unconditional = missing.get(plainKey);
         if (
           depName === '__typename' ||
-          missing.has(plainKey) ||
-          missing.has(depKey) ||
+          (unconditional && dependencyCovers(unconditional, dep)) ||
           rawFields?.[depName] == null ||
           !fieldAvailableOnSubschema(subschema, typeName, depName) ||
           (!dep.selectionSet &&
             !dep.arguments?.length &&
             selectionSetHasUnaliasedField(present, depName, typeName, schema, fragments))
         ) {
+          continue;
+        }
+        const added = missing.get(depKey);
+        if (added) {
+          // `maker { name }` for one field and `maker { code }` for another.
+          missing.set(depKey, mergeFieldNodes(added, dep));
           continue;
         }
         missing.set(
