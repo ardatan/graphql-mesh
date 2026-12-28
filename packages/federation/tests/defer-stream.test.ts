@@ -447,6 +447,9 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
         Query: {
           menuItems: () => menuItems,
         },
+        MenuItem: {
+          __resolveReference: (ref: { id: string }) => menuItems.find(item => item.id === ref.id),
+        },
       },
     },
   ]);
@@ -556,6 +559,36 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
         ],
       },
     });
+  });
+
+  it.each([
+    [
+      'fields of the root subgraph',
+      '{ menuItems { ... @defer { name } } }',
+      [{ name: 'Item 1' }, { name: 'Item 2' }],
+    ],
+    [
+      'a field with @requires',
+      '{ menuItems { ... @defer { prepSequence { id } } } }',
+      [{ prepSequence: { id: 'seq-p1' } }, { prepSequence: { id: 'seq-p2' } }],
+    ],
+    [
+      'fields of both subgraphs in a named fragment',
+      '{ menuItems { ...F @defer } } fragment F on MenuItem { name prepSequence { id } }',
+      [
+        { name: 'Item 1', prepSequence: { id: 'seq-p1' } },
+        { name: 'Item 2', prepSequence: { id: 'seq-p2' } },
+      ],
+    ],
+  ])('resolves a selection that only defers %s', async (_name, query, menuItems) => {
+    const result = await normalizedExecutor({ schema, document: parse(query) });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(values[0]).toEqual({ data: { menuItems: [{}, {}] }, hasNext: true });
+    expect(mergeIncrementalResults(values)).toEqual({ data: { menuItems } });
   });
 
   it('entity-level @defer stays gateway-owned even when the owning subgraph has defer: true', async () => {
