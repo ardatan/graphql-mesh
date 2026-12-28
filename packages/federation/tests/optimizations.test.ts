@@ -1947,3 +1947,67 @@ describe('nested entities with fields their subgraph does not own', () => {
     });
   });
 });
+
+it('keeps the keys of a nested entity that has several keys', async () => {
+  const subgraph = (typeDefs: string, resolvers: Record<string, any>) =>
+    buildSubgraphSchema([{ typeDefs: parse(typeDefs), resolvers }]);
+  const schema = await getStitchedSchemaFromLocalSchemas({
+    localSchemas: {
+      catalog: subgraph(
+        /* GraphQL */ `
+          type Query {
+            product: Product
+          }
+          type Product @key(fields: "id") {
+            id: ID!
+          }
+        `,
+        { Query: { product: () => ({ id: 'p1' }) } },
+      ),
+      reviews: subgraph(
+        /* GraphQL */ `
+          type Product @key(fields: "id") {
+            id: ID!
+            reviews: [Review]
+          }
+          type Review {
+            author: User
+          }
+          type User @key(fields: "id") @key(fields: "email") {
+            id: ID!
+            email: ID!
+          }
+        `,
+        {
+          Product: {
+            reviews: () => ['1', '2'].map(n => ({ author: { id: `u${n}`, email: `e${n}` } })),
+          },
+        },
+      ),
+      accounts: subgraph(
+        /* GraphQL */ `
+          type User @key(fields: "id") @key(fields: "email") {
+            id: ID!
+            email: ID!
+            name: String
+          }
+        `,
+        {
+          User: {
+            name: ({ id, email }: { id?: string; email?: string }) =>
+              `name ${(id ?? email)!.slice(1)}`,
+          },
+        },
+      ),
+    },
+  });
+  const result = await normalizedExecutor({
+    schema,
+    document: parse('{ product { reviews { author { name } } } }'),
+  });
+  expect(result).toEqual({
+    data: {
+      product: { reviews: [{ author: { name: 'name 1' } }, { author: { name: 'name 2' } }] },
+    },
+  });
+});
