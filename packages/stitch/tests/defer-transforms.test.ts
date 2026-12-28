@@ -200,6 +200,55 @@ describe('transforms with @defer (gateway-owned)', () => {
     });
   });
 
+  it('gives a renamed deferred resolver the parent fields it reads', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          user: User
+        }
+        type User {
+          id: ID!
+          name: String
+          nick: String
+        }
+      `,
+      resolvers: {
+        Query: { user: () => ({ id: '1', name: 'Ada' }) },
+        User: { nick: (user: { name?: string }) => `${user.name}!` },
+      },
+    });
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        {
+          schema,
+          transforms: [
+            new RenameTypes(name => (name === 'User' ? 'Person' : name)),
+            new RenameObjectFields((_typeName, fieldName) =>
+              fieldName === 'nick' ? 'nickname' : fieldName === 'name' ? 'title' : fieldName,
+            ),
+          ],
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse(/* GraphQL */ `
+        {
+          user {
+            id
+            ... @defer {
+              nickname
+            }
+          }
+        }
+      `),
+    });
+    const { values } = await collectAll(result);
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: { user: { id: '1', nickname: 'Ada!' } },
+    });
+  });
+
   it('RenameObjectFields on a deferred field', async () => {
     const { hold, release } = createHoldGate();
     const schema = baseSomethingSchema({ hold });
