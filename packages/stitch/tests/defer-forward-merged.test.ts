@@ -359,3 +359,26 @@ describe('forwarded @stream inside forwarded @defer', () => {
     ]);
   });
 });
+
+describe('nested directives in a list that is streamed from the root', () => {
+  it.each([
+    ['@defer', '{ parts @stream(initialCount: 1) { ... @defer { name } } }'],
+    ['@defer beside the key', '{ parts @stream(initialCount: 1) { id ... @defer { weight } } }'],
+    [
+      '@defer with a field of another subschema',
+      '{ parts @stream(initialCount: 1) { ... @defer { name price } } }',
+    ],
+    ['@stream', '{ parts @stream(initialCount: 1) { id linked @stream { name } } }'],
+  ])('%s', async (_name, query) => {
+    await expectSameResultWithoutDirectives(query);
+  });
+
+  it('does not defer in the subgraph when the type has no key', async () => {
+    const { requests } = await expectSameResultWithoutDirectives(
+      '{ parts @stream(initialCount: 1) { id ... @defer { name weight } } }',
+      { mergeParts: false },
+    );
+    expect(requests.parts).toEqual([expect.stringContaining('@stream')]);
+    expect(requests.parts[0]).not.toContain('@defer');
+  });
+});
