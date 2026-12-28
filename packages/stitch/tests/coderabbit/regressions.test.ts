@@ -20,11 +20,9 @@ import {
 import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet, type ExecutionRequest } from '@graphql-tools/utils';
+import { pushEntityErrors } from '../../src/backbone/execute/entityErrors.js';
 import { mergeRootValues } from '../../src/backbone/execute/mergeResults.js';
-import {
-  applyValuesFromResultsOnce,
-  remapBatchAliasErrors,
-} from '../../src/backbone/execute/valuesFromResults.js';
+import { applyValuesFromResultsOnce } from '../../src/backbone/execute/valuesFromResults.js';
 import {
   buildQueryPlan,
   collectExecutableNodes,
@@ -3821,7 +3819,12 @@ describe('CodeRabbit stitch regressions', () => {
           context: {},
           ...(lean ? {} : { info: { schema } as any }),
         })) as { errors?: GraphQLError[] };
-        expect(result.errors?.map(error => error.path)).toEqual([['_entities', 3, 'note']]);
+        // A null row is the only one without a row object, so its key is known.
+        // Copied rows have no known owner; their error must not name `_entities`.
+        expect(result.errors?.map(error => error.path)).toEqual([
+          nullRow ? ['products', 1, 'note'] : undefined,
+        ]);
+        expect(result.errors?.[0]?.message).toBe('note failed');
       });
 
       function remappedPaths(
@@ -3831,12 +3834,27 @@ describe('CodeRabbit stitch regressions', () => {
       ) {
         const { rawToKeyIndices } = applyValuesFromResultsOnce(valuesFromResults, rows, rows, true);
         const errors: GraphQLError[] = [];
-        remapBatchAliasErrors(
-          { errors } as any,
+        const parents = rows.map(() => ({ __typename: 'User' }));
+        pushEntityErrors(
+          {
+            errors,
+            wireFinalResult: true,
+            schema: buildSchema('type Query { note: String }'),
+          } as any,
           errorIndices.map(i => new GraphQLError('failed', { path: ['_entities', i, 'note'] })),
           '_entities',
-          [{ keyOffset: 0, keyCount: rows.length, aliasIndex: 0 }],
-          [{}],
+          [
+            {
+              parents,
+              parentKeyIndex: parents.map((_, i) => i),
+              keyOffset: 0,
+              entityTypeName: 'User',
+              flattenPaths: [],
+              selectionSet: parseSelectionSet('{ note }'),
+              leafKeySelection: [{ key: 'note' }],
+              gatewayPaths: new Map(parents.map((parent, i) => [parent, [['users', i]]])),
+            },
+          ],
           rawToKeyIndices,
         );
         return errors.map(error => error.path);
@@ -3844,30 +3862,109 @@ describe('CodeRabbit stitch regressions', () => {
 
       it('leaves a null row unowned when the remaining key holds a new object', () => {
         const row = { id: 'b' };
-        expect(remappedPaths([null, row], () => [row, { ...row }], [0])).toEqual([
-          ['_entities', 0, 'note'],
-        ]);
-        expect(remappedPaths([null, row], () => [row, null], [0])).toEqual([
-          ['_entities', 1, 'note'],
-        ]);
+        expect(remappedPaths([null, row], () => [row, { ...row }], [0])).toEqual([undefined]);
+        expect(remappedPaths([null, row], () => [row, null], [0])).toEqual([['users', 1, 'note']]);
       });
 
       it('reports the error for every key that consumes the failed row', () => {
         const [rowA, rowB] = [{ id: 'a' }, { id: 'b' }];
         expect(remappedPaths([rowA, rowB], () => [rowA, rowA], [0])).toEqual([
-          ['_entities', 0, 'note'],
-          ['_entities', 1, 'note'],
+          ['users', 0, 'note'],
+          ['users', 1, 'note'],
         ]);
+      });
+
+      describe('in a request for one type', () => {
+        const reverse = (rows: any[]) => [...rows].reverse();
+        const field = ['score'];
+
+        it.each([
+          { name: 'reordered rows', rows: [3, 2, 1], at: 0, field, path: ['touch', 2, 'score'] },
+          { name: 'one null row', rows: [null, 2, 1], at: 0, path: ['touch', 2, 'score'] },
+          { name: 'several null rows', rows: [null, null, 1], at: 0, path: undefined },
+          {
+            name: 'a null that can stand for a dropped row',
+            rows: [1, null, 3],
+            at: 1,
+            valuesFromResults: ([first]: any[]) => [first, first, null],
+            path: undefined,
+          },
+        ])(
+          'names an entity only when the row owner is known ($name)',
+          async ({ rows, at, field = [], valuesFromResults = reverse, path }) => {
+            const users = makeExecutableSchema({
+              typeDefs: /* GraphQL */ `
+                type User {
+                  id: ID!
+                }
+                type Query {
+                  ping: String
+                }
+                type Mutation {
+                  touch: [User]
+                }
+              `,
+              resolvers: { Mutation: { touch: () => [{ id: '1' }, { id: '2' }, { id: '3' }] } },
+            });
+            const scores = buildSchema(/* GraphQL */ `
+              type User {
+                id: ID!
+                score: Int
+              }
+              type Query {
+                usersByIds(ids: [ID!]!): [User]
+              }
+            `);
+            const schema = stitchSchemas({
+              subschemas: [
+                { schema: users },
+                {
+                  schema: scores,
+                  executor: async () =>
+                    ({
+                      data: {
+                        usersByIds: rows.map(
+                          (id, i) =>
+                            id && {
+                              __typename: 'User',
+                              id: String(id),
+                              score: i === at ? null : id * 10,
+                            },
+                        ),
+                      },
+                      errors: [new GraphQLError('failed', { path: ['usersByIds', at, ...field] })],
+                    }) as any,
+                  merge: {
+                    User: {
+                      selectionSet: '{ id }',
+                      fieldName: 'usersByIds',
+                      key: ({ id }: any) => id,
+                      argsFromKeys: (ids: readonly string[]) => ({ ids }),
+                      valuesFromResults,
+                    },
+                  },
+                },
+              ],
+            });
+            const { errors } = (await getBackboneExecutorBySchema(schema)({
+              document: parse('mutation { touch { score } }'),
+              context: {},
+            })) as { errors?: GraphQLError[] };
+            expect(errors?.map(({ message, path }) => ({ message, path }))).toEqual([
+              { message: 'failed', path },
+            ]);
+          },
+        );
       });
 
       it('does not spread an error across keys that share one row object', () => {
         const [row, other] = [{ id: 'a' }, { id: 'b' }];
-        expect(remappedPaths([row, row], sameRows, [1])).toEqual([['_entities', 1, 'note']]);
-        // Reordered in place: a repeated row has no known owner and keeps its
-        // subgraph index, while the distinct row (raw 2) still maps to key 0.
+        expect(remappedPaths([row, row], sameRows, [1])).toEqual([['users', 1, 'note']]);
+        // Reordered in place: a repeated row has no known owner and gets no
+        // path, while the distinct row (raw 2) still maps to key 0.
         expect(remappedPaths([row, row, other], rows => rows.reverse(), [1, 2])).toEqual([
-          ['_entities', 1, 'note'],
-          ['_entities', 0, 'note'],
+          undefined,
+          ['users', 0, 'note'],
         ]);
       });
     });

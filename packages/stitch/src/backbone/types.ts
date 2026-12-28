@@ -189,6 +189,21 @@ export interface StitchContextAliasTemplate {
   groupedDefinitionSites: StitchContextAliasRewriteSite[];
 }
 
+/** One selection of a contextual Fetch whose paths cannot share entities. */
+export interface StitchContextPart {
+  selectionSet: SelectionSetNode;
+  document?: DocumentNode;
+  contextAliasTemplate?: StitchContextAliasTemplate;
+  leafKeySelection?: StitchLeafKeyNode[];
+  reuseSelection?: StitchReuseSelection;
+}
+
+/** Selections of a contextual Fetch, with the index of the part of each flatten path. */
+export interface StitchContextParts {
+  parts: StitchContextPart[];
+  partOfPath: number[];
+}
+
 /** One source-document variable to bind at execute for a delegated hop. */
 export interface StitchDelegatedVariableBind {
   name: string;
@@ -418,6 +433,11 @@ export type PlanDraftNode =
       contextPathBinds?: StitchContextPathBinds;
       /** Plan-time alias document template. Execute fills it for the group count. */
       contextAliasTemplate?: StitchContextAliasTemplate;
+      /**
+       * Set when the paths of a contextual Fetch need separate selections,
+       * because a failing non-null field of one could null another.
+       */
+      contextParts?: StitchContextParts;
       /** Leaf response keys compiled from {@link selectionSet}. */
       leafKeySelection?: StitchLeafKeyNode[];
       /** Leaf response keys compiled from {@link rootField} selection. */
@@ -547,8 +567,9 @@ export type PlanDraftNode =
       /** Prebuilt merge document for one HTTP round-trip. */
       document?: DocumentNode;
       /**
-       * Set when the members need separate entity lists, because their entities
-       * were loaded with different `@requires` inputs.
+       * Set when the members need separate entity lists, because they use
+       * different merge fields, load different `@requires` inputs, select
+       * different non-null fields or reuse response names differently.
        */
       entityLists?: StitchEntityList[];
       /**

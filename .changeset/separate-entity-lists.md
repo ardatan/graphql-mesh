@@ -41,10 +41,15 @@ query ($representations_0: [_Any!]!, $representations_1: [_Any!]!) {
 }
 ```
 
-A non-null field with `@requires` also gets its own list when another entity needs the same input but
-did not ask for that field, or asks for it under a different `@include` or `@skip` condition. The
-input can be `null`, and a field that fails on it would turn the whole entity into `null`. Nested
-entity fetches keep the `@include` and `@skip` conditions of their fields.
+Any non-null field now gets its own list when another part of the query did not ask for it. If
+`strict` fails in `{ me { score } again: me { strict } }`, `me.score` keeps its value and only `again`
+becomes `null`. This also covers non-null fields inside nested objects and fields with `@fromContext`
+arguments. A field that another part asks for under a different `@include` or `@skip` condition also
+gets its own list, and nested entity fetches keep the `@include` and `@skip` conditions of their
+fields.
+
+Types with different custom merge fields, such as `usersByIds` and `productsByIds`, can now share one
+request as separate lists.
 
 A field that another field needs as its `@requires` input or key is fetched even when the client
 selects it under a different condition. In

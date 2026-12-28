@@ -902,13 +902,12 @@ describe('entity lists of merged fetches', () => {
     };
 
     it.each(runners)('reports the entity of the only null row ($runner)', async runner => {
-      const lean = runner.runner === 'lean';
       expect(
         await run(schemaFailingFor('2'), 'related { x: loose } sequel { x: strict }', runner),
       ).toEqual([
         {
           message: 'strict failed for 2',
-          path: lean ? ['book', 'sequel', 'x'] : ['booksByKey', 1, 'x'],
+          path: ['book', 'sequel', 'x'],
         },
       ]);
       expect(
@@ -916,7 +915,7 @@ describe('entity lists of merged fetches', () => {
       ).toEqual([
         {
           message: 'strict failed for 3',
-          path: lean ? ['book', 'series', 0, 'strict'] : ['booksByKey', 0, 'strict'],
+          path: ['book', 'series', 0, 'strict'],
         },
       ]);
     });
@@ -928,8 +927,8 @@ describe('entity lists of merged fetches', () => {
         runner,
       );
       expect(errors).toEqual([
-        { message: 'strict failed for 3', path: ['_e1', 0, 'x'] },
-        { message: 'strict failed for 2', path: ['_e1', 1, 'x'] },
+        { message: 'strict failed for 3', path: undefined },
+        { message: 'strict failed for 2', path: undefined },
       ]);
     });
   });

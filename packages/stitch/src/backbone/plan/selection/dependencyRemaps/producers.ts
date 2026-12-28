@@ -84,7 +84,23 @@ function addProducers(
       }
       return;
     case 'Fetch':
-      if (node.flattenPaths?.length) {
+      if (node.contextParts && node.flattenPaths?.length) {
+        const { parts, partOfPath } = node.contextParts;
+        const partPaths = parts.map((): PathSegment[][] => []);
+        node.flattenPaths.forEach((path, index) => partPaths[partOfPath[index]!]!.push(path));
+        const gate = andRunIf(outer, node.runIf);
+        parts.forEach((part, index) => {
+          addProducersAt(
+            producers,
+            node,
+            partPaths[index]!,
+            part.selectionSet,
+            node.entityTypeName,
+            schema,
+            gate,
+          );
+        });
+      } else if (node.flattenPaths?.length) {
         addProducersAt(
           producers,
           node,

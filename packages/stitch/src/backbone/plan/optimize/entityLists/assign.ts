@@ -1,44 +1,30 @@
-import {
-  isAbstractType,
-  isNonNullType,
-  isObjectType,
-  Kind,
-  type DirectiveNode,
-  type GraphQLSchema,
-  type SelectionNode,
-  type SelectionSetNode,
-} from 'graphql';
+import { Kind, type GraphQLSchema, type SelectionNode } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
-import { directivesGateKey } from '../selection/setBasics.js';
-import { selectionIdentity } from './fetchKeys.js';
-import { requiresDepsForField } from './requiresMore.js';
-import { collectReusedNameUses, fieldValueKey } from './reusedResponseNames.js';
+import type { BatchedMergeEntry } from '../../../mergeEntry.js';
+import { selectionIdentity } from '../fetchKeys.js';
+import { requiresDepsForField } from '../requiresMore.js';
+import { collectReusedNameUses } from '../reusedResponseNames.js';
+import { NonNullSharing, possibleTypeNames, type EntitySelection } from './nonNull.js';
 
-type EntitySelection = { entityTypeName: string; selectionSet: SelectionSetNode };
+type EntityList = {
+  entry: BatchedMergeEntry;
+  needs: Map<string, string>;
+  members: EntitySelection[];
+};
 
-function possibleTypeNames(schema: GraphQLSchema, typeName: string): string[] {
-  const type = schema.getType(typeName);
-  return isAbstractType(type) ? schema.getPossibleTypes(type).map(t => t.name) : [typeName];
-}
-
-function gateKeys(directives: readonly DirectiveNode[] | undefined): string[] {
-  return directives?.map(directive => `@${directivesGateKey([directive])}`) ?? [];
-}
-
-function isNonNullField(schema: GraphQLSchema, typeName: string, fieldName: string): boolean {
-  const type = schema.getType(typeName);
-  return isObjectType(type) && isNonNullType(type.getFields()[fieldName]?.type);
+function sameMergeField(a: BatchedMergeEntry, b: BatchedMergeEntry): boolean {
+  return a.fieldName === b.fieldName && a.valuesFromResults === b.valuesFromResults;
 }
 
 /**
  * Pick an entity list for each batch member. Every inline fragment in a list
  * runs for every entity of its type in that list, and its values are written to
- * all of them. Members may share a list only when both are harmless:
+ * all of them. Members may share a list only when all of these hold:
+ * - They use the same merge field.
  * - They load the same `@requires` inputs. Otherwise a field runs for an entity
  *   that has no value for its input.
- * - They select the same non-null `@requires` fields under the same `@skip` and
- *   `@include` conditions. The input can be `null`, and a non-null field that fails
- *   on it nulls an entity that did not select it.
+ * - They select the same non-null fields under the same `@skip` and `@include`
+ *   conditions. A non-null field that fails nulls an entity that did not select it.
  * - They select reused response names the same way. Otherwise the value that one
  *   place asked for replaces the value of another place.
  *
@@ -49,14 +35,18 @@ export function assignEntityLists(
   stitchingInfo: StitchingInfo | undefined,
   subschema: Subschema,
   members: readonly EntitySelection[],
+  entries: readonly BatchedMergeEntry[],
   reusedResponseNames: ReadonlySet<string>,
 ): number[] | undefined {
-  if (stitchingInfo == null || members.length < 2) {
+  if (members.length < 2) {
     return undefined;
   }
 
   const inputsByField = new Map<string, readonly string[]>();
   const inputsOf = (typeName: string, fieldName: string): readonly string[] => {
+    if (stitchingInfo == null) {
+      return [];
+    }
     const key = `${typeName}.${fieldName}`;
     let inputs = inputsByField.get(key);
     if (inputs == null) {
@@ -72,7 +62,6 @@ export function assignEntityLists(
     selections: readonly SelectionNode[],
     typeName: string,
     needsByType: Map<string, Set<string>>,
-    parentGates: readonly string[] = [],
   ) => {
     const possible = possibleTypeNames(schema, typeName);
     for (const selection of selections) {
@@ -92,10 +81,6 @@ export function assignEntityLists(
           for (const input of inputs) {
             needs.add(input);
           }
-          if (inputs.length && isNonNullField(schema, name, selection.name.value)) {
-            const gates = [...parentGates, ...gateKeys(selection.directives)].sort();
-            needs.add(`!${fieldValueKey(selection)}${gates.join('')}`);
-          }
           for (const use of reusedNameUses) {
             needs.add(use);
           }
@@ -105,16 +90,15 @@ export function assignEntityLists(
           selection.selectionSet.selections,
           selection.typeCondition?.name.value ?? typeName,
           needsByType,
-          selection.directives?.length
-            ? [...parentGates, ...gateKeys(selection.directives)]
-            : parentGates,
         );
       }
     }
   };
 
-  const lists: Array<Map<string, string>> = [];
-  const assigned = members.map(member => {
+  const sharing = stitchingInfo && new NonNullSharing(schema, stitchingInfo, subschema);
+  const lists: EntityList[] = [];
+  const assigned = members.map((member, memberIndex) => {
+    const entry = entries[memberIndex]!;
     const needsByType = new Map<string, Set<string>>();
     for (const name of possibleTypeNames(schema, member.entityTypeName)) {
       needsByType.set(name, new Set());
@@ -123,15 +107,20 @@ export function assignEntityLists(
     const needKeys = [...needsByType].map(
       ([name, needs]) => [name, [...needs].sort().join('\0')] as const,
     );
-    let index = lists.findIndex(list =>
-      needKeys.every(([name, key]) => (list.get(name) ?? key) === key),
+    let index = lists.findIndex(
+      list =>
+        sameMergeField(list.entry, entry) &&
+        needKeys.every(([name, key]) => (list.needs.get(name) ?? key) === key) &&
+        (sharing == null || !list.members.some(other => sharing.conflicts(other, member))),
     );
     if (index === -1) {
-      index = lists.push(new Map()) - 1;
+      index = lists.push({ entry, needs: new Map(), members: [] }) - 1;
     }
+    const list = lists[index]!;
     for (const [name, key] of needKeys) {
-      lists[index]!.set(name, key);
+      list.needs.set(name, key);
     }
+    list.members.push(member);
     return index;
   });
   return lists.length > 1 ? assigned : undefined;

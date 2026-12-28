@@ -20,10 +20,11 @@ import type {
   PathSegment,
   QueryPlanNode,
   StitchContextArgument,
+  StitchContextPart,
   StitchLeafKeyNode,
 } from '../types.js';
 import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
-import { fillContextAliasedDocument } from './contextAlias.js';
+import { fillContextAliasedDocument, fillContextAliasedTemplates } from './contextAlias.js';
 import { remapsAtGatewayPath } from './dependencyRemaps.js';
 import {
   collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
@@ -63,6 +64,8 @@ export type ContextLocatedEntity = {
   gatewayPath: PathSegment[];
   groupKey: string;
   contextVars: Record<string, unknown>;
+  /** The selection of this entity when the Fetch is split into parts. */
+  part?: StitchContextPart;
 };
 
 export type ContextGroupPrep = {
@@ -211,6 +214,7 @@ export function tryExecuteEntitiesBatchWithContext(
   }
   for (let pathIndex = 0; pathIndex < flattenPaths.length; pathIndex++) {
     const path = flattenPaths[pathIndex]!;
+    const part = node.contextParts?.parts[node.contextParts.partOfPath[pathIndex]!];
     for (const locatedEntity of collectEntitiesWithAncestorsAtPath(ctx.data, path)) {
       let { entity, ancestors, gatewayPath } = locatedEntity;
       if (!matchEntityParent(entity, typeName, ctx.schema)) {
@@ -271,9 +275,10 @@ export function tryExecuteEntitiesBatchWithContext(
           nodeSubschema,
           typeName,
           entity,
-          node.selectionSet,
+          part?.selectionSet ?? node.selectionSet,
           groupKey,
-          node.reuseSelection,
+          // A cleared node selection also turns reuse off for its parts.
+          node.reuseSelection == null ? undefined : (part?.reuseSelection ?? node.reuseSelection),
         )
       ) {
         continue;
@@ -284,6 +289,7 @@ export function tryExecuteEntitiesBatchWithContext(
         gatewayPath,
         groupKey,
         contextVars,
+        part,
       });
     }
   }
@@ -299,11 +305,13 @@ export function tryExecuteEntitiesBatchWithContext(
   }
 
   const groups = new Map<string, ContextLocatedEntity[]>();
+  const partIndex = new Map(node.contextParts?.parts.map((part, index) => [part, index]));
   for (const item of located) {
-    let list = groups.get(item.groupKey);
+    const key = item.part == null ? item.groupKey : `${partIndex.get(item.part)}|${item.groupKey}`;
+    let list = groups.get(key);
     if (!list) {
       list = [];
-      groups.set(item.groupKey, list);
+      groups.set(key, list);
     }
     list.push(item);
   }
@@ -497,97 +505,106 @@ export function tryExecuteEntitiesBatchWithContext(
     return null;
   };
 
-  if (canAlias) {
-    const groupVariableNames = node.groupVariableNames
-      ? [...node.groupVariableNames]
-      : [resolvedMergeVar, ...contextArguments.map(ca => ca.variableName)];
+  const sendAliased = (prepared: ContextGroupPrep[]): MaybePromise<void> | undefined => {
     const aliased =
-      node.contextAliasTemplate != null
-        ? fillContextAliasedDocument(node.contextAliasTemplate, prepared.length)
-        : null;
-    if (aliased) {
-      const variables: Record<string, unknown> = bindContextClientVariables(node, ctx);
-      prepared.forEach((prep, groupIndex) => {
-        const groupVars: Record<string, unknown> = {
-          ...remapMergeArgsToVariables(
-            mergeArgsFromKeys(entry, prep.keys, nodeSubschema.schema),
-            reservedVariableNames,
-          ),
-          ...prep.contextVars,
-        };
-        Object.assign(
+      node.contextParts != null
+        ? fillContextAliasedTemplates(
+            prepared.map(prep => prep.items[0]!.part!.contextAliasTemplate!),
+          )
+        : node.contextAliasTemplate != null
+          ? fillContextAliasedDocument(node.contextAliasTemplate, prepared.length)
+          : null;
+    if (!aliased) {
+      return undefined;
+    }
+    const variables: Record<string, unknown> = bindContextClientVariables(node, ctx);
+    prepared.forEach((prep, groupIndex) => {
+      const groupVars: Record<string, unknown> = {
+        ...remapMergeArgsToVariables(
+          mergeArgsFromKeys(entry, prep.keys, nodeSubschema.schema),
+          reservedVariableNames,
+        ),
+        ...prep.contextVars,
+      };
+      Object.assign(
+        variables,
+        renameGroupVariables(
+          groupVars,
+          aliased.groupedVariables,
+          groupIndex,
+          aliased.reservedVarNames,
+        ),
+      );
+    });
+    return handleMaybePromise(
+      () =>
+        batchedExecutor({
+          document: aliased.document,
           variables,
-          renameGroupVariables(
-            groupVars,
-            aliased.groupedVariables,
-            groupIndex,
-            aliased.reservedVarNames,
-          ),
+          context: ctx.contextValue,
+          rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
+          operationType: OperationTypeNode.QUERY,
+          signal: ctx.signal,
+          subgraphName: nodeSubschema.name,
+          noFiles: !node.variableNames?.length,
+        } as ExecutionRequest) as MaybePromise<ExecutionResult>,
+      (result: ExecutionResult) => {
+        const counts = prepared.map(p => p.keys.length);
+        const unaliased = unaliasContextResult(
+          result,
+          aliased.responseKeys,
+          aliased.responseKeys.map(() => counts),
         );
-      });
-      return handleMaybePromise(
-        () =>
-          batchedExecutor({
-            document: aliased.document,
-            variables,
-            context: ctx.contextValue,
-            rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
-            operationType: OperationTypeNode.QUERY,
-            signal: ctx.signal,
-            subgraphName: nodeSubschema.name,
-            noFiles: !node.variableNames?.length,
-          } as ExecutionRequest) as MaybePromise<ExecutionResult>,
-        (result: ExecutionResult) => {
-          const counts = prepared.map(p => p.keys.length);
-          const unaliased = unaliasContextResult(
-            result,
-            aliased.responseKeys,
-            aliased.responseKeys.map(() => counts),
+        if (unaliased.errors?.length) {
+          pushMappedContextBatchErrors(
+            ctx,
+            unaliased.errors,
+            prepared,
+            true,
+            mergeReturnsList,
+            node.selectionSet,
+            node.leafKeySelection,
           );
-          if (unaliased.errors?.length) {
-            pushMappedContextBatchErrors(
-              ctx,
-              unaliased.errors,
-              prepared,
-              true,
-              mergeReturnsList,
-              node.selectionSet,
-              node.leafKeySelection,
+        }
+        // When valuesFromResults is present, pass each group's full aliased
+        // payload before key-count trimming so the callback can map extras
+        // (e.g. `[extra, a]` for key `[a]`) onto keys. Without a callback,
+        // keep the positional slice of the unaliased concatenation.
+        if (entry.valuesFromResults != null && result.data && typeof result.data === 'object') {
+          const mergeFieldKey = aliased.responseKeys[0] ?? mergeFieldName;
+          for (let groupIndex = 0; groupIndex < prepared.length; groupIndex++) {
+            const aliasName = `${mergeFieldKey}_${groupIndex}`;
+            mergeGroupResult(
+              prepared[groupIndex]!,
+              (result.data as Record<string, unknown>)[aliasName],
             );
           }
-          // When valuesFromResults is present, pass each group's full aliased
-          // payload before key-count trimming so the callback can map extras
-          // (e.g. `[extra, a]` for key `[a]`) onto keys. Without a callback,
-          // keep the positional slice of the unaliased concatenation.
-          if (entry.valuesFromResults != null && result.data && typeof result.data === 'object') {
-            const mergeFieldKey = aliased.responseKeys[0] ?? mergeFieldName;
-            for (let groupIndex = 0; groupIndex < prepared.length; groupIndex++) {
-              const aliasName = `${mergeFieldKey}_${groupIndex}`;
-              mergeGroupResult(
-                prepared[groupIndex]!,
-                (result.data as Record<string, unknown>)[aliasName],
-              );
-            }
-            return null;
-          }
-          const payload = unaliased.data?.[mergeFieldName];
-          if (!Array.isArray(payload)) {
-            return null;
-          }
-          let offset = 0;
-          for (const prep of prepared) {
-            mergeGroupResult(prep, payload.slice(offset, offset + prep.keys.length));
-            offset += prep.keys.length;
-          }
           return null;
-        },
-        (err: unknown) => {
-          for (const prep of prepared) {
-            recordGroupRejection(prep, err);
-          }
+        }
+        const payload = unaliased.data?.[mergeFieldName];
+        if (!Array.isArray(payload)) {
           return null;
-        },
-      );
+        }
+        let offset = 0;
+        for (const prep of prepared) {
+          mergeGroupResult(prep, payload.slice(offset, offset + prep.keys.length));
+          offset += prep.keys.length;
+        }
+        return null;
+      },
+      (err: unknown) => {
+        for (const prep of prepared) {
+          recordGroupRejection(prep, err);
+        }
+        return null;
+      },
+    );
+  };
+
+  if (canAlias) {
+    const sent = sendAliased(prepared);
+    if (sent !== undefined) {
+      return sent;
     }
   }
 
@@ -595,45 +612,55 @@ export function tryExecuteEntitiesBatchWithContext(
   // failure cannot null sibling groups through a merged operation.
   const separateExecutor = mergeReturnsList ? batchedExecutor : isolatedExecutor;
   const jobs: MaybePromise<unknown>[] = [];
-  for (const prep of prepared) {
-    const variables: Record<string, unknown> = {
-      ...bindContextClientVariables(node, ctx),
-      ...remapMergeArgsToVariables(
-        mergeArgsFromKeys(entry, prep.keys, nodeSubschema.schema),
-        reservedVariableNames,
-      ),
-      ...prep.contextVars,
-    };
-    jobs.push(
-      handleMaybePromise(
-        () =>
-          separateExecutor({
-            document,
-            variables,
-            context: ctx.contextValue,
-            rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
-            operationType: OperationTypeNode.QUERY,
-            signal: ctx.signal,
-            subgraphName: nodeSubschema.name,
-            noFiles: !node.variableNames?.length,
-          } as ExecutionRequest) as MaybePromise<ExecutionResult>,
-        (result: ExecutionResult) => {
-          if (result.errors?.length) {
-            pushMappedContextBatchErrors(
-              ctx,
-              result.errors,
-              [prep],
-              false,
-              mergeReturnsList,
-              node.selectionSet,
-              node.leafKeySelection,
-            );
-          }
-          mergeGroupResult(prep, result.data?.[mergeFieldName]);
-        },
-        (err: unknown) => recordGroupRejection(prep, err),
-      ),
-    );
+  const separate = node.contextParts != null ? byContextValue(prepared) : prepared.map(p => [p]);
+  for (const sameContext of separate) {
+    if (sameContext.length > 1) {
+      const sent = sendAliased(sameContext);
+      if (sent !== undefined) {
+        jobs.push(sent);
+        continue;
+      }
+    }
+    for (const prep of sameContext) {
+      const variables: Record<string, unknown> = {
+        ...bindContextClientVariables(node, ctx),
+        ...remapMergeArgsToVariables(
+          mergeArgsFromKeys(entry, prep.keys, nodeSubschema.schema),
+          reservedVariableNames,
+        ),
+        ...prep.contextVars,
+      };
+      jobs.push(
+        handleMaybePromise(
+          () =>
+            separateExecutor({
+              document: prep.items[0]!.part?.document ?? document,
+              variables,
+              context: ctx.contextValue,
+              rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
+              operationType: OperationTypeNode.QUERY,
+              signal: ctx.signal,
+              subgraphName: nodeSubschema.name,
+              noFiles: !node.variableNames?.length,
+            } as ExecutionRequest) as MaybePromise<ExecutionResult>,
+          (result: ExecutionResult) => {
+            if (result.errors?.length) {
+              pushMappedContextBatchErrors(
+                ctx,
+                result.errors,
+                [prep],
+                false,
+                mergeReturnsList,
+                node.selectionSet,
+                node.leafKeySelection,
+              );
+            }
+            mergeGroupResult(prep, result.data?.[mergeFieldName]);
+          },
+          (err: unknown) => recordGroupRejection(prep, err),
+        ),
+      );
+    }
   }
   // Return null (not undefined) on sync completion so the caller does not
   // fall through to the non-context batch path.
@@ -641,6 +668,21 @@ export function tryExecuteEntitiesBatchWithContext(
     () => awaitMaybePromises(jobs),
     () => null,
   );
+}
+
+/** The parts that share one context value, which can travel in one request. */
+function byContextValue(prepared: readonly ContextGroupPrep[]): ContextGroupPrep[][] {
+  const byValue = new Map<string, ContextGroupPrep[]>();
+  for (const prep of prepared) {
+    const key = prep.items[0]!.groupKey;
+    const same = byValue.get(key);
+    if (same == null) {
+      byValue.set(key, [prep]);
+    } else {
+      same.push(prep);
+    }
+  }
+  return [...byValue.values()];
 }
 
 /**
@@ -705,8 +747,9 @@ export function pushContextEntityError(
 ): void {
   const runtimeTypeName =
     typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
+  const itemLeaves = item.part?.leafKeySelection ?? leafSelection;
   const leaves =
-    leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
+    itemLeaves != null ? leafKeysFromSelection(itemLeaves, ctx.schema, runtimeTypeName) : [];
   const expandOntoLeaves = (error: GraphQLError) => {
     if (leaves.length) {
       for (const leaf of leaves) {
@@ -770,10 +813,9 @@ export function pushMappedContextBatchErrors(
       // Fetch does not report Book-only leaves on a Movie parent.
       const runtimeTypeName =
         typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
+      const itemLeaves = item.part?.leafKeySelection ?? leafSelection;
       const leaves =
-        leafSelection != null
-          ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName)
-          : [];
+        itemLeaves != null ? leafKeysFromSelection(itemLeaves, ctx.schema, runtimeTypeName) : [];
       if (leaves.length) {
         for (const leaf of leaves) {
           ctx.errors.push(relocatedError(error, [...item.gatewayPath, leaf]));

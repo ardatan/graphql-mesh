@@ -7,7 +7,7 @@ import {
   type OperationDefinitionNode,
   type VariableDefinitionNode,
 } from 'graphql';
-import type { PlanDraftNode, StitchContextAliasTemplate } from '../../types.js';
+import type { PlanDraftNode, StitchContextAliasTemplate, StitchContextPart } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 interface AliasRewriteSite {
@@ -116,6 +116,26 @@ export function compileContextAliasTemplate(
   };
 }
 
+/** Parts of one context value share a request even when context values cannot. */
+function stampContextPartTemplates(
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
+  const { contextParts, groupVariableNames } = node;
+  if (contextParts == null || groupVariableNames == null) {
+    return node;
+  }
+  const parts: StitchContextPart[] = [];
+  for (const part of contextParts.parts) {
+    const template =
+      part.document && compileContextAliasTemplate(part.document, groupVariableNames);
+    if (!template) {
+      return { ...node, contextParts: undefined };
+    }
+    parts.push({ ...part, contextAliasTemplate: template });
+  }
+  return { ...node, contextParts: { ...contextParts, parts } };
+}
+
 export function stampContextAliasTemplates(root: PlanDraftNode, _planCtx?: PlanCtx): PlanDraftNode {
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return { kind: root.kind, nodes: root.nodes.map(node => stampContextAliasTemplates(node)) };
@@ -139,9 +159,10 @@ export function stampContextAliasTemplates(root: PlanDraftNode, _planCtx?: PlanC
               compileContextAliasTemplate(root.document, root.groupVariableNames) ?? undefined,
           }
         : root;
-    return stamped.continue
-      ? { ...stamped, continue: stampContextAliasTemplates(stamped.continue) }
-      : stamped;
+    const withParts = stampContextPartTemplates(stamped);
+    return withParts.continue
+      ? { ...withParts, continue: stampContextAliasTemplates(withParts.continue) }
+      : withParts;
   }
   if (root.kind === 'BatchFetch' && root.continue) {
     return { ...root, continue: stampContextAliasTemplates(root.continue) };

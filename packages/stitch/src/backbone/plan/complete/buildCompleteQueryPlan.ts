@@ -25,6 +25,8 @@ import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
 import { dropRedundantSamePathKeyDeps } from '../optimize/dropRedundantKeyDeps.js';
 import { elideCoveredEntityFetches } from '../optimize/elideCoveredEntityFetches.js';
+import { recordAskedSelections } from '../optimize/entityLists/asked.js';
+import { splitAskedSelections } from '../optimize/entityLists/split.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import {
   attachContextArgumentsToPlan,
@@ -294,6 +296,8 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     // Flatten leftover Condition trees so both branches participate in
     // coalesce / BatchFetch with per-node runIf (dependencies stays cacheable).
     flattenConditionsToRunIf,
+    // Remember what each path asked for before merges join selections.
+    recordAskedSelections,
     optimizeQueryPlanNode,
     coalesceSamePathEntityFields,
     // Second optimize pass feeds pack (same as the previous nested call).
@@ -339,6 +343,8 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     annotateEntityPrefetch,
     // Stamp Federation `@fromContext` rewrites onto entity nodes before docs.
     attachContextArgumentsToPlan,
+    // Separate paths again where a failing non-null field could null another.
+    splitAskedSelections,
     // Prebuild node documents at plan time (queries + mutations).
     preparePlanDocuments,
     // Final plan: flatten control-flow then coalesce overlapping local nodes.
