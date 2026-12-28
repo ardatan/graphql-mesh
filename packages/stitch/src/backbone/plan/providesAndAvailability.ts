@@ -129,7 +129,7 @@ export function getProvidedFieldNames(
  * `... on Magazine`) so direct `Media.publisher` still sees provided leaves.
  */
 export function getNestedProvidesSelectionSet(
-  origin: ProvidesOrigin | undefined,
+  origin: Partial<ProvidesOrigin> | undefined,
   fieldName: string,
   /** When set, only take subtrees from unconditional / matching type fragments. */
   forTypeName?: string,

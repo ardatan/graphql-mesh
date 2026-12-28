@@ -26,7 +26,8 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
-import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
+import { fieldNamesFromProvidesSelectionSet } from './plan/provides.js';
+import { getNestedProvidesSelectionSet } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
@@ -250,17 +251,14 @@ function filterInjectedDepField(
 }
 
 /**
- * `@provides` leaf names a subgraph may return under `parent.field` even when
- * the child type does not declare them (external on that subgraph).
+ * What `@provides` lets a subgraph return in the selection set being filtered,
+ * even when the type does not declare it (external on that subgraph). It holds
+ * inside fragments too, so pass it on to them unchanged.
  */
 export interface ProvidedLeafFilter {
-  lookup: (
-    parentTypeName: string,
-    fieldName: string,
-    childTypeName: string,
-  ) => ReadonlySet<string> | undefined;
-  /** Names provided for the selection set currently being filtered. */
-  here?: ReadonlySet<string>;
+  has: (typeName: string, fieldName: string) => boolean;
+  /** The filter for the selection set of `parentTypeName.fieldName`. */
+  below: (parentTypeName: string, fieldName: string) => ProvidedLeafFilter;
 }
 
 function providedLeafFilterFor(
@@ -271,19 +269,31 @@ function providedLeafFilterFor(
   if (!stitchingInfo) {
     return undefined;
   }
-  return {
-    lookup: (parentTypeName, fieldName, childTypeName) => {
-      const names = getProvidedFieldNames(
-        stitchingInfo,
-        parentTypeName,
+  const filterFor = (providedSelectionSet: SelectionSetNode | undefined): ProvidedLeafFilter => ({
+    has: (typeName, fieldName) =>
+      providedSelectionSet != null &&
+      fieldNamesFromProvidesSelectionSet(providedSelectionSet, typeName, gatewaySchema).has(
         fieldName,
-        subschema,
-        childTypeName,
+      ),
+    below: (parentTypeName, fieldName) => {
+      const own =
+        stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
+          fieldName
+        ];
+      const nested = getNestedProvidesSelectionSet(
+        { providedSelectionSet },
+        fieldName,
+        parentTypeName,
         gatewaySchema,
       );
-      return names.size ? names : undefined;
+      return filterFor(
+        own && nested
+          ? { ...own, selections: [...own.selections, ...nested.selections] }
+          : (own ?? nested),
+      );
     },
-  };
+  });
+  return filterFor(undefined);
 }
 
 /**
@@ -350,6 +360,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           // Keep @include/@skip (etc.) on the union wrapper so expansion does
           // not force subgraph work when the directive would skip the fragment.
@@ -376,6 +387,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           if (filtered.selections.length) {
             next.push({ ...sel, selectionSet: filtered });
@@ -398,6 +410,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           if (filtered.selections.length) {
             next.push({
@@ -430,6 +443,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
           if (directives.length) {
@@ -462,6 +476,7 @@ export function filterSelectionSetForSubschema(
               schema,
               fragments,
               fieldNodesByField,
+              provided,
             );
             if (filtered.selections.length) {
               next.push({
@@ -483,6 +498,7 @@ export function filterSelectionSetForSubschema(
           schema,
           fragments,
           fieldNodesByField,
+          provided,
         );
         if (filtered.selections.length) {
           const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
@@ -521,10 +537,28 @@ export function filterSelectionSetForSubschema(
         continue;
       }
       const field = fields[name];
-      if (!field && !sel.selectionSet && provided?.here?.has(name)) {
-        // Federation @provides: this subgraph returns the (external) leaf here.
-        pushField(sel);
-        continue;
+      if (!field && !sel.selectionSet && provided) {
+        if (!isInterfaceType(type)) {
+          if (provided.has(typeName, name)) {
+            // Federation @provides: this subgraph returns the (external) leaf here.
+            pushField(sel);
+            continue;
+          }
+        } else {
+          // The interface does not declare the leaf, and it can be provided on
+          // some of its types only, so ask for it on each of those.
+          const owners = schema.getPossibleTypes(type).filter(t => provided.has(t.name, name));
+          for (const owner of owners) {
+            next.push({
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: {
+                kind: Kind.NAMED_TYPE,
+                name: { kind: Kind.NAME, value: owner.name },
+              },
+              selectionSet: { kind: Kind.SELECTION_SET, selections: [sel] },
+            });
+          }
+        }
       }
       if (!field) {
         // Field absent on this subgraph - still pull key deps (authorId for
@@ -612,9 +646,7 @@ export function filterSelectionSetForSubschema(
           schema,
           fragments,
           fieldNodesByField,
-          provided
-            ? { lookup: provided.lookup, here: provided.lookup(typeName, name, childTypeName) }
-            : undefined,
+          provided?.below(typeName, name),
         ),
       });
       continue;
@@ -638,7 +670,7 @@ export function filterSelectionSetForSubschema(
         schema,
         fragments,
         fieldNodesByField,
-        provided && on === typeName ? provided : undefined,
+        provided,
       );
       if (!filtered.selections.length) {
         continue;
@@ -683,7 +715,7 @@ export function filterSelectionSetForSubschema(
         schema,
         fragments,
         fieldNodesByField,
-        provided && on === typeName ? provided : undefined,
+        provided,
       );
       if (!filtered.selections.length) {
         continue;

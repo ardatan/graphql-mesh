@@ -1,0 +1,32 @@
+---
+'@graphql-tools/stitch': patch
+---
+
+Request `@provides` fields below fragments
+
+When a selection was inside a fragment on another type, or inside a union, the gateway could leave a
+field that the subgraph provides out of the request. The field then came back as `null`, or took one
+more fetch to load.
+
+For example, with `Review.author: User @provides(fields: "nick")`, `nick` was `null` here:
+
+```graphql
+{
+  items {
+    reviews {
+      item {
+        ... on Toy {
+          reviews {
+            author {
+              nick
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+A field that is provided for only some types of an interface is now requested on those types, and not
+on the interface.
