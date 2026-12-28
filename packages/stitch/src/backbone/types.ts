@@ -80,6 +80,8 @@ export interface StitchBatchAlias {
   /** Leaf response keys compiled from {@link selectionSet}. */
   leafKeySelection?: StitchLeafKeyNode[];
   reuseSelection?: StitchReuseSelection;
+  /** Requirement names that merge callbacks read from an isolated alias. */
+  dependencyRemaps?: Record<string, string>;
   stitchKeyInjects?: StitchKeyInject[];
   /** Planner-marked private typename aliases compiled from {@link selectionSet}. */
   stitchTypenameInjects?: StitchTypenameInject[];
@@ -418,6 +420,8 @@ export type PlanDraftNode =
       /** Client selection the concrete node must cover before abstract suppression. */
       neededCoverage?: StitchCoverageNode[];
       reuseSelection?: StitchReuseSelection;
+      /** Requirement names that merge callbacks read from an isolated alias. */
+      dependencyRemaps?: Record<string, string>;
       stitchKeyInjects?: StitchKeyInject[];
       /** Planner-marked private typename aliases compiled from the node selection. */
       stitchTypenameInjects?: StitchTypenameInject[];

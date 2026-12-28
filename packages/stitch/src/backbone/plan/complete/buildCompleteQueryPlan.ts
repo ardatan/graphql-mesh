@@ -44,6 +44,7 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { stampFragments, stampOperation } from '../resolveTo/deps.js';
 import { buildEntityReusePlanIndex } from '../reuse/index.js';
 import { planRootField } from '../root/planRootField.js';
+import { stampDependencyRemaps } from '../selection/dependencyRemaps.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { rootOccurrenceForMerge } from '../selection/gatedWrapMerge.js';
 import { stampLeafKeySelections } from '../selection/leafKeys.js';
@@ -350,6 +351,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     stampContextAliasTemplates,
     stampLeafKeySelections,
     stampReuseSelections,
+    stampDependencyRemaps,
     stampStitchKeyInjects,
     stampStitchTypenameInjects,
     stampIslandIntrospectionDocuments,
