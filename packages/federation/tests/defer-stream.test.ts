@@ -4,6 +4,7 @@ import { GraphQLSchema, parse, print } from 'graphql';
 import { createYoga } from 'graphql-yoga';
 import _ from 'lodash';
 import { buildSubgraphSchema } from '@apollo/subgraph';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { buildHTTPExecutor } from '@graphql-tools/executor-http';
 import { asArray, mergeDeep } from '@graphql-tools/utils';
@@ -785,5 +786,84 @@ describe('Defer/Stream - scalar streaming via HTTP', () => {
         alphabet: letters,
       },
     });
+  });
+});
+
+describe('Defer/Stream - list error paths', () => {
+  it('reports each deferred list item error at its own path', async () => {
+    const parts = [
+      { id: '1', name: 'Bolt' },
+      { id: '2', name: 'Nut' },
+    ];
+    const catalog = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            parts: [Part]
+          }
+          type Part @key(fields: "id") {
+            id: ID!
+            name: String
+          }
+        `),
+        resolvers: {
+          Query: { parts: () => [parts[0], null, parts[1]] },
+          Part: {
+            __resolveReference: (part: { id: string }) => parts.find(item => item.id === part.id),
+          },
+        },
+      },
+    ]);
+    const inventory = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            ping: String
+          }
+          type Part @key(fields: "id") {
+            id: ID!
+            stock: Int
+          }
+        `),
+        resolvers: {
+          Query: { ping: () => 'ok' },
+          Part: {
+            __resolveReference: (part: { id: string }) => part,
+            stock: () => {
+              throw new Error('no stock');
+            },
+          },
+        },
+      },
+    ]);
+    const supergraphSdl = await composeLocalSchemasWithApollo([
+      { name: 'catalog', schema: catalog },
+      { name: 'inventory', schema: inventory },
+    ]);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        subschemaConfig.executor = createDefaultExecutor(
+          subschemaConfig.name === 'CATALOG' ? catalog : inventory,
+        );
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse('{ parts { id ... @defer { stock } } }'),
+    });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    const merged = mergeIncrementalResults(values);
+    expect(merged.data).toEqual({
+      parts: [{ id: '1', stock: null }, null, { id: '2', stock: null }],
+    });
+    expect(merged.errors?.map(error => error.path)).toEqual([
+      ['parts', 0, 'stock'],
+      ['parts', 2, 'stock'],
+    ]);
   });
 });

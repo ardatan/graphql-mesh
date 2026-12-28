@@ -1,5 +1,6 @@
 import {
   getNullableType,
+  GraphQLError,
   isAbstractType,
   isCompositeType,
   isLeafType,
@@ -7,13 +8,12 @@ import {
   locatedError,
   responsePathAsArray,
   type GraphQLCompositeType,
-  type GraphQLError,
   type GraphQLList,
   type GraphQLOutputType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
-import type { Maybe } from '@graphql-tools/utils';
+import { relocatedError, type Maybe } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
   annotateExternalObject as annotateExternalObjectImport,
@@ -48,7 +48,7 @@ export function resolveExternalValue<TContext extends Record<string, any>>(
   const type = getNullableType(returnType);
 
   if (result instanceof Error) {
-    return result;
+    return locateFieldError(result, info);
   }
 
   if (result == null) {
@@ -338,6 +338,33 @@ function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
   const first = pathed[0]!;
   reportedErrors.add(first);
   return locateForNullLeaf(first);
+}
+
+/**
+ * A merged list can store a field error before the item index is known, for
+ * example `parts.stock`. Completing that field happens at the item, so the
+ * error path has to name the item.
+ */
+function locateFieldError(error: Error, info: GraphQLResolveInfo | undefined) {
+  if (!(error instanceof GraphQLError) || info?.path == null || error.path == null) {
+    return error;
+  }
+  const currentPath = responsePathAsArray(info.path);
+  if (
+    error.path.length === currentPath.length &&
+    error.path.every((segment, index) => segment === currentPath[index])
+  ) {
+    return error;
+  }
+  const errorNames = error.path.filter(segment => typeof segment !== 'number');
+  const currentNames = currentPath.filter(segment => typeof segment !== 'number');
+  if (
+    errorNames.length === currentNames.length &&
+    errorNames.every((segment, index) => segment === currentNames[index])
+  ) {
+    return relocatedError(error, currentPath);
+  }
+  return error;
 }
 
 function getReturnType(info: GraphQLResolveInfo | undefined): GraphQLOutputType {

@@ -1,5 +1,11 @@
 import DataLoader from 'dataloader';
-import { getNamedType, GraphQLList, print, type GraphQLSchema } from 'graphql';
+import {
+  getNamedType,
+  GraphQLList,
+  print,
+  type GraphQLResolveInfo,
+  type GraphQLSchema,
+} from 'graphql';
 import {
   delegateToSchema,
   getActualFieldNodes,
@@ -17,6 +23,7 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
   const { valuesFromResults, lazyOptionsFn } = options;
 
   return function batchFn(keys: ReadonlyArray<K>) {
+    const delegateOptions = lazyOptionsFn == null ? options : lazyOptionsFn(options, keys);
     return fakePromise()
       .then(() =>
         delegateToSchema({
@@ -39,7 +46,10 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
             return relocatedError(originalError, [fieldName, ...rest]);
           },
           args: argsFromKeys(keys),
-          ...(lazyOptionsFn == null ? options : lazyOptionsFn(options, keys)),
+          ...delegateOptions,
+          // One batch serves every caller. The first caller's path would put
+          // every item error on that item; each load relocates with its own path.
+          info: withoutGatewayPath(delegateOptions.info ?? options.info),
         }),
       )
       .then(results => {
@@ -153,4 +163,8 @@ export function getLoader<K = any, V = any, C = K>(
   }
 
   return loader;
+}
+
+function withoutGatewayPath(info: GraphQLResolveInfo | undefined): GraphQLResolveInfo | undefined {
+  return info == null ? info : ({ ...info, path: undefined } as unknown as GraphQLResolveInfo);
 }

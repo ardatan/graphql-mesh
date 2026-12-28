@@ -638,6 +638,10 @@ describe('Defer/Stream within stitching', () => {
           part: Part
           other: Part
           parts: [Part]
+          nullParts: [Part]
+          partById(id: ID!): Part
+          matrix: [[Part]]
+          groups: [Group]
           missingPart: Part
           failingPart: Part
           node: Node
@@ -678,12 +682,24 @@ describe('Defer/Stream within stitching', () => {
         type Address {
           street: String
         }
+        type Group {
+          id: ID!
+          parts: [Part]
+        }
       `,
       resolvers: {
         Query: {
           part: () => parts[0],
           other: () => parts[1],
           parts: () => [parts[0], null, parts[1]],
+          nullParts: () => null,
+          partById: (_root, { id }) => parts.find(part => part.id === id),
+          matrix: () => [parts, null, [null, parts[1]]],
+          groups: () => [
+            { id: 'g1', parts: [parts[0], parts[1]] },
+            null,
+            { id: 'g2', parts: [null, parts[1]] },
+          ],
           failingPart: () => {
             throw new Error('failing part');
           },
@@ -715,11 +731,16 @@ describe('Defer/Stream within stitching', () => {
       typeDefs: /* GraphQL */ `
         type Query {
           pricesByIds(ids: [ID!]!): [Part]
+          priceById(id: ID!): Part
           makersByIds(ids: [ID!]!): [Maker]
         }
         type Part {
           id: ID!
           price: Int
+          stock: Int
+          nested: Nested
+        }
+        type Nested {
           stock: Int
         }
         type Maker {
@@ -730,11 +751,18 @@ describe('Defer/Stream within stitching', () => {
       resolvers: {
         Query: {
           pricesByIds: (_root, { ids }) => ids.map((id: string) => ({ id, price: +id * 10 })),
+          priceById: (_root, { id }) => ({ id, price: +id * 10 }),
           makersByIds: (_root, { ids }) => ids.map((id: string) => ({ id, title: `Title ${id}` })),
         },
         Part: {
           stock: () => {
             throw new Error('no stock');
+          },
+          nested: () => ({}),
+        },
+        Nested: {
+          stock: () => {
+            throw new Error('no nested stock');
           },
         },
       },
@@ -744,7 +772,8 @@ describe('Defer/Stream within stitching', () => {
       batch = false,
       local = false,
       keyed = true,
-      partsKeys = { Part: 'partsByIds' } as Record<string, string>,
+      batchedMerge = true,
+      partsKeys = { Part: batchedMerge ? 'partsByIds' : 'partById' } as Record<string, string>,
     } = {}) {
       const requests: string[] = [];
       const subschema = (schema: GraphQLSchema, keys: Record<string, string>): SubschemaConfig => {
@@ -758,12 +787,20 @@ describe('Defer/Stream within stitching', () => {
             return executor(request);
           },
           merge: keyed
-            ? _.mapValues(keys, fieldName => ({
-                selectionSet: '{ id }',
-                fieldName,
-                key: ({ id }) => id,
-                argsFromKeys: ids => ({ ids }),
-              }))
+            ? _.mapValues(keys, fieldName =>
+                batchedMerge
+                  ? {
+                      selectionSet: '{ id }',
+                      fieldName,
+                      key: ({ id }) => id,
+                      argsFromKeys: ids => ({ ids }),
+                    }
+                  : {
+                      selectionSet: '{ id }',
+                      fieldName,
+                      args: ({ id }) => ({ id }),
+                    },
+              )
             : undefined,
         };
       };
@@ -771,7 +808,14 @@ describe('Defer/Stream within stitching', () => {
         subschemas: [
           subschema(partsSchema, partsKeys),
           ...(keyed
-            ? [subschema(pricesSchema, { Part: 'pricesByIds', Maker: 'makersByIds' })]
+            ? [
+                subschema(
+                  pricesSchema,
+                  batchedMerge
+                    ? { Part: 'pricesByIds', Maker: 'makersByIds' }
+                    : { Part: 'priceById', Maker: 'makersByIds' },
+                ),
+              ]
             : []),
         ],
       });
@@ -914,6 +958,105 @@ describe('Defer/Stream within stitching', () => {
       }
     });
 
+    it.each([true, false])(
+      'reports each list item error at its own path with batched merge %s',
+      async batchedMerge => {
+        const { schema } = createGateway({ batchedMerge });
+        const cases: Array<[string, Array<Array<string | number>>]> = [
+          [
+            '{ parts { id stock } }',
+            [
+              ['parts', 0, 'stock'],
+              ['parts', 2, 'stock'],
+            ],
+          ],
+          [
+            '{ parts { id ... @defer { stock } } }',
+            [
+              ['parts', 0, 'stock'],
+              ['parts', 2, 'stock'],
+            ],
+          ],
+          [
+            '{ parts { ... @defer { stock } } }',
+            [
+              ['parts', 0, 'stock'],
+              ['parts', 2, 'stock'],
+            ],
+          ],
+          [
+            '{ parts { id ... @defer { s: stock } } }',
+            [
+              ['parts', 0, 's'],
+              ['parts', 2, 's'],
+            ],
+          ],
+          [
+            '{ parts { id ... @defer { nested { stock } } } }',
+            [
+              ['parts', 0, 'nested', 'stock'],
+              ['parts', 2, 'nested', 'stock'],
+            ],
+          ],
+          [
+            '{ matrix { id ... @defer { stock } } }',
+            [
+              ['matrix', 0, 0, 'stock'],
+              ['matrix', 0, 1, 'stock'],
+              ['matrix', 2, 1, 'stock'],
+            ],
+          ],
+          [
+            '{ groups { parts { id ... @defer { stock } } } }',
+            [
+              ['groups', 0, 'parts', 0, 'stock'],
+              ['groups', 0, 'parts', 1, 'stock'],
+              ['groups', 2, 'parts', 1, 'stock'],
+            ],
+          ],
+          [
+            '{ parts @stream(initialCount: 1) { id ... @defer { stock } } }',
+            [
+              ['parts', 0, 'stock'],
+              ['parts', 2, 'stock'],
+            ],
+          ],
+          [
+            '{ parts { boom ... @defer { name } } }',
+            [
+              ['parts', 0, 'boom'],
+              ['parts', 2, 'boom'],
+            ],
+          ],
+          [
+            '{ parts { id ... @defer { boom } } }',
+            [
+              ['parts', 0, 'boom'],
+              ['parts', 2, 'boom'],
+            ],
+          ],
+          [
+            '{ parts { id stock @defer } }',
+            [
+              ['parts', 0, 'stock'],
+              ['parts', 2, 'stock'],
+            ],
+          ],
+        ];
+        for (const [query, paths] of cases) {
+          const { data, errors } = await execute(schema, query);
+          expect(errors?.map(error => error.path)).toEqual(paths);
+          expect(data).toBeDefined();
+        }
+        expect((await execute(schema, '{ parts { id ... @defer { stock } } }')).data).toEqual({
+          parts: [{ id: '1', stock: null }, null, { id: '2', stock: null }],
+        });
+        const nullList = await execute(schema, '{ nullParts { id ... @defer { stock } } }');
+        expect(nullList.data).toEqual({ nullParts: null });
+        expect(nullList.errors).toBeUndefined();
+      },
+    );
+
     // Subscription events do not load fields of another subschema later, so these must not succeed
     // without the data.
     it.each([
@@ -934,6 +1077,20 @@ describe('Defer/Stream within stitching', () => {
       expect(requests).toEqual([
         '{ part { id } }',
         'query ($ids: [ID!]!) { partsByIds(ids: $ids) { name } }',
+      ]);
+    });
+
+    it('does not change list requests when no field fails', async () => {
+      const { schema, requests } = createGateway({ batch: true });
+      const { data, errors } = await execute(schema, '{ parts { id ... @defer { name price } } }');
+      expect(errors).toBeUndefined();
+      expect(data).toEqual({
+        parts: [{ id: '1', name: 'Bolt', price: 10 }, null, { id: '2', name: 'Nut', price: 20 }],
+      });
+      expect(requests).toEqual([
+        '{ parts { id } }',
+        'query ($ids: [ID!]!) { partsByIds(ids: $ids) { name } }',
+        'query ($ids: [ID!]!) { pricesByIds(ids: $ids) { price } }',
       ]);
     });
   });
