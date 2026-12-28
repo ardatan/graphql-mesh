@@ -463,11 +463,16 @@ describe('finalizeGatewayRequest', () => {
 
     // The schema of the subgraph below has no `name` or `description`, so only
     // the injected copies of them reach the request.
-    function finalizeForEntitySubgraph(query: string, provides?: string) {
+    function finalizeForEntitySubgraph(
+      query: string,
+      provides?: string,
+      extraContext?: Partial<DelegationContext>,
+    ) {
       const { makeContext } = buildEntityScenario(provides);
       const context = {
         ...makeContext(),
         targetSchema: buildSchema('type Query { entity: Entity } type Entity { id: ID! }'),
+        ...extraContext,
       } as DelegationContext;
       return finalizeGatewayRequest({ document: parse(query) }, context, () => {}).document;
     }
@@ -476,7 +481,7 @@ describe('finalizeGatewayRequest', () => {
       {
         case: 'keeps the later one when the earlier one can be skipped',
         query: '{ entity { id name @skip(if: true) } entity { id name } }',
-        expected: '{ entity { name @skip(if: true) name id } entity { id } }',
+        expected: '{ entity { name @skip(if: true) id } entity { name id } }',
       },
       {
         case: 'keeps the condition of the parent field',
@@ -494,28 +499,30 @@ describe('finalizeGatewayRequest', () => {
         expected: '{ entity @skip(if: true) @include(if: true) { name id } entity { name id } }',
       },
       {
-        case: 'moves the fields of a removed parent under its conditions',
+        case: 'keeps a parent that has only provided fields',
         query: '{ entity @skip(if: true) @include(if: true) { name } entity { id description } }',
         expected:
-          '{ entity { description ... @skip(if: true) { ... @include(if: true) { name } } id } }',
+          '{ entity @skip(if: true) @include(if: true) { name } entity { description id } }',
       },
       {
-        case: 'moves the fields of a removed parent to the one with fewer conditions',
+        case: 'keeps an unconditional parent beside a conditional one',
         query:
           '{ entity { name } entity @skip(if: true) { id description } entity @skip(if: true) @include(if: true) { id } }',
         expected:
-          '{ entity @skip(if: true) { description name id } entity @skip(if: true) @include(if: true) { id } }',
+          '{ entity { name } entity @skip(if: true) { description id } entity @skip(if: true) @include(if: true) { id } }',
       },
       {
         case: 'keeps both when only their sub-selections differ',
         query: '{ entity { id owner { name } } entity { owner { nick } } }',
-        expected: '{ entity { owner { name } owner { nick } id } }',
+        expected: '{ entity { owner { name } id } entity { owner { nick } } }',
         provides: '{ owner { name nick } }',
       },
       {
-        case: 'injects a field once when nothing differs',
-        query: '{ entity { id name } entity { id name } }',
-        expected: '{ entity { name id } entity { id } }',
+        case: 'keeps each field in its fragment when an earlier fragment is removed',
+        query:
+          '{ ... on Query { other } ... on Query { entity { id name } } ... on Query { entity { id description } } }',
+        expected:
+          '{ ... on Query { entity { name id } } ... on Query { entity { description id } } }',
       },
     ])('when the parent field is selected twice, $case', ({ query, expected, provides }) => {
       expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
@@ -539,6 +546,10 @@ describe('finalizeGatewayRequest', () => {
         case: 'under different conditions, and only one parent is left',
         entity: (i: number) => `entity ${i ? `@include(if: $v${i}) {` : '{ id'} n${i}: name }`,
       },
+      {
+        case: 'under different conditions, and every second parent has only provided fields',
+        entity: (i: number) => `entity @include(if: $v${i}) { ${i % 2 ? 'id' : ''} n${i}: name }`,
+      },
     ])('sends each provided field once when its parent is selected often, $case', ({ entity }) => {
       const indexes = Array.from({ length: 50 }, (_, i) => i);
       const variables = indexes.map(i => `$v${i}: Boolean = true`);
@@ -546,6 +557,20 @@ describe('finalizeGatewayRequest', () => {
         `query (${variables}) { ${indexes.map(entity).join(' ')} }`,
       );
       expect(print(document).match(/\bname\b/g)).toHaveLength(indexes.length);
+    });
+
+    test('does not send a provided field that an override routes to another subgraph', () => {
+      const document = finalizeForEntitySubgraph(
+        '{ entity { id name } entity { id description } }',
+        undefined,
+        {
+          context: {},
+          subschemaConfig: {
+            merge: { Entity: { fields: { name: { override: () => false } } } },
+          } as any,
+        },
+      );
+      expect(print(document)).toBe(print(parse('{ entity { id } entity { description id } }')));
     });
 
     // When two concrete implementations of an interface declare the same
