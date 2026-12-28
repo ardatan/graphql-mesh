@@ -1684,6 +1684,8 @@ describe('@provides fields below fragments', () => {
         item,
         thing: item,
         pick: { ...item, title: `title of ${item.id}` },
+        owned: { ...item, owner: __typename === 'Book' ? userWithNick : user },
+        ownedByAll: { ...item, owner: userWithNick },
         author: userWithNick,
         plain: user,
         box: { owner: userWithNick },
@@ -1724,16 +1726,19 @@ describe('@provides fields below fragments', () => {
           ${link}
           interface Item {
             id: ID!
+            owner: User
             reviews: [Review]
           }
           union Thing = Book | Toy
           type Book implements Item @key(fields: "id") {
             id: ID!
             title: String @external
+            owner: User
             reviews: [Review]
           }
           type Toy implements Item @key(fields: "id") {
             id: ID!
+            owner: User
             reviews: [Review]
           }
           type Review @key(fields: "id") {
@@ -1741,6 +1746,9 @@ describe('@provides fields below fragments', () => {
             item: Item
             thing: Thing
             pick: Item @provides(fields: "... on Book { title }")
+            owned: Item @provides(fields: "... on Book { owner { nick } }")
+            ownedByAll: Item
+              @provides(fields: "... on Book { owner { nick } } ... on Toy { owner { nick } }")
             author: User @provides(fields: "nick")
             plain: User
             box: Box @provides(fields: "owner { nick }")
@@ -1915,6 +1923,42 @@ describe('@provides fields below fragments', () => {
     expect(social?.query).toMatch(/\.\.\. on Book \{\s+title\s+\}/);
     expect(social?.query.match(/\btitle\b/g)).toHaveLength(itemIds.length);
   });
+
+  it.each([
+    ['', 'owned { owner { nick } }', 'owned', true],
+    [
+      ' unless the query asks for that type',
+      'owned { ... on Book { owner { nick } } }',
+      'owned',
+      false,
+    ],
+    [' unless all types provide it', 'ownedByAll { owner { nick } }', 'ownedByAll', false],
+  ])(
+    'loads a nested field that is provided for one type of an interface from its own subgraph%s',
+    async (_, selection, field, fromAccounts) => {
+      const { data, subgraphs } = await run(
+        `{ items { reviews { item { ... on Toy { reviews { ${selection} } } } } } }`,
+      );
+      const onBookOnly = selection.includes('on Book');
+      expect(data).toEqual({
+        items: itemIds.map(itemId => ({
+          reviews: expectedReviews(itemId, id => ({
+            item: id.endsWith('t')
+              ? {
+                  reviews: expectedReviews(id, innerId => ({
+                    [field]:
+                      onBookOnly && innerId.endsWith('t')
+                        ? {}
+                        : { owner: { nick: `nick of ${innerId}-user` } },
+                  })),
+                }
+              : {},
+          })),
+        })),
+      });
+      expect(subgraphs.includes('accounts')).toBe(fromAccounts);
+    },
+  );
 
   it('does not request the field where the subgraph does not provide it', async () => {
     const { data, calls } = await run(

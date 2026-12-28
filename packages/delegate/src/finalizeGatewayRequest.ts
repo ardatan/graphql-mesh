@@ -9,6 +9,7 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  print,
   visit,
   visitWithTypeInfo,
   type ASTNode,
@@ -559,6 +560,9 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
     }
   }
   const pathStack: string[] = [];
+  const occurrencesByPath = new Map<string, FieldOccurrence[]>();
+  // `@skip` / `@include` in force at each field and inline fragment being visited.
+  const conditionsStack: (readonly DirectiveNode[])[] = [[]];
   // Per-selection-set sibling counters used to disambiguate untyped or repeated
   // inline fragments (e.g. `... { a } ... { b }`) so each sibling produces a
   // unique path key.
@@ -596,27 +600,29 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
             inlineFragmentCounterStack[inlineFragmentCounterStack.length - 1],
           ),
         );
+        conditionsStack.push(addConditions(conditionsStack[conditionsStack.length - 1]!, node));
       },
       leave() {
         pathStack.pop();
+        conditionsStack.pop();
       },
     },
     [Kind.FIELD]: {
       enter(node) {
         pathStack.push(node.alias?.value ?? node.name.value);
+        conditionsStack.push(addConditions(conditionsStack[conditionsStack.length - 1]!, node));
         if (node.selectionSet) {
           const path = pathStack.join('>');
-          const sameField = selectionSetsByPath.get(path);
-          // GraphQL merges a field that is selected twice, so keep both selections.
-          selectionSetsByPath.set(
-            path,
-            sameField
-              ? {
-                  kind: Kind.SELECTION_SET,
-                  selections: [...sameField.selections, ...node.selectionSet.selections],
-                }
-              : node.selectionSet,
-          );
+          const occurrence = {
+            selectionSet: node.selectionSet,
+            conditions: conditionsStack[conditionsStack.length - 1]!,
+          };
+          const occurrences = occurrencesByPath.get(path);
+          if (occurrences) {
+            occurrences.push(occurrence);
+          } else {
+            occurrencesByPath.set(path, [occurrence]);
+          }
           if (node.alias) {
             // Also index the selection set by the response key built from the
             // field name. Some downstream transforms (e.g. the nullable/non
@@ -631,15 +637,63 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
       },
       leave() {
         pathStack.pop();
+        conditionsStack.pop();
       },
     },
   });
+  for (const [path, occurrences] of occurrencesByPath) {
+    selectionSetsByPath.set(path, mergeFieldOccurrences(occurrences));
+  }
   for (const [namePath, selectionSet] of selectionSetsByNamePath) {
     if (!selectionSetsByPath.has(namePath)) {
       selectionSetsByPath.set(namePath, selectionSet);
     }
   }
   return { selectionSetsByPath, fragments };
+}
+
+interface FieldOccurrence {
+  selectionSet: SelectionSetNode;
+  /** `@skip` / `@include` on the field and everything around it. */
+  conditions: readonly DirectiveNode[];
+}
+
+function addConditions(
+  outer: readonly DirectiveNode[],
+  node: { readonly directives?: readonly DirectiveNode[] | undefined },
+): readonly DirectiveNode[] {
+  const own = node.directives?.filter(
+    ({ name }) => name.value === 'skip' || name.value === 'include',
+  );
+  return own?.length ? [...outer, ...own] : outer;
+}
+
+/**
+ * GraphQL merges a field that is selected more than once, so keep the selections
+ * of every occurrence, each under the conditions that only it has.
+ */
+function mergeFieldOccurrences(occurrences: readonly FieldOccurrence[]): SelectionSetNode {
+  if (occurrences.length === 1) {
+    return occurrences[0]!.selectionSet;
+  }
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: occurrences.flatMap(
+      ({ selectionSet, conditions }) =>
+        conditions
+          .filter(condition => !occurrences.every(other => other.conditions.includes(condition)))
+          // One fragment for each, because a directive cannot be repeated on the same one.
+          .reduceRight<SelectionSetNode>(
+            (inner, condition) => ({
+              kind: Kind.SELECTION_SET,
+              selections: [
+                { kind: Kind.INLINE_FRAGMENT, directives: [condition], selectionSet: inner },
+              ],
+            }),
+            selectionSet,
+          ).selections,
+    ),
+  };
 }
 
 // Memoized so the original document is only walked once across the lifetime of
@@ -813,11 +867,18 @@ function collectMatchingOriginalSelections(
       if (!provided) {
         continue;
       }
-      const dedupKey = sel.alias?.value ?? sel.name.value;
-      if (seenFieldNames.has(dedupKey)) {
-        continue;
+      // The same leaf under other directives, and the same field with other
+      // sub-selections, are not duplicates.
+      if (!sel.selectionSet) {
+        const dedupKey = [
+          sel.alias?.value ?? sel.name.value,
+          ...(sel.directives ?? []).map(directive => print(directive)),
+        ].join(' ');
+        if (seenFieldNames.has(dedupKey)) {
+          continue;
+        }
+        seenFieldNames.add(dedupKey);
       }
-      seenFieldNames.add(dedupKey);
       if (provided.selectionSet && sel.selectionSet) {
         const nested = intersectProvidedSelections(
           provided.selectionSet.selections,

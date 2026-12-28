@@ -21,3 +21,5 @@ subgraph provides. With `Review.author: User @provides(fields: "nick")`, `nick` 
   }
 }
 ```
+
+All selections of the field are now checked, and each keeps its own `@skip` and `@include`.
