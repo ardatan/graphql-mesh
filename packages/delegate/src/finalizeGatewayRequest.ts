@@ -1,10 +1,12 @@
 import {
   getNamedType,
+  getNullableType,
   GraphQLError,
   isAbstractType,
   isCompositeType,
   isInterfaceType,
   isLeafType,
+  isListType,
   isNullableType,
   isObjectType,
   isUnionType,
@@ -1629,7 +1631,23 @@ function isOperationRootType(
 
 export function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
   const config = delegationContext.subschemaConfig as { defer?: boolean } | undefined;
-  return config?.defer === true;
+  return config?.defer === true && !isStreamedRootList(delegationContext);
+}
+
+/**
+ * True when the delegated field is a list with `@stream`. Mesh passes on its items one by one, and
+ * does not read payloads for nested `@defer` or `@stream` from that response.
+ */
+export function isStreamedRootList({
+  operation,
+  returnType,
+  info,
+}: DelegationContext<any>): boolean {
+  return (
+    operation === 'query' &&
+    isListType(getNullableType(returnType)) &&
+    info?.fieldNodes?.some(({ directives }) => hasStreamDirective(directives)) === true
+  );
 }
 
 /**
