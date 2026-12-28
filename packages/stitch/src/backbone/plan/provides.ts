@@ -1,6 +1,6 @@
 import {
-  isAbstractType,
-  isObjectType,
+  doTypesOverlap,
+  isCompositeType,
   Kind,
   type GraphQLSchema,
   type SelectionNode,
@@ -19,8 +19,9 @@ import type { StitchingInfo } from '@graphql-tools/delegate';
  */
 /**
  * Whether an active fragment type condition matches a `@provides` walk scoped
- * to `forTypeName` (omitted = unconditional only; exact match; or concrete arm
- * under an abstract parent when `schema` is set).
+ * to `forTypeName` (omitted = unconditional only; exact match; or, when
+ * `schema` is set, any overlap of the two types). `... on Book` matches `Media`
+ * that has `Book`, and `... on Item` matches `Book` that implements `Item`.
  */
 export function providesTypeConditionMatches(
   activeType: string | null,
@@ -36,14 +37,13 @@ export function providesTypeConditionMatches(
   if (schema == null) {
     return false;
   }
-  const parentType = schema.getType(forTypeName);
-  if (parentType == null || !isAbstractType(parentType)) {
-    return false;
-  }
-  const concrete = schema.getType(activeType);
-  return isObjectType(concrete)
-    ? schema.getPossibleTypes(parentType).some(pt => pt === concrete)
-    : false;
+  const forType = schema.getType(forTypeName);
+  const conditionType = schema.getType(activeType);
+  return (
+    isCompositeType(forType) &&
+    isCompositeType(conditionType) &&
+    doTypesOverlap(schema, forType, conditionType)
+  );
 }
 
 export function fieldNamesFromProvidesSelectionSet(

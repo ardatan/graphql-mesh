@@ -2175,4 +2175,114 @@ describe('narrowed @provides typing', () => {
       expect(print(first.selectionSet)).toContain('title');
     }
   });
+
+  it.each([
+    ['the interface', '... on Item { owner { nick } }'],
+    ['its types', '... on Book { owner { nick } } ... on Toy { owner { nick } }'],
+  ])(
+    'uses fields provided for a narrowed interface when the query selects %s',
+    async (_, selection) => {
+      const link = /* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/federation/v2.3"
+            import: ["@key", "@external", "@provides", "@shareable"]
+          )
+      `;
+      const items = ['Book', 'Toy'].map(__typename => ({
+        __typename,
+        id: __typename,
+        owner: { id: `${__typename}-owner`, nick: 'provided' },
+      }));
+      const localSchemas = {
+        catalog: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              interface Node {
+                id: ID!
+                owner: User
+              }
+              interface Item implements Node {
+                id: ID!
+                owner: User
+              }
+              type Book implements Item & Node @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type Toy implements Item & Node @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type Pen implements Node @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                nick: String @shareable
+              }
+              type Review @key(fields: "id") {
+                id: ID!
+                pick: [Node] @shareable
+              }
+              type Query {
+                catalog: Int
+              }
+            `),
+            resolvers: { User: { nick: () => 'owner' } },
+          },
+        ]),
+        social: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              interface Item {
+                id: ID!
+                owner: User
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                nick: String @external
+              }
+              type Review @key(fields: "id") {
+                id: ID!
+                pick: [Item] @shareable @provides(fields: "owner { nick }")
+              }
+              type Query {
+                review: Review
+              }
+            `),
+            resolvers: { Query: { review: () => ({ id: 'r', pick: items }) } },
+          },
+        ]),
+      };
+      const subgraphs: string[] = [];
+      const schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas,
+        onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+          expect(validate(localSchemas[subgraph as keyof typeof localSchemas], document)).toEqual(
+            [],
+          );
+          subgraphs.push(subgraph);
+        },
+      });
+      const { data, errors } = (await normalizedExecutor({
+        schema,
+        document: parse(`{ review { pick { ${selection} } } }`),
+      })) as ExecutionResult<any>;
+      expect(errors).toBeUndefined();
+      expect(data.review.pick).toEqual(items.map(() => ({ owner: { nick: 'provided' } })));
+      expect(subgraphs).toEqual(['social']);
+    },
+  );
 });
