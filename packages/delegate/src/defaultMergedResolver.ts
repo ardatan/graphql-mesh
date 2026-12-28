@@ -14,6 +14,7 @@ import {
 } from 'graphql';
 import { isAsyncIterable } from '@graphql-tools/utils';
 import { createDeferredPromise, handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+import { canReadParentFieldName } from './canReadParentFieldName.js';
 import {
   canReadByFieldName as canReadByFieldNameImport,
   getDelegatedClientKeys as getDelegatedClientKeysImport,
@@ -269,7 +270,11 @@ function resolveMissingField(
   // plain resolver data merged into an external object is keyed by the
   // literal field name; when the request aliases the field, resolve it the
   // way graphql-js default resolution would on a plain object
-  if (canReadByFieldName(info, responseKey) && !isMissingFieldValue(parent, info.fieldName)) {
+  if (
+    canReadByFieldName(info, responseKey) &&
+    canReadParentFieldName(parent, info) &&
+    !isMissingFieldValue(parent, info.fieldName)
+  ) {
     return defaultFieldResolver(parent, args, context, info);
   }
   const stitchingInfo = info.schema?.extensions?.stitchingInfo as StitchingInfo;

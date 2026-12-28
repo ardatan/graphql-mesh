@@ -6,6 +6,8 @@ import {
   type GraphQLResolveInfo,
 } from 'graphql';
 import {
+  canReadByFieldName as canReadByFieldNameImport,
+  canReadParentFieldName as canReadParentFieldNameImport,
   getStoredResponseKey as getStoredResponseKeyImport,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
@@ -19,9 +21,11 @@ import { BackboneStatus, getBackboneStatus } from './backboneStatus.js';
 import { CLIENT_OWNED_TYPENAME_VALUE } from './execute/runtimeTypename.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
+const canReadByFieldName = canReadByFieldNameImport;
 const getStoredResponseKey = getStoredResponseKeyImport;
 const getSubschema = getSubschemaImport;
 const getUnpathedErrors = getUnpathedErrorsImport;
+const canReadParentFieldName = canReadParentFieldNameImport;
 const isExternalObject = isExternalObjectImport;
 const resolveExternalValue = resolveExternalValueImport;
 
@@ -110,7 +114,11 @@ function readParentField(
     );
   }
 
-  if (Object.prototype.hasOwnProperty.call(parent, info.fieldName)) {
+  if (
+    canReadByFieldName(info, responseKey) &&
+    canReadParentFieldName(parent, info) &&
+    Object.prototype.hasOwnProperty.call(parent, info.fieldName)
+  ) {
     return defaultFieldResolver(parent, args, context, info);
   }
 
