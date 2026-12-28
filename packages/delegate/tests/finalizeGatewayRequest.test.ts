@@ -1,4 +1,4 @@
-import { buildSchema, Kind, parse, print, visit } from 'graphql';
+import { buildSchema, Kind, parse, print, visit, type SelectionSetNode } from 'graphql';
 import { type DelegationContext } from '@graphql-tools/delegate';
 import { bookingSchema, propertySchema } from '@internal/testing/fixtures/schemas';
 import { finalizeGatewayRequest } from '../src/finalizeGatewayRequest.js';
@@ -190,6 +190,31 @@ describe('finalizeGatewayRequest', () => {
     const reads = readsAtDepth(5);
     expect(reads).toBeGreaterThan(0);
     expect(readsAtDepth(50)).toBe(reads);
+  });
+
+  test('should accept fragments nested deeper than the call stack allows', () => {
+    let selectionSet: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'id' } }],
+    };
+    for (let i = 0; i < 20_000; i++) {
+      selectionSet = {
+        kind: Kind.SELECTION_SET,
+        selections: [{ kind: Kind.INLINE_FRAGMENT, selectionSet }],
+      };
+    }
+    // The parser cannot read a query this deep, so the fragments are added after parsing.
+    const document = visit(parse('{ customerById(id: "c1") { id } }'), {
+      Field: {
+        leave: node => (node.name.value === 'customerById' ? { ...node, selectionSet } : undefined),
+      },
+    });
+    const request = finalizeGatewayRequest(
+      { document },
+      { targetSchema: bookingSchema } as DelegationContext,
+      () => {},
+    );
+    expect(request.document.definitions).toHaveLength(1);
   });
 
   describe('Spreading on unions', () => {
