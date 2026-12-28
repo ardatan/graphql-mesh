@@ -68,6 +68,7 @@ import {
   errorFromFetchThrow,
   errorPathSuffixUnder,
   harvestEmbeddedErrors,
+  hasEmbeddedFieldErrors,
   locateRootFieldErrors,
   maybeAbortMutationAfterNullifiedRoot,
   pushMergeResolverErrors,
@@ -1251,6 +1252,9 @@ export function executeFetchNode(
           return;
         }
         const entity = resolverResult as Record<string, any>;
+        if (ctx.leanWire && ctx.wireFinalResult) {
+          ctx.hasEmbeddedErrors ||= hasEmbeddedFieldErrors(entity);
+        }
         pushUnlocatedEntityErrors(ctx, entity, () =>
           siblings.flatMap(({ gatewayPath, parent: p }) =>
             leafKeysFromSelection(node.leafKeySelection, ctx.schema, p?.__typename).map(leaf => [

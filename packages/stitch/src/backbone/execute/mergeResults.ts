@@ -21,6 +21,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import { STITCH_KEY_VALUES } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
+import { placeErrorsOnClientFields } from './clientErrors/place.js';
 import { liftEmbeddedFieldErrors } from './errors.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import {
@@ -196,7 +197,12 @@ export function stampConcreteTypename(value: any, returnType: GraphQLOutputType)
 export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
   // Lean wire sticky path (Exp-style): bag is already the result, no error /
   // symbol / finalizeRootFields traffic — project in place and return.
-  if (ctx.wireFinalResult && ctx.leanWire === true && ctx.errors.length === 0) {
+  if (
+    ctx.wireFinalResult &&
+    ctx.leanWire === true &&
+    ctx.errors.length === 0 &&
+    !ctx.hasEmbeddedErrors
+  ) {
     const result: ExecutionResult = { data: ctx.data };
     const wireProjection = ctx.wireProjection;
     if (wireProjection != null && result.data != null && typeof result.data === 'object') {
@@ -272,6 +278,9 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
   // Lift them before projection so graphql-js can report the original error.
   if (data != null && typeof data === 'object') {
     const lifted: Error[] = [];
+    // Root fields can share fetched objects.
+    const seen = new WeakSet<object>();
+    const liftedByObject = new Map<object, { errors: Error[]; depth: number }>();
     for (const key of Object.keys(data)) {
       const rootValue = data[key];
       if (rootValue instanceof Error) {
@@ -292,11 +301,11 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
         );
         data[key] = null;
       } else {
-        liftEmbeddedFieldErrors(rootValue, [key], lifted);
+        liftEmbeddedFieldErrors(rootValue, [key], lifted, seen, liftedByObject);
       }
     }
     if (lifted.length) {
-      const seen = new Set(
+      const reported = new Set(
         ctx.errors.map(
           error =>
             `${(error as GraphQLError).message}\0${((error as GraphQLError).path ?? []).join('.')}`,
@@ -305,10 +314,10 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       for (const error of lifted) {
         const gqlError = error as GraphQLError;
         const dedupeKey = `${gqlError.message}\0${(gqlError.path ?? []).join('.')}`;
-        if (seen.has(dedupeKey)) {
+        if (reported.has(dedupeKey)) {
           continue;
         }
-        seen.add(dedupeKey);
+        reported.add(dedupeKey);
         ctx.errors.push(gqlError);
       }
     }
@@ -331,7 +340,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     // CRITICAL_ERROR is an internal invariant (e.g. planner Island /
     // corrupted key). When the path still has an object (even empty), do not
     // leak it - classic never surfaced these next to successful data.
-    const clientErrors = ctx.errors.filter(error => {
+    const clientErrors = placeErrorsOnClientFields(ctx, data).filter(error => {
       if (!(error as GraphQLError).extensions?.[CRITICAL_ERROR]) {
         return true;
       }

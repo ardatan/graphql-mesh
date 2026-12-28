@@ -481,6 +481,7 @@ function applyEventAndContinue(
                   return undefined;
                 }
                 ctx.concreteNodes = execution.concreteNodes;
+                ctx.planNodes = execution.nodes;
                 prepareEventParentsForContinue(
                   ctx.data,
                   node.responseKey,
@@ -496,6 +497,7 @@ function applyEventAndContinue(
             return undefined;
           }
           ctx.concreteNodes = execution.concreteNodes;
+          ctx.planNodes = execution.nodes;
           return executeDataflowPlan(execution, ctx);
         },
         () => {

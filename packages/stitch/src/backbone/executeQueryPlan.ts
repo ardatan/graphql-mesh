@@ -324,6 +324,7 @@ export function executeQueryPlan(
 
   const selected = selectQueryPlanExecution(plan, ctx);
   ctx.concreteNodes = selected.concreteNodes;
+  ctx.planNodes = selected.nodes;
 
   // Let root proxying / defaultMergedResolver know Island resolvers must use
   // originals while the plan runs (WeakMap — no Symbol on caller context).
