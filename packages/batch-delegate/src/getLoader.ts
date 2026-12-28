@@ -1,5 +1,5 @@
 import DataLoader from 'dataloader';
-import { getNamedType, GraphQLList, print, type GraphQLSchema } from 'graphql';
+import { getNamedType, GraphQLList, print, type FieldNode, type GraphQLSchema } from 'graphql';
 import {
   delegateToSchema,
   getActualFieldNodes,
@@ -12,6 +12,28 @@ import { type BatchDelegateOptions } from './types.js';
 
 const DEFAULT_ARGS_FROM_KEYS = (keys: ReadonlyArray<any>) => ({ ids: keys });
 
+/** The batch root field is the lookup list, not the client list that carried `@stream`. */
+function fieldNodesWithoutStream(
+  fieldNodes: ReadonlyArray<FieldNode> | undefined,
+): FieldNode[] | undefined {
+  if (fieldNodes == null) {
+    return undefined;
+  }
+  let changed = false;
+  const next = fieldNodes.map(fieldNode => {
+    if (!fieldNode.directives?.some(directive => directive.name.value === 'stream')) {
+      return fieldNode;
+    }
+    changed = true;
+    const directives = fieldNode.directives.filter(directive => directive.name.value !== 'stream');
+    return {
+      ...fieldNode,
+      directives: directives.length > 0 ? directives : undefined,
+    };
+  });
+  return changed ? next : (fieldNodes as FieldNode[]);
+}
+
 function createBatchFn<K = any>(options: BatchDelegateOptions) {
   const argsFromKeys = options.argsFromKeys ?? DEFAULT_ARGS_FROM_KEYS;
   const fieldName = options.fieldName ?? options.info.fieldName;
@@ -19,9 +41,16 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
 
   return function batchFn(keys: ReadonlyArray<K>) {
     return fakePromise()
-      .then(() =>
-        delegateToSchema({
-          returnType: new GraphQLList(getNamedType(options.returnType || options.info.returnType)),
+      .then(() => {
+        const delegateOptions = lazyOptionsFn == null ? options : lazyOptionsFn(options, keys);
+        const fieldNodes =
+          delegateOptions.fieldNodes ??
+          (delegateOptions.info?.fieldNodes?.[0] &&
+            getActualFieldNodes(delegateOptions.info.fieldNodes[0]));
+        return delegateToSchema({
+          returnType: new GraphQLList(
+            getNamedType(delegateOptions.returnType || delegateOptions.info.returnType),
+          ),
           onLocatedError: originalError => {
             if (originalError.path == null) {
               return originalError;
@@ -40,9 +69,10 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
             return relocatedError(originalError, [fieldName, ...rest]);
           },
           args: argsFromKeys(keys),
-          ...(lazyOptionsFn == null ? options : lazyOptionsFn(options, keys)),
-        }),
-      )
+          ...delegateOptions,
+          fieldNodes: fieldNodesWithoutStream(fieldNodes),
+        });
+      })
       .then(results => {
         const values =
           valuesFromResults == null

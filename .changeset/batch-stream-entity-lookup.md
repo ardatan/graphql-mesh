@@ -1,0 +1,7 @@
+---
+'@graphql-tools/batch-delegate': patch
+---
+
+Do not copy `@stream` from a client list field onto a batched entity lookup
+
+A query such as `{ part { makers @stream(initialCount: 1) { title } } }` could send `makersByIds(ids: $ids) @stream(initialCount: 1)` when `Maker` is loaded with a batched merge. The lookup then streamed, and the merged list came back empty or null. The entity request now asks for the full list, and the gateway streams that list to the client.
