@@ -3,6 +3,7 @@ import {
   isAbstractType,
   isCompositeType,
   Kind,
+  print,
   type FieldNode,
   type GraphQLSchema,
   type SelectionNode,
@@ -111,6 +112,43 @@ export function fieldNamesFromProvidesSelectionSet(
   forEachProvidedField(provided, forTypeName, schema, field => {
     names.add(field.name.value);
   });
+  return names;
+}
+
+/**
+ * Names of the fields that `@provides` covers differently on `typeNames`, such
+ * as `owner` in `... on Book { owner { nick } }` for `Book` and `Toy`.
+ */
+export function fieldsProvidedDifferently(
+  provided: SelectionSetNode,
+  typeNames: readonly string[],
+  schema: GraphQLSchema,
+): Set<string> {
+  const names = new Set<string>();
+  if (typeNames.length < 2 || provided.selections.every(sel => sel.kind === Kind.FIELD)) {
+    return names;
+  }
+  const coverage = typeNames.map(typeName => {
+    const byName = new Map<string, string[]>();
+    forEachProvidedField(provided, typeName, schema, field => {
+      const name = field.name.value;
+      const entries = byName.get(name) ?? [];
+      entries.push(field.selectionSet ? print(field.selectionSet) : '');
+      byName.set(name, entries);
+    });
+    return byName;
+  });
+  const [first, ...rest] = coverage;
+  if (first) {
+    for (const other of rest) {
+      for (const name of [...first.keys(), ...other.keys()]) {
+        if (first.get(name)?.join() !== other.get(name)?.join()) {
+          names.add(name);
+        }
+      }
+    }
+  }
+  names.delete('__typename');
   return names;
 }
 

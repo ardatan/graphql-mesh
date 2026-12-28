@@ -2121,6 +2121,116 @@ describe('@provides fields below fragments', () => {
       expect(data).toEqual({ review: { author: { id: 'u', nick: 'nick' } } });
     },
   );
+
+  describe('when only Book provides `owner { nick }` on an interface', () => {
+    const entries = ['Book', 'Toy'].map(type => ({
+      __typename: type,
+      id: type,
+      owner: { id: `${type}-owner`, nick: type === 'Book' ? 'provided' : undefined },
+    }));
+    let schema: Awaited<ReturnType<typeof getStitchedSchemaFromLocalSchemas>>;
+    beforeAll(async () => {
+      const schemas = {
+        catalog: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                catalog: Int
+              }
+              interface Item {
+                id: ID!
+                owner: User
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                nick: String @shareable
+              }
+            `),
+            resolvers: { User: { nick: () => 'owner' } },
+          },
+        ]),
+        social: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                review: Review
+                things: [Thing] @provides(fields: "... on Book { owner { nick } }")
+              }
+              type Review {
+                items: [Item] @provides(fields: "... on Book { owner { nick } }")
+                things: [Thing] @provides(fields: "... on Book { owner { nick } }")
+              }
+              union Thing = Book | Toy
+              interface Item {
+                id: ID!
+                owner: User
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                nick: String @external
+              }
+            `),
+            resolvers: {
+              Query: {
+                review: () => ({ items: entries, things: entries }),
+                things: () => entries,
+              },
+            },
+          },
+        ]),
+      };
+      schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas: schemas,
+        onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+          expect(validate(schemas[subgraph as keyof typeof schemas], document)).toEqual([]);
+        },
+      });
+    });
+
+    const expected = [{ owner: { nick: 'provided' } }, { owner: { nick: 'owner' } }];
+    it.each([
+      'owner { nick }',
+      '... on Item { owner { nick } }',
+      '... @include(if: true) { ... on Item { owner { nick } } }',
+      '...Owner',
+    ])('loads the `owner` of a Toy from its owner for %s', async selection => {
+      for (const [path, read] of [
+        ['things { $ }', (data: any) => data.things],
+        ['review { items { $ } }', (data: any) => data.review.items],
+        ['review { things { $ } }', (data: any) => data.review.things],
+      ] as const) {
+        if (selection === 'owner { nick }' && path.includes('things')) {
+          continue;
+        }
+        const fragment =
+          selection === '...Owner' ? 'fragment Owner on Item { owner { nick } }' : '';
+        const { data, errors } = (await normalizedExecutor({
+          schema,
+          document: parse(`{ ${path.replace('$', selection)} } ${fragment}`),
+        })) as ExecutionResult<any>;
+        expect(errors).toBeUndefined();
+        expect(read(data)).toEqual(expected);
+      }
+    });
+  });
 });
 
 describe('narrowed @provides typing', () => {

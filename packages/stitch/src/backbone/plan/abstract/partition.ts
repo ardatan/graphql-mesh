@@ -19,7 +19,7 @@ import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import { fieldAvailableOnSubschema } from '../ownership.js';
-import { fieldNamesFromProvidesSelectionSet } from '../provides.js';
+import { fieldNamesFromProvidesSelectionSet, fieldsProvidedDifferently } from '../provides.js';
 import {
   fieldFetchableOnSubschema,
   getNestedProvidesSelectionSet,
@@ -515,10 +515,58 @@ export function partitionSelectionsForSubschema(
     }
   };
 
+  // A field that only some types of an interface provide is planned for each
+  // type, so that the other types load it from its owner.
+  const implementingTypes =
+    originSelectionSet &&
+    gatewaySchema &&
+    isInterfaceType(subschema.transformedSchema.getType(typeName))
+      ? concretesOnSubschema(subschema, typeName, gatewaySchema).map(({ name }) => name)
+      : [];
+  const splitFields =
+    originSelectionSet && gatewaySchema && implementingTypes.length > 1
+      ? fieldsProvidedDifferently(originSelectionSet, implementingTypes, gatewaySchema)
+      : undefined;
+  // Callers can pass the fields of every type at once, and each of these types
+  // reads its own from `providesOrigin`.
+  const inheritedProvided =
+    splitFields?.size && providedFieldNames
+      ? new Set([...providedFieldNames].filter(name => !splitFields.has(name)))
+      : providedFieldNames;
+
   const interfaceFieldsOwnedElsewhere: FieldNode[] = [];
+  const isSplitField = (selection: SelectionNode) =>
+    selection.kind === Kind.FIELD && splitFields?.has(selection.name.value) === true;
   const visit = (selections: readonly SelectionNode[]) => {
+    if (splitFields?.size) {
+      const fields = selections.filter(isSplitField);
+      if (fields.length) {
+        for (const name of implementingTypes) {
+          emitConcretePartitionFragments(
+            available,
+            unavailable,
+            name,
+            undefined,
+            partitionSelectionsForSubschema(
+              subschema,
+              name,
+              selectionSetOf(fields),
+              planCtx,
+              inheritedProvided,
+              providesOrigin,
+              candidates,
+              reservationScope,
+              reservationPath,
+            ),
+          );
+        }
+      }
+    }
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
+        if (isSplitField(selection)) {
+          continue;
+        }
         if (!fetchable(selection.name.value)) {
           // Interface/union field missing on the abstract type but present on a
           // concrete (ProductOffering.name on storefronts lives only on
