@@ -58,7 +58,7 @@
     "json-machete": "^0.98.2",
     "pascal-case": "3.1.2",
     "qs": "^6.17.2",
-    "to-json-schema": "^0.2.5",
+    "to-json-schema": "^0.2.7",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
