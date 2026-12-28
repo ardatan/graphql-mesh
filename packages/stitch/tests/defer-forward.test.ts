@@ -1,8 +1,9 @@
 import { setTimeout } from 'timers/promises';
 import { parse, print } from 'graphql';
+import _ from 'lodash';
 import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { isAsyncIterable } from '@graphql-tools/utils';
+import { isAsyncIterable, type ExecutionResult } from '@graphql-tools/utils';
 import { wrapSchema } from '@graphql-tools/wrap';
 import { stitchSchemas } from '../src/index.js';
 
@@ -444,6 +445,99 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
    * forward path without list noise; connection paths (`assets.edges.<i>.node`)
    * cover list merge + multi-patch hasNext under the reporter shape.
    */
+  describe('selections that are deferred completely', () => {
+    const products = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          name: String
+        }
+        type Query {
+          product: Product
+          productsByIds(ids: [ID!]!): [Product]
+        }
+        type Mutation {
+          updateProduct: Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: () => ({ id: '1', name: 'Bolt' }),
+          productsByIds: (_root, { ids }) => ids.map((id: string) => ({ id, name: 'Bolt' })),
+        },
+        Mutation: { updateProduct: () => ({ id: '1', name: 'Bolt' }) },
+      },
+    });
+    const prices = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          price: Int
+        }
+        type Query {
+          pricesByIds(ids: [ID!]!): [Product]
+        }
+      `,
+      resolvers: {
+        Query: { pricesByIds: (_root, { ids }) => ids.map((id: string) => ({ id, price: 10 })) },
+      },
+    });
+    const merge = (fieldName: string) => ({
+      Product: {
+        selectionSet: '{ id }',
+        fieldName,
+        key: ({ id }: { id: string }) => id,
+        argsFromKeys: (ids: readonly string[]) => ({ ids }),
+      },
+    });
+
+    it.each([
+      ['query', '{ product { ... @defer { name } } }', { product: { name: 'Bolt' } }],
+      [
+        'field of another subgraph',
+        '{ product { ... @defer { price } } }',
+        { product: { price: 10 } },
+      ],
+      [
+        'mutation',
+        'mutation { updateProduct { ... @defer { name } } }',
+        { updateProduct: { name: 'Bolt' } },
+      ],
+      [
+        'mutation with data for the first payload',
+        'mutation { updateProduct { id ... @defer { name } } }',
+        { updateProduct: { id: '1', name: 'Bolt' } },
+      ],
+    ])('%s', async (_name, query, expected) => {
+      const subgraphRequests: string[] = [];
+      const productsExecutor = executorFromSchema(products);
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: products,
+            defer: true,
+            executor: request => {
+              subgraphRequests.push(print(request.document));
+              return productsExecutor(request);
+            },
+            merge: merge('productsByIds'),
+          },
+          { schema: prices, defer: true, merge: merge('pricesByIds') },
+        ],
+      });
+      const result = await normalizedExecutor({ schema, document: parse(query) });
+      const data = {};
+      for await (const value of result as AsyncIterable<ExecutionResult>) {
+        _.merge(data, value.data);
+        for (const { data: patch, path = [] } of value.incremental ?? []) {
+          _.merge(path.length ? _.get(data, path) : data, patch);
+        }
+      }
+      expect(data).toEqual(expected);
+      expect(subgraphRequests).toHaveLength(1);
+    });
+  });
+
   describe('wrapSchema over stitch (merged field under connection path)', () => {
     function buildMergedObjectStitch() {
       const schema1 = makeExecutableSchema({

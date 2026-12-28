@@ -1,8 +1,9 @@
 import { setTimeout } from 'timers/promises';
 import { inspect } from 'util';
-import { parse } from 'graphql';
+import { buildSchema, parse, print, printSchema, type GraphQLSchema } from 'graphql';
 import _ from 'lodash';
-import { normalizedExecutor } from '@graphql-tools/executor';
+import type { SubschemaConfig } from '@graphql-tools/delegate';
+import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { asArray, isAsyncIterable, mergeDeep, type ExecutionResult } from '@graphql-tools/utils';
 import { stitchSchemas } from '../src/index.js';
@@ -623,6 +624,272 @@ describe('Defer/Stream within stitching', () => {
       expect(mergeIncrementalResults(values).data).toMatchObject({
         object: { field1: 'f1', field2: 'f2' },
       });
+    });
+  });
+
+  describe('selections without data for the first payload', () => {
+    const parts = [
+      { id: '1', name: 'Bolt', dims: { w: 1 }, maker: { id: 'm1' } },
+      { id: '2', name: 'Nut', dims: { w: 2 }, maker: { id: 'm2' } },
+    ];
+    const partsSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          part: Part
+          other: Part
+          parts: [Part]
+          missingPart: Part
+          failingPart: Part
+          node: Node
+          item: Item
+          count: Int
+          store: Store
+          partsByIds(ids: [ID!]!): [Part]
+        }
+        type Mutation {
+          touch: Part
+        }
+        type Subscription {
+          touched: Part
+        }
+        interface Node {
+          id: ID!
+          name: String
+        }
+        union Item = Part | Store
+        type Part implements Node {
+          id: ID!
+          name: String
+          nick: String
+          boom: String
+          dims: Dims
+          maker: Maker
+        }
+        type Dims {
+          w: Int
+        }
+        type Maker {
+          id: ID!
+        }
+        type Store {
+          city: String
+          address: Address
+        }
+        type Address {
+          street: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          part: () => parts[0],
+          other: () => parts[1],
+          parts: () => [parts[0], null, parts[1]],
+          failingPart: () => {
+            throw new Error('failing part');
+          },
+          node: () => parts[0],
+          item: () => parts[0],
+          count: () => 2,
+          store: () => ({ city: 'Izmir', address: { street: 'First' } }),
+          partsByIds: (_root, { ids }) => ids.map((id: string) => parts.find(p => p.id === id)),
+        },
+        Mutation: { touch: () => parts[0] },
+        Subscription: {
+          touched: {
+            async *subscribe() {
+              yield { touched: parts[0] };
+            },
+          },
+        },
+        Node: { __resolveType: () => 'Part' },
+        Item: { __resolveType: () => 'Part' },
+        Part: {
+          nick: part => `${part.name}!`,
+          boom: () => {
+            throw new Error('boom');
+          },
+        },
+      },
+    });
+    const pricesSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          pricesByIds(ids: [ID!]!): [Part]
+          makersByIds(ids: [ID!]!): [Maker]
+        }
+        type Part {
+          id: ID!
+          price: Int
+          stock: Int
+        }
+        type Maker {
+          id: ID!
+          title: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          pricesByIds: (_root, { ids }) => ids.map((id: string) => ({ id, price: +id * 10 })),
+          makersByIds: (_root, { ids }) => ids.map((id: string) => ({ id, title: `Title ${id}` })),
+        },
+        Part: {
+          stock: () => {
+            throw new Error('no stock');
+          },
+        },
+      },
+    });
+
+    function createGateway({ batch = false, local = false, keyed = true } = {}) {
+      const requests: string[] = [];
+      const subschema = (schema: GraphQLSchema, keys: Record<string, string>): SubschemaConfig => {
+        const executor = executorFromSchema(schema);
+        return {
+          // Without resolvers, the gateway has to ask the subgraph for each field.
+          schema: local ? schema : buildSchema(printSchema(schema)),
+          batch,
+          executor: request => {
+            requests.push(print(request.document).replace(/\s+/g, ' '));
+            return executor(request);
+          },
+          merge: keyed
+            ? _.mapValues(keys, fieldName => ({
+                selectionSet: '{ id }',
+                fieldName,
+                key: ({ id }) => id,
+                argsFromKeys: ids => ({ ids }),
+              }))
+            : undefined,
+        };
+      };
+      const schema = stitchSchemas({
+        subschemas: [
+          subschema(partsSchema, { Part: 'partsByIds' }),
+          ...(keyed
+            ? [subschema(pricesSchema, { Part: 'pricesByIds', Maker: 'makersByIds' })]
+            : []),
+        ],
+      });
+      return { schema, requests };
+    }
+
+    async function execute(schema: GraphQLSchema, query: string, variableValues?: object) {
+      const result = await normalizedExecutor({ schema, document: parse(query), variableValues });
+      const values: ExecutionResult[] = [];
+      if (isAsyncIterable(result)) {
+        for await (const value of result) {
+          values.push(value as ExecutionResult);
+        }
+      } else {
+        values.push(result);
+      }
+      const first = _.cloneDeep(values[0]!);
+      const { data, errors } = mergeIncrementalResults(values);
+      return { first, data, errors, messages: errors?.map(error => error.message) };
+    }
+
+    const ownFieldQueries = {
+      'root field': '{ part { ... @defer { x: name } } }',
+      'root field with only __typename left': '{ part { __typename ... @defer { name } } }',
+      'one of several root fields': '{ part { ... @defer { name } } other { name } count }',
+      'all root fields': '{ part { ... @defer { name } } other { ... @defer { nick } } }',
+      'several fragments':
+        '{ part { ... @defer(label: "a") { name } ... @defer(label: "b") { nick } } }',
+      'nested fragments': '{ part { ... @defer { name ... @defer { nick } } } }',
+      'object fields': '{ part { ... @defer { dims { w } } } }',
+      'nested object': '{ part { name dims { ... @defer { w } } } }',
+      'nested object of a type without keys':
+        '{ store { city address { ... @defer { street } } } }',
+      list: '{ parts { ... @defer { name } } }',
+      'named fragment': '{ part { ...F @defer } } fragment F on Part { name }',
+      'fragment in a named fragment':
+        '{ part { ...F } } fragment F on Part { ... @defer { name nick } }',
+      'named fragment with and without @defer':
+        '{ part { ...F } other { ...F @defer } } fragment F on Part { name }',
+      interface: '{ node { ... @defer { name } } }',
+      'object type of an interface': '{ node { ... on Part @defer { nick } } }',
+      union: '{ item { ... on Part @defer { name } ... on Store { city } } }',
+      'root fragment': '{ ... @defer { part { ... @defer { name } } } }',
+      mutation: 'mutation { touch { ... @defer { name } } }',
+      subscription: 'subscription { touched { ... @defer { name } } }',
+      'subscription with the key': 'subscription { touched { id ... @defer { name } } }',
+      'null parent': '{ missingPart { ... @defer { name } } }',
+      'failing parent': '{ failingPart { ... @defer { name } } }',
+      'failing field': '{ part { ... @defer { boom name } } }',
+      'root field without the key': '{ part { nick ... @defer { name } } }',
+      'alias named like the key': '{ part { ... @defer { id: name } } }',
+      'skipped fields': '{ part { nick @skip(if: true) ... @defer { name } } }',
+      'streamed list': '{ parts @stream(initialCount: 1) { ... @defer { name } } }',
+    };
+    const otherSubgraphQueries = {
+      'field of another subgraph': '{ part { ... @defer { price } } }',
+      'fields of both subgraphs': '{ parts { ... @defer { name price } } }',
+      'nested object of both subgraphs': '{ part { name maker { ... @defer { title } } } }',
+      'fields of an interface object': '{ node { ... on Part @defer { name price } } }',
+    };
+
+    describe.each([
+      ['type merging', {}],
+      ['type merging with batching', { batch: true }],
+      ['type merging with a local schema', { local: true }],
+      ['a remote schema without type merging', { keyed: false }],
+      ['a local schema without type merging', { keyed: false, local: true }],
+    ])('with %s', (_name, options: Parameters<typeof createGateway>[0] & object) => {
+      const queries =
+        options.keyed === false ? ownFieldQueries : { ...ownFieldQueries, ...otherSubgraphQueries };
+      it.each(Object.entries(queries))('%s', async (_name, query) => {
+        const { schema } = createGateway(options);
+        const { data, messages } = await execute(schema, query);
+        const expected = await execute(schema, query.replace(/@(defer|stream)(\([^)]*\))?/g, ''));
+        expect({ data, messages }).toEqual({ data: expected.data, messages: expected.messages });
+      });
+
+      it.each([true, false])('@defer(if: %s)', async deferred => {
+        const { schema } = createGateway(options);
+        const query = 'query ($if: Boolean!) { part { ... @defer(if: $if) { name } } }';
+        const { first, data } = await execute(schema, query, { if: deferred });
+        expect(first.data).toEqual({ part: deferred ? {} : { name: 'Bolt' } });
+        expect(data).toEqual({ part: { name: 'Bolt' } });
+      });
+    });
+
+    it('selects the key for the first payload and loads the fields later', async () => {
+      const { schema, requests } = createGateway({ batch: true });
+      const { first } = await execute(schema, '{ part { ... @defer { name nick } } }');
+      expect(first).toEqual({ data: { part: {} }, hasNext: true });
+      expect(requests).toEqual([
+        '{ part { __typename id } }',
+        'query ($_v0_ids: [ID!]!, $_v1_ids: [ID!]!) { _v0_partsByIds: partsByIds(ids: $_v0_ids) { name } _v1_partsByIds: partsByIds(ids: $_v1_ids) { nick } }',
+      ]);
+    });
+
+    it('keeps the fields in the first request when there is no key', async () => {
+      const { schema, requests } = createGateway({ keyed: false });
+      const { first } = await execute(schema, '{ store { ... @defer { city } } }');
+      expect(first).toEqual({ data: { store: {} }, hasNext: true });
+      expect(requests).toEqual(['{ store { ... { city } } }']);
+    });
+
+    it.each([
+      ['the same subgraph', '{ part { id ... @defer { boom } } }', 'boom', 'boom'],
+      ['another subgraph', '{ part { id ... @defer { stock } } }', 'no stock', 'stock'],
+    ])('reports errors of fields from %s at their path', async (_name, query, message, field) => {
+      for (const batch of [true, false]) {
+        const { schema } = createGateway({ batch });
+        const { errors } = await execute(schema, query);
+        expect(errors?.map(error => ({ message: error.message, path: error.path }))).toEqual([
+          { message, path: ['part', field] },
+        ]);
+      }
+    });
+
+    it('does not change requests that already have the key', async () => {
+      const { schema, requests } = createGateway();
+      await execute(schema, '{ part { id ... @defer { name } } }');
+      expect(requests).toEqual([
+        '{ part { id } }',
+        'query ($ids: [ID!]!) { partsByIds(ids: $ids) { name } }',
+      ]);
     });
   });
 
