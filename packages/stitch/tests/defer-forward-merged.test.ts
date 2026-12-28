@@ -318,3 +318,44 @@ describe('forwarded @defer with fields of another subschema', () => {
     expect(gateway.requests.parts).toHaveLength(1);
   });
 });
+
+describe('forwarded @stream inside forwarded @defer', () => {
+  it.each([
+    ['initial items', '{ part(id: 1) { id ... @defer { tags @stream(initialCount: 1) } } }'],
+    ['no initial items', '{ part(id: 1) { id ... @defer { tags @stream } } }'],
+    [
+      'more initial items than the list has',
+      '{ part(id: 1) { id ... @defer { tags @stream(initialCount: 9) } } }',
+    ],
+    ['an alias', '{ part(id: 1) { id ... @defer { t: tags @stream(initialCount: 1) } } }'],
+    ['a null list', '{ part(id: 3) { id ... @defer { tags @stream(initialCount: 1) } } }'],
+    ['an empty list', '{ part(id: 3) { id ... @defer { linked @stream { name } } } }'],
+    ['a list of each item', '{ parts { id ... @defer { tags @stream(initialCount: 1) } } }'],
+    [
+      'slow items',
+      '{ part(id: 1) { id ... @defer { linked @stream(initialCount: 1) { name weight } } } }',
+    ],
+    [
+      'a field of another subschema beside the list',
+      '{ part(id: 1) { id ... @defer { price tags @stream(initialCount: 1) } } }',
+    ],
+    [
+      'a fragment in the items',
+      '{ part(id: 1) { id ... @defer { linked @stream { name ... @defer { weight } } } } }',
+    ],
+  ])('%s', async (_name, query) => {
+    const { requests } = await expectSameResultWithoutDirectives(query);
+    expect(requests.parts).toHaveLength(1);
+  });
+
+  it('delivers the first items before the slow ones', async () => {
+    const { payloads } = await expectSameResultWithoutDirectives(
+      '{ part(id: 1) { id ... @defer { linked @stream(initialCount: 1) { name } } } }',
+    );
+    const patches = payloads.flatMap(({ incremental = [] }) => incremental);
+    expect(patches.map(({ data, items }) => data ?? items)).toEqual([
+      { linked: [{ name: 'Nut' }] },
+      [{ name: 'Gear' }],
+    ]);
+  });
+});

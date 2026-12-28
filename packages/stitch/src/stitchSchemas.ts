@@ -456,17 +456,16 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           const responseKey = getStoredResponseKey(info);
           const skipTypeMerging = !isDelegatedOperation(info);
           // Nested @stream under SubschemaConfig.defer: initial payload may
-          // only include initialCount items. Classic DMR yields the rest via
-          // IncrementalReceiver.streamList — must run even when the key is
-          // already present with a partial list.
-          const streamReceiver = getReceiver(parent);
+          // only include initialCount items. Classic DMR yields the rest from the
+          // IncrementalReceiver, so it must run even when the key is already
+          // present with a partial list.
           if (
-            streamReceiver &&
+            getReceiver(parent) &&
             info?.fieldNodes?.some((fn: { directives?: readonly { name: { value: string } }[] }) =>
               fn.directives?.some(d => d.name.value === 'stream'),
             )
           ) {
-            return streamReceiver.streamList(info);
+            return classicDefaultMergedResolver(parent, args, context, info);
           }
           // visitResult / MapLeafValues can materialize deferred keys as
           // own-properties set to `undefined` before patches arrive — treat
