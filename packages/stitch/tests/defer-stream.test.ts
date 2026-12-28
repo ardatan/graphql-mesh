@@ -818,6 +818,8 @@ describe('Defer/Stream within stitching', () => {
       'failing field': '{ part { ... @defer { boom name } } }',
       'root field without the key': '{ part { nick ... @defer { name } } }',
       'alias named like the key': '{ part { ... @defer { id: name } } }',
+      'alias named like the key, beside another field':
+        '{ part { ... @defer { id: name price } } }',
       'skipped fields': '{ part { nick @skip(if: true) ... @defer { name } } }',
       'streamed list': '{ parts @stream(initialCount: 1) { ... @defer { name } } }',
     };
@@ -1055,6 +1057,12 @@ describe('Aliases that take the name of a merge key', () => {
       expect(
         mergeIncrementalResults(await run('{ part { num: label name ... @defer { cost } } }')),
       ).toEqual({ data: { part: { num: 'Label p1', name: 'Name p1', cost: 'Cost p1' } } });
+    });
+
+    it('returns the client field when everything under the field is deferred', async () => {
+      expect(
+        mergeIncrementalResults(await run('{ part { ... @defer { num: name cost } } }')),
+      ).toEqual({ data: { part: { num: 'Name p1', cost: 'Cost p1' } } });
     });
 
     it('returns the client field of streamed items', async () => {
