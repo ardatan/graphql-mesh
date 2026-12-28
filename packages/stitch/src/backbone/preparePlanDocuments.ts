@@ -11,6 +11,7 @@ import {
   type DirectiveNode,
   type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLSchema,
@@ -30,6 +31,11 @@ import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
+import {
+  documentWithReferencedFragments,
+  fragmentFilterCache,
+  fragmentFilterCacheKey,
+} from './referencedFragments.js';
 import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
@@ -314,6 +320,7 @@ export function filterSelectionSetForSubschema(
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
   provided?: ProvidedLeafFilter,
 ): SelectionSetNode {
+  const fragmentMemo = fragmentFilterCache(fragments, schema);
   const type = schema.getType(typeName);
   if (!type) {
     return { kind: Kind.SELECTION_SET, selections: [TYPENAME_FIELD] };
@@ -677,6 +684,48 @@ export function filterSelectionSetForSubschema(
       if (!schema.getType(on)) {
         continue;
       }
+      const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+      // Keep a same-type spread and filter the fragment once. Expanding every
+      // occurrence turns a chain that spreads the next fragment twice into a tree.
+      if (on === typeName) {
+        const memoKey = fragmentFilterCacheKey(sel.name.value, typeName, provided != null);
+        let filteredName = fragmentMemo.get(memoKey);
+        if (filteredName === undefined) {
+          filteredName = `_stitchDoc${fragmentMemo.size}`;
+          fragmentMemo.set(memoKey, filteredName);
+          const filtered = filterSelectionSetForSubschema(
+            frag.selectionSet,
+            on,
+            schema,
+            fragments,
+            fieldNodesByField,
+            provided,
+          );
+          if (!filtered.selections.length) {
+            fragmentMemo.set(memoKey, null);
+            continue;
+          }
+          (fragments as Record<string, FragmentDefinitionNode>)[filteredName] = {
+            kind: Kind.FRAGMENT_DEFINITION,
+            name: { kind: Kind.NAME, value: filteredName },
+            typeCondition: {
+              kind: Kind.NAMED_TYPE,
+              name: { kind: Kind.NAME, value: on },
+            },
+            directives: frag.directives,
+            selectionSet: filtered,
+          };
+        }
+        if (filteredName == null) {
+          continue;
+        }
+        next.push({
+          ...sel,
+          name: { kind: Kind.NAME, value: filteredName },
+          directives: directives.length ? directives : sel.directives,
+        });
+        continue;
+      }
       const filtered = filterSelectionSetForSubschema(
         frag.selectionSet,
         on,
@@ -688,32 +737,15 @@ export function filterSelectionSetForSubschema(
       if (!filtered.selections.length) {
         continue;
       }
-      const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
-      // Same-type spread with no directives: expand in place (avoids rewriting
-      // `...Review` as `... on Review { ... }` under Review). Keep the wrapper
-      // when child fields are independently gated.
-      if (on === typeName && directives.length === 0 && !childFieldsAreGated(filtered)) {
-        for (const s of filtered.selections) {
-          if (s.kind === Kind.FIELD) {
-            if (s.name.value === '__typename') {
-              hasTypename = true;
-            }
-            pushField(s);
-          } else {
-            next.push(s);
-          }
-        }
-      } else {
-        next.push({
-          kind: Kind.INLINE_FRAGMENT,
-          typeCondition: {
-            kind: Kind.NAMED_TYPE,
-            name: { kind: Kind.NAME, value: on },
-          },
-          directives: directives.length ? directives : undefined,
-          selectionSet: filtered,
-        });
-      }
+      next.push({
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: {
+          kind: Kind.NAMED_TYPE,
+          name: { kind: Kind.NAME, value: on },
+        },
+        directives: directives.length ? directives : undefined,
+        selectionSet: filtered,
+      });
     }
   }
   // Concrete object parents already have a known runtime type (typed entity
@@ -1049,7 +1081,7 @@ function preparePlanDocumentsWithOptions(
             );
       return {
         ...root,
-        document: prepared.document,
+        document: documentWithReferencedFragments(prepared.document, fragments),
         variableNames: prepared.variableNames,
         continue: preparedContinue,
       };
@@ -1093,7 +1125,9 @@ function preparePlanDocumentsWithOptions(
         : null;
     return {
       ...root,
-      document: built?.document,
+      document: built?.document
+        ? documentWithReferencedFragments(built.document, fragments)
+        : built?.document,
       variableNames: built?.clientVariableNames,
       mergeVariableName: built?.mergeVariableName,
       continue: preparedContinue,
@@ -1162,7 +1196,9 @@ function preparePlanDocumentsWithOptions(
     return {
       ...root,
       aliases,
-      document: built?.document,
+      document: built?.document
+        ? documentWithReferencedFragments(built.document, fragments)
+        : built?.document,
       variableNames: built?.clientVariableNames,
       mergeVariableName: built?.mergeVariableName,
     };

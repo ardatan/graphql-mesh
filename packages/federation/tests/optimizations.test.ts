@@ -1982,6 +1982,104 @@ describe('nested entities with fields their subgraph does not own', () => {
       expect(result).toEqual({ data: { toy: { reviews: [{ author: { friend } }] } } });
     },
   );
+
+  it('keeps a shared fragment chain small and still reads the nested field', async () => {
+    const depth = 10;
+    const fragments = [];
+    for (let i = 0; i < depth; i++) {
+      fragments.push(`fragment F${i} on User { id ...F${i + 1} ...F${i + 1} }`);
+    }
+    fragments.push(`fragment F${depth} on User { id text }`);
+    const requests: string[] = [];
+    const fetches: string[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: {
+        social: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+              type Query {
+                socialVersion: String
+              }
+              type Toy @key(fields: "id") {
+                id: ID!
+                reviews: [Review!]
+              }
+              type Review @key(fields: "id") {
+                id: ID!
+                author: User
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                text: String
+              }
+            `),
+            resolvers: {
+              Toy: { reviews: () => REVIEWS.filter(review => review.item.id === 't1') },
+              Review: { author: (review: (typeof REVIEWS)[number]) => ({ id: review.author }) },
+              User: { text: ({ id }: { id: string }) => `text of ${id}` },
+            },
+          },
+        ]),
+        catalog: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+              type Query {
+                toy: Toy
+              }
+              type Toy @key(fields: "id") {
+                id: ID!
+              }
+            `),
+            resolvers: { Query: { toy: () => ({ id: 't1' }) } },
+          },
+        ]),
+        accounts: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+              type User @key(fields: "id") {
+                id: ID!
+                friend: User
+              }
+            `),
+            resolvers: {
+              User: { friend: ({ id }: { id: string }) => ({ id: id === 'u1' ? 'u2' : 'u1' }) },
+            },
+          },
+        ]),
+        scores: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              type User @key(fields: "id") {
+                id: ID!
+                score: Int
+              }
+            `),
+            resolvers: { User: { score: ({ id }: { id: string }) => (id === 'u1' ? 1 : 2) } },
+          },
+        ]),
+      },
+      onSubgraphExecute: (name, request) => {
+        fetches.push(name.toLowerCase());
+        requests.push(print(request.document));
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(
+        `query { toy { reviews { author { ...F0 friend { score } } } } }\n${fragments.join('\n')}`,
+      ),
+    });
+    expect(result).toEqual({
+      data: {
+        toy: { reviews: [{ author: { id: 'u2', text: 'text of u2', friend: { score: 1 } } }] },
+      },
+    });
+    expect(fetches).toEqual(expect.arrayContaining(['catalog', 'social', 'accounts', 'scores']));
+    expect(Math.max(...requests.map(request => request.length))).toBeLessThan(4000);
+  });
 });
 
 it('keeps the keys of a nested entity that has several keys', async () => {

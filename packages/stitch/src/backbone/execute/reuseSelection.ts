@@ -4,6 +4,7 @@ import {
   isTypeSubTypeOf as isTypeSubTypeOfImport,
   type GraphQLSchema,
 } from 'graphql';
+import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
 import type { StitchReuseNode, StitchReuseSelection } from '../types.js';
 import { copySharedValue as copySharedValueImport } from './sharedResults.js';
 
@@ -12,13 +13,32 @@ const isInterfaceType = isInterfaceTypeImport;
 const isObjectType = isObjectTypeImport;
 const isTypeSubTypeOf = isTypeSubTypeOfImport;
 const copySharedValue = copySharedValueImport;
+const isDangerousObjectKey = isDangerousObjectKeyImport;
+
+function ownValue(record: Record<string, any>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+/** Write a response key without letting `__proto__` replace the object's prototype. */
+function setOwn(record: Record<string, any>, key: string, value: unknown): void {
+  if (isDangerousObjectKey(key)) {
+    Object.defineProperty(record, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    return;
+  }
+  record[key] = value;
+}
 
 function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
   if (!keys.length) {
     return false;
   }
   for (const key of keys) {
-    if (value[key] === undefined) {
+    if (ownValue(value, key) === undefined) {
       return false;
     }
   }
@@ -73,13 +93,13 @@ function satisfiedDeep(
         return false;
       }
       sawApplicableSelection = true;
-      if (value[node.key] === undefined) {
+      if (ownValue(value, node.key) === undefined) {
         return false;
       }
       if (node.children == null) {
         continue;
       }
-      const child = value[node.key];
+      const child = ownValue(value, node.key);
       if (child == null) {
         continue;
       }
@@ -161,8 +181,8 @@ export function copyReuseSelection(
 ): void {
   if (execution.leafOnly) {
     for (const key of execution.topKeys) {
-      if (parent[key] === undefined && cached[key] !== undefined) {
-        parent[key] = cached[key];
+      if (ownValue(parent, key) === undefined && ownValue(cached, key) !== undefined) {
+        setOwn(parent, key, cached[key]);
       }
     }
     if (cached.__typename != null && parent.__typename == null) {
@@ -188,16 +208,20 @@ function copyNodes(
       continue;
     }
     if (node.kind === 'field') {
-      if (node.args || cached[node.key] === undefined) {
+      if (node.args || ownValue(cached, node.key) === undefined) {
         continue;
       }
       if (node.children) {
-        if (parent[node.key] === undefined) {
-          parent[node.key] = copyNested ? copySharedValue(cached[node.key]) : cached[node.key];
+        if (ownValue(parent, node.key) === undefined) {
+          setOwn(
+            parent,
+            node.key,
+            copyNested ? copySharedValue(cached[node.key]) : cached[node.key],
+          );
           continue;
         }
-        const pv = parent[node.key];
-        const cv = cached[node.key];
+        const pv = ownValue(parent, node.key);
+        const cv = ownValue(cached, node.key);
         if (
           pv != null &&
           typeof pv === 'object' &&
@@ -221,8 +245,8 @@ function copyNodes(
             }
           }
         }
-      } else if (parent[node.key] === undefined) {
-        parent[node.key] = cached[node.key];
+      } else if (ownValue(parent, node.key) === undefined) {
+        setOwn(parent, node.key, cached[node.key]);
       }
       continue;
     }

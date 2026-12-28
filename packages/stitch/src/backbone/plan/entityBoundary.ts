@@ -12,6 +12,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { entityTypeIsSelfRecursive } from './optimize/batchShape.js';
+import { ownedFragmentSpread } from './ownedFragments.js';
 import { fieldAvailableOnSubschema, isEntityBoundaryType } from './ownership.js';
 import { fieldNamesFromProvidesSelectionSet, providesTypeConditionMatches } from './provides.js';
 import { planFieldNodesByField } from './resolveTo/deps.js';
@@ -470,22 +471,6 @@ function providedBelow(
   return below.length ? selectionSetOf(below) : undefined;
 }
 
-function inlineFragmentSpread(
-  selection: SelectionNode,
-  fragments: PlanCtx['fragments'],
-): SelectionNode {
-  const fragment =
-    selection.kind === Kind.FRAGMENT_SPREAD ? fragments[selection.name.value] : undefined;
-  return fragment
-    ? {
-        kind: Kind.INLINE_FRAGMENT,
-        typeCondition: fragment.typeCondition,
-        directives: selection.directives,
-        selectionSet: fragment.selectionSet,
-      }
-    : selection;
-}
-
 /**
  * For entity Fetches: under nested merged / abstract entity-boundary return
  * types, keep only `__typename`, merge keys, and non-computed fields local to
@@ -557,8 +542,33 @@ export function shallowMergedNestedSelections(
   const next: SelectionNode[] = [];
   const foreignFieldDeps: FieldNode[] = [];
   for (const selection of selectionSet.selections) {
-    // The fields inside a named fragment need the same checks.
-    const sel = checksOwnership ? inlineFragmentSpread(selection, planCtx.fragments) : selection;
+    // The fields inside a named fragment need the same checks. Keep the spread
+    // and filter the fragment once, so a shared fragment chain stays shared.
+    if (checksOwnership && selection.kind === Kind.FRAGMENT_SPREAD) {
+      const kept = ownedFragmentSpread(
+        selection,
+        subschema,
+        parentTypeName,
+        planCtx,
+        path,
+        provided,
+        (fragmentSelection, fragmentType) =>
+          shallowMergedNestedSelections(
+            fragmentSelection,
+            subschema,
+            fragmentType,
+            planCtx,
+            stripComputedLeaves,
+            path,
+            fragmentType === parentTypeName ? provided : undefined,
+          ),
+      );
+      if (kept) {
+        next.push(kept);
+      }
+      continue;
+    }
+    const sel = selection;
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       const cond = sel.typeCondition?.name.value ?? parentTypeName;
       next.push({

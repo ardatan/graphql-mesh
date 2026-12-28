@@ -85,6 +85,28 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
 } {
   const distinct = [...new Set(cacheKeyFns)];
   const cacheKeyFnByKey = new WeakMap<object, CacheKeyFn>();
+  // DataLoader compares symbol and object cache keys by identity. Encoding a
+  // symbol as its description, or an object by its fields, makes two keys equal
+  // when the loader would keep them apart.
+  const objectTokens = new WeakMap<object, string>();
+  const symbolTokens = new Map<symbol, string>();
+  let nextToken = 0;
+  const identityToken = (value: object | symbol): string => {
+    if (typeof value === 'symbol') {
+      let token = symbolTokens.get(value);
+      if (token == null) {
+        token = `i${++nextToken}`;
+        symbolTokens.set(value, token);
+      }
+      return token;
+    }
+    let token = objectTokens.get(value);
+    if (token == null) {
+      token = `i${++nextToken}`;
+      objectTokens.set(value, token);
+    }
+    return token;
+  };
   return {
     rememberKey(key, cacheKeyFn) {
       if (cacheKeyFn == null) {
@@ -104,8 +126,8 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
       }
       const cacheKey = own(key);
       const encoded =
-        typeof cacheKey === 'object' && cacheKey !== null
-          ? getRepresentationIdentity(cacheKey)
+        (typeof cacheKey === 'object' && cacheKey !== null) || typeof cacheKey === 'symbol'
+          ? identityToken(cacheKey)
           : `${typeof cacheKey}:${String(cacheKey)}`;
       return `${distinct.indexOf(own)}:${encoded.length}:${encoded}${identity}`;
     },

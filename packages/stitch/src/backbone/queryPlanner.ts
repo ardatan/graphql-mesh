@@ -107,7 +107,10 @@ export function buildQueryPlan(
     // Node Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
-    plan.fragments = fragments;
+    // Planning may add filtered fragment definitions. Execute and projection
+    // must still find a spread that points at one of those definitions.
+    plan.fragments =
+      planCtx.fragments === fragments ? fragments : { ...fragments, ...planCtx.fragments };
     // Client operation is the source of truth for the dual-bag fast path.
     plan.hasClientVariables = hasClientVariables;
     if (!hasClientVariables) {

@@ -14,7 +14,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
-import type { StitchingInfo } from '@graphql-tools/delegate';
+import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { isLocalField } from '../../localFields.js';
 import { markPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
@@ -66,6 +66,16 @@ export type PlanCtx = {
   executeOperation?: OperationDefinitionNode;
   /** Client fragments paired with {@link executeOperation}. */
   executeFragments?: Record<string, FragmentDefinitionNode>;
+  /**
+   * Filtered copies of named fragments, one per ownership context. Planning
+   * fills this while it keeps fragment spreads instead of expanding them.
+   */
+  ownedFragments?: {
+    subschemaIds: WeakMap<Subschema, number>;
+    nextSubschema: number;
+    nextName: number;
+    memo: Map<string, string | null>;
+  };
   /**
    * Per-plan overlay for inferred `@resolveTo` key / requiredSelectionSet deps
    * and conflict aliases. Must not mutate shared `stitchingInfo.fieldNodesByField`

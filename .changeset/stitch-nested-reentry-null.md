@@ -33,3 +33,11 @@ For `{ first { book { stock(n: 1) } } all { book { stock } } }`, where `first` a
 same shop, both places returned the same `stock`. They shared one `book` object, so the value fetched
 for one place replaced the value of the other. Each place now gets its own copy when other fields are
 fetched below them.
+
+A nested entity that selects a chain of named fragments keeps those fragments shared. Planning no
+longer copies every spread into the selection, so a chain that spreads the next fragment twice stays
+linear. Fields inside those fragments are still left out when the subgraph does not return them.
+
+When entry points share a batch and a `cacheKeyFn` returns a symbol or an object, two different
+results stay different even if they print the same way. Copying a reused field named `__proto__`
+keeps it as an own property of that result.
