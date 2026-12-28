@@ -1,4 +1,4 @@
-import { buildSchema, Kind, parse, print } from 'graphql';
+import { buildSchema, parse, print } from 'graphql';
 import { type DelegationContext } from '@graphql-tools/delegate';
 import { bookingSchema, propertySchema } from '@internal/testing/fixtures/schemas';
 import { finalizeGatewayRequest } from '../src/finalizeGatewayRequest.js';
@@ -463,49 +463,89 @@ describe('finalizeGatewayRequest', () => {
 
     // The schema of the subgraph below has no `name` or `description`, so only
     // the injected copies of them reach the request.
-    test.each([
-      {
-        case: 'keeps the later one when the earlier one can be skipped',
-        query: '{ entity { id name @skip(if: true) } entity { id name } }',
-        injected: 'name @skip(if: true) name',
-      },
-      {
-        case: 'keeps the condition of the parent field',
-        query: '{ entity @skip(if: true) { id name } entity { id description } }',
-        injected: '... @skip(if: true) { name } description',
-      },
-      {
-        case: 'keeps the condition of a fragment around the parent field',
-        query: '{ ... @include(if: false) { entity { id name } } entity { id description } }',
-        injected: 'description',
-      },
-      {
-        case: 'keeps every condition of the parent field',
-        query: '{ entity @skip(if: true) @include(if: true) { id name } entity { id name } }',
-        injected: '... @skip(if: true) { ... @include(if: true) { name } } name',
-      },
-      {
-        case: 'keeps both when only their sub-selections differ',
-        query: '{ entity { id owner { name } } entity { owner { nick } } }',
-        injected: 'owner { name } owner { nick }',
-        provides: '{ owner { name nick } }',
-      },
-      {
-        case: 'injects a field once when nothing differs',
-        query: '{ entity { id name } entity { id name } }',
-        injected: 'name',
-      },
-    ])('when the parent field is selected twice, $case', ({ query, injected, provides }) => {
+    function finalizeForEntitySubgraph(query: string, provides?: string) {
       const { makeContext } = buildEntityScenario(provides);
       const context = {
         ...makeContext(),
         targetSchema: buildSchema('type Query { entity: Entity } type Entity { id: ID! }'),
       } as DelegationContext;
-      const { document } = finalizeGatewayRequest({ document: parse(query) }, context, () => {});
-      const [operation] = document.definitions;
-      const last =
-        operation?.kind === Kind.OPERATION_DEFINITION && operation.selectionSet.selections.at(-1);
-      expect(last && print(last).replace(/\s+/g, ' ')).toBe(`entity { ${injected} id }`);
+      return finalizeGatewayRequest({ document: parse(query) }, context, () => {}).document;
+    }
+
+    test.each([
+      {
+        case: 'keeps the later one when the earlier one can be skipped',
+        query: '{ entity { id name @skip(if: true) } entity { id name } }',
+        expected: '{ entity { name @skip(if: true) name id } entity { id } }',
+      },
+      {
+        case: 'keeps the condition of the parent field',
+        query: '{ entity @skip(if: true) { id name } entity { id description } }',
+        expected: '{ entity @skip(if: true) { name id } entity { description id } }',
+      },
+      {
+        case: 'keeps the condition of a fragment around the parent field',
+        query: '{ ... @include(if: false) { entity { id name } } entity { id description } }',
+        expected: '{ ... @include(if: false) { entity { name id } } entity { description id } }',
+      },
+      {
+        case: 'keeps every condition of the parent field',
+        query: '{ entity @skip(if: true) @include(if: true) { id name } entity { id name } }',
+        expected: '{ entity @skip(if: true) @include(if: true) { name id } entity { name id } }',
+      },
+      {
+        case: 'moves the fields of a removed parent under its conditions',
+        query: '{ entity @skip(if: true) @include(if: true) { name } entity { id description } }',
+        expected:
+          '{ entity { description ... @skip(if: true) { ... @include(if: true) { name } } id } }',
+      },
+      {
+        case: 'moves the fields of a removed parent to the one with fewer conditions',
+        query:
+          '{ entity { name } entity @skip(if: true) { id description } entity @skip(if: true) @include(if: true) { id } }',
+        expected:
+          '{ entity @skip(if: true) { description name id } entity @skip(if: true) @include(if: true) { id } }',
+      },
+      {
+        case: 'keeps both when only their sub-selections differ',
+        query: '{ entity { id owner { name } } entity { owner { nick } } }',
+        expected: '{ entity { owner { name } owner { nick } id } }',
+        provides: '{ owner { name nick } }',
+      },
+      {
+        case: 'injects a field once when nothing differs',
+        query: '{ entity { id name } entity { id name } }',
+        expected: '{ entity { name id } entity { id } }',
+      },
+    ])('when the parent field is selected twice, $case', ({ query, expected, provides }) => {
+      expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
+    });
+
+    test.each([
+      { case: 'without conditions', entity: (i: number) => `entity { id n${i}: name }` },
+      {
+        case: 'under the same condition',
+        entity: (i: number) => `entity @include(if: true) { id n${i}: name }`,
+      },
+      {
+        case: 'under the same condition, and once without it',
+        entity: (i: number) => `entity ${i ? '@include(if: true)' : ''} { id n${i}: name }`,
+      },
+      {
+        case: 'under different conditions',
+        entity: (i: number) => `entity @include(if: $v${i}) { id n${i}: name }`,
+      },
+      {
+        case: 'under different conditions, and only one parent is left',
+        entity: (i: number) => `entity ${i ? `@include(if: $v${i}) {` : '{ id'} n${i}: name }`,
+      },
+    ])('sends each provided field once when its parent is selected often, $case', ({ entity }) => {
+      const indexes = Array.from({ length: 50 }, (_, i) => i);
+      const variables = indexes.map(i => `$v${i}: Boolean = true`);
+      const document = finalizeForEntitySubgraph(
+        `query (${variables}) { ${indexes.map(entity).join(' ')} }`,
+      );
+      expect(print(document).match(/\bname\b/g)).toHaveLength(indexes.length);
     });
 
     // When two concrete implementations of an interface declare the same
