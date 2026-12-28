@@ -128,6 +128,18 @@ describe('a field selected again with other nested fields', () => {
       fetches: nested,
     },
     {
+      name: 'twice on an interface',
+      query: '{ me { item { reviews { id } reviews { author { name } } } } }',
+      data: { me: { item: { reviews: [both] } } },
+      fetches: nested,
+    },
+    {
+      name: 'three times on an interface below a root field',
+      query: '{ item { reviews { id } reviews { author { id } } reviews { author { name } } } }',
+      data: { item: { reviews: [{ id: 'r1', author: { id: 'u2', name: 'name of u2' } }] } },
+      fetches: ['social', 'accounts'],
+    },
+    {
       name: 'below a root field',
       query: '{ item { reviews { id } ... on Book { reviews { author { name } } } } }',
       data: { item: { reviews: [both] } },
@@ -161,6 +173,32 @@ describe('a field selected again with other nested fields', () => {
     expect(included.result).toEqual({ data: { me: { item: { reviews: [both] } } } });
     const excluded = await run(query, { on: false });
     expect(excluded.result).toEqual({ data: { me: { item: { reviews: [{ id: 'r1' }] } } } });
+  });
+
+  it.each([
+    'reviews @include(if: $id) { id } reviews @include(if: $name) { author { name } }',
+    'reviews @include(if: $name) { author { name } } reviews @include(if: $id) { id }',
+  ])('returns the same data for every value of the conditions: %s', async selections => {
+    const query = `query ($id: Boolean!, $name: Boolean!) { me { item { __typename ${selections} } } }`;
+    for (const variables of [
+      { id: true, name: true },
+      { id: true, name: false },
+      { id: false, name: true },
+      { id: false, name: false },
+    ]) {
+      const review = { ...(variables.id && { id: 'r1' }), ...(variables.name && name) };
+      const { result } = await run(query, variables);
+      expect(result).toEqual({
+        data: {
+          me: {
+            item: {
+              __typename: 'Book',
+              ...((variables.id || variables.name) && { reviews: [review] }),
+            },
+          },
+        },
+      });
+    }
   });
 
   it('waits for a field that `@requires` needs', async () => {
