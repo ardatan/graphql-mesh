@@ -4,7 +4,14 @@ import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor'
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { stitchSchemas } from '../../../../src/stitchSchemas.js';
 
-export type Target = { field: string; needs?: string; reads?: string; batched?: boolean };
+export type Target = {
+  field: string;
+  needs?: string;
+  reads?: string;
+  batched?: boolean;
+  /** Put the field on the `author` of each item instead of on the item. */
+  author?: boolean;
+};
 
 /** `social` returns the items. Each target has one interface field that needs `needs`. */
 export function gateway({
@@ -41,6 +48,7 @@ export function gateway({
     kind: type.toLowerCase(),
     rank: 7,
     maker: {},
+    author: { id: `a-${id}` },
   });
   const itemType = (type: string) => /* GraphQL */ `
     type ${prefix}${type} implements ${prefix}Item {
@@ -49,6 +57,7 @@ export function gateway({
       rank: Int
       price(currency: Int): Int
       maker: Maker
+      author: Author
     }
   `;
   const price = { price: (parent: unknown, { currency }: { currency: number }) => currency };
@@ -65,6 +74,10 @@ export function gateway({
         id: ID!
         item: ${prefix}Item
       }
+      type Author {
+        id: ID!
+        price(currency: Int): Int
+      }
       type Maker {
         score(currency: Int): Int
         name: String
@@ -73,6 +86,7 @@ export function gateway({
         ${key}: ID!
         kind: String
         rank: Int
+        author: Author
       }
       ${itemType('Book')}
       ${itemType('Toy')}
@@ -83,6 +97,7 @@ export function gateway({
         user: () => ({ id: 'u1', item: item('Book', 'b1') }),
       },
       Maker: { score: price.price },
+      Author: price,
       [prefix + 'Book']: price,
       [prefix + 'Toy']: price,
     },
@@ -99,9 +114,21 @@ export function gateway({
     resolvers: { Query: { me: () => ({ id: 'u1' }) } },
   });
 
-  const targetOf = ({ field, needs, reads = 'price', batched }: Target) => {
+  const targetOf = ({ field, needs, reads = 'price', batched, author }: Target) => {
+    const names = author ? ['author'] : ['book', 'toy'];
     const schema = makeExecutableSchema({
-      typeDefs: /* GraphQL */ `
+      typeDefs: author
+        ? /* GraphQL */ `
+            type Query {
+              author(id: ID!, value: Int): Author
+              authors(ids: [ID!]!, values: [Int]!): [Author]
+            }
+            type Author {
+              id: ID!
+              ${field}: String
+            }
+          `
+        : /* GraphQL */ `
         type Query {
           book(id: ID!, value: Int): Book
           toy(id: ID!, value: Int): Toy
@@ -123,7 +150,7 @@ export function gateway({
       `,
       resolvers: {
         Query: Object.fromEntries(
-          ['book', 'toy'].flatMap(name => {
+          names.flatMap(name => {
             const one = (id: string, value?: number) => ({
               id,
               [field]: needs ? `${field} ${id} ${value}` : `${field} ${id}`,
@@ -161,7 +188,7 @@ export function gateway({
     return {
       schema,
       executor: executorOf(field, schema),
-      merge: { Book: merge('book'), Toy: merge('toy') },
+      merge: author ? { Author: merge('author') } : { Book: merge('book'), Toy: merge('toy') },
     };
   };
 

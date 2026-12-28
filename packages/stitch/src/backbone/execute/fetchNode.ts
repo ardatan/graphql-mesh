@@ -35,7 +35,7 @@ import {
   filterVariableDefinitions,
 } from '../plan/selection/usedVariables.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
-import { parentWithStitchKeysAsFields, remapsAtGatewayPath } from '../stitchKeyAlias.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
@@ -44,6 +44,7 @@ import {
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
 import { executeDelegatedDocument } from './delegateDocument.js';
+import { remapsAtGatewayPath } from './dependencyRemaps.js';
 import {
   collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
   collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
@@ -1170,19 +1171,13 @@ export function executeFetchNode(
   const groups = new Map<string, ParentWithGatewayPath[]>();
   const unhashed: ParentWithGatewayPath[] = [];
   for (const pp of parentsWithPaths) {
-    const remaps = remapsAtGatewayPath(
-      node.dependencyRemaps,
-      node.dependencyRemapsByType,
-      node.dependencyRemapsByPath,
-      pp.gatewayPath,
-      typeof pp.parent?.__typename === 'string' ? pp.parent.__typename : undefined,
-    );
+    const remaps = remapsAtGatewayPath(node, ctx.data, pp.gatewayPath);
     let hash = representationHash(
       remaps ? parentWithStitchKeysAsFields(pp.parent, remaps) : pp.parent,
       nodeSubschema,
       node.entityTypeName!,
     );
-    if (hash && node.dependencyRemapsByPath) {
+    if (hash && node.dependencyRemapsByScope) {
       hash += JSON.stringify(remaps ?? null);
     }
     if (!hash) {
@@ -1199,13 +1194,7 @@ export function executeFetchNode(
 
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
     const keyFields = node.mergeKeyNames;
-    const remaps = remapsAtGatewayPath(
-      node.dependencyRemaps,
-      node.dependencyRemapsByType,
-      node.dependencyRemapsByPath,
-      primary.gatewayPath,
-      typeof primary.parent?.__typename === 'string' ? primary.parent.__typename : undefined,
-    );
+    const remaps = remapsAtGatewayPath(node, ctx.data, primary.gatewayPath);
     const keyedParent = parentWithStitchKeysAsFields(primary.parent, remaps);
     const checkedParent = remaps ? keyedParent : primary.parent;
     // Explicit null-keys from a prior node: skip without SATISFIABILITY_ERROR.

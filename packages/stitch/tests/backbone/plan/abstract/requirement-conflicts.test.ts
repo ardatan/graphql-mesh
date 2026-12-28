@@ -172,4 +172,66 @@ describe('requirements of interface fields that share response names', () => {
       });
     },
   );
+
+  describe.each([false, true])('below a fragment on an ancestor (batched: %s)', batched => {
+    const run = gateway({
+      targets: [{ field: 'title', needs: 'price(currency: 1)', batched, author: true }],
+    });
+    const book = '... on Book { author { price(currency: 3) title } }';
+
+    it('reads the isolated requirement of the nested entity', async () => {
+      const { result } = await run(`{ user(id: "u1") { item { ${book} } } }`);
+      expect(result).toEqual({
+        data: { user: { item: { author: { price: 3, title: 'title a-b1 1' } } } },
+      });
+      const below = await run(`{ reviews { item { ${book} } } }`);
+      expect(below.result).toEqual({
+        data: {
+          reviews: [{ item: { author: { price: 3, title: 'title a-b1 1' } } }, { item: {} }],
+        },
+      });
+    });
+
+    it('reads the alias that each ancestor type uses', async () => {
+      const toy = '... on Toy { author { __mesh_rss_price: price(currency: 4) title } }';
+      const { result } = await run(`{ reviews { item { ${book} ${toy} } } }`);
+      expect(result).toEqual({
+        data: {
+          reviews: [
+            { item: { author: { price: 3, title: 'title a-b1 1' } } },
+            { item: { author: { __mesh_rss_price: 4, title: 'title a-t1 1' } } },
+          ],
+        },
+      });
+    });
+
+    it('leaves the requirement alone where the ancestor type did not isolate it', async () => {
+      const { result } = await run(`{
+        reviews { item { ...ToyFields ${book} } }
+      } fragment ToyFields on Toy { author { price(currency: 1) title } }`);
+      expect(result).toEqual({
+        data: {
+          reviews: [
+            { item: { author: { price: 3, title: 'title a-b1 1' } } },
+            { item: { author: { price: 1, title: 'title a-t1 1' } } },
+          ],
+        },
+      });
+    });
+
+    it('tells ancestor types apart when the client aliases __typename', async () => {
+      const toy = '... on Toy { author { __mesh_rss_price: price(currency: 4) title } }';
+      const { result } = await run(`{ reviews { item { __typename: id ${book} ${toy} } } }`);
+      expect(result).toEqual({
+        data: {
+          reviews: [
+            { item: { __typename: 'b1', author: { price: 3, title: 'title a-b1 1' } } },
+            {
+              item: { __typename: 't1', author: { __mesh_rss_price: 4, title: 'title a-t1 1' } },
+            },
+          ],
+        },
+      });
+    });
+  });
 });

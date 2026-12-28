@@ -738,7 +738,7 @@ function runEntityFetch(
 ): MaybePromise<void> {
   if (!node.entityTypeName || !node.flattenPaths?.length) return;
   // Lean collect has no gateway paths, so a per-path remap stays on the classic fetch.
-  if (node.dependencyRemapsByPath || node.dependencyRemapsByType) {
+  if (node.dependencyRemapsByScope) {
     return executeFetchNode(node, ctx);
   }
   // Fuse collect + reuseFrom filter (one pass).
@@ -947,7 +947,7 @@ function runBatchFetch(
   producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.document || !node.aliases.length) return;
-  if (node.aliases.some(alias => alias.dependencyRemapsByPath || alias.dependencyRemapsByType)) {
+  if (node.aliases.some(alias => alias.dependencyRemapsByScope)) {
     return executeBatchFetchNode(node, ctx);
   }
   const allKeys: any[] = [];

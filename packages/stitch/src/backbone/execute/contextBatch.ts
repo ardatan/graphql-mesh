@@ -14,7 +14,7 @@ import {
   stableStringifyContext,
 } from '../contextArguments.js';
 import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
-import { parentWithStitchKeysAsFields, remapsAtGatewayPath } from '../stitchKeyAlias.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
@@ -24,6 +24,7 @@ import type {
 } from '../types.js';
 import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
 import { fillContextAliasedDocument } from './contextAlias.js';
+import { remapsAtGatewayPath } from './dependencyRemaps.js';
 import {
   collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
   forkEntityAtGatewayPath as forkEntityAtGatewayPathImport,
@@ -328,13 +329,7 @@ export function tryExecuteEntitiesBatchWithContext(
     const identityToIndex = new Map<string, number>();
     for (let i = 0; i < group.length; i++) {
       const entity = group[i]!.entity;
-      const remaps = remapsAtGatewayPath(
-        node.dependencyRemaps,
-        node.dependencyRemapsByType,
-        node.dependencyRemapsByPath,
-        group[i]!.gatewayPath,
-        typeof entity?.__typename === 'string' ? entity.__typename : undefined,
-      );
+      const remaps = remapsAtGatewayPath(node, ctx.data, group[i]!.gatewayPath);
       const key = entry.key(remaps ? parentWithStitchKeysAsFields(entity, remaps) : entity);
       if (key == null) {
         parentKeyIndex[i] = -1;

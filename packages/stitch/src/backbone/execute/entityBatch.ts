@@ -121,7 +121,7 @@ export function tryExecuteEntitiesBatch(
     return undefined;
   }
   // One representation list cannot apply a different remap to each path.
-  if (node.dependencyRemapsByPath || node.dependencyRemapsByType) {
+  if (node.dependencyRemapsByScope) {
     return undefined;
   }
 
