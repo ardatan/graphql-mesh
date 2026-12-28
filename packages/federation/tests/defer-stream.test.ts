@@ -695,6 +695,50 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
       },
     });
   });
+
+  it('forwards a deferred field to its subgraph and loads one with @requires beside it', async () => {
+    const queries: Record<string, string[]> = { menus: [], kitchen: [] };
+    await using stack = new AsyncDisposableStack();
+    const forwardedSchema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        const name = subschemaConfig.name.toLowerCase();
+        const server = name === 'kitchen' ? kitchenServer : menusServer;
+        subschemaConfig.defer = name === 'menus';
+        subschemaConfig.executor = stack.use(
+          buildHTTPExecutor({
+            endpoint: 'http://localhost:4003/graphql',
+            fetch(url, init) {
+              queries[name]!.push(String(init?.body));
+              return server.fetch(url, init);
+            },
+          }),
+        );
+      },
+    });
+    const result = await normalizedExecutor({
+      schema: forwardedSchema,
+      document: parse('{ menuItems { id ... @defer { name prepSequence { id } } } }'),
+    });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(values[0]).toEqual({ data: { menuItems: [{ id: '1' }, { id: '2' }] }, hasNext: true });
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: {
+        menuItems: [
+          { id: '1', name: 'Item 1', prepSequence: { id: 'seq-p1' } },
+          { id: '2', name: 'Item 2', prepSequence: { id: 'seq-p2' } },
+        ],
+      },
+    });
+    expect(queries).toEqual({
+      menus: [expect.stringMatching(/@defer\s*\{\s*name/)],
+      kitchen: [expect.stringContaining('prepSequence')],
+    });
+  });
 });
 
 describe('Defer/Stream - scalar streaming via HTTP', () => {

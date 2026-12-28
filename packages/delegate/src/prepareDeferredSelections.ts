@@ -327,9 +327,7 @@ export function prepareDeferredSelections(
         needsSourceKey = true;
         continue;
       }
-      for (const node of stitchingInfo?.fieldNodesByField[objectType.name]?.[fieldName] ?? []) {
-        dependencies.add(node);
-      }
+      addFieldDependencies(objectType, fieldName, dependencies);
       const dynamicSelectionSets =
         stitchingInfo?.dynamicSelectionSetsByField[objectType.name]?.[fieldName];
       for (const getSelectionSet of dynamicSelectionSets ?? []) {
@@ -380,6 +378,23 @@ export function prepareDeferredSelections(
       missing.push(node);
     }
     return missing;
+  }
+
+  /** A key of another subschema can itself need a key that this subschema has. */
+  function addFieldDependencies(
+    objectType: GraphQLObjectType,
+    fieldName: string,
+    dependencies: Set<SelectionNode>,
+  ): void {
+    for (const node of stitchingInfo?.fieldNodesByField[objectType.name]?.[fieldName] ?? []) {
+      if (dependencies.has(node)) {
+        continue;
+      }
+      dependencies.add(node);
+      if (!objectType.getFields()[node.name.value]) {
+        addFieldDependencies(objectType, node.name.value, dependencies);
+      }
+    }
   }
 
   /** Keys the gateway can use to load more fields of this type from the same subschema. */
