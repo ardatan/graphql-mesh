@@ -23,6 +23,7 @@ import { stampIslandIntrospectionDocuments } from '../island/introspection.js';
 import { flattenAndCoalescePlanNodes } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
+import { combineIndependentFetches } from '../optimize/combineFetches.js';
 import { dropRedundantSamePathKeyDeps } from '../optimize/dropRedundantKeyDeps.js';
 import { elideCoveredEntityFetches } from '../optimize/elideCoveredEntityFetches.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
@@ -330,6 +331,9 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     // Drop entity Fetches already covered by an earlier BatchFetch selection
     // along a nested path (reuse-only trailing hops such as REVIEWS@User).
     stages.push(elideCoveredEntityFetches);
+    // Same subgraph, different dependencies: combine when nothing starts later.
+    // After the split and the elision, so it neither undoes nor hides them.
+    stages.push(combineIndependentFetches);
   }
   stages.push(
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn
@@ -363,7 +367,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
   );
 
   const root = stages.reduce<PlanDraftNode>((node, stage) => stage(node, planCtx), rootRaw);
-  const plan = compileQueryPlanExecution(root);
+  const plan = compileQueryPlanExecution(root, planCtx);
   const operation = stampOperation(planCtx);
   const hasClientVariables = (operation.variableDefinitions?.length ?? 0) > 0;
   return {

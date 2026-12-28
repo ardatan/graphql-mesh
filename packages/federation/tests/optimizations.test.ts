@@ -3,7 +3,7 @@ import { kebabCase } from 'lodash';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import { buildQueryPlan } from '@graphql-tools/stitch';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '@graphql-tools/stitch';
 import type { ExecutionRequest, Executor } from '@graphql-tools/utils';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { getServiceInputs, getSupergraph } from './fixtures/gateway/supergraph';
@@ -2280,5 +2280,361 @@ it('keeps the keys of a nested entity that has several keys', async () => {
     data: {
       product: { reviews: [{ author: { name: 'name 1' } }, { author: { name: 'name 2' } }] },
     },
+  });
+});
+
+describe('entity fetches to one subgraph that wait for different fetches', () => {
+  const subgraph = (typeDefs: string, resolvers: Record<string, any>) =>
+    buildSubgraphSchema([{ typeDefs: parse(typeDefs), resolvers }]);
+  const localSchemas = {
+    social: subgraph(
+      /* GraphQL */ `
+        type Query {
+          me: User
+        }
+        type User @key(fields: "id") {
+          id: ID!
+          reviews: [Review]
+        }
+        type Review {
+          book: Book
+        }
+        type Book @key(fields: "id") {
+          id: ID!
+        }
+      `,
+      {
+        Query: { me: () => ({ id: 'u1' }) },
+        User: { reviews: () => [{ book: { id: 'b1' } }, { book: { id: 'b2' } }] },
+      },
+    ),
+    accounts: subgraph(
+      /* GraphQL */ `
+        type User @key(fields: "id") {
+          id: ID!
+          employer: Company!
+          formerEmployer: Company
+        }
+        type Company @key(fields: "id") {
+          id: ID!
+        }
+      `,
+      { User: { employer: () => ({ id: 'c1' }), formerEmployer: () => null } },
+    ),
+    catalog: subgraph(
+      /* GraphQL */ `
+        type Book @key(fields: "id") {
+          id: ID!
+          isbn: String
+        }
+        type Company @key(fields: "id") {
+          id: ID!
+          brand: String
+        }
+      `,
+      {
+        Book: { isbn: ({ id }: { id: string }) => `isbn of ${id}` },
+        Company: { brand: ({ id }: { id: string }) => `brand of ${id}` },
+      },
+    ),
+    stock: subgraph(
+      /* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/federation/v2.3"
+            import: ["@key", "@external", "@requires"]
+          )
+        type Book @key(fields: "id") {
+          id: ID!
+          isbn: String @external
+          stock: Int
+          shelf: String @requires(fields: "isbn")
+        }
+        type Company @key(fields: "id") {
+          id: ID!
+          warehouse: String
+        }
+      `,
+      {
+        Book: {
+          __resolveReference(book: { id?: string }) {
+            if (!book.id) {
+              throw new Error('Book without an id');
+            }
+            return book;
+          },
+          stock: ({ id }: { id: string }) => Number(id.slice(1)) * 10,
+          shelf: ({ isbn }: { isbn: string }) => `shelf of ${isbn}`,
+        },
+        Company: { warehouse: ({ id }: { id: string }) => `warehouse of ${id}` },
+      },
+    ),
+  };
+
+  const executeWith = (schema: GraphQLSchema) =>
+    (({ document, variables: variableValues }) =>
+      normalizedExecutor({ schema, document, variableValues })) as Executor;
+
+  async function run(
+    query: string,
+    variables?: Record<string, any>,
+    executorFor: (schema: GraphQLSchema) => Executor = executeWith,
+  ) {
+    const requests: string[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      onSubgraphExecute: name => requests.push(name),
+    });
+    const result = await executorFor(schema)({ document: parse(query), variables });
+    return { result, requests };
+  }
+
+  it.each([
+    ['execute', executeWith],
+    ['getBackboneExecutorBySchema', getBackboneExecutorBySchema],
+  ])(
+    'sends them in one request when the later fetch has entities (%s)',
+    async (_name, executorFor) => {
+      const { result, requests } = await run(
+        /* GraphQL */ `
+          {
+            me {
+              employer {
+                warehouse
+              }
+              reviews {
+                book {
+                  stock
+                }
+              }
+            }
+          }
+        `,
+        undefined,
+        executorFor,
+      );
+      expect(result).toEqual({
+        data: {
+          me: {
+            employer: { warehouse: 'warehouse of c1' },
+            reviews: [{ book: { stock: 10 } }, { book: { stock: 20 } }],
+          },
+        },
+      });
+      expect(requests).toEqual(['social', 'accounts', 'stock']);
+    },
+  );
+
+  it.each([
+    ['execute', executeWith],
+    ['getBackboneExecutorBySchema', getBackboneExecutorBySchema],
+  ])(
+    'does not wait when the later fetch is unlikely to have entities (%s)',
+    async (_name, executorFor) => {
+      const order: string[] = [];
+      const schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas: {
+          ...localSchemas,
+          accounts: subgraph(
+            /* GraphQL */ `
+              type User @key(fields: "id") {
+                id: ID!
+                employer: Company!
+                formerEmployer: Company
+              }
+              type Company @key(fields: "id") {
+                id: ID!
+              }
+            `,
+            {
+              User: {
+                employer: () => ({ id: 'c1' }),
+                formerEmployer: async () => {
+                  await new Promise(resolve => setTimeout(resolve, 40));
+                  order.push('accounts');
+                  return null;
+                },
+              },
+            },
+          ),
+          stock: subgraph(
+            /* GraphQL */ `
+              type Book @key(fields: "id") {
+                id: ID!
+                stock: Int
+              }
+              type Company @key(fields: "id") {
+                id: ID!
+                warehouse: String
+              }
+            `,
+            {
+              Book: {
+                stock: ({ id }: { id: string }) => {
+                  order.push('stock');
+                  return Number(id.slice(1)) * 10;
+                },
+              },
+              Company: { warehouse: ({ id }: { id: string }) => `warehouse of ${id}` },
+            },
+          ),
+        },
+      });
+      const result = await executorFor(schema)({
+        document: parse(/* GraphQL */ `
+          {
+            me {
+              formerEmployer {
+                warehouse
+              }
+              reviews {
+                book {
+                  stock
+                }
+              }
+            }
+          }
+        `),
+      });
+      expect(result).toEqual({
+        data: {
+          me: {
+            formerEmployer: null,
+            reviews: [{ book: { stock: 10 } }, { book: { stock: 20 } }],
+          },
+        },
+      });
+      expect(order.indexOf('stock')).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf('stock')).toBeLessThan(order.indexOf('accounts'));
+    },
+  );
+
+  it('keeps them separate when a fetch that needs one of them would start later', async () => {
+    const { result, requests } = await run(/* GraphQL */ `
+      {
+        me {
+          employer {
+            brand
+          }
+          reviews {
+            book {
+              shelf
+            }
+          }
+        }
+      }
+    `);
+    expect(result).toEqual({
+      data: {
+        me: {
+          employer: { brand: 'brand of c1' },
+          reviews: [
+            { book: { shelf: 'shelf of isbn of b1' } },
+            { book: { shelf: 'shelf of isbn of b2' } },
+          ],
+        },
+      },
+    });
+    // `shelf` needs `isbn` from catalog, which must not wait for accounts.
+    expect(requests.filter(name => name === 'catalog')).toHaveLength(2);
+    expect(requests).toHaveLength(5);
+  });
+
+  it.each([
+    [true, [{ book: { stock: 10 } }, { book: { stock: 20 } }], 4],
+    [false, [{ book: {} }, { book: {} }], 3],
+  ])(
+    'keeps them separate when only one has a condition ($a: %s)',
+    async (a, reviews, requestCount) => {
+      const { result, requests } = await run(
+        /* GraphQL */ `
+          query ($a: Boolean!) {
+            me {
+              employer {
+                warehouse
+              }
+              reviews {
+                book {
+                  stock @include(if: $a)
+                }
+              }
+            }
+          }
+        `,
+        { a },
+      );
+      expect(result).toEqual({
+        data: { me: { employer: { warehouse: 'warehouse of c1' }, reviews } },
+      });
+      expect(requests).toHaveLength(requestCount);
+    },
+  );
+
+  it.each([
+    ['execute', executeWith],
+    ['getBackboneExecutorBySchema', getBackboneExecutorBySchema],
+  ])('leaves out an entity without a key (%s)', async (_name, executorFor) => {
+    const query = /* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        me {
+          employer {
+            warehouse
+          }
+          reviews {
+            book {
+              __typename
+              ... on Book @include(if: $a) {
+                id
+                stock @include(if: $b)
+              }
+            }
+          }
+        }
+      }
+    `;
+    const { result, requests } = await run(query, { a: false, b: true }, executorFor);
+    expect(result).toEqual({
+      data: {
+        me: {
+          employer: { warehouse: 'warehouse of c1' },
+          reviews: [{ book: { __typename: 'Book' } }, { book: { __typename: 'Book' } }],
+        },
+      },
+    });
+    expect(requests).toEqual(['social', 'accounts', 'stock']);
+  });
+
+  it.each([
+    ['execute', executeWith],
+    ['getBackboneExecutorBySchema', getBackboneExecutorBySchema],
+  ])('sends nothing when no entity has a key (%s)', async (_name, executorFor) => {
+    const query = /* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        me {
+          formerEmployer {
+            warehouse
+          }
+          reviews {
+            book {
+              __typename
+              ... on Book @include(if: $a) {
+                id
+                stock @include(if: $b)
+              }
+            }
+          }
+        }
+      }
+    `;
+    const { result, requests } = await run(query, { a: false, b: true }, executorFor);
+    expect(result).toEqual({
+      data: {
+        me: {
+          formerEmployer: null,
+          reviews: [{ book: { __typename: 'Book' } }, { book: { __typename: 'Book' } }],
+        },
+      },
+    });
+    expect(requests).toEqual(['social', 'accounts']);
   });
 });

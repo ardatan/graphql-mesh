@@ -14,7 +14,7 @@ import { mergeKeyNamesFromSelection } from './selection/mergeKeys.js';
 import { collectUsedVariableNames } from './selection/usedVariables.js';
 
 /** Leaf-only: scalar/enum fields, optional inline fragments, no field args. */
-function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
+export function isLeafOnlySelection(selectionSet: SelectionSetNode): boolean {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       if (!sel.selectionSet || !isLeafOnlySelection(sel.selectionSet)) {

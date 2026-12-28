@@ -470,6 +470,11 @@ export type PlanDraftNode =
        */
       reuseFrom?: string[];
       /**
+       * Fetches to the same subgraph that wait for different fetches and can share one request.
+       * Execute sends the fetches of one group together when they are ready together.
+       */
+      combineGroup?: number;
+      /**
        * When set with {@link prefetchFlattenPaths}, syncTopo may start entity
        * HTTP after these predecessors (a proper subset of {@link dependsOn})
        * so nested-path wiring still waits on the full barrier while reuse is
@@ -564,6 +569,11 @@ export type PlanDraftNode =
       mergeVariableName?: string;
       /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
+      /**
+       * Fetches to the same subgraph that wait for different fetches and can share one request.
+       * Execute sends the fetches of one group together when they are ready together.
+       */
+      combineGroup?: number;
       reuseFrom?: string[];
       /** Per-batch node context args (applied when aliases share grouping). */
       contextArguments?: StitchContextArgument[];
@@ -759,6 +769,8 @@ export interface QueryPlanNodes {
   mode: 'syncTopo' | 'dataflow';
   /** Concrete `@resolveTo` nodes activeConcreteNode checks without walking a tree. */
   concreteNodes: QueryPlanNode[];
+  /** One request per {@link QueryPlanNode} `combineGroup`, by group index. */
+  combinedRequests?: QueryPlanNode[];
 }
 
 /**
