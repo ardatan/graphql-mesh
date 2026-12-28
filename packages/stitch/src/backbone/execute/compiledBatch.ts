@@ -30,9 +30,15 @@ import {
 import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
+import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
 import { applyValuesFromResultsOnce, remapBatchAliasErrors } from './valuesFromResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 
 type BatchNode = Extract<QueryPlanNode, { kind: 'BatchFetch' }>;
 
@@ -242,6 +248,12 @@ export function executeCompiledBatchFetch(
         if (!prep.keyCount) {
           continue;
         }
+        const shared = trackSharedResults(
+          node.aliases[prep.aliasIndex],
+          ctx.data,
+          prep.parents.length,
+          prep.keyCount,
+        );
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) {
@@ -267,7 +279,9 @@ export function executeCompiledBatchFetch(
           restoreMergeFieldAliases(entity, node.aliases[prep.aliasIndex]?.fieldAliasRestore);
           mergeEntityIntoParent(
             prep.parents[i]!,
-            entity as Record<string, any>,
+            shared === undefined
+              ? (entity as Record<string, any>)
+              : entityResultForParent(entity, shared, ki, prep.parents[i]!),
             ctx.schema,
             nodeSubschema,
             ctx,

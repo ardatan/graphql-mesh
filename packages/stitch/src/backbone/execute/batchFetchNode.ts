@@ -37,10 +37,16 @@ import { compileFlattenCollector } from './flattenProgram.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { readRuntimeTypename } from './runtimeTypename.js';
+import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
 import { applyValuesFromResultsOnce, remapBatchAliasErrors } from './valuesFromResults.js';
 import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 const collectEntitiesAtPath = collectEntitiesAtPathImport;
 
 export type BatchAliasPrep = {
@@ -542,6 +548,12 @@ export function executeBatchFetchNode(
             if (!Array.isArray(entities)) {
               continue;
             }
+            const shared = trackSharedResults(
+              aliasMeta,
+              ctx.data,
+              prep.parents.length,
+              prep.keyCount,
+            );
             for (let i = 0; i < prep.parents.length; i++) {
               const ki = prep.parentKeyIndex[i]!;
               if (ki < 0) {
@@ -568,7 +580,9 @@ export function executeBatchFetchNode(
               restoreMergeFieldAliases(entity, aliasMeta?.fieldAliasRestore);
               mergeEntityIntoParent(
                 prep.parents[i]!,
-                entity as Record<string, any>,
+                shared === undefined
+                  ? (entity as Record<string, any>)
+                  : entityResultForParent(entity, shared, ki, prep.parents[i]!),
                 ctx.schema,
                 node.subschema,
                 ctx,
@@ -608,6 +622,7 @@ export function executeBatchFetchNode(
         leafOnly: a.leafOnly,
         leafKeySelection: a.leafKeySelection,
         reuseSelection: a.reuseSelection,
+        sharedResultGroups: a.sharedResultGroups,
         stitchKeyInjects: a.stitchKeyInjects,
         stitchTypenameInjects: a.stitchTypenameInjects,
         nullEntityLeafNames: a.nullEntityLeafNames,

@@ -27,3 +27,9 @@ Entities with several keys that are fetched from one field, as Federation does w
 longer get the data of another entity when some of them have only one of the keys. All of them shared
 one batch, which told them apart by the first key alone. When each key has its own
 `cacheKeyFn`, that function is now used for its own keys, so keys such as a `Map` stay apart too.
+
+When one entity appears in several places of a query, each place now keeps its own fields below it.
+For `{ first { book { stock(n: 1) } } all { book { stock } } }`, where `first` and `all` return the
+same shop, both places returned the same `stock`. They shared one `book` object, so the value fetched
+for one place replaced the value of the other. Each place now gets its own copy when other fields are
+fetched below them.

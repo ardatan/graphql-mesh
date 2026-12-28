@@ -53,6 +53,7 @@ import { stampReuseSelections } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
 import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
 import { stampStitchTypenameInjects } from '../selection/stitchTypenames.js';
+import { stampSharedResults } from '../sharedResults/index.js';
 import { stampExecuteFacts } from '../stampExecuteFacts.js';
 import { compileVariableCoercers } from '../variableCoercers.js';
 import {
@@ -356,6 +357,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     stampDelegatedDocuments,
     stampHydrateSelections,
     stampResolveToCoverage,
+    stampSharedResults,
   );
 
   const root = stages.reduce<PlanDraftNode>((node, stage) => stage(node, planCtx), rootRaw);

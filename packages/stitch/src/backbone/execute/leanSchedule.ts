@@ -86,6 +86,10 @@ import {
   readRuntimeTypename as readRuntimeTypenameImport,
   stampStitchTypenamesFromInjects as stampStitchTypenamesFromInjectsImport,
 } from './runtimeTypename.js';
+import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { applyValuesFromResultsOnce as applyValuesFromResultsOnceImport } from './valuesFromResults.js';
 import {
@@ -109,6 +113,8 @@ const batchedKeyIdentity = batchedKeyIdentityImport;
 const entityMergeKeyFieldNames = entityMergeKeyFieldNamesImport;
 const registerReuseProducer = registerReuseProducerImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 const errorFromFetchThrow = errorFromFetchThrowImport;
 const locateRootFieldErrors = locateRootFieldErrorsImport;
 const pushMergeFailureErrors = pushMergeFailureErrorsImport;
@@ -859,10 +865,11 @@ function runEntityFetch(
       }
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];
+      const shared = trackSharedResults(node, ctx.data, parents.length, keys.length);
       for (let i = 0; i < parents.length; i++) {
         const ki = parentKeyIndex[i]!;
         if (ki < 0) continue;
-        const entity = entities[ki];
+        let entity = entities[ki];
         const parent = parents[i]!;
         if (entity instanceof Error) {
           const parentTypeName = parent.__typename;
@@ -897,6 +904,9 @@ function runEntityFetch(
           continue;
         }
         stampStitchTypenamesFromInjects(entity, node.stitchTypenameInjects, ctx.schema);
+        if (shared !== undefined) {
+          entity = entityResultForParent(entity, shared, ki, parent);
+        }
         if (ctx.leanWire === true) {
           leanAssignEntityFields(parent, entity);
         } else {
@@ -949,6 +959,7 @@ function runBatchFetch(
     pathMap: GatewayPathMap | null;
     parentKeyIndex: number[];
     keyOffset: number;
+    keyCount: number;
     entry: NonNullable<ReturnType<typeof getBatchedMergeEntry>>;
     alias: (typeof node.aliases)[number];
   }> = [];
@@ -976,6 +987,7 @@ function runBatchFetch(
         pathMap: null,
         parentKeyIndex: [],
         keyOffset: allKeys.length,
+        keyCount: 0,
         entry: entry as any,
         alias: a,
       });
@@ -1014,6 +1026,7 @@ function runBatchFetch(
       pathMap: null,
       parentKeyIndex,
       keyOffset,
+      keyCount: keys.length,
       entry,
       alias: a,
     });
@@ -1083,11 +1096,12 @@ function runBatchFetch(
       const produced: Array<Record<string, any>> = [];
       for (const prep of prepared) {
         if (!prep.parents.length) continue;
+        const shared = trackSharedResults(prep.alias, ctx.data, prep.parents.length, prep.keyCount);
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) continue;
           const absIdx = prep.keyOffset + ki;
-          const entity = entities[absIdx];
+          let entity = entities[absIdx];
           const parent = prep.parents[i]!;
           if (entity instanceof Error) {
             if (prep.pathMap == null) {
@@ -1131,6 +1145,9 @@ function runBatchFetch(
           }
           restoreMergeFieldAliasesImport(entity, prep.alias.fieldAliasRestore);
           stampStitchTypenamesFromInjects(entity, prep.alias.stitchTypenameInjects, ctx.schema);
+          if (shared !== undefined) {
+            entity = entityResultForParent(entity, shared, ki, parent);
+          }
           if (ctx.leanWire === true) {
             leanAssignEntityFields(parent, entity);
           } else {
