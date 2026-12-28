@@ -21,11 +21,14 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import { buildEntityListDocument } from './entityListDocument.js';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
+import { assignEntityLists } from './plan/optimize/entityLists.js';
+import { getReusedResponseNames } from './plan/optimize/reusedResponseNames.js';
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
@@ -1140,6 +1143,22 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
+    const listOf =
+      canBatchDoc && gatewaySchema != null
+        ? assignEntityLists(
+            schema,
+            stitchingInfo,
+            root.subschema,
+            filteredAliases,
+            getReusedResponseNames(operation, fragments, gatewaySchema),
+          )
+        : undefined;
+    if (listOf != null) {
+      const joined = buildEntityListDocument(schema, first!, filteredAliases, listOf, operation);
+      if (joined != null) {
+        return { ...root, ...joined };
+      }
+    }
     const built = canBatchDoc
       ? buildBatchedMergeDocument(
           schema,

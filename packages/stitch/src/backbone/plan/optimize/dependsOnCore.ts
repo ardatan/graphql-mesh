@@ -41,6 +41,7 @@ import {
   selectionsCompatibleForUnion,
   unionSelectionSets,
 } from './requiresMore.js';
+import { collectReusedNameUses, getReusedResponseNames } from './reusedResponseNames.js';
 
 /**
  * Collect @requires deps for every field in a Fetch selection. Used both for
@@ -145,6 +146,28 @@ export function tryUnionEntityFetches(
   }
   if (pathKeys.size > 1 && fetchesWithRequires > 0) {
     return null;
+  }
+  // The union writes every field to every path. A response name that another
+  // path uses for a different field must stay out of that path.
+  const reusedNames =
+    pathKeys.size > 1 && planCtx != null
+      ? getReusedResponseNames(planCtx.operation, planCtx.fragments, planCtx.schema)
+      : undefined;
+  if (reusedNames?.size) {
+    const usesByFetch = fetches.map(f => {
+      const uses = new Set<string>();
+      collectReusedNameUses(
+        f.subschema.transformedSchema ?? f.subschema.schema,
+        f.entityTypeName!,
+        f.selectionSet.selections,
+        reusedNames,
+        uses,
+      );
+      return [...uses].sort().join('\0');
+    });
+    if (new Set(usesByFetch).size > 1) {
+      return null;
+    }
   }
   for (let i = 0; i < fetches.length; i++) {
     for (let j = i + 1; j < fetches.length; j++) {
