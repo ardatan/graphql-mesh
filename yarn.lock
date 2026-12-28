@@ -4427,10 +4427,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@cloudflare/workers-types@npm:5.20261217.1":
-  version: 5.20261217.1
-  resolution: "@cloudflare/workers-types@npm:5.20261217.1"
-  checksum: 10c0/b9410d83b94cb9854a3a9fc41b2a3d95118e1cb419aa3d1078069937928b687ae7378d5d14ff880202f93d2022273635b9629e0190a55753c4674cf04e9fd165
+"@cloudflare/workers-types@npm:5.20261223.1":
+  version: 5.20261223.1
+  resolution: "@cloudflare/workers-types@npm:5.20261223.1"
+  checksum: 10c0/60a76c8545629ee8e5b7ee01ee61497e5f2f1e52144d2428f3dc9780878113800ed51ac49db0a5583ab25e38529b859548c0fdab3981de9194d18ac6fe19f4d1
   languageName: node
   linkType: hard
 
@@ -8576,7 +8576,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/cache-cfw-kv@workspace:packages/cache/cfw-kv"
   dependencies:
-    "@cloudflare/workers-types": "npm:5.20261217.1"
+    "@cloudflare/workers-types": "npm:5.20261223.1"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.3"
