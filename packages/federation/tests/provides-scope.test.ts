@@ -1912,6 +1912,25 @@ describe('@provides fields below fragments', () => {
     },
   );
 
+  it.each([
+    ['first', 'pick { ... on Item { ... on Toy { id title } } } pick { id }'],
+    ['last', 'pick { id } pick { ... on Item { ... on Toy { id title } } }'],
+  ])(
+    'sends no fragment that can never match when a field is selected twice, in the %s one',
+    async (_, selection) => {
+      const { data } = await run(`{ toys { reviews { ${selection} } } }`);
+      expect(data).toEqual({
+        toys: [
+          {
+            reviews: expectedReviews('t', id => ({
+              pick: { id, ...(id.endsWith('t') && { title: `title of ${id}` }) },
+            })),
+          },
+        ],
+      });
+    },
+  );
+
   it('requests a field that is provided for one type of an interface on that type only', async () => {
     const { data, calls } = await run('{ items { reviews { pick { title } } } }');
     expect(data).toEqual({

@@ -1,4 +1,5 @@
 import {
+  doTypesOverlap,
   getNamedType,
   GraphQLError,
   isAbstractType,
@@ -270,15 +271,19 @@ function finalizeGatewayDocument<TContext>(
                 fieldNode,
                 originalFieldSelectionsByPath,
               );
-              const requestedProvidedSelections = intersectProvidedSelections(
-                providedSelection.selections,
-                originalSelections &&
-                  injectOnce(
-                    pathStack.join('>'),
-                    conditionsStack[conditionsStack.length - 1]!,
-                    originalSelections,
-                  ),
-                originalFragmentsByName,
+              const requestedProvidedSelections = removeImpossibleFragments(
+                intersectProvidedSelections(
+                  providedSelection.selections,
+                  originalSelections &&
+                    injectOnce(
+                      pathStack.join('>'),
+                      conditionsStack[conditionsStack.length - 1]!,
+                      originalSelections,
+                    ),
+                  originalFragmentsByName,
+                ),
+                getNamedType(typeInfo.getType())?.name,
+                targetSchema,
               );
               if (!requestedProvidedSelections.length) {
                 return undefined;
@@ -917,6 +922,46 @@ function intersectProvidedSelections(
     result,
   );
   return [...result, ...otherProvided];
+}
+
+/**
+ * Planning turns `... on Item { ... on Toy { id } }` into one fragment for each
+ * type of `Item`, which leaves `... on Book { ... on Toy { id } }`. No object
+ * matches that, and a subgraph rejects the whole request because of it.
+ */
+function removeImpossibleFragments(
+  selections: readonly SelectionNode[],
+  parentTypeName: string | undefined,
+  schema: GraphQLSchema,
+): readonly SelectionNode[] {
+  const parentType = parentTypeName ? schema.getType(parentTypeName) : undefined;
+  return selections.flatMap<SelectionNode>(selection => {
+    if (selection.kind === Kind.FRAGMENT_SPREAD || !selection.selectionSet) {
+      return selection;
+    }
+    let typeName: string | undefined;
+    if (selection.kind === Kind.FIELD) {
+      const field =
+        isObjectType(parentType) || isInterfaceType(parentType)
+          ? parentType.getFields()[selection.name.value]
+          : undefined;
+      typeName = field && getNamedType(field.type).name;
+    } else {
+      typeName = selection.typeCondition?.name.value ?? parentTypeName;
+      const type = typeName ? schema.getType(typeName) : undefined;
+      if (
+        isCompositeType(parentType) &&
+        isCompositeType(type) &&
+        !doTypesOverlap(schema, parentType, type)
+      ) {
+        return [];
+      }
+    }
+    const inner = removeImpossibleFragments(selection.selectionSet.selections, typeName, schema);
+    return inner.length
+      ? { ...selection, selectionSet: { ...selection.selectionSet, selections: inner } }
+      : [];
+  });
 }
 
 function collectMatchingOriginalSelections(
