@@ -1,10 +1,17 @@
 import { GraphQLError, type SelectionSetNode } from 'graphql';
+import type { Subschema } from '@graphql-tools/delegate';
 import { relocatedError } from '@graphql-tools/utils';
 import { restoreMergeFieldErrorPath, type MergeFieldAliasRestore } from '../mergeEntry.js';
 import type { BackboneExecutionContext, PathSegment, StitchLeafKeyNode } from '../types.js';
 import { matchEntityParent } from './batchFetchNode.js';
 import { collectEntitiesAtPathWithPaths, type ParentWithGatewayPath } from './entitiesAtPath.js';
 import { pushMergeFailureErrors } from './errors.js';
+import {
+  abortLostMutation,
+  discardField,
+  failedInputsOf,
+  rememberFailedFields,
+} from './failedFields.js';
 import { leafKeysFromSelection } from './leafKeys.js';
 import { rememberErrorSites } from './unlocatedErrors.js';
 
@@ -68,6 +75,19 @@ function runtimeTypeNameOf(parent: Record<string, any>): string | undefined {
   return typeof parent.__typename === 'string' ? parent.__typename : undefined;
 }
 
+function leavesOf(
+  ctx: BackboneExecutionContext,
+  target: EntityErrorTarget,
+  parent: Record<string, any>,
+): string[] {
+  // A key can be selected twice: by the client and for a later fetch.
+  return [
+    ...new Set(
+      leafKeysFromSelection(target.leafKeySelection, ctx.schema, runtimeTypeNameOf(parent)),
+    ),
+  ];
+}
+
 /** Report `error` on each requested field of one parent, at each of its paths. */
 export function pushEntityFailure(
   ctx: BackboneExecutionContext,
@@ -76,6 +96,7 @@ export function pushEntityFailure(
   parentIndex: number,
 ): void {
   const parent = target.parents[parentIndex]!;
+  rememberFailedFields(ctx, parent, leavesOf(ctx, target, parent), error);
   for (const gatewayPath of gatewayPathsOf(ctx, target, parent)) {
     pushMergeFailureErrors(
       ctx,
@@ -88,12 +109,33 @@ export function pushEntityFailure(
   }
 }
 
+/** Report `error` on one field of a parent, at each path of the parent. */
+function pushFieldFailure(
+  ctx: BackboneExecutionContext,
+  error: unknown,
+  target: EntityErrorTarget,
+  parent: Record<string, any>,
+  leaf: string,
+): void {
+  rememberFailedFields(ctx, parent, [leaf], error);
+  for (const gatewayPath of gatewayPathsOf(ctx, target, parent)) {
+    pushMergeFailureErrors(ctx, error, gatewayPath, target.selectionSet, undefined, [
+      { key: leaf },
+    ]);
+  }
+}
+
+function errorPathsSince(ctx: BackboneExecutionContext, firstError: number): Path[] {
+  return (ctx.errors as GraphQLError[]).slice(firstError).map(({ path }) => [...(path ?? [])]);
+}
+
 /** Report an error that failed the whole request on every parent it asked for. */
 export function pushEntityRequestFailure(
   ctx: BackboneExecutionContext,
   error: unknown,
   targets: readonly EntityErrorTarget[],
 ): void {
+  const firstError = ctx.errors.length;
   for (const target of targets) {
     for (let i = 0; i < target.parents.length; i++) {
       if (target.parentKeyIndex[i]! >= 0) {
@@ -101,6 +143,75 @@ export function pushEntityRequestFailure(
       }
     }
   }
+  abortLostMutation(ctx, errorPathsSince(ctx, firstError));
+}
+
+/**
+ * A response without entities failed every requested field. Its errors are
+ * reported by the caller; here later fetches learn what they cannot use.
+ */
+function rememberFailedResponse(
+  ctx: BackboneExecutionContext,
+  error: GraphQLError,
+  targets: readonly EntityErrorTarget[],
+): void {
+  for (const target of targets) {
+    for (const [i, parent] of target.parents.entries()) {
+      if (target.parentKeyIndex[i]! >= 0) {
+        rememberFailedFields(ctx, parent, leavesOf(ctx, target, parent), error);
+      }
+    }
+  }
+  if (ctx.operation.operation === 'mutation') {
+    abortLostMutation(ctx, candidateFields(ctx, targets, []).flat());
+  }
+}
+
+/**
+ * Report the fields of one parent whose input was lost in an earlier failed
+ * request. They get the error of that request. Returns true when no field is
+ * left, so that the parent must not be requested.
+ */
+export function pushFailedInputs(
+  ctx: BackboneExecutionContext,
+  target: EntityErrorTarget,
+  parentIndex: number,
+  subschema: Subschema,
+  mergeKeyNames: readonly string[] | undefined,
+): boolean {
+  if (ctx.failedFields == null) {
+    return false;
+  }
+  const parent = target.parents[parentIndex]!;
+  const leaves = leavesOf(ctx, target, parent);
+  const failed = failedInputsOf(
+    ctx,
+    parent,
+    subschema,
+    target.entityTypeName,
+    target.selectionSet,
+    leaves,
+    mergeKeyNames,
+  );
+  if (failed == null) {
+    return false;
+  }
+  const firstError = ctx.errors.length;
+  const partly = failed.size < leaves.length;
+  const reported = ctx.failedFields.byParent.get(parent);
+  for (const [leaf, error] of failed) {
+    // A fetch also selects its own key, which has its error already.
+    if (reported?.has(leaf)) {
+      continue;
+    }
+    pushFieldFailure(ctx, error, target, parent, leaf);
+    if (partly) {
+      const paths = gatewayPathsOf(ctx, target, parent).map(path => [...path, leaf]);
+      discardField(ctx, parent, leaf, paths);
+    }
+  }
+  abortLostMutation(ctx, errorPathsSince(ctx, firstError));
+  return !partly;
 }
 
 /**
@@ -184,17 +295,28 @@ export function pushEntityErrors(
   targets: readonly EntityErrorTarget[],
   /** From `applyValuesFromResultsOnce`; null when rows are in key order. */
   rawToKeyIndices: Map<number, number[]> | null,
+  /** Value of the merge field. Without one, every requested field failed. */
+  entities: unknown,
   /** Collects the keys whose whole entity failed with a reported error. */
   failedKeyIndices?: Set<number>,
 ): void {
   let sites: Path[] | undefined;
+  let failedResponse: GraphQLError | undefined;
   for (const error of errors) {
     const path = error.path;
+    if (entities == null) {
+      failedResponse ??= error;
+    }
     if (!path?.length || path[0] !== mergeField) {
       rememberErrorSites(
         ctx,
         error,
-        () => (sites ??= candidateFields(ctx, targets, []).map(paths => paths[0]!)),
+        () =>
+          (sites ??=
+            entities == null
+              ? candidateFields(ctx, targets, []).flat()
+              : candidateFields(ctx, targets, []).map(paths => paths[0]!)),
+        entities == null,
       );
       ctx.errors.push(error);
       continue;
@@ -238,5 +360,8 @@ export function pushEntityErrors(
     if (!owned) {
       pushUnownedError(ctx, error, targets, suffix);
     }
+  }
+  if (failedResponse != null) {
+    rememberFailedResponse(ctx, failedResponse, targets);
   }
 }

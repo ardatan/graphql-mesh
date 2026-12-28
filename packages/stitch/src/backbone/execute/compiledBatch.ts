@@ -17,6 +17,7 @@ import {
   collectAliasParents,
   entityErrorTargetOf,
   executeBatchFetchNode,
+  failedInputsFilter,
   projectRepresentations,
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
@@ -158,7 +159,13 @@ export function executeCompiledBatchFetch(
       });
       continue;
     }
-    const projected = projectRepresentations(parents, nodeSubschema, a.entityTypeName, entry);
+    const projected = projectRepresentations(
+      parents,
+      nodeSubschema,
+      a.entityTypeName,
+      entry,
+      failedInputsFilter(ctx, a, parents, nodeSubschema),
+    );
     if (!projected) {
       for (const typeName of begunTypes) {
         undoEntityReuseNode(ctx, nodeSubschema, typeName);
@@ -225,7 +232,14 @@ export function executeCompiledBatchFetch(
       );
       entities = applied.entities;
       if (hasErrors) {
-        pushEntityErrors(ctx, result.errors!, fieldName, prepared, applied.rawToKeyIndices);
+        pushEntityErrors(
+          ctx,
+          result.errors!,
+          fieldName,
+          prepared,
+          applied.rawToKeyIndices,
+          entities,
+        );
       }
       if (!Array.isArray(entities)) {
         return;

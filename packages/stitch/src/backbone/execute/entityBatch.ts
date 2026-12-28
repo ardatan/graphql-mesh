@@ -18,6 +18,7 @@ import {
   pushEntityErrors,
   pushEntityFailure,
   pushEntityRequestFailure,
+  pushFailedInputs,
   type EntityErrorTarget,
 } from './entityErrors.js';
 import {
@@ -108,6 +109,8 @@ export function tryExecuteEntitiesBatch(
   ctx: BackboneExecutionContext,
   /** When false, skip remember — a later node will not read this snapshot. */
   rememberEntities = true,
+  /** An early request that a real node repeats: that node reports its failure. */
+  prefetch = false,
 ): MaybePromise<void> | undefined {
   const typeName = node.entityTypeName!;
   const entry = getBatchedMergeEntry(nodeSubschema, typeName);
@@ -135,7 +138,27 @@ export function tryExecuteEntitiesBatch(
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
   let anyUnsatisfiable = false;
+  const target: EntityErrorTarget = {
+    parents,
+    parentKeyIndex,
+    keyOffset: 0,
+    entityTypeName: typeName,
+    flattenPaths: node.flattenPaths ?? [],
+    selectionSet: node.selectionSet,
+    leafKeySelection: node.leafKeySelection,
+    // Type guards admit an object at some of its paths only, so keep the paths
+    // that passed them.
+    gatewayPaths:
+      node.parentTypeGuard?.length || node.ancestorTypeGuards?.length
+        ? groupGatewayPaths(parentsWithPaths)
+        : undefined,
+  };
   for (let i = 0; i < parents.length; i++) {
+    if (pushFailedInputs(ctx, target, i, nodeSubschema, keyFields)) {
+      parentKeyIndex[i] = -1;
+      anyUnsatisfiable = true;
+      continue;
+    }
     if (keyFields?.length) {
       const keyState = classifyParentMergeKeys(parents[i]!, keyFields);
       // Explicit null-keys (prior node returned null entity): skip silently.
@@ -191,22 +214,6 @@ export function tryExecuteEntitiesBatch(
   // still throw the stamped message instead of returning a preset null.
   const keyIndicesWithLeafErrors = new Set<number>();
 
-  const target: EntityErrorTarget = {
-    parents,
-    parentKeyIndex,
-    keyOffset: 0,
-    entityTypeName: typeName,
-    flattenPaths: node.flattenPaths ?? [],
-    selectionSet: node.selectionSet,
-    leafKeySelection: node.leafKeySelection,
-    // Type guards admit an object at some of its paths only, so keep the paths
-    // that passed them.
-    gatewayPaths:
-      node.parentTypeGuard?.length || node.ancestorTypeGuards?.length
-        ? groupGatewayPaths(parentsWithPaths)
-        : undefined,
-  };
-
   const mergeResults = (results: any) => {
     if (!Array.isArray(results)) {
       if (results instanceof Error) {
@@ -254,6 +261,15 @@ export function tryExecuteEntitiesBatch(
     }
   };
 
+  // A promise tells the caller that the request was made: `undefined` would
+  // send it again through the older path.
+  const failRequest = (report: () => void): Promise<void> => {
+    if (!prefetch) {
+      report();
+    }
+    return Promise.resolve();
+  };
+
   const args = bindMergeNodeVariables(
     mergeArgsFromKeys(entry, keys, nodeSubschema.schema),
     node.variableNames,
@@ -275,6 +291,18 @@ export function tryExecuteEntitiesBatch(
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       const hasErrors = !!result.errors?.length;
+      if (hasErrors && result.data?.[entry.fieldName] == null) {
+        return failRequest(() =>
+          pushEntityErrors(
+            ctx,
+            result.errors as GraphQLError[],
+            entry.fieldName,
+            [target],
+            null,
+            undefined,
+          ),
+        );
+      }
       const { entities, rawToKeyIndices } = applyValuesFromResultsOnce(
         entry.valuesFromResults,
         result.data?.[entry.fieldName],
@@ -288,10 +316,12 @@ export function tryExecuteEntitiesBatch(
           entry.fieldName,
           [target],
           rawToKeyIndices,
+          entities,
           keyIndicesWithLeafErrors,
         );
       }
       mergeResults(entities);
     },
+    err => failRequest(() => pushEntityRequestFailure(ctx, err, [target])),
   );
 }

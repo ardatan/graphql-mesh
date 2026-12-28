@@ -3855,6 +3855,7 @@ describe('CodeRabbit stitch regressions', () => {
             },
           ],
           rawToKeyIndices,
+          rows,
         );
         return errors.map(error => error.path);
       }

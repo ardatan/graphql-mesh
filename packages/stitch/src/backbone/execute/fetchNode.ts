@@ -54,6 +54,7 @@ import {
   parentHasNullMergeKey,
   tryExecuteEntitiesBatch,
 } from './entityBatch.js';
+import { groupGatewayPaths, pushFailedInputs, type EntityErrorTarget } from './entityErrors.js';
 import {
   beginEntityReuseNode,
   entityReuseAllowed,
@@ -74,6 +75,7 @@ import {
   responsePathFromSegments,
 } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
+import { rememberFailedFields } from './failedFields.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { parentMatchesIslandType } from './islandNode.js';
 import { leafKeysFromSelection } from './leafKeys.js';
@@ -1151,6 +1153,7 @@ export function executeFetchNode(
   } as any;
 
   const nodeSubschema = node.subschema;
+  const prefetch = opts?.forceRememberReuse === true;
 
   // Hive-style: one batched _entities node for all parents (single
   // batchDelegateToSchema / DataLoader batch instead of N resolver entries).
@@ -1160,6 +1163,7 @@ export function executeFetchNode(
     nodeSubschema,
     ctx,
     reusePhase.remember,
+    prefetch,
   );
   if (batched !== undefined) {
     return batched;
@@ -1171,7 +1175,23 @@ export function executeFetchNode(
   // (['books', 0, 'title'] and ['books', 1, 'title']), not only flattenPaths[0].
   const groups = new Map<string, ParentWithGatewayPath[]>();
   const unhashed: ParentWithGatewayPath[] = [];
-  for (const pp of parentsWithPaths) {
+  const failureTarget: EntityErrorTarget | undefined = ctx.failedFields && {
+    parents: parentsWithPaths.map(({ parent: p }) => p),
+    parentKeyIndex: [],
+    keyOffset: 0,
+    entityTypeName: node.entityTypeName,
+    flattenPaths,
+    selectionSet: node.selectionSet,
+    leafKeySelection: node.leafKeySelection,
+    gatewayPaths: groupGatewayPaths(parentsWithPaths),
+  };
+  for (const [index, pp] of parentsWithPaths.entries()) {
+    if (
+      failureTarget != null &&
+      pushFailedInputs(ctx, failureTarget, index, nodeSubschema, node.mergeKeyNames)
+    ) {
+      continue;
+    }
     const hash = representationHash(pp.parent, nodeSubschema, node.entityTypeName!);
     if (!hash) {
       unhashed.push(pp);
@@ -1208,6 +1228,29 @@ export function executeFetchNode(
     ) {
       return;
     }
+    const failEntity = (error: unknown): void => {
+      if (prefetch) {
+        return;
+      }
+      // Stamp per requested leaf at every grouped gateway path.
+      for (const { gatewayPath, parent: p } of siblings) {
+        const parentTypeName = typeof p?.__typename === 'string' ? p.__typename : undefined;
+        rememberFailedFields(
+          ctx,
+          p,
+          leafKeysFromSelection(node.leafKeySelection, ctx.schema, parentTypeName),
+          error,
+        );
+        pushMergeResolverErrors(
+          ctx,
+          error,
+          gatewayPath,
+          node.selectionSet,
+          parentTypeName,
+          node.leafKeySelection,
+        );
+      }
+    };
     return handleMaybePromise(
       () =>
         resolver(
@@ -1236,18 +1279,7 @@ export function executeFetchNode(
           return;
         }
         if (resolverResult instanceof Error) {
-          // Stamp per requested leaf at every grouped gateway path.
-          for (const { gatewayPath, parent: p } of siblings) {
-            const parentTypeName = p?.__typename;
-            pushMergeResolverErrors(
-              ctx,
-              resolverResult,
-              gatewayPath,
-              node.selectionSet,
-              typeof parentTypeName === 'string' ? parentTypeName : undefined,
-              node.leafKeySelection,
-            );
-          }
+          failEntity(resolverResult);
           return;
         }
         const entity = resolverResult as Record<string, any>;
@@ -1285,21 +1317,9 @@ export function executeFetchNode(
         }
         registerReuseProducer(ctx, node.id, mergedParents);
       },
-      err => {
-        // Subschema down / reject: keep parent object and record field errors
-        // instead of failing the whole plan (microservice-down parity).
-        for (const { gatewayPath, parent: p } of siblings) {
-          const parentTypeName = p?.__typename;
-          pushMergeResolverErrors(
-            ctx,
-            err,
-            gatewayPath,
-            node.selectionSet,
-            typeof parentTypeName === 'string' ? parentTypeName : undefined,
-            node.leafKeySelection,
-          );
-        }
-      },
+      // Subschema down / reject: keep parent object and record field errors
+      // instead of failing the whole plan (microservice-down parity).
+      failEntity,
     );
   };
 

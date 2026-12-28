@@ -11,6 +11,7 @@ import type {
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import type { EntityReuseStore } from './execute/entityReuse.js';
+import type { FailedFields } from './execute/failedFields.js';
 import type { MergeFieldAliasRestore } from './mergeEntry.js';
 import type { ProjectionPlan } from './plan/projection/types.js';
 import type { ResolveToArgValue } from './plan/resolveTo/arg/index.js';
@@ -864,6 +865,8 @@ export interface BackboneExecutionContext {
    * remember/tryReuse hot path. Skipped for mutations / after errors.
    */
   entityByRepHash?: EntityReuseStore;
+  /** Set by the first failed entity request. */
+  failedFields?: FailedFields;
   /**
    * Plan-time entity-reuse consumers (subschema+type node counts and lean
    * snapshot keys). When set, remember/seed only runs when a later entity node
