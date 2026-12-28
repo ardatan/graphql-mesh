@@ -22,8 +22,8 @@ import {
 import { fieldAvailableOnSubschema } from './ownership.js';
 import {
   fieldNamesFromProvidesSelectionSet,
+  forEachProvidedField,
   isEntityMergedType,
-  providesTypeConditionMatches,
 } from './provides.js';
 import { selectionSetOf } from './selection/setBasics.js';
 
@@ -140,18 +140,11 @@ export function getNestedProvidesSelectionSet(
     return undefined;
   }
   const foundSelections: SelectionNode[] = [];
-  const visit = (selections: readonly SelectionNode[], activeType: string | null) => {
-    for (const sel of selections) {
-      if (sel.kind === Kind.FIELD && sel.name.value === fieldName && sel.selectionSet) {
-        if (providesTypeConditionMatches(activeType, forTypeName, schema)) {
-          foundSelections.push(...sel.selectionSet.selections);
-        }
-      } else if (sel.kind === Kind.INLINE_FRAGMENT && sel.selectionSet) {
-        visit(sel.selectionSet.selections, sel.typeCondition?.name.value ?? activeType);
-      }
+  forEachProvidedField(provided, forTypeName, schema, field => {
+    if (field.name.value === fieldName && field.selectionSet) {
+      foundSelections.push(...field.selectionSet.selections);
     }
-  };
-  visit(provided.selections, null);
+  });
   if (!foundSelections.length) {
     return undefined;
   }

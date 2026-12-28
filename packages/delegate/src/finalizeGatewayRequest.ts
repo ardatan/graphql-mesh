@@ -480,6 +480,7 @@ function intersectProvidedSelections(
  * Drops fields that an override routes to another subgraph, and fragments that
  * can never match. Planning turns `... on Item { ... on Toy { id } }` into one
  * fragment for each type of `Item`, which leaves `... on Book { ... on Toy { id } }`.
+ * The same holds for a fragment on a type that the subgraph does not have.
  * A subgraph rejects the whole request because of that. The gateway handles
  * `@defer` and `@stream` itself for a subgraph that did not opt in, so the
  * fields are requested without them.
@@ -520,6 +521,9 @@ function removeUnusableSelections(
     } else {
       typeName = selection.typeCondition?.name.value ?? parentTypeName;
       const type = typeName ? targetSchema.getType(typeName) : undefined;
+      if (selection.typeCondition && type == null) {
+        return [];
+      }
       if (
         isCompositeType(parentType) &&
         isCompositeType(type) &&

@@ -35,3 +35,8 @@ requested only when the query asks for the `owner` of a `Book`.
 
 When a subgraph returns a narrower interface than the supergraph, such as `[Item]` for a `[Node]`
 field, the fields it provides are also used when the query selects them on the types of `Item`.
+Fields inside several nested fragments of a `provides` selection are used only for the types that
+all of those fragments include.
+
+A named fragment on a type that the providing subgraph does not have is no longer sent to that
+subgraph. Its fields are loaded from the subgraph that owns them, as for an inline fragment.

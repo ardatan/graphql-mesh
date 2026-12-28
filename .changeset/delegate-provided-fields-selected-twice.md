@@ -31,5 +31,5 @@ field, or when it is selected on a union.
 `defer: true`. Such a subgraph rejected the whole request.
 
 The provided fields that are added to a request also no longer contain fragments that can never
-match, such as `... on Toy` inside `... on Book`. A subgraph that validates requests rejected the
-whole request because of them.
+match, such as `... on Toy` inside `... on Book`, or fragments on a type that the subgraph does not
+have. A subgraph that validates requests rejected the whole request because of them.

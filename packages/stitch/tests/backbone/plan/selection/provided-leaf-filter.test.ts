@@ -1,5 +1,7 @@
 import { buildSchema, parse, print, type OperationDefinitionNode } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import { fieldNamesFromProvidesSelectionSet } from '../../../../src/backbone/plan/provides';
+import { getNestedProvidesSelectionSet } from '../../../../src/backbone/plan/providesAndAvailability';
 import type { PlanCtx } from '../../../../src/backbone/plan/resolveTo/deps';
 import { entityFetchRequestSelection } from '../../../../src/backbone/preparePlanDocuments';
 
@@ -110,4 +112,49 @@ it('reads the provided fields of a type once', () => {
   );
   expect(print(requested).match(/\bfield\d+/g)).toHaveLength(names.length ** 2);
   expect(reads).toBeLessThan(10);
+});
+
+const itemTypes = /* GraphQL */ `
+  interface Item {
+    id: ID!
+    owner: User
+  }
+  type Book implements Item {
+    id: ID!
+    owner: User
+  }
+  type Toy implements Item {
+    id: ID!
+    owner: User
+  }
+`;
+
+it.each([
+  ['Book', '... on Book { ... on Item { owner { nick } } }', true],
+  ['Toy', '... on Book { ... on Item { owner { nick } } }', false],
+  ['Toy', '... on Item { ... on Book { owner { nick } } }', false],
+  ['Item', '... on Book { ... on Toy { owner { nick } } }', false],
+  ['Item', '... { ... on Toy { owner { nick } } }', true],
+  [undefined, '... on Book { ... { owner { nick } } }', false],
+])('%s gets the fields below %s: %s', (forTypeName, provides, covered) => {
+  const schema = buildSchema(`
+    type Query {
+      item: Item
+    }
+    type User {
+      id: ID!
+    }
+    ${itemTypes}
+  `);
+  const providedSelectionSet = selectionSetOf(`{ ${provides} }`);
+  expect(
+    fieldNamesFromProvidesSelectionSet(providedSelectionSet, forTypeName, schema).has('owner'),
+  ).toBe(covered);
+  const below = getNestedProvidesSelectionSet(
+    { providedSelectionSet },
+    'owner',
+    forTypeName,
+    schema,
+  );
+  expect(below != null).toBe(covered);
 });

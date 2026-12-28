@@ -1370,6 +1370,11 @@ export function partitionSelectionsForSubschema(
         if (exclusiveUnionMemberSpread) {
           continue;
         }
+        if (condType == null && typeCondition !== typeName) {
+          // As for inline fragments: this subgraph does not have the type.
+          unavailable.push(selection);
+          continue;
+        }
         const nested = partitionSelectionsForSubschema(
           subschema,
           typeCondition,

@@ -643,6 +643,41 @@ describe('finalizeGatewayRequest', () => {
       },
     );
 
+    test.each([
+      {
+        case: 'a named fragment',
+        query: '{ entity { id ...Named } } fragment Named on Named { name }',
+        expected: '{ entity { id } }',
+      },
+      {
+        case: 'a named fragment on an earlier selection of the parent',
+        query:
+          '{ entity { id ...Named } entity { id description } } fragment Named on Named { name }',
+        expected: '{ entity { id } entity { description id } }',
+      },
+      {
+        case: 'a conditional named fragment',
+        query: '{ entity { id ...Named @include(if: true) } } fragment Named on Named { name }',
+        expected: '{ entity { id } }',
+      },
+      {
+        case: 'an inline fragment',
+        query: '{ entity { id description ... on Named { name } } }',
+        expected: '{ entity { description id } }',
+      },
+      {
+        case: 'a nested fragment',
+        query: '{ entity { id owner { nick ... on Named { name } } } }',
+        expected: '{ entity { owner { nick } id } }',
+        provides: '{ owner { name nick } }',
+      },
+    ])(
+      'drops provided fields in $case on a type the subgraph does not have',
+      ({ query, expected, provides }) => {
+        expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
+      },
+    );
+
     test('forwards @defer of a provided field to a subgraph that opted in', () => {
       const document = finalizeForEntitySubgraph(
         '{ entity { id ... @defer { name } } }',
