@@ -667,13 +667,17 @@ type NodeGraph = {
 function readNodeGraph(root: PlanDraftNode): NodeGraph {
   const nodes: ExecutableNode[] = [];
   collectExecutableNodes(root, nodes, {});
-  const nodeById = new Map<string, ExecutableNode>();
-  for (const node of nodes) {
-    for (const id of nodeCompletesIdList(node)) {
-      nodeById.set(id, node);
-    }
-  }
+  let byId: Map<string, ExecutableNode> | undefined;
   const producersOf = memoize1((node: ExecutableNode): ReadonlySet<ExecutableNode> => {
+    if (!byId) {
+      byId = new Map();
+      for (const n of nodes) {
+        for (const id of nodeCompletesIdList(n)) {
+          byId.set(id, n);
+        }
+      }
+    }
+    const nodeById = byId;
     const producers = new Set<ExecutableNode>();
     for (const id of node.dependsOn ?? []) {
       const producer = nodeById.get(id);
@@ -709,17 +713,34 @@ function readNodeGraph(root: PlanDraftNode): NodeGraph {
   return { nodes, producersOf, ancestorsOf, stepOf };
 }
 
-/** Subgraph of a node that can join another one. */
-function joinKey(
-  node: ExecutableNode,
-  subKey: (subschema: FoldableEntityNode['subschema']) => string,
-): string | undefined {
-  if (!isFoldableEntityNode(node)) {
-    return undefined;
+/** Nodes that can join, by subgraph. Only subgraphs with more than one are kept. */
+function joinableNodes(nodes: readonly ExecutableNode[]): FoldableEntityNode[][] {
+  const bySubschema = new Map<FoldableEntityNode['subschema'], FoldableEntityNode[]>();
+  for (const node of nodes) {
+    if (!isFoldableEntityNode(node)) {
+      continue;
+    }
+    const never =
+      node.kind === 'Fetch'
+        ? isNeverRunIf(node.runIf)
+        : node.aliases.some(alias => isNeverRunIf(alias.runIf));
+    if (never) {
+      continue;
+    }
+    const list = bySubschema.get(node.subschema);
+    if (list) {
+      list.push(node);
+    } else {
+      bySubschema.set(node.subschema, [node]);
+    }
   }
-  return expandFoldableToEntityFetches(node).every(fetch => !isNeverRunIf(fetch.runIf))
-    ? subKey(node.subschema)
-    : undefined;
+  const joinable: FoldableEntityNode[][] = [];
+  for (const list of bySubschema.values()) {
+    if (list.length > 1) {
+      joinable.push(list);
+    }
+  }
+  return joinable;
 }
 
 /**
@@ -727,24 +748,35 @@ function joinKey(
  * differ. That happens when the lists name different parts of one batch, or when one of them also
  * names a node that another entry waits for anyway.
  */
-function foldSameReadyFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
-  const { producersOf, ancestorsOf } = readNodeGraph(root);
-  const subKey = makeSubschemaKeyFn();
-  return foldEntityNodesByKey(
-    root,
-    planCtx.stitchingInfo,
-    node => {
-      const key = joinKey(node, subKey);
-      if (key == null) {
-        return `keep:${node.id}`;
-      }
+function foldSameReadyFetches(
+  root: PlanDraftNode,
+  planCtx: PlanCtx,
+  { producersOf, ancestorsOf }: NodeGraph,
+  joinable: FoldableEntityNode[][],
+): PlanDraftNode {
+  const keys = new Map<PlanDraftNode, string>();
+  const seen = new Set<string>();
+  let shared = false;
+  for (const [key, nodes] of joinable.entries()) {
+    for (const node of nodes) {
       const producers = [...producersOf(node)];
       const ids = producers
         .filter(producer => !producers.some(other => ancestorsOf(other).has(producer)))
         .map(producer => producer.id ?? '')
         .sort();
-      return `${ids.join('\0')}::${key}`;
-    },
+      const group = `${ids.join('\0')}::${key}`;
+      shared ||= seen.has(group);
+      seen.add(group);
+      keys.set(node, group);
+    }
+  }
+  if (!shared) {
+    return root;
+  }
+  return foldEntityNodesByKey(
+    root,
+    planCtx.stitchingInfo,
+    node => keys.get(node) ?? `keep:${node.id}`,
     { requireTrueBatchHttp: true },
   );
 }
@@ -753,27 +785,60 @@ function foldSameReadyFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftN
  * Fold a node into a later one for the same subgraph when nothing needs it before that one is
  * done. The later node must wait for its producers anyway, so no other node starts later.
  */
-function foldIntoLaterFetch(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
-  const { nodes, producersOf, ancestorsOf, stepOf } = readNodeGraph(root);
-  const subKey = makeSubschemaKeyFn();
-  const keys = new Map(nodes.map(node => [node, joinKey(node, subKey)]));
+function foldIntoLaterFetch(
+  root: PlanDraftNode,
+  planCtx: PlanCtx,
+  { nodes, producersOf, ancestorsOf, stepOf }: NodeGraph,
+  joinable: FoldableEntityNode[][],
+): PlanDraftNode {
+  const peersOf = new Map<ExecutableNode, FoldableEntityNode[]>();
+  for (const peers of joinable) {
+    for (const node of peers) {
+      peersOf.set(node, peers);
+    }
+  }
+  let dependentsOf: Map<ExecutableNode, ExecutableNode[]> | undefined;
   for (const early of nodes) {
-    const key = keys.get(early);
-    if (key == null) {
+    const peers = peersOf.get(early);
+    if (!peers) {
       continue;
     }
-    const dependents = nodes.filter(node => producersOf(node).has(early));
-    const later = nodes
+    const step = stepOf(early);
+    let later: FoldableEntityNode[] | undefined;
+    for (const node of peers) {
+      if (node !== early && stepOf(node) > step) {
+        (later ??= []).push(node);
+      }
+    }
+    if (!later) {
+      continue;
+    }
+    if (!dependentsOf) {
+      dependentsOf = new Map();
+      for (const node of nodes) {
+        for (const producer of producersOf(node)) {
+          const list = dependentsOf.get(producer);
+          if (list) {
+            list.push(node);
+          } else {
+            dependentsOf.set(producer, [node]);
+          }
+        }
+      }
+    }
+    const dependents = dependentsOf.get(early) ?? [];
+    const producers = [...producersOf(early)];
+    later = later
       .filter(
         node =>
-          node !== early &&
-          keys.get(node) === key &&
-          stepOf(node) > stepOf(early) &&
-          [...producersOf(early)].every(producer => ancestorsOf(node).has(producer)) &&
+          producers.every(producer => ancestorsOf(node).has(producer)) &&
           dependents.every(dependent => stepOf(dependent) > stepOf(node)),
       )
       .sort((a, b) => stepOf(a) - stepOf(b));
     for (const node of later) {
+      if (!groupCanTrueBatchHttp([early as FoldableEntityNode, node])) {
+        continue;
+      }
       const next = foldEntityNodesByKey(
         root,
         planCtx.stitchingInfo,
@@ -836,8 +901,45 @@ function returnsFieldsAt(
 
 type BatchFetchNode = Extract<PlanDraftNode, { kind: 'BatchFetch' }>;
 
+function mayBeEqual(a: SelectionSetNode, b: SelectionSetNode): boolean {
+  const { selections } = a;
+  if (selections.length !== b.selections.length) {
+    return false;
+  }
+  for (let i = 0; i < selections.length; i++) {
+    const x = selections[i]!;
+    const y = b.selections[i]!;
+    if (
+      x.kind !== y.kind ||
+      (x.kind === Kind.FIELD && x.name.value !== (y as FieldNode).name.value)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Joins the aliases of a batch that ask for the same leaf fields of the same type. */
 function joinEqualAliases(batch: BatchFetchNode): PlanDraftNode {
+  const { aliases } = batch;
+  if (aliases.length < 2) {
+    return batch;
+  }
+  // Equal aliases have the same type and the same fields.
+  let possible = false;
+  for (let i = 1; i < aliases.length && !possible; i++) {
+    const a = aliases[i]!;
+    for (let j = 0; j < i; j++) {
+      const b = aliases[j]!;
+      if (a.entityTypeName === b.entityTypeName && mayBeEqual(a.selectionSet, b.selectionSet)) {
+        possible = true;
+        break;
+      }
+    }
+  }
+  if (!possible) {
+    return batch;
+  }
   const groups = new Map<string, EntityFetchNode[]>();
   for (const fetch of expandFoldableToEntityFetches(batch)) {
     const key =
@@ -845,9 +947,14 @@ function joinEqualAliases(batch: BatchFetchNode): PlanDraftNode {
         selectionIsLeafOnly(fetch.selectionSet) &&
         entityBatchKey(fetch)) ||
       `keep:${groups.size}`;
-    groups.set(key, [...(groups.get(key) ?? []), fetch]);
+    const group = groups.get(key);
+    if (group) {
+      group.push(fetch);
+    } else {
+      groups.set(key, [fetch]);
+    }
   }
-  if (groups.size === batch.aliases.length) {
+  if (groups.size === aliases.length) {
     return batch;
   }
   const fetches = [...groups.values()].map(group =>
@@ -933,7 +1040,16 @@ function mapBatchFetches(
   map: (batch: BatchFetchNode) => PlanDraftNode,
 ): PlanDraftNode {
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
-    return { kind: node.kind, nodes: node.nodes.map(child => mapBatchFetches(child, map)) };
+    let nodes: PlanDraftNode[] | undefined;
+    for (let i = 0; i < node.nodes.length; i++) {
+      const child = node.nodes[i]!;
+      const mapped = mapBatchFetches(child, map);
+      if (mapped !== child) {
+        nodes ??= node.nodes.slice();
+        nodes[i] = mapped;
+      }
+    }
+    return nodes ? { kind: node.kind, nodes } : node;
   }
   return node.kind === 'BatchFetch' ? map(node) : node;
 }
@@ -941,14 +1057,14 @@ function mapBatchFetches(
 function foldReadyFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   let current = root;
   for (;;) {
-    let next = foldSameReadyFetches(current, planCtx);
-    if (next === current) {
-      next = foldIntoLaterFetch(current, planCtx);
+    const graph = readNodeGraph(current);
+    const joinable = joinableNodes(graph.nodes);
+    let next = joinable.length ? foldSameReadyFetches(current, planCtx, graph, joinable) : current;
+    if (next === current && joinable.length) {
+      next = foldIntoLaterFetch(current, planCtx, graph, joinable);
     }
     if (next === current) {
-      const nodes: ExecutableNode[] = [];
-      collectExecutableNodes(current, nodes, {});
-      return mapBatchFetches(current, batch => joinSameTypeAliases(batch, nodes, planCtx));
+      return mapBatchFetches(current, batch => joinSameTypeAliases(batch, graph.nodes, planCtx));
     }
     current = next;
   }

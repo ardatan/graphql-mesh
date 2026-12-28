@@ -116,20 +116,22 @@ function producerCoversLater(
   }
   const paths = producerPaths(producer);
   // The planned selection can still list fields that the subgraph is never asked for.
-  const selectionSet =
-    producer.entityTypeName && !producer.resolveToWrite
-      ? entityFetchRequestSelection(
-          producer.subschema,
-          producer.selectionSet,
-          producer.entityTypeName,
-          planCtx,
-        )
-      : producer.selectionSet;
+  let requested: SelectionSetNode | undefined;
+  const requestedSet = (): SelectionSetNode =>
+    (requested ??=
+      producer.entityTypeName && !producer.resolveToWrite
+        ? entityFetchRequestSelection(
+            producer.subschema,
+            producer.selectionSet,
+            producer.entityTypeName,
+            planCtx,
+          )
+        : producer.selectionSet);
   for (const laterPath of laterPaths) {
     let covered = false;
     for (const producerPath of paths) {
       if (pathsEqual(producerPath, laterPath)) {
-        if (selectionSatisfiesKeys(selectionSet, keySets)) {
+        if (selectionSatisfiesKeys(requestedSet(), keySets)) {
           covered = true;
           break;
         }
@@ -137,9 +139,9 @@ function producerCoversLater(
       if (pathIsPrefix(producerPath, laterPath) && producerPath.length < laterPath.length) {
         const suffix = laterPath.slice(producerPath.length);
         if (
-          selectionProducesPathSuffix(selectionSet, suffix, planCtx.fragments) &&
+          selectionProducesPathSuffix(requestedSet(), suffix, planCtx.fragments) &&
           selectionSatisfiesKeys(
-            selectionAtSuffix(selectionSet, suffix, planCtx.fragments),
+            selectionAtSuffix(requestedSet(), suffix, planCtx.fragments),
             keySets,
           )
         ) {
@@ -169,6 +171,32 @@ function depSitsOnLaterPaths(dep: EntityFetch, later: EntityFetch): boolean {
         (pathIsPrefix(depPath, laterPath) && depPath.length < laterPath.length),
     ),
   );
+}
+
+/** Whether a dependency of `later` could be dropped, whatever the others return. */
+function mayBeRedundant(later: EntityFetch, byId: Map<string, EntityFetch>): boolean {
+  const deps = later.dependsOn!;
+  for (const depId of deps) {
+    const earlier = byId.get(depId);
+    if (!earlier) {
+      continue;
+    }
+    if (depSitsOnLaterPaths(earlier, later)) {
+      return true;
+    }
+    for (const otherId of deps) {
+      const other = otherId === depId ? undefined : byId.get(otherId);
+      if (
+        other &&
+        (other.rootField != null ||
+          (other.subschema === earlier.subschema &&
+            other.entityTypeName === earlier.entityTypeName))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function earlierProvidesRequiredField(
@@ -242,6 +270,10 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
     if (later.kind !== 'Fetch' || !later.id || !later.dependsOn?.length) {
       continue;
     }
+    if (later.dependsOn.length === 1 || !mayBeRedundant(later, byId)) {
+      nextDeps.set(later.id, later.dependsOn.slice());
+      continue;
+    }
     const keySets = keyFieldSets(stitchingInfo, later);
     const covers = later.dependsOn.filter(depId => {
       const earlier = byId.get(depId);
@@ -256,6 +288,10 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
       ) {
         keeper = depId;
       }
+    }
+    if (keeper == null) {
+      nextDeps.set(later.id, later.dependsOn.slice());
+      continue;
     }
     const kept: string[] = [];
     for (const depId of later.dependsOn) {
@@ -279,7 +315,7 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
         continue;
       }
       const keeperFetch = keeper != null ? byId.get(keeper) : undefined;
-      const depProducesKeys = producerCoversLater(earlier, later, keySets, planCtx);
+      const depProducesKeys = covers.includes(depId);
       const sameScope =
         keeperFetch != null &&
         (keeperFetch.rootField != null ||

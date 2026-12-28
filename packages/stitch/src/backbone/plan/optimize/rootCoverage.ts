@@ -45,18 +45,6 @@ function addGates(
   return directives?.length ? [...gates, ...directives.map(d => directivesGateKey([d]))] : gates;
 }
 
-function conditionMatches(
-  schema: GraphQLSchema,
-  condition: string | undefined,
-  type: GraphQLObjectType,
-): boolean {
-  if (condition == null || condition === type.name) {
-    return true;
-  }
-  const conditionType = schema.getType(condition);
-  return isAbstractType(conditionType) && schema.isSubType(conditionType, type);
-}
-
 /** Fields selected on `type`, or null when a fragment cannot be resolved here. */
 export function fieldsOnType(
   schema: GraphQLSchema,
@@ -64,25 +52,48 @@ export function fieldsOnType(
   type: GraphQLObjectType,
 ): GatedField[] | null {
   const fields: GatedField[] = [];
-  const visit = ({ selectionSet, gates }: GatedSelection): boolean =>
-    selectionSet.selections.every(sel => {
-      if (sel.kind === Kind.FIELD) {
-        fields.push({ field: sel, gates: addGates(gates, sel.directives) });
-        return true;
-      }
-      if (sel.kind === Kind.FRAGMENT_SPREAD) {
-        return false;
-      }
+  for (const { selectionSet, gates } of selections) {
+    if (!addFieldsOnType(schema, selectionSet, gates, type, fields)) {
+      return null;
+    }
+  }
+  return fields;
+}
+
+function addFieldsOnType(
+  schema: GraphQLSchema,
+  selectionSet: SelectionSetNode,
+  gates: readonly string[],
+  type: GraphQLObjectType,
+  fields: GatedField[],
+): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      fields.push({ field: sel, gates: addGates(gates, sel.directives) });
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      return false;
+    } else {
       const condition = sel.typeCondition?.name.value;
-      if (condition != null && !schema.getType(condition)) {
+      if (condition != null) {
+        const conditionType = schema.getType(condition);
+        if (!conditionType) {
+          return false;
+        }
+        if (
+          condition !== type.name &&
+          (!isAbstractType(conditionType) || !schema.isSubType(conditionType, type))
+        ) {
+          continue;
+        }
+      }
+      if (
+        !addFieldsOnType(schema, sel.selectionSet, addGates(gates, sel.directives), type, fields)
+      ) {
         return false;
       }
-      return (
-        !conditionMatches(schema, condition, type) ||
-        visit({ selectionSet: sel.selectionSet, gates: addGates(gates, sel.directives) })
-      );
-    });
-  return selections.every(visit) ? fields : null;
+    }
+  }
+  return true;
 }
 
 export function objectTypesOf(
@@ -97,17 +108,35 @@ export function objectTypesOf(
 }
 
 export function selectionsOf(fields: readonly GatedField[]): GatedSelection[] {
-  return fields.flatMap(({ field, gates }) =>
-    field.selectionSet ? [{ selectionSet: field.selectionSet, gates }] : [],
-  );
+  const selections: GatedSelection[] = [];
+  for (const { field, gates } of fields) {
+    if (field.selectionSet) {
+      selections.push({ selectionSet: field.selectionSet, gates });
+    }
+  }
+  return selections;
 }
 
 /** `have` runs whenever `need` does, and carries every other directive it has. */
 function gatesCover(have: readonly string[], need: readonly string[]): boolean {
+  if (!have.length && !need.length) {
+    return true;
+  }
   return (
     have.every(gate => need.includes(gate)) &&
     need.every(gate => SKIP_INCLUDE_GATE.test(gate) || have.includes(gate))
   );
+}
+
+/** Whether two fields have the same {@link fieldNodeKey}. */
+export function sameField(a: FieldNode, b: FieldNode): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.name.value !== b.name.value || (a.alias?.value ?? '') !== (b.alias?.value ?? '')) {
+    return false;
+  }
+  return (!a.arguments?.length && !b.arguments?.length) || fieldNodeKey(a) === fieldNodeKey(b);
 }
 
 type CoverOptions = {
@@ -140,11 +169,14 @@ export function selectionCoversType(
     return false;
   }
   return needFields.every(({ field, gates }) => {
-    const key = fieldNodeKey(field);
-    const sources = haveFields.filter(
-      h => fieldNodeKey(h.field) === key && gatesCover(h.gates, gates),
-    );
-    if (!sources.length) {
+    let found = false;
+    for (const h of haveFields) {
+      if (sameField(h.field, field) && gatesCover(h.gates, gates)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
       return (
         path.length > 0 &&
         !field.selectionSet &&
@@ -159,9 +191,10 @@ export function selectionCoversType(
     }
     // These values depend on what the entity request sends with its keys.
     const mergeField = subschema.merge?.[type.name]?.fields?.[field.name.value];
-    const gatewayType = options.gatewaySchema?.getType(type.name);
+    const ownField = type.getFields()[field.name.value];
+    const gatewayType = ownField ? undefined : options.gatewaySchema?.getType(type.name);
     const fieldDef =
-      type.getFields()[field.name.value] ??
+      ownField ??
       (isObjectType(gatewayType) ? gatewayType.getFields()[field.name.value] : undefined);
     if (!fieldDef || mergeField?.computed || mergeField?.contextArguments?.length) {
       return false;
@@ -169,13 +202,19 @@ export function selectionCoversType(
     if (!field.selectionSet) {
       return true;
     }
-    const haveNested = selectionsOf(sources);
+    const haveNested = selectionsOf(
+      haveFields.filter(h => sameField(h.field, field) && gatesCover(h.gates, gates)),
+    );
     const needNested = [{ selectionSet: field.selectionSet, gates }];
     return objectTypesOf(schema, getNamedType(fieldDef.type).name).every(nestedType =>
-      selectionCoversType(subschema, haveNested, needNested, nestedType, options, [
-        ...path,
-        responseKeyOf(field),
-      ]),
+      selectionCoversType(
+        subschema,
+        haveNested,
+        needNested,
+        nestedType,
+        options,
+        options.fetchedBelow ? [...path, responseKeyOf(field)] : path,
+      ),
     );
   });
 }

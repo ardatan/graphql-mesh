@@ -26,7 +26,7 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
-import { memoRequestSelection } from './plan/planCaches.js';
+import { knownRequestSelection, memoRequestSelection } from './plan/planCaches.js';
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
@@ -939,6 +939,8 @@ export interface PreparePlanDocumentsOptions {
   /** Keeps `@provides` external leaves under providing fields (Review.author). */
   stitchingInfo?: StitchingInfo;
   gatewaySchema?: GraphQLSchema;
+  /** Reuses request selections that earlier stages built. */
+  planCtx?: PlanCtx;
 }
 
 function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
@@ -1034,14 +1036,27 @@ export function entityFetchRequestSelection(
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
 export function preparePlanDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
-  return preparePlanDocumentsWithOptions(root, prepareOptionsFor(planCtx));
+  return preparePlanDocumentsWithOptions(root, { ...prepareOptionsFor(planCtx), planCtx });
+}
+
+function documentSelection(
+  subschema: Subschema,
+  selectionSet: SelectionSetNode,
+  entityTypeName: string,
+  options: PreparePlanDocumentsOptions,
+): SelectionSetNode {
+  return (
+    (options.planCtx &&
+      knownRequestSelection(options.planCtx, selectionSet, subschema, entityTypeName)) ||
+    requestedEntitySelection(subschema, selectionSet, entityTypeName, options)
+  );
 }
 
 function preparePlanDocumentsWithOptions(
   root: PlanDraftNode,
   options: PreparePlanDocumentsOptions,
 ): PlanDraftNode {
-  const { operation, fragments, fieldNodesByField, stitchingInfo, gatewaySchema } = options;
+  const { operation } = options;
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
@@ -1111,7 +1126,7 @@ function preparePlanDocumentsWithOptions(
       };
     }
     const schema = targetSchema(root.subschema);
-    const filtered = requestedEntitySelection(
+    const filtered = documentSelection(
       root.subschema,
       root.selectionSet,
       root.entityTypeName,
@@ -1155,17 +1170,7 @@ function preparePlanDocumentsWithOptions(
     const schema = targetSchema(root.subschema);
     const filteredAliases = root.aliases.map(a => ({
       ...a,
-      selectionSet: flattenSameTypeSelections(
-        filterSelectionSetForSubschema(
-          a.selectionSet,
-          a.entityTypeName,
-          schema,
-          fragments,
-          fieldNodesByField,
-          providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
-        ),
-        a.entityTypeName,
-      ),
+      selectionSet: documentSelection(root.subschema, a.selectionSet, a.entityTypeName, options),
     }));
     // One prebuilt doc only when every alias shares the same merge field + arg.
     const entries = filteredAliases.map(a =>
@@ -1184,7 +1189,8 @@ function preparePlanDocumentsWithOptions(
       );
     // Aliases with their own condition carry it in the document, so one request also serves the
     // others when it is off.
-    const gated = new Set(root.aliases.map(a => runIfKey(a.runIf))).size > 1;
+    const gated =
+      root.aliases.some(a => a.runIf) && new Set(root.aliases.map(a => runIfKey(a.runIf))).size > 1;
     const documentHasRunIf = gated && root.aliases.every(a => !isNeverRunIf(a.runIf));
     const built = canBatchDoc
       ? buildBatchedMergeDocument(

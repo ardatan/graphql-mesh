@@ -15,7 +15,7 @@ export type PlanCaches = {
   mergeIndex?: MergeFieldIndex;
   fetchMemo: WeakMap<EntityFetch, FetchPlanMemo>;
   dependsOn: WeakMap<EntityFetch, WeakMap<EntityFetch, boolean>>;
-  requestSelections: WeakMap<SelectionSetNode, RequestSelection[]>;
+  requestSelections?: WeakMap<SelectionSetNode, RequestSelection[]>;
 };
 
 type RequestSelection = {
@@ -32,6 +32,8 @@ type FetchPlanMemo = {
   selectionSetKey?: string;
   selectedFieldNames?: Set<string>;
   nestedPathMergeSafe?: boolean;
+  /** Fetches with paths that this one waits for among `among`, found by an earlier stage. */
+  producers?: { among: ReadonlySet<EntityFetch>; producers: ReadonlySet<EntityFetch> };
 };
 
 type MergeFieldIndex = {
@@ -48,7 +50,6 @@ function cachesOf(planCtx: PlanCtx): PlanCaches {
     ctx.planCaches = {
       fetchMemo: new WeakMap(),
       dependsOn: new WeakMap(),
-      requestSelections: new WeakMap(),
     };
   }
   return ctx.planCaches;
@@ -240,7 +241,7 @@ export function memoRequestSelection(
   entityTypeName: string,
   compute: () => SelectionSetNode,
 ): SelectionSetNode {
-  const { requestSelections } = cachesOf(planCtx);
+  const requestSelections = (cachesOf(planCtx).requestSelections ??= new WeakMap());
   let entries = requestSelections.get(selectionSet);
   if (!entries) {
     entries = [];
@@ -252,6 +253,30 @@ export function memoRequestSelection(
     entries.push(entry);
   }
   return entry.requested;
+}
+
+export function knownRequestSelection(
+  planCtx: PlanCtx,
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  entityTypeName: string,
+): SelectionSetNode | undefined {
+  const entries = cachesOf(planCtx).requestSelections?.get(selectionSet);
+  return entries?.find(e => e.subschema === subschema && e.entityTypeName === entityTypeName)
+    ?.requested;
+}
+
+export function rememberProducers(
+  planCtx: PlanCtx,
+  fetch: EntityFetch,
+  among: ReadonlySet<EntityFetch>,
+  producers: readonly EntityFetch[],
+): void {
+  fetchMemo(planCtx, fetch).producers = { among, producers: new Set(producers) };
+}
+
+export function rememberedProducers(planCtx: PlanCtx, fetch: EntityFetch) {
+  return cachesOf(planCtx).fetchMemo.get(fetch)?.producers;
 }
 
 export function memoFetchDependsOn(

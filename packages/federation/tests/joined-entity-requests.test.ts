@@ -350,6 +350,38 @@ describe('requests for entities of the same subgraph', () => {
     },
   );
 
+  it('leaves out a nested one below a field with a condition', async () => {
+    const query = /* GraphQL */ `
+      query ($on: Boolean!) {
+        any {
+          ... on Toy {
+            id
+            reviews @include(if: $on) {
+              plain {
+                nick
+              }
+              author {
+                score
+                friend {
+                  id
+                  nick
+                  friend {
+                    name @skip(if: $on)
+                  }
+                }
+              }
+            }
+            ... {
+              __typename
+              age
+            }
+          }
+        }
+      }
+    `;
+    expect(await run(query, { on: true })).toEqual(['accounts', 'catalog', 'social', 'stock']);
+  });
+
   it('lists the same fields of a type once in a joined request', () => {
     const document = parse(/* GraphQL */ `
       {
