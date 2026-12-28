@@ -7,6 +7,8 @@ type Path = ReadonlyArray<string | number>;
 
 /** Requested fields that an error without a usable path can belong to. */
 const errorSites = new WeakMap<GraphQLError, readonly Path[]>();
+/** Errors of responses without data: every site failed, not only one of them. */
+const failedResponses = new WeakSet<GraphQLError>();
 
 /**
  * graphql-js reports an error only by failing a field, so the root proxies need
@@ -16,9 +18,13 @@ export function rememberErrorSites(
   ctx: BackboneExecutionContext,
   error: GraphQLError,
   sites: () => readonly Path[],
+  failedResponse = false,
 ): void {
   if (!ctx.wireFinalResult) {
     errorSites.set(error, sites());
+    if (failedResponse) {
+      failedResponses.add(error);
+    }
   }
 }
 
@@ -78,9 +84,14 @@ function freeNullPathBelow(
   return undefined;
 }
 
+const fieldOf = (path: Path): string =>
+  path.filter(segment => typeof segment === 'string').join('.');
+
 /**
  * Give each remembered error the path of a null field that its request left
- * behind, one field per error, so that the error is reported once.
+ * behind, one field per error, so that the error is reported once. A response
+ * without data fails all of its fields: each field that has no error yet gets
+ * one. Items of a list share the error of their field.
  */
 export function locateUnlocatedErrors(result: ExecutionResult | null): ExecutionResult | null {
   if (!result?.errors?.some(error => errorSites.has(error))) {
@@ -102,5 +113,14 @@ export function locateUnlocatedErrors(result: ExecutionResult | null): Execution
     }
     return error;
   });
+  const reported = new Set(errors.map(error => fieldOf(error.path ?? [])));
+  for (const error of result.errors) {
+    for (const site of failedResponses.has(error) ? errorSites.get(error)! : []) {
+      if (!reported.has(fieldOf(site)) && freeNullPath(data, site, taken) === site) {
+        reported.add(fieldOf(site));
+        errors.push(relocatedError(error, site));
+      }
+    }
+  }
   return { ...result, errors };
 }

@@ -8,6 +8,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { buildHTTPExecutor } from '@graphql-tools/executor-http';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
 import { federationToStitchingSDL, stitchingDirectives } from '@graphql-tools/stitching-directives';
@@ -794,7 +795,7 @@ describe('stitch 12 preserves subschema error identity', () => {
 
 describe('errors of entity fetches keep their message, extensions and client path', () => {
   type Ref = { __typename: string; id: string };
-  type Failure = 'none' | 'pathless' | 'nullData' | 'reject';
+  type Failure = 'none' | 'pathless' | 'nullData' | 'throw' | 'reject' | 'timeout' | 'http';
 
   /** `Type.field.id`, or `Type.id` for a whole entity. */
   let failing: string[] = [];
@@ -834,7 +835,9 @@ describe('errors of entity fetches keep their message, extensions and client pat
         owner: User
       }
       type Query {
+        ping: String
         user: User
+        requiredUser: User!
         users: [User]
         product: Product
         nodes: [Node]
@@ -845,7 +848,9 @@ describe('errors of entity fetches keep their message, extensions and client pat
       _Entity: resolveType,
       Product: { owner: () => user('1') },
       Query: {
+        ping: () => 'pong',
         user: () => user('1'),
+        requiredUser: () => user('1'),
         users: () => [user('1'), user('2')],
         product: () => product('1'),
         nodes: () => [user('2'), product('2')],
@@ -912,26 +917,38 @@ describe('errors of entity fetches keep their message, extensions and client pat
 
   function withFailures(schema: GraphQLSchema): { schema: GraphQLSchema; executor: Executor } {
     const executor = createDefaultExecutor(schema);
+    const httpExecutor = buildHTTPExecutor({
+      endpoint: 'http://scores',
+      fetch: () => Response.json({ errors: [fail('unavailable')] }, { status: 503 }),
+    });
     return {
       schema,
-      async executor(request) {
+      executor(request) {
         requests++;
-        if (failure === 'reject') {
-          throw new Error('subgraph down');
+        switch (failure) {
+          case 'throw':
+            throw new Error('subgraph down');
+          case 'reject':
+            return Promise.reject(new Error('subgraph down'));
+          case 'timeout':
+            return Promise.reject(
+              Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' }),
+            );
+          case 'nullData':
+            return Promise.resolve({ data: null, errors: [fail('denied')] }) as any;
+          case 'http':
+            return httpExecutor(request);
         }
-        if (failure === 'nullData') {
-          return { data: null, errors: [fail('denied')] } as any;
-        }
-        const result = (await executor(request)) as ExecutionResult;
-        if (failure === 'pathless' && result.errors) {
-          return {
-            ...result,
-            errors: result.errors.map(
-              ({ message, extensions }) => new GraphQLError(message, { extensions }),
-            ),
-          } as any;
-        }
-        return result;
+        return Promise.resolve(executor(request) as ExecutionResult).then(result =>
+          failure === 'pathless' && result.errors
+            ? {
+                ...result,
+                errors: result.errors.map(
+                  ({ message, extensions }) => new GraphQLError(message, { extensions }),
+                ),
+              }
+            : result,
+        ) as any;
       },
     };
   }
@@ -1082,6 +1099,83 @@ describe('errors of entity fetches keep their message, extensions and client pat
     },
   ];
 
+  const failedRequests: Array<{
+    kind: string;
+    failure: Failure;
+    message: string;
+    code?: string;
+    /** The subgraph answered with errors, but without data. */
+    isResponse?: boolean;
+  }> = [
+    { kind: 'thrown error', failure: 'throw', message: 'subgraph down' },
+    { kind: 'rejected request', failure: 'reject', message: 'subgraph down' },
+    { kind: 'timeout', failure: 'timeout', message: 'The operation timed out' },
+    {
+      kind: 'response without data',
+      failure: 'nullData',
+      message: 'denied',
+      code: 'FAILED',
+      isResponse: true,
+    },
+    {
+      kind: 'HTTP error',
+      failure: 'http',
+      message: 'unavailable',
+      code: 'FAILED',
+      isResponse: true,
+    },
+  ];
+  const failedRequestCases = [
+    {
+      name: 'single fetch',
+      source: '{ ping user { id score } }',
+      data: { ping: 'pong', user: { id: '1', score: null } },
+      paths: ['user.score'],
+    },
+    {
+      name: 'single fetch with a condition',
+      source: 'query ($on: Boolean = true) { ping user { id score @include(if: $on) } }',
+      data: { ping: 'pong', user: { id: '1', score: null } },
+      paths: ['user.score'],
+    },
+    {
+      name: 'object field',
+      source: '{ ping user { id badges { label } } }',
+      data: { ping: 'pong', user: { id: '1', badges: null } },
+      paths: ['user.badges'],
+    },
+    {
+      name: 'non-null field',
+      source: '{ ping user { id strict } }',
+      data: { ping: 'pong', user: null },
+      paths: ['user.strict'],
+    },
+    {
+      name: 'non-null field up to the root',
+      source: '{ ping requiredUser { id strict } }',
+      data: null,
+      paths: ['requiredUser.strict'],
+    },
+    {
+      name: 'list of entities',
+      source: '{ ping users { id score } }',
+      data: {
+        ping: 'pong',
+        users: [
+          { id: '1', score: null },
+          { id: '2', score: null },
+        ],
+      },
+      paths: ['users.0.score', 'users.1.score'],
+    },
+    {
+      name: 'merged fetch',
+      source: '{ ping user { id score } product { id rank } }',
+      data: { ping: 'pong', user: { id: '1', score: null }, product: { id: '1', rank: null } },
+      paths: ['product.rank', 'user.score'],
+    },
+  ];
+
   describe.each(Object.entries(schemas))('%s', (_, schema) => {
     describe.each([
       { route: 'execute', direct: false },
@@ -1103,14 +1197,33 @@ describe('errors of entity fetches keep their message, extensions and client pat
         },
       );
 
-      it('rejected request', async () => {
-        failure = 'reject';
-        const source = merges ? '{ user { score } product { rank } }' : '{ user { score } }';
-        const result = await run(schema, source, direct);
-        const paths = merges ? ['product.rank', 'user.score'] : ['user.score'];
-        expect(result.data).toMatchObject({ user: { score: null } });
-        expect(result.errors).toEqual(
-          paths.map(path => ({ message: 'subgraph down', path, code: undefined })),
+      describe.each(failedRequests)('$kind', ({ failure: kind, message, code, isResponse }) => {
+        it.each(failedRequestCases.filter(({ source }) => merges || !source.includes('rank')))(
+          '$name',
+          async ({ source, data, paths }) => {
+            const healthy = await run(schema, source, direct);
+            expect(healthy.errors).toEqual([]);
+            failure = kind;
+            const result = await run(schema, source, direct);
+            expect(result.data).toEqual(data);
+            if (!isResponse) {
+              expect(result.errors).toEqual(paths.map(path => ({ message, path, code })));
+            } else if (direct) {
+              // One error for each response after the one of the catalog. It
+              // has a path only when a merge resolver made the request.
+              const reported = result.errors.filter(error => error.message === message);
+              expect(reported).toHaveLength(result.requests - 1);
+              for (const { path, code: reportedCode } of reported) {
+                expect([undefined, ...paths]).toContain(path);
+                expect(reportedCode).toBe(code);
+              }
+            } else {
+              // One error for each field that is null, not for each list item.
+              const fields = paths.filter(path => !path.startsWith('users.1.'));
+              expect(result.errors).toEqual(fields.map(path => ({ message, path, code })));
+            }
+            expect(result.requests).toBe(healthy.requests);
+          },
         );
       });
     });
@@ -1122,17 +1235,6 @@ describe('errors of entity fetches keep their message, extensions and client pat
       const result = await run(schema, source, false);
       expect(result.data).toEqual({ user: { score: null }, product: { rank: 20 } });
       expect(result.errors).toEqual(failed('User.score.1', 'user.score'));
-    });
-
-    it('execute reports the error of a response without data', async () => {
-      failure = 'nullData';
-      const result = await run(schema, '{ user { score } product { rank } }', false);
-      expect(result.data).toEqual({ user: { score: null }, product: { rank: null } });
-      expect(result.errors.length).toBeGreaterThan(0);
-      for (const error of result.errors) {
-        expect(error).toMatchObject({ message: 'denied', code: 'FAILED' });
-        expect(['user.score', 'product.rank']).toContain(error.path);
-      }
     });
   });
 });

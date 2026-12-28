@@ -467,8 +467,8 @@ export function pushMergeFailureErrors(
   runtimeTypeName?: string,
   leafSelection?: readonly StitchLeafKeyNode[],
 ): void {
-  const leaves =
-    leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
+  // A key can be selected twice: by the client and for a later fetch.
+  const leaves = new Set(leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName));
 
   let message: string;
   let originalError: Error | undefined;
@@ -506,7 +506,7 @@ export function pushMergeFailureErrors(
     message = String(err);
   }
 
-  if (leaves.length) {
+  if (leaves.size) {
     for (const leaf of leaves) {
       ctx.errors.push(
         new GraphQLError(message, {

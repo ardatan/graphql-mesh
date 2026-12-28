@@ -61,6 +61,7 @@ import {
   pushEntityErrors,
   pushEntityFailure,
   pushEntityRequestFailure,
+  pushFailedInputs,
   type EntityErrorTarget,
 } from './entityErrors.js';
 import {
@@ -606,11 +607,23 @@ function runEntityFetch(
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex = new Array<number>(parents.length);
   const mergeKeyNames = thinMergeKeyNames(node.subschema, node.entityTypeName!, node.mergeKeyNames);
+  const target: EntityErrorTarget = {
+    parents,
+    parentKeyIndex,
+    keyOffset: 0,
+    entityTypeName: node.entityTypeName,
+    flattenPaths: node.flattenPaths,
+    selectionSet: node.selectionSet,
+    leafKeySelection: node.leafKeySelection,
+  };
   for (let i = 0; i < parents.length; i++) {
     const parent = parents[i]!;
     // Prior hop marked this entity unavailable — skip before key()/submit so a
     // renaming key callback cannot push null into batch arguments (CR4).
-    if (isNullEntityParent(parent)) {
+    if (
+      isNullEntityParent(parent) ||
+      pushFailedInputs(ctx, target, i, node.subschema, node.mergeKeyNames)
+    ) {
       parentKeyIndex[i] = -1;
       continue;
     }
@@ -641,15 +654,6 @@ function runEntityFetch(
     node.mergeVariableName,
   );
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
-  const target: EntityErrorTarget = {
-    parents,
-    parentKeyIndex,
-    keyOffset: 0,
-    entityTypeName: node.entityTypeName,
-    flattenPaths: node.flattenPaths,
-    selectionSet: node.selectionSet,
-    leafKeySelection: node.leafKeySelection,
-  };
   let stitchingInfo: ReturnType<typeof getStitchingInfo> | undefined;
   return handleMaybePromise(
     () =>
@@ -682,6 +686,7 @@ function runEntityFetch(
           entry.fieldName,
           [target],
           applied.rawToKeyIndices,
+          entities,
           keyIndicesWithLeafErrors,
         );
       }
@@ -775,9 +780,19 @@ function runBatchFetch(
     const identityToIndex = new Map<string, number>();
     const parentKeyIndex = new Array<number>(parents.length);
     const mergeKeyNames = thinMergeKeyNames(node.subschema, a.entityTypeName, a.mergeKeyNames);
+    const target: (typeof prepared)[number] = {
+      ...entityErrorTargetOf(a),
+      parents,
+      parentKeyIndex,
+      keyOffset: allKeys.length,
+      alias: a,
+    };
     for (let i = 0; i < parents.length; i++) {
       const parent = parents[i]!;
-      if (isNullEntityParent(parent)) {
+      if (
+        isNullEntityParent(parent) ||
+        pushFailedInputs(ctx, target, i, node.subschema, a.mergeKeyNames)
+      ) {
         parentKeyIndex[i] = -1;
         continue;
       }
@@ -796,15 +811,8 @@ function runBatchFetch(
       }
       parentKeyIndex[i] = idx;
     }
-    const keyOffset = allKeys.length;
     for (const k of keys) allKeys.push(k);
-    prepared.push({
-      ...entityErrorTargetOf(a),
-      parents,
-      parentKeyIndex,
-      keyOffset,
-      alias: a,
-    });
+    prepared.push(target);
   }
 
   if (!mergeEntry || !allKeys.length) {
@@ -854,6 +862,7 @@ function runBatchFetch(
           fieldName,
           prepared,
           applied.rawToKeyIndices,
+          entities,
           keyIndicesWithLeafErrors,
         );
       }

@@ -22,6 +22,7 @@ import { projectDataToOperation } from '../project/projectData.js';
 import { STITCH_KEY_VALUES } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
 import { liftEmbeddedFieldErrors } from './errors.js';
+import { clearDiscardedFields } from './failedFields.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import {
   copyRuntimeTypenameMeta,
@@ -194,6 +195,7 @@ export function stampConcreteTypename(value: any, returnType: GraphQLOutputType)
 
 /** After plan execute: fill missing nullable roots with null; bubble non-null. */
 export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResult {
+  clearDiscardedFields(ctx);
   // Lean wire sticky path (Exp-style): bag is already the result, no error /
   // symbol / finalizeRootFields traffic — project in place and return.
   if (ctx.wireFinalResult && ctx.leanWire === true && ctx.errors.length === 0) {

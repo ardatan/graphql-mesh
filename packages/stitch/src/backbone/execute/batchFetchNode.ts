@@ -25,6 +25,7 @@ import {
   pushEntityErrors,
   pushEntityFailure,
   pushEntityRequestFailure,
+  pushFailedInputs,
   type EntityErrorTarget,
 } from './entityErrors.js';
 import {
@@ -69,6 +70,20 @@ export function entityErrorTargetOf(
     leafKeySelection: alias.leafKeySelection,
     fieldAliasRestore: alias.fieldAliasRestore,
   };
+}
+
+/** Leaves out parents that an earlier failed request left without a key. */
+export function failedInputsFilter(
+  ctx: BackboneExecutionContext,
+  alias: BatchFetchAlias,
+  parents: Array<Record<string, any>>,
+  subschema: Subschema,
+): ((parentIndex: number) => boolean) | undefined {
+  if (ctx.failedFields == null) {
+    return undefined;
+  }
+  const target = { ...entityErrorTargetOf(alias), parents, parentKeyIndex: [], keyOffset: 0 };
+  return parentIndex => pushFailedInputs(ctx, target, parentIndex, subschema, alias.mergeKeyNames);
 }
 
 export function matchEntityParent(
@@ -231,6 +246,8 @@ export function projectRepresentations(
   nodeSubschema: Subschema,
   entityTypeName: string,
   preboundEntry?: ReturnType<typeof getBatchedMergeEntry>,
+  /** Parents to leave out of the request. */
+  skip?: (parentIndex: number) => boolean,
 ): {
   keys: any[];
   parentKeyIndex: number[];
@@ -248,6 +265,10 @@ export function projectRepresentations(
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
   for (let i = 0; i < parents.length; i++) {
+    if (skip?.(i)) {
+      parentKeyIndex[i] = -1;
+      continue;
+    }
     const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
     if (key == null) {
       parentKeyIndex[i] = -1;
@@ -471,7 +492,13 @@ export function executeBatchFetchNode(
         });
         continue;
       }
-      const projected = projectRepresentations(parents, node.subschema, a.entityTypeName);
+      const projected = projectRepresentations(
+        parents,
+        node.subschema,
+        a.entityTypeName,
+        undefined,
+        failedInputsFilter(ctx, a, parents, node.subschema),
+      );
       if (!projected) {
         canRawBatch = false;
         break;
@@ -540,7 +567,14 @@ export function executeBatchFetchNode(
           );
           entities = applied.entities;
           if (hasErrors) {
-            pushEntityErrors(ctx, result.errors!, fieldName, prepared, applied.rawToKeyIndices);
+            pushEntityErrors(
+              ctx,
+              result.errors!,
+              fieldName,
+              prepared,
+              applied.rawToKeyIndices,
+              entities,
+            );
           }
           for (const prep of prepared) {
             if (!prep.keyCount) {
