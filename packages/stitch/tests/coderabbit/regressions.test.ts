@@ -1911,49 +1911,47 @@ describe('CodeRabbit stitch regressions', () => {
     });
 
     describe('entity fetches covered by a root field', () => {
-      const cartsSchema = buildSchema(/* GraphQL */ `
-        type Query {
-          cart: Cart
-          other: Cart
-        }
-        type Mutation {
-          cart: Cart
-        }
-        type Cart {
-          id: ID!
-          items: [Item]
-          node: Node
-        }
-        interface Node {
-          id: ID!
-        }
-        type Item implements Node {
-          id: ID!
-          label(size: Int): String
-          quantity: Int
-          product: Product
-          variant: Variant
-        }
-        type Bundle implements Node {
-          id: ID!
-        }
-        interface Product {
-          id: ID!
-        }
-        type Book implements Product {
-          id: ID!
-        }
-        type Toy implements Product {
-          id: ID!
-        }
-        type Variant {
-          id: ID!
-        }
-      `);
       const carts = {
         name: 'CARTS',
-        schema: cartsSchema,
-        transformedSchema: cartsSchema,
+        schema: buildSchema(/* GraphQL */ `
+          type Query {
+            cart: Cart
+            other: Cart
+          }
+          type Mutation {
+            cart: Cart
+          }
+          type Cart {
+            id: ID!
+            items: [Item]
+            node: Node
+          }
+          interface Node {
+            id: ID!
+          }
+          type Item implements Node {
+            id: ID!
+            label(size: Int): String
+            quantity: Int
+            product: Product
+            variant: Variant
+          }
+          type Bundle implements Node {
+            id: ID!
+          }
+          interface Product {
+            id: ID!
+          }
+          type Book implements Product {
+            id: ID!
+          }
+          type Toy implements Product {
+            id: ID!
+          }
+          type Variant {
+            id: ID!
+          }
+        `),
       } as any;
       const other = { ...carts, name: 'OTHER' };
       const stitchingInfo = {

@@ -312,7 +312,7 @@ function providedLeafFilterFor(
         return names.every(provided => provided.has(fieldName));
       },
       below: (parentTypeName, fieldName) => {
-        const schema = subschema.transformedSchema;
+        const schema = targetSchema(subschema);
         const parentType = schema.getType(parentTypeName);
         const parentTypeNames = isInterfaceType(parentType)
           ? schema.getPossibleTypes(parentType).map(({ name }) => name)

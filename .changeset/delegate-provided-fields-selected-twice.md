@@ -23,3 +23,7 @@ subgraph provides. With `Review.author: User @provides(fields: "nick")`, `nick` 
 ```
 
 All selections of the field are now checked, and each keeps its own `@skip` and `@include`.
+
+The provided fields that are added to a request also no longer contain fragments that can never
+match, such as `... on Toy` inside `... on Book`. A subgraph that validates requests rejected the
+whole request because of them.
