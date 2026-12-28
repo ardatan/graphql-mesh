@@ -22,3 +22,7 @@ Three related cases are fixed too:
 - Fields came back as `null` when all fields of an entity were in inline fragments, for example
   `author { ... on User { name } ... on User { text } }`. The request did not ask for `__typename`,
   so the next fetch was skipped.
+
+Entities with several keys that are fetched from one field, as Federation does with `_entities`, no
+longer get the data of another entity when some of them have only one of the keys. All of them shared
+one batch, which told them apart by the first key alone.

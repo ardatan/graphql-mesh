@@ -568,6 +568,7 @@ export function shallowMergedNestedSelections(
     !fieldAvailableOnSubschema(subschema, parentTypeName, fieldName, providedNames);
 
   const next: SelectionNode[] = [];
+  const foreignFieldDeps: FieldNode[] = [];
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       const cond = sel.typeCondition?.name.value ?? parentTypeName;
@@ -586,6 +587,16 @@ export function shallowMergedNestedSelections(
       continue;
     }
     if (sel.kind === Kind.FIELD && isForeignField(sel.name.value)) {
+      // The merge keys below miss types with several entry points, so keep what the
+      // fetch for this field needs.
+      for (const dep of planFieldNodesByField(planCtx)?.[parentTypeName]?.[sel.name.value] ?? []) {
+        if (
+          dep.name.value !== '__typename' &&
+          fieldAvailableOnSubschema(subschema, parentTypeName, dep.name.value)
+        ) {
+          foreignFieldDeps.push(dep);
+        }
+      }
       continue;
     }
     if (sel.kind !== Kind.FIELD || !sel.selectionSet) {
@@ -688,7 +699,10 @@ export function shallowMergedNestedSelections(
   // parent-level identity so Book (etc.) still has a follow-up key.
   // Inject full FieldNodes (composite keys keep `warehouse { code }`).
   if (stripComputedLeaves) {
-    const mergeKeyNodes = mergeKeyFieldNodesForType(parentTypeName, schema, stitchingInfo);
+    const mergeKeyNodes = [
+      ...mergeKeyFieldNodesForType(parentTypeName, schema, stitchingInfo),
+      ...foreignFieldDeps,
+    ];
     const ss = () => selectionSetOf(next);
     for (const keyNode of mergeKeyNodes) {
       const key = keyNode.name.value;

@@ -183,4 +183,75 @@ describe('createMultiEntryMergedTypeResolver', () => {
     expect(customCalls).toBeGreaterThanOrEqual(1);
     expect(result).toEqual({ id: '1', name: 'custom' });
   });
+
+  it('does not mix up parents that have different keys in one batch', async () => {
+    const batches: any[] = [];
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        input ProductKey {
+          id: ID
+          upc: ID
+        }
+        type Product {
+          name: String
+        }
+        type Query {
+          byKeys(keys: [ProductKey!]!): [Product]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          byKeys: (_root, { keys }: { keys: Array<{ id?: string; upc?: string }> }) => {
+            batches.push(keys);
+            return keys.map(({ id, upc }) => ({ name: `name of ${id ?? upc}` }));
+          },
+        },
+      },
+    });
+    const entryPoint = (field: 'id' | 'upc') => ({
+      selectionSet: `{ ${field} }`,
+      fieldName: 'byKeys',
+      key: (parent: Record<string, any>) => ({ [field]: parent[field] }),
+      argsFromKeys: (keys: readonly any[]) => ({ keys }),
+      dataLoaderOptions: { cacheKeyFn: (key: Record<string, any>) => key[field] ?? '' },
+    });
+    const resolver = createMultiEntryMergedTypeResolver({
+      entryPoints: [entryPoint('id'), entryPoint('upc')],
+    })!;
+    const context = {};
+    const info = {
+      returnType: schema.getType('Product'),
+      schema,
+      operation: parse('query { __typename }').definitions[0],
+      fieldNodes: [],
+      fragments: {},
+      variableValues: {},
+      parentType: schema.getQueryType()!,
+      path: { key: 'product', typename: 'Query', prev: undefined },
+      rootValue: undefined,
+      fieldName: 'product',
+    } as any;
+    const subschema = new Subschema({ schema });
+    const results = await Promise.all(
+      [{ upc: 'a' }, { id: '1' }, { id: '2' }, { id: '1' }].map(parent =>
+        resolver(
+          parent,
+          context,
+          info,
+          subschema,
+          selectionSet,
+          undefined,
+          schema.getType('Product') as any,
+          true,
+        ),
+      ),
+    );
+    expect(results.map(result => result.name)).toEqual([
+      'name of a',
+      'name of 1',
+      'name of 2',
+      'name of 1',
+    ]);
+    expect(batches).toEqual([[{ upc: 'a' }, { id: '1' }, { id: '2' }]]);
+  });
 });

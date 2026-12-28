@@ -14,6 +14,7 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import { getRepresentationIdentity } from './backbone/representationIdentity.js';
 import { entryPointAppliesToParent } from './entryPointAppliesToParent.js';
 
 function getMergeOperation(
@@ -79,8 +80,25 @@ export function createMultiEntryMergedTypeResolver<TContext extends Record<strin
   if (entryPoints == null || entryPoints.length < 2) {
     return mergedTypeConfig.resolve ?? createMergedTypeResolver(mergedTypeConfig, mergedType);
   }
-  const prepared = entryPoints.map(ep => {
-    const overlay = overlayMergedTypeEntryPoint<TContext>(mergedTypeConfig, ep);
+  const overlays = entryPoints.map(ep =>
+    overlayMergedTypeEntryPoint<TContext>(mergedTypeConfig, ep),
+  );
+  // Entry points with the same field share one loader. A cache key function made for one key
+  // gives every parent that has only the other key the same cache key.
+  const firstCacheKeyFn = overlays[0]!.dataLoaderOptions?.cacheKeyFn;
+  const cacheKeyFnsDiffer = overlays.some(
+    overlay => overlay.dataLoaderOptions?.cacheKeyFn !== firstCacheKeyFn,
+  );
+  const prepared = overlays.map(entryPoint => {
+    const overlay = cacheKeyFnsDiffer
+      ? {
+          ...entryPoint,
+          dataLoaderOptions: {
+            ...entryPoint.dataLoaderOptions,
+            cacheKeyFn: getRepresentationIdentity,
+          },
+        }
+      : entryPoint;
     return {
       entryPoint: overlay,
       resolver: overlay.resolve ?? createMergedTypeResolver<TContext>(overlay, mergedType),

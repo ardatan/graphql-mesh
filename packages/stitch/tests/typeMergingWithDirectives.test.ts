@@ -695,4 +695,75 @@ describe('merging using type merging with directives', () => {
       ]);
     });
   });
+
+  test('keeps the key of a nested entity that has both `@key` and `@merge`', async () => {
+    const subschema = (typeDefs: string, Query: Record<string, any>) => ({
+      schema: makeExecutableSchema({
+        typeDefs: [allStitchingDirectivesTypeDefs, typeDefs],
+        resolvers: { Query },
+      }),
+    });
+    const schema = stitchSchemas({
+      subschemaConfigTransforms: [stitchingDirectivesTransformer],
+      subschemas: [
+        subschema(
+          /* GraphQL */ `
+            type User @key(selectionSet: "{ id }") {
+              id: ID!
+              name: String
+            }
+            type Query {
+              users(ids: [ID!]!): [User]! @merge(keyField: "id")
+            }
+          `,
+          { users: (_: unknown, { ids }: { ids: string[] }) => ids.map(id => ({ id })) },
+        ),
+        subschema(
+          /* GraphQL */ `
+            type Product @key(selectionSet: "{ upc }") {
+              upc: ID!
+              name: String
+            }
+            type Query {
+              products(upcs: [ID!]!): [Product]! @merge(keyField: "upc")
+            }
+          `,
+          {
+            products: (_: unknown, { upcs }: { upcs: string[] }) =>
+              upcs.map(upc => ({ upc, name: `name of ${upc}` })),
+          },
+        ),
+        subschema(
+          /* GraphQL */ `
+            type Review {
+              product: Product
+            }
+            type User @key(selectionSet: "{ id }") {
+              id: ID!
+              reviews: [Review]
+            }
+            type Product @key(selectionSet: "{ upc }") {
+              upc: ID!
+              reviews: [Review]
+            }
+            type Query {
+              _users(ids: [ID!]!): [User]! @merge(keyField: "id")
+              _products(upcs: [ID!]!): [Product]! @merge(keyField: "upc")
+            }
+          `,
+          {
+            _users: (_: unknown, { ids }: { ids: string[] }) =>
+              ids.map(id => ({ id, reviews: [{ product: { upc: 'p1' } }] })),
+          },
+        ),
+      ],
+    });
+    const result = await execute({
+      schema,
+      document: parse('{ users(ids: ["u1"]) { reviews { product { name } } } }'),
+    });
+    expect(result).toEqual({
+      data: { users: [{ reviews: [{ product: { name: 'name of p1' } }] }] },
+    });
+  });
 });
