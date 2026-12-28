@@ -507,7 +507,7 @@ function valueNodesEqual(a: ValueNode, b: ValueNode): boolean {
   }
 }
 
-function fieldArgumentsEqual(a: FieldNode, b: FieldNode): boolean {
+export function fieldArgumentsEqual(a: FieldNode, b: FieldNode): boolean {
   const aArgs = a.arguments;
   const bArgs = b.arguments;
   const aLen = aArgs?.length ?? 0;

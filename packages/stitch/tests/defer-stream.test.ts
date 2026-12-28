@@ -705,12 +705,14 @@ describe('Defer/Stream within stitching', () => {
         type Query {
           book: Book
           books: [Book]
+          bookById(id: ID!): Book
         }
         type Book {
           id: ID!
           kind: String
           title: String
           stock: Int
+          tag(n: Int, m: Int): String
           author: Author
         }
         type Author {
@@ -723,12 +725,14 @@ describe('Defer/Stream within stitching', () => {
         Query: {
           book: () => ({ id: 'b1' }),
           books: () => [{ id: 'b1' }, { id: 'b2' }],
+          bookById: (_, { id }) => ({ id }),
         },
         Book: {
           id: book => book.id,
           kind: book => `kind-${book.id}`,
           title: book => `title-${book.id}`,
           stock: () => 7,
+          tag: (_, { n, m }) => `t${n ?? 0}${m == null ? '' : `-${m}`}`,
           author: book => ({ id: `a-${book.id}` }),
         },
         Author: {
@@ -805,6 +809,52 @@ describe('Defer/Stream within stitching', () => {
     it('does not read a deferred field from an alias of a different type', async () => {
       await expect(execute('{ book { stock: id ... @defer { x: stock } } }')).resolves.toEqual({
         data: { book: { stock: 'b1', x: 7 } },
+      });
+    });
+
+    it('returns the deferred field for its own arguments', async () => {
+      await expect(
+        execute('{ book { id tag(n: 1) ... @defer { other: tag(n: 2) } } }'),
+      ).resolves.toEqual({
+        data: { book: { id: 'b1', tag: 't1', other: 't2' } },
+      });
+      await expect(execute('{ book { id tag ... @defer { other: tag(n: 2) } } }')).resolves.toEqual(
+        {
+          data: { book: { id: 'b1', tag: 't0', other: 't2' } },
+        },
+      );
+      await expect(execute('{ book { id tag(n: 1) ... @defer { other: tag } } }')).resolves.toEqual(
+        {
+          data: { book: { id: 'b1', tag: 't1', other: 't0' } },
+        },
+      );
+      await expect(
+        execute('{ book { id tag(n: 1, m: 2) ... @defer { other: tag(m: 2, n: 1) } } }'),
+      ).resolves.toEqual({
+        data: { book: { id: 'b1', tag: 't1-2', other: 't1-2' } },
+      });
+
+      const merged = stitchSchemas({
+        subschemas: [
+          {
+            schema,
+            merge: {
+              Book: {
+                selectionSet: '{ id }',
+                fieldName: 'bookById',
+                args: ({ id }: { id: string }) => ({ id }),
+              },
+            },
+          },
+        ],
+      });
+      const result = await normalizedExecutor({
+        schema: merged,
+        document: parse('{ book { id tag(n: 1) ... @defer { other: tag(n: 2) } } }'),
+      });
+      const { values } = await collectIncremental(result);
+      expect(mergeIncrementalResults(values)).toEqual({
+        data: { book: { id: 'b1', tag: 't1', other: 't2' } },
       });
     });
 
