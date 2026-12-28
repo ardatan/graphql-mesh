@@ -70,6 +70,9 @@ export class IncrementalReceiver {
   private rootObject: Record<string, any> | null = null;
   private finished = false;
 
+  /** The operation was cancelled, so missing fields must not be fetched again. */
+  aborted = false;
+
   constructor(private readonly delegationContext: DelegationContext<any>) {
     this.fieldName = delegationContext.fieldName;
     const info = delegationContext.info;
@@ -173,6 +176,7 @@ export class IncrementalReceiver {
       // streaming; release waiters without surfacing. Other failures reject
       // pending field waiters so resolvers can report the error.
       if ((err as { name?: string })?.name === 'AbortError') {
+        this.aborted = true;
         this.finish();
         return;
       }
