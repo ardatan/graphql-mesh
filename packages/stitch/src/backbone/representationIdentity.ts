@@ -68,6 +68,50 @@ export function getRepresentationIdentity(key: unknown): string {
   return serializeRepresentation(key);
 }
 
+type CacheKeyFn = (key: any) => any;
+
+/**
+ * One cache key function for entry points that share a batch but have different functions.
+ *
+ * A function made for one key can give the same result for every other key, and comparing the
+ * fields of a key misses state that only the configured function reads, for example in a `Map`.
+ * So two keys are equal only when they come from entry points with the same function, and both
+ * that function and the comparison of the fields say so.
+ */
+export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | null | undefined>): {
+  cacheKeyFn: CacheKeyFn;
+  /** Must run for each key before `cacheKeyFn` does. */
+  rememberKey: (key: unknown, cacheKeyFn: CacheKeyFn | null | undefined) => void;
+} {
+  const distinct = [...new Set(cacheKeyFns)];
+  const cacheKeyFnByKey = new WeakMap<object, CacheKeyFn>();
+  return {
+    rememberKey(key, cacheKeyFn) {
+      if (cacheKeyFn == null) {
+        return;
+      }
+      for (const single of Array.isArray(key) ? key : [key]) {
+        if (typeof single === 'object' && single !== null) {
+          cacheKeyFnByKey.set(single, cacheKeyFn);
+        }
+      }
+    },
+    cacheKeyFn(key) {
+      const identity = getRepresentationIdentity(key);
+      const own = typeof key === 'object' && key !== null ? cacheKeyFnByKey.get(key) : undefined;
+      if (own == null) {
+        return identity;
+      }
+      const cacheKey = own(key);
+      const encoded =
+        typeof cacheKey === 'object' && cacheKey !== null
+          ? getRepresentationIdentity(cacheKey)
+          : `${typeof cacheKey}:${String(cacheKey)}`;
+      return `${distinct.indexOf(own)}:${encoded.length}:${encoded}${identity}`;
+    },
+  };
+}
+
 /** Distinct identity per object when JSON/stable encoding cannot represent it. */
 const unencodableIds = new WeakMap<object, string>();
 let unencodableSeq = 0;

@@ -1127,28 +1127,57 @@ function fragmentsSelectTypename(
   /** Results by type and fragment, so that each level does not read all levels below it again. */
   known: Map<string, Map<SelectionSetNode, boolean>>,
 ): boolean {
-  return selections.some(selection => {
+  const fragments = alwaysAppliedFragments(selections, typeName);
+  if (!fragments.length) {
+    return false;
+  }
+  let knownForType = known.get(typeName);
+  if (knownForType == null) {
+    knownForType = new Map();
+    known.set(typeName, knownForType);
+  }
+  // A list instead of recursion, because deep nesting would overflow the call stack.
+  const pending = [...fragments];
+  while (pending.length) {
+    const fragment = pending[pending.length - 1]!;
+    if (knownForType.has(fragment)) {
+      pending.pop();
+      continue;
+    }
+    if (fragment.selections.some(isTypeNameField)) {
+      knownForType.set(fragment, true);
+      continue;
+    }
+    const nested = alwaysAppliedFragments(fragment.selections, typeName);
+    const unknown = nested.filter(selectionSet => !knownForType.has(selectionSet));
+    if (unknown.length) {
+      for (const selectionSet of unknown) {
+        pending.push(selectionSet);
+      }
+    } else {
+      knownForType.set(
+        fragment,
+        nested.some(selectionSet => knownForType.get(selectionSet)),
+      );
+    }
+  }
+  return fragments.some(selectionSet => knownForType.get(selectionSet));
+}
+
+function alwaysAppliedFragments(
+  selections: readonly SelectionNode[],
+  typeName: string,
+): SelectionSetNode[] {
+  const fragments: SelectionSetNode[] = [];
+  for (const selection of selections) {
     if (
-      selection.kind !== Kind.INLINE_FRAGMENT ||
-      (selection.typeCondition != null && selection.typeCondition.name.value !== typeName)
+      selection.kind === Kind.INLINE_FRAGMENT &&
+      (selection.typeCondition == null || selection.typeCondition.name.value === typeName)
     ) {
-      return false;
+      fragments.push(selection.selectionSet);
     }
-    let knownForType = known.get(typeName);
-    if (knownForType == null) {
-      knownForType = new Map();
-      known.set(typeName, knownForType);
-    }
-    const { selectionSet } = selection;
-    let selectsTypename = knownForType.get(selectionSet);
-    if (selectsTypename == null) {
-      selectsTypename =
-        selectionSet.selections.some(isTypeNameField) ||
-        fragmentsSelectTypename(selectionSet.selections, typeName, known);
-      knownForType.set(selectionSet, selectsTypename);
-    }
-    return selectsTypename;
-  });
+  }
+  return fragments;
 }
 
 function filterTypenameFields(selections: readonly SelectionNode[]): {
