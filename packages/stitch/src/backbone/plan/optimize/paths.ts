@@ -24,6 +24,22 @@ export function fetchFlattenPaths(
   return node.flattenPaths.map(p => [...p]);
 }
 
+/**
+ * Paths of several fetches, each listed once. Later passes compare path counts to
+ * see if one fetch covers another, so a repeated path would hide a missing one.
+ */
+export function uniqueFlattenPaths(
+  fetches: ReadonlyArray<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
+): PathSegment[][] {
+  const byKey = new Map<string, PathSegment[]>();
+  for (const fetch of fetches) {
+    for (const path of fetchFlattenPaths(fetch)) {
+      byKey.set(path.join('\0'), path);
+    }
+  }
+  return [...byKey.values()];
+}
+
 export function islandFlattenPaths(
   node: Extract<PlanDraftNode, { kind: 'Island' }>,
 ): PathSegment[][] {

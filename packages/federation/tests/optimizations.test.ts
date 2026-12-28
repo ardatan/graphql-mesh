@@ -983,6 +983,241 @@ it('deduplicates the required fields from @key if they exists in the original qu
   );
 });
 
+describe('nested fields that are planned in more than one step', () => {
+  // The first step plans the part of a nested field that its parent's subgraph asks
+  // another one for, the last step plans the client selection. Whatever the first
+  // step left out of an already planned field must still be fetched.
+  const book = (n: number) => ({ __typename: 'Book', id: `b${n}` });
+  const toy = (n: number) => ({ __typename: 'Toy', id: `t${n}` });
+  const itemFields = {
+    title: (item: { id: string }) => `title-${item.id}`,
+    reviews: (item: { id: string }) => [{ id: `r-${item.id}`, of: item.id }],
+    stock: (item: { id: string }) => Number(item.id.slice(1)) * 10,
+  };
+  const pick = (...names: Array<keyof typeof itemFields>) =>
+    Object.fromEntries(names.map(name => [name, itemFields[name]]));
+  const next = ({ of }: { of: string }) => {
+    const n = Number(of.slice(1)) + 1;
+    return n % 2 ? book(n) : toy(n);
+  };
+  const localSchemas = {
+    CATALOG: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            items: [Item]
+          }
+          interface Item {
+            id: ID!
+            title: String
+          }
+          type Book implements Item @key(fields: "id") {
+            id: ID!
+            title: String
+          }
+          type Toy implements Item @key(fields: "id") {
+            id: ID!
+            title: String
+          }
+        `),
+        resolvers: {
+          Query: { items: () => [book(1), toy(2)] },
+          Book: pick('title'),
+          Toy: pick('title'),
+        },
+      },
+    ]),
+    SOCIAL: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            reviews: [Review]
+          }
+          interface Item {
+            id: ID!
+          }
+          union Thing = Book | Toy
+          type Book implements Item @key(fields: "id") {
+            id: ID!
+            reviews: [Review]
+          }
+          type Toy implements Item @key(fields: "id") {
+            id: ID!
+            reviews: [Review]
+          }
+          type Review {
+            id: ID!
+            item: Item
+            thing: Thing
+          }
+        `),
+        resolvers: {
+          Book: pick('reviews'),
+          Toy: pick('reviews'),
+          Review: { item: next, thing: next },
+        },
+      },
+    ]),
+    STOCK: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Book @key(fields: "id") {
+            id: ID!
+            stock: Int
+          }
+          type Toy @key(fields: "id") {
+            id: ID!
+            stock: Int
+          }
+        `),
+        resolvers: { Book: pick('stock'), Toy: pick('stock') },
+      },
+    ]),
+  };
+
+  let schema: GraphQLSchema;
+  beforeAll(async () => {
+    schema = await getStitchedSchemaFromLocalSchemas({ localSchemas });
+  });
+
+  // items: b1 and t2. The review of an item is about the item with the next number.
+  const run = async (selection: string, variableValues?: Record<string, boolean>, rest = '') => {
+    const variables = Object.keys(variableValues ?? {}).map(name => `$${name}: Boolean!`);
+    const result: any = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        query ${variables.length ? `(${variables.join(', ')})` : ''} {
+          items {
+            ... on Book {
+              reviews {
+                item {
+                  title
+                  ... on Toy {
+                    reviews {
+                      ${selection}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        ${rest}
+      `),
+      variableValues,
+    });
+    expect(result.errors).toBeUndefined();
+    return result.data.items[0].reviews[0].item.reviews[0];
+  };
+
+  it.each([
+    [
+      'a type condition on an interface',
+      'item { title ... on Book { stock } }',
+      { item: { title: 'title-b3', stock: 30 } },
+    ],
+    [
+      'aliases',
+      'item { name: title ... on Book { left: stock } }',
+      { item: { name: 'title-b3', left: 30 } },
+    ],
+    [
+      'a repeated field',
+      'item { title } item { ... on Book { stock } }',
+      { item: { title: 'title-b3', stock: 30 } },
+    ],
+    [
+      'a fragment on the type itself',
+      '... on Review { item { title } } item { ... on Book { stock } }',
+      { item: { title: 'title-b3', stock: 30 } },
+    ],
+    [
+      'one more level of the same field',
+      'item { title ... on Book { reviews { item { title ... on Toy { stock } } } } }',
+      { item: { title: 'title-b3', reviews: [{ item: { title: 'title-t4', stock: 40 } }] } },
+    ],
+  ])('fetches what is left with %s', async (_name, selection, expected) => {
+    expect(await run(selection)).toEqual(expected);
+  });
+
+  it('fetches what is left with a named fragment', async () => {
+    expect(
+      await run(
+        '...ReviewItem',
+        undefined,
+        /* GraphQL */ `
+          fragment ReviewItem on Review {
+            item {
+              title
+              ...Stock
+            }
+          }
+          fragment Stock on Book {
+            stock
+          }
+        `,
+      ),
+    ).toEqual({ item: { title: 'title-b3', stock: 30 } });
+  });
+
+  it('fetches what is left with a type condition on a union', async () => {
+    const result: any = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          items {
+            ... on Book {
+              reviews {
+                thing {
+                  ... on Toy {
+                    title
+                    reviews {
+                      item {
+                        title
+                        ... on Book {
+                          stock
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      `),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data.items[0].reviews[0].thing).toEqual({
+      title: 'title-t2',
+      reviews: [{ item: { title: 'title-b3', stock: 30 } }],
+    });
+  });
+
+  it.each([
+    [
+      { a: true, b: true },
+      { title: 'title-b3', stock: 30, more: 30 },
+    ],
+    [
+      { a: true, b: false },
+      { title: 'title-b3', stock: 30 },
+    ],
+    [
+      { a: false, b: true },
+      { title: 'title-b3', more: 30 },
+    ],
+    [{ a: false, b: false }, { title: 'title-b3' }],
+  ])('keeps two different @include conditions apart: %j', async (variables, item) => {
+    expect(
+      await run(
+        'item { title ... on Book @include(if: $a) { stock } ... on Book @include(if: $b) { more: stock } }',
+        variables,
+      ),
+    ).toEqual({ item });
+  });
+});
+
 it('does not add extra key fields', async () => {
   const guest = buildSubgraphSchema([
     {

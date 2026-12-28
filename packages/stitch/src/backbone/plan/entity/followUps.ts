@@ -16,12 +16,14 @@ import { nestedPlanners } from '../nestedPlanners.js';
 import { fieldFetchableOnSubschema, getProvidedFieldNames } from '../providesAndAvailability.js';
 import { planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
 import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
 import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { stripSkipIncludeDeep } from '../selection/skipIncludeDeep.js';
+import { completeSelections, uncoveredSelections } from '../selection/uncoveredSelections.js';
 
 export function planMergedTypeFollowUps(
   typeName: string,
@@ -165,34 +167,56 @@ export function planMergedTypeFollowUps(
   // Object / abstract-entry paths: plan once (Set). Re-planning the full client
   // selection after a shallow pass inflated planning-large order_history (+3).
   //
-  // Nested object and abstract concrete fan-out (Product -> Book|Toy): track
-  // field names. A shallowed first pass may drop computed leaves
+  // Nested object and abstract concrete fan-out (Product -> Book|Toy): track the
+  // planned selections. A shallowed first pass may drop computed leaves
   // (`OrderItem.refundableCents`) or keep only `... on Toy { price }`; the later
-  // client-field pass must still plan omitted fields without re-planning fields
-  // already covered.
+  // client-field pass must still plan what was omitted, at any depth, without
+  // re-planning what is already covered.
   const plannedNestedKeys = new Set<string>();
-  const plannedNestedFields = new Map<string, Set<string>>();
+  const plannedNestedFields = new Map<string, FieldNode[]>();
   const nestedKey = (nodeType: string, path: Array<string | number>): string =>
     `${nodeType}::${path.join('\0')}`;
-  const unplannedNestedFields = (key: string, fields: readonly FieldNode[]): FieldNode[] => {
-    const prev = plannedNestedFields.get(key);
-    const meaningful = fields.filter(f => f.name.value !== '__typename');
-    if (!prev) {
-      return meaningful;
-    }
-    return meaningful.filter(f => !prev.has(f.name.value));
-  };
+  const unplannedNestedFields = (
+    nodeType: string,
+    key: string,
+    fields: readonly FieldNode[],
+  ): FieldNode[] =>
+    uncoveredSelections(
+      fields.filter(f => f.name.value !== '__typename'),
+      plannedNestedFields.get(key) ?? [],
+      nodeType,
+      planCtx,
+    ) as FieldNode[];
   const markNestedFields = (key: string, fields: readonly FieldNode[]): void => {
-    let set = plannedNestedFields.get(key);
-    if (!set) {
-      set = new Set();
-      plannedNestedFields.set(key, set);
+    plannedNestedFields.set(key, [...(plannedNestedFields.get(key) ?? []), ...fields]);
+  };
+  // A delegation map only keeps the part of a nested field that the source lacks,
+  // and can leave out what another subgraph resolves: `reviews { item { title } }`
+  // for `reviews { item { title ... on Book { stock } } }`. Complete `item` here, or
+  // its selection would be split over two rounds of fetches. Siblings of `item`
+  // stay with the client-field pass, which waits for fewer fetches.
+  const clientFieldsByKey = new Map<string, FieldNode[]>();
+  for (const fieldNode of fieldNodes) {
+    const key = fieldNodeKey(fieldNode);
+    clientFieldsByKey.set(key, [...(clientFieldsByKey.get(key) ?? []), fieldNode]);
+  }
+  const withClientSelections = (fieldNode: FieldNode): FieldNode => {
+    const field = (schema.getType(typeName) as GraphQLObjectType).getFields()[fieldNode.name.value];
+    if (!fieldNode.selectionSet || !field) {
+      return fieldNode;
     }
-    for (const field of fields) {
-      if (field.name.value !== '__typename') {
-        set.add(field.name.value);
-      }
-    }
+    const { selections } = fieldNode.selectionSet;
+    const completed = completeSelections(
+      selections,
+      (clientFieldsByKey.get(fieldNodeKey(fieldNode)) ?? []).flatMap(
+        f => f.selectionSet?.selections ?? [],
+      ),
+      getNamedType(field.type).name,
+      planCtx,
+    );
+    return completed === selections
+      ? fieldNode
+      : { ...fieldNode, selectionSet: selectionSetOf(completed) };
   };
   // Leaf fields a producer node already returns under a nested merged path
   // (same-subgraph `parent { name slug }`, or `@provides` externals such as
@@ -251,7 +275,8 @@ export function planMergedTypeFollowUps(
       return;
     }
     const uniqueOwner = mergedTypeInfo.uniqueFields;
-    for (const fieldNode of fields) {
+    for (const producedField of fields) {
+      const fieldNode = producedBy ? withClientSelections(producedField) : producedField;
       if (fieldNode.name.value === '__typename') {
         continue;
       }
@@ -394,7 +419,7 @@ export function planMergedTypeFollowUps(
             fragments,
             schema,
           );
-          const toPlan = unplannedNestedFields(key, forConcrete);
+          const toPlan = unplannedNestedFields(concrete.name, key, forConcrete);
           if (!toPlan.length) {
             continue;
           }
@@ -445,7 +470,7 @@ export function planMergedTypeFollowUps(
         continue;
       }
       const key = nestedKey(childTypeName, childPath);
-      const nestedToPlan = unplannedNestedFields(key, nestedFieldNodes);
+      const nestedToPlan = unplannedNestedFields(childTypeName, key, nestedFieldNodes);
       if (!nestedToPlan.length) {
         continue;
       }
@@ -462,7 +487,8 @@ export function planMergedTypeFollowUps(
           producer,
           fieldNode.name.value,
           childTypeName,
-          nestedToPlan,
+          // Only what this producer was asked for, not the client's additions.
+          flattenToFieldNodes(producedField.selectionSet!.selections, fragments),
         );
         if (served.size) {
           const prev = servedByProducer.get(key);

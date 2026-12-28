@@ -1,6 +1,6 @@
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { orRunIf } from '../../runIf.js';
-import type { PathSegment, PlanDraftNode } from '../../types.js';
+import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectBatchLocs, selectionIsLeafOnly, splitSeqAroundLoc } from './batchShape.js';
 import { collectRequiresDeps, fetchDependsOn } from './dependsOnCore.js';
@@ -21,6 +21,7 @@ import {
   pathsHaveNesting,
   toParOrSingle,
   toSeqOrSingle,
+  uniqueFlattenPaths,
 } from './paths.js';
 import { mergeMultiPathFetches } from './peelMore.js';
 
@@ -363,7 +364,7 @@ export function tryCrossBatchSequences(
     return null;
   }
 
-  const batchPaths = best.flatMap(l => fetchFlattenPaths(l.fetch));
+  const batchPaths = uniqueFlattenPaths(best.map(l => l.fetch));
   const template = best[0]!.fetch;
   // Preserve shared runIf: entityBatchKey groups by gate, so every loc in
   // `best` shares the same gate. Dropping it would dispatch when false.
@@ -488,19 +489,14 @@ export function tryBatchWithinSequence(
     (a, b) => a.pos - b.pos || (a.parallelIdx ?? 0) - (b.parallelIdx ?? 0),
   );
   const latest = sorted[sorted.length - 1]!;
-  const batchPaths = best.flatMap(l => fetchFlattenPaths(l.fetch));
-  const pathMap = new Map<string, PathSegment[]>();
-  for (const p of batchPaths) {
-    pathMap.set(p.join('\0'), p);
-  }
-  const dedupedPaths = [...pathMap.values()];
+  const batchPaths = uniqueFlattenPaths(best.map(l => l.fetch));
   const template = latest.fetch;
   const batchFetch: Extract<PlanDraftNode, { kind: 'Fetch' }> = {
     kind: 'Fetch',
     subschema: template.subschema,
     entityTypeName: template.entityTypeName,
     selectionSet: template.selectionSet,
-    flattenPaths: dedupedPaths,
+    flattenPaths: batchPaths,
   };
 
   // Rebuild sequence: walk positions, skip removed fetches, insert batch at latest.
