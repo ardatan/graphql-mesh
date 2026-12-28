@@ -3,11 +3,13 @@ import {
   isNonNullType,
   isObjectType,
   Kind,
+  type DirectiveNode,
   type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { directivesGateKey } from '../selection/setBasics.js';
 import { selectionIdentity } from './fetchKeys.js';
 import { requiresDepsForField } from './requiresMore.js';
 import { collectReusedNameUses, fieldValueKey } from './reusedResponseNames.js';
@@ -17,6 +19,10 @@ type EntitySelection = { entityTypeName: string; selectionSet: SelectionSetNode 
 function possibleTypeNames(schema: GraphQLSchema, typeName: string): string[] {
   const type = schema.getType(typeName);
   return isAbstractType(type) ? schema.getPossibleTypes(type).map(t => t.name) : [typeName];
+}
+
+function gateKeys(directives: readonly DirectiveNode[] | undefined): string[] {
+  return directives?.map(directive => `@${directivesGateKey([directive])}`) ?? [];
 }
 
 function isNonNullField(schema: GraphQLSchema, typeName: string, fieldName: string): boolean {
@@ -30,8 +36,9 @@ function isNonNullField(schema: GraphQLSchema, typeName: string, fieldName: stri
  * all of them. Members may share a list only when both are harmless:
  * - They load the same `@requires` inputs. Otherwise a field runs for an entity
  *   that has no value for its input.
- * - They select the same non-null `@requires` fields. The input can be `null`, and
- *   a non-null field that fails on it nulls an entity that did not select it.
+ * - They select the same non-null `@requires` fields under the same `@skip` and
+ *   `@include` conditions. The input can be `null`, and a non-null field that fails
+ *   on it nulls an entity that did not select it.
  * - They select reused response names the same way. Otherwise the value that one
  *   place asked for replaces the value of another place.
  *
@@ -65,6 +72,7 @@ export function assignEntityLists(
     selections: readonly SelectionNode[],
     typeName: string,
     needsByType: Map<string, Set<string>>,
+    parentGates: readonly string[] = [],
   ) => {
     const possible = possibleTypeNames(schema, typeName);
     for (const selection of selections) {
@@ -85,7 +93,8 @@ export function assignEntityLists(
             needs.add(input);
           }
           if (inputs.length && isNonNullField(schema, name, selection.name.value)) {
-            needs.add(`!${fieldValueKey(selection)}`);
+            const gates = [...parentGates, ...gateKeys(selection.directives)].sort();
+            needs.add(`!${fieldValueKey(selection)}${gates.join('')}`);
           }
           for (const use of reusedNameUses) {
             needs.add(use);
@@ -96,6 +105,9 @@ export function assignEntityLists(
           selection.selectionSet.selections,
           selection.typeCondition?.name.value ?? typeName,
           needsByType,
+          selection.directives?.length
+            ? [...parentGates, ...gateKeys(selection.directives)]
+            : parentGates,
         );
       }
     }
