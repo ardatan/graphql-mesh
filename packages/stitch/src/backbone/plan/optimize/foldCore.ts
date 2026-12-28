@@ -595,9 +595,9 @@ function nodeEligibleForCrossWaveSubgraphSink(node: FoldableEntityNode, planCtx:
  * 1. Always fold nodes that share the **exact same dependsOn** + subgraph
  *    (safe ready-set; no continuous-dispatch delay).
  * 2. When many entity nodes remain (planning-large), also fold by earliest
- *    ready **wave** + subgraph. Gated so small plans like federation-example
- *    keep exact-deps-only scheduling. Wave groups must be able to share one
- *    merge-field HTTP.
+ *    ready **wave** + subgraph. This can delay a dependent, so smaller plans
+ *    leave it to `combineIndependentFetches`, which never does. Wave groups
+ *    must be able to share one merge-field HTTP.
  * 3. Cross-wave same-subgraph densify for Fetch **and** BatchFetch. Delays
  *    early ready-sets to unioned dependsOn when
  *    every expanded selection is nested-path-safe and non-self-recursive.

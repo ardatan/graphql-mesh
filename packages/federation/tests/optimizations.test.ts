@@ -2282,3 +2282,182 @@ it('keeps the keys of a nested entity that has several keys', async () => {
     },
   });
 });
+
+describe('entity fetches to one subgraph that wait for different fetches', () => {
+  const subgraph = (typeDefs: string, resolvers: Record<string, any>) =>
+    buildSubgraphSchema([{ typeDefs: parse(typeDefs), resolvers }]);
+  const localSchemas = {
+    social: subgraph(
+      /* GraphQL */ `
+        type Query {
+          me: User
+        }
+        type User @key(fields: "id") {
+          id: ID!
+          reviews: [Review]
+        }
+        type Review {
+          book: Book
+        }
+        type Book @key(fields: "id") {
+          id: ID!
+        }
+      `,
+      {
+        Query: { me: () => ({ id: 'u1' }) },
+        User: { reviews: () => [{ book: { id: 'b1' } }, { book: { id: 'b2' } }] },
+      },
+    ),
+    accounts: subgraph(
+      /* GraphQL */ `
+        type User @key(fields: "id") {
+          id: ID!
+          employer: Company
+        }
+        type Company @key(fields: "id") {
+          id: ID!
+        }
+      `,
+      { User: { employer: () => ({ id: 'c1' }) } },
+    ),
+    catalog: subgraph(
+      /* GraphQL */ `
+        type Book @key(fields: "id") {
+          id: ID!
+          isbn: String
+        }
+        type Company @key(fields: "id") {
+          id: ID!
+          brand: String
+        }
+      `,
+      {
+        Book: { isbn: ({ id }: { id: string }) => `isbn of ${id}` },
+        Company: { brand: ({ id }: { id: string }) => `brand of ${id}` },
+      },
+    ),
+    stock: subgraph(
+      /* GraphQL */ `
+        extend schema
+          @link(
+            url: "https://specs.apollo.dev/federation/v2.3"
+            import: ["@key", "@external", "@requires"]
+          )
+        type Book @key(fields: "id") {
+          id: ID!
+          isbn: String @external
+          stock: Int
+          shelf: String @requires(fields: "isbn")
+        }
+        type Company @key(fields: "id") {
+          id: ID!
+          warehouse: String
+        }
+      `,
+      {
+        Book: {
+          stock: ({ id }: { id: string }) => Number(id.slice(1)) * 10,
+          shelf: ({ isbn }: { isbn: string }) => `shelf of ${isbn}`,
+        },
+        Company: { warehouse: ({ id }: { id: string }) => `warehouse of ${id}` },
+      },
+    ),
+  };
+
+  async function run(query: string, variableValues?: Record<string, any>) {
+    const requests: string[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      onSubgraphExecute: name => requests.push(name),
+    });
+    const result = await normalizedExecutor({ schema, document: parse(query), variableValues });
+    return { result, requests };
+  }
+
+  it('sends them in one request', async () => {
+    const { result, requests } = await run(/* GraphQL */ `
+      {
+        me {
+          employer {
+            warehouse
+          }
+          reviews {
+            book {
+              stock
+            }
+          }
+        }
+      }
+    `);
+    expect(result).toEqual({
+      data: {
+        me: {
+          employer: { warehouse: 'warehouse of c1' },
+          reviews: [{ book: { stock: 10 } }, { book: { stock: 20 } }],
+        },
+      },
+    });
+    expect(requests).toEqual(['social', 'accounts', 'stock']);
+  });
+
+  it('keeps them separate when a fetch that needs one of them would start later', async () => {
+    const { result, requests } = await run(/* GraphQL */ `
+      {
+        me {
+          employer {
+            brand
+          }
+          reviews {
+            book {
+              shelf
+            }
+          }
+        }
+      }
+    `);
+    expect(result).toEqual({
+      data: {
+        me: {
+          employer: { brand: 'brand of c1' },
+          reviews: [
+            { book: { shelf: 'shelf of isbn of b1' } },
+            { book: { shelf: 'shelf of isbn of b2' } },
+          ],
+        },
+      },
+    });
+    // `shelf` needs `isbn` from catalog, which must not wait for accounts.
+    expect(requests.filter(name => name === 'catalog')).toHaveLength(2);
+    expect(requests).toHaveLength(5);
+  });
+
+  it.each([
+    [true, [{ book: { stock: 10 } }, { book: { stock: 20 } }], 4],
+    [false, [{ book: {} }, { book: {} }], 3],
+  ])(
+    'keeps them separate when only one has a condition ($a: %s)',
+    async (a, reviews, requestCount) => {
+      const { result, requests } = await run(
+        /* GraphQL */ `
+          query ($a: Boolean!) {
+            me {
+              employer {
+                warehouse
+              }
+              reviews {
+                book {
+                  stock @include(if: $a)
+                }
+              }
+            }
+          }
+        `,
+        { a },
+      );
+      expect(result).toEqual({
+        data: { me: { employer: { warehouse: 'warehouse of c1' }, reviews } },
+      });
+      expect(requests).toHaveLength(requestCount);
+    },
+  );
+});
