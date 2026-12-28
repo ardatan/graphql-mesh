@@ -70,6 +70,11 @@ export interface StitchBatchAlias {
   /** Per-alias `@skip`/`@include` gate; off aliases send no representations. */
   runIf?: StitchRunIf;
   /**
+   * Everything this alias loads is excluded unless an AND-group matches. Execute looks at
+   * it only when it sends one request per alias: one for all of them is already needed.
+   */
+  neededIf?: StitchRunIf;
+  /**
    * Ready-set this alias had before a cross-wave fold. Execute ignores it.
    * A later split uses it when the unioned batch wait would delay a
    * `@requires` consumer.
@@ -384,6 +389,12 @@ export type PlanDraftNode =
        * Root `@skip`/`@include` stamp runIf so the node set stays cacheable.
        */
       runIf?: StitchRunIf;
+      /**
+       * When set, everything this node loads, for the client or for a later node, is
+       * excluded unless an AND-group matches. Unlike {@link runIf} it is added after
+       * fetches are combined and does not affect how the node runs.
+       */
+      neededIf?: StitchRunIf;
       contextArguments?: StitchContextArgument[];
       /**
        * Merge field name stamped for a contextual Fetch document.
@@ -569,6 +580,8 @@ export type PlanDraftNode =
       mergeVariableName?: string;
       /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
+      /** Everything in the batch is excluded unless an AND-group matches, as for a Fetch. */
+      neededIf?: StitchRunIf;
       /**
        * Fetches to the same subgraph that wait for different fetches and can share one request.
        * Execute sends the fetches of one group together when they are ready together.

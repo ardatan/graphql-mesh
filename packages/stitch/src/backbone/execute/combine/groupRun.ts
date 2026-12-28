@@ -1,5 +1,6 @@
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { isNodeNeeded } from '../../runIf.js';
 import type { BackboneExecutionContext, QueryPlanNode, QueryPlanNodes } from '../../types.js';
 import { collectAliasParents, executeBatchFetchNode } from '../batchFetchNode.js';
 import { executeCompiledBatchFetch, tryCompileBatchFetch } from '../compiledBatch.js';
@@ -70,7 +71,18 @@ export function groupNodesToStart(
   const members = groups.members[group]!;
   const ready = members.filter(isReady);
   const later = members.filter(i => !isDone(i) && !ready.includes(i));
-  if (later.length) {
+  // Excluded fetches take part in the decision to wait, so the others are combined as before.
+  // With at most one fetch left to send, there is nothing to wait for.
+  const canShare = () => {
+    let needed = 0;
+    for (const i of members) {
+      if (!isDone(i) && isNodeNeeded(execution.nodes[i]!, ctx) && ++needed > 1) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (later.length && canShare()) {
     const nodes = execution.nodes;
     const readyNodes = ready.map(i => nodes[i] as EntityNode);
     if (
@@ -150,6 +162,10 @@ export function runGroupOrNodes(
   const groups = groupIndex(execution);
   const pending = new Map<number, number[]>();
   for (const index of started) {
+    if (!isNodeNeeded(execution.nodes[index]!, ctx)) {
+      done(index, undefined);
+      continue;
+    }
     const group = groups?.groupOf[index] ?? -1;
     if (group < 0) {
       done(index, runNode(index));
@@ -165,7 +181,11 @@ export function runGroupOrNodes(
   for (const [group, members] of pending) {
     // One request only when every fetch of the group starts now. A fetch that already ran on its
     // own would otherwise be sent again inside the combined request.
-    const wholeGroup = groups!.members[group]!.every(i => members.includes(i));
+    // Excluded fetches are never sent on their own. The combined request may still load their
+    // fields, which costs no extra request.
+    const wholeGroup = groups!.members[group]!.every(
+      i => members.includes(i) || !isNodeNeeded(execution.nodes[i]!, ctx),
+    );
     if (!wholeGroup || members.length < 2) {
       for (const index of members) {
         done(index, runNode(index));

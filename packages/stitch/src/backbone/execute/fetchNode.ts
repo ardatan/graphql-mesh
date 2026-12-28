@@ -35,6 +35,7 @@ import {
   filterVariableDefinitions,
 } from '../plan/selection/usedVariables.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
+import { isNodeNeeded } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
@@ -147,7 +148,7 @@ export function prefetchEntityFetch(
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  if (!node.prefetchFlattenPaths?.length || !node.entityTypeName) {
+  if (!node.prefetchFlattenPaths?.length || !node.entityTypeName || !isNodeNeeded(node, ctx)) {
     return;
   }
   return executeFetchNode(node, ctx, {

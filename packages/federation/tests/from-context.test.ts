@@ -2849,6 +2849,22 @@ describe('contextProviderDependsOn overlapping nested keys', () => {
         }
       }
     }
+
+    // The client excludes the source of the context, but the argument still needs it.
+    const excluded = (await getBackboneExecutorBySchema(schema)({
+      document: parse(`query ($a: Boolean!) {
+        people: users {
+          preferences @include(if: $a) { isoCode }
+          orders {
+            locale { label }
+          }
+        }
+      }`),
+      variables: { a: false },
+    })) as ExecutionResult;
+    expect(excluded).toEqual({
+      data: { people: [{ orders: [{ locale: { label: 'loc:USD' } }] }] },
+    });
   });
 });
 

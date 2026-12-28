@@ -7,7 +7,7 @@ import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { gateFromDirectives } from '../plan/projection/gates.js';
 import { freshWaits, type ScheduledNode } from '../planDependencies.js';
-import { evaluateRunIf } from '../runIf.js';
+import { evaluateRunIf, isNodeNeeded } from '../runIf.js';
 import { isMarkedPlannerStitchKeyInject } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode, QueryPlanNodes } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
@@ -199,7 +199,10 @@ export function runOneNode(
   node: ExecutableNode,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  if (!evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableCoercers)) {
+  if (
+    !evaluateRunIf(node.runIf, ctx.variableValues, ctx.variableCoercers) ||
+    !isNodeNeeded(node, ctx)
+  ) {
     return;
   }
   if (node.kind === 'BatchFetch') {

@@ -2571,6 +2571,54 @@ describe('entity fetches to one subgraph that wait for different fetches', () =>
   );
 
   it.each([
+    { name: 'execute', executorFor: executeWith },
+    { name: 'getBackboneExecutorBySchema', executorFor: getBackboneExecutorBySchema },
+  ])('sends only the ones that are needed ($name)', async ({ executorFor }) => {
+    const query = /* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        me {
+          employer {
+            id
+          }
+          employer @include(if: $a) {
+            warehouse
+          }
+          reviews {
+            book {
+              id
+            }
+          }
+          reviews @include(if: $b) {
+            book {
+              stock
+            }
+          }
+        }
+      }
+    `;
+    for (const [a, b, expected] of [
+      [true, true, ['social', 'accounts', 'stock']],
+      [true, false, ['social', 'accounts', 'stock']],
+      // `stock` does not wait for accounts when `warehouse` is excluded.
+      [false, true, ['social', 'stock', 'accounts']],
+      [false, false, ['social', 'accounts']],
+    ] as const) {
+      const { result, requests } = await run(query, { a, b }, executorFor);
+      expect(result).toEqual({
+        data: {
+          me: {
+            employer: { id: 'c1', ...(a ? { warehouse: 'warehouse of c1' } : {}) },
+            reviews: [1, 2].map(n => ({
+              book: { id: `b${n}`, ...(b ? { stock: n * 10 } : {}) },
+            })),
+          },
+        },
+      });
+      expect(requests).toEqual(expected);
+    }
+  });
+
+  it.each([
     ['execute', executeWith],
     ['getBackboneExecutorBySchema', getBackboneExecutorBySchema],
   ])('leaves out an entity without a key (%s)', async (_name, executorFor) => {

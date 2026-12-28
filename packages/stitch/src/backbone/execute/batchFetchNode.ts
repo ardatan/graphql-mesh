@@ -12,7 +12,7 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import { getBatchedMergeEntry, restoreMergeFieldAliases } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
-import { evaluateRunIf } from '../runIf.js';
+import { evaluateRunIf, isNodeNeeded } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
 import { collectEntitiesAtPath as collectEntitiesAtPathImport } from './entitiesAtPath.js';
@@ -619,7 +619,8 @@ export function executeBatchFetchNode(
 
   // Nested / abstract aliases: parallel Fetch (gateway batch executor merges
   // same-tick merge fields when `batch` is enabled).
-  const jobs = activeAliases.map(a =>
+  const neededAliases = activeAliases.filter(a => isNodeNeeded(a, ctx));
+  const jobs = neededAliases.map(a =>
     executeFetchNode(
       {
         kind: 'Fetch',
