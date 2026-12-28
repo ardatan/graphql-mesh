@@ -7,6 +7,7 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  print,
   visit,
   type DirectiveNode,
   type DocumentNode,
@@ -321,7 +322,13 @@ function providedLeafFilterFor(
           providedSelectionSets.map(provided => providedBelow(provided, name, fieldName)),
         );
         // One type that provides nothing decides for all of them.
-        return filterFor(next.length && next.every(Boolean) ? next : [undefined]);
+        if (!next.length || !next.every(selectionSet => selectionSet != null)) {
+          return filterFor([undefined]);
+        }
+        // Equal ones add up with each nested field of a recursive interface.
+        return filterFor([
+          ...new Map(next.map(selectionSet => [print(selectionSet), selectionSet])).values(),
+        ]);
       },
     };
   };
