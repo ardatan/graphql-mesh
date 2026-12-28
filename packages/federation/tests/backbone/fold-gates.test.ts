@@ -167,7 +167,7 @@ const EXACT_DEPS_HTTP = {
 const MASTER_STICKY_HTTP = {
   product_page: 53,
   search: 35,
-  checkout: 55,
+  checkout: 54,
   order_history: 58,
 } as const;
 
