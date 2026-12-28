@@ -10,6 +10,7 @@ import {
   FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
+  withClientErrorPaths,
 } from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
@@ -18,7 +19,6 @@ import {
   mergeDeep as mergeDeepImport,
 } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
-import { withClientErrorPaths } from '../clientResponseKeys.js';
 import { projectDataToOperation } from '../project/projectData.js';
 import { STITCH_KEY_VALUES } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';

@@ -2,8 +2,9 @@ import {
   FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
+  withClientErrorPaths,
+  type ClientResponseKeys,
 } from '@graphql-tools/delegate';
-import { withClientErrorPaths, type ClientResponseKeys } from '../clientResponseKeys.js';
 import {
   copyPlanResolvedFields as copyPlanResolvedFieldsImport,
   PLAN_RESOLVED_KEYS,

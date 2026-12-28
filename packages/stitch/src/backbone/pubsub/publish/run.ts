@@ -1,7 +1,7 @@
 import { Kind, type DocumentNode, type GraphQLError, type GraphQLSchema } from 'graphql';
+import type { ClientResponseKeys } from '@graphql-tools/delegate';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import type { ClientResponseKeys } from '../../clientResponseKeys.js';
 import { evaluateRunIf } from '../../runIf.js';
 import type { BackboneExecutionContext, QueryPlan, QueryPlanPublish } from '../../types.js';
 import { stripInjectedPubSubKeys } from '../strip/injectedKeys.js';

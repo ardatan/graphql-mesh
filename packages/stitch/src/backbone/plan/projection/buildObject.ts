@@ -10,8 +10,8 @@ import {
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
+import type { ClientResponseKeys } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import type { ClientResponseKeys } from '../../clientResponseKeys.js';
 import type { StitchRunIf } from '../../types.js';
 import { buildChildPlans } from './buildChildren.js';
 import type { ProjectionBuildCtx } from './buildCtx.js';
