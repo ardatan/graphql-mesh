@@ -1058,3 +1058,82 @@ describe('Defer/Stream with entity merges', () => {
     expect(requests.filter(query => query.includes('_entities')).join('\n')).not.toMatch(/@stream/);
   });
 });
+
+describe('Defer/Stream - list error paths', () => {
+  it('reports each deferred list item error at its own path', async () => {
+    const parts = [
+      { id: '1', name: 'Bolt' },
+      { id: '2', name: 'Nut' },
+    ];
+    const catalog = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            parts: [Part]
+          }
+          type Part @key(fields: "id") {
+            id: ID!
+            name: String
+          }
+        `),
+        resolvers: {
+          Query: { parts: () => [parts[0], null, parts[1]] },
+          Part: {
+            __resolveReference: (part: { id: string }) => parts.find(item => item.id === part.id),
+          },
+        },
+      },
+    ]);
+    const inventory = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            ping: String
+          }
+          type Part @key(fields: "id") {
+            id: ID!
+            stock: Int
+          }
+        `),
+        resolvers: {
+          Query: { ping: () => 'ok' },
+          Part: {
+            __resolveReference: (part: { id: string }) => part,
+            stock: () => {
+              throw new Error('no stock');
+            },
+          },
+        },
+      },
+    ]);
+    const supergraphSdl = await composeLocalSchemasWithApollo([
+      { name: 'catalog', schema: catalog },
+      { name: 'inventory', schema: inventory },
+    ]);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        subschemaConfig.executor = executorFromSchema(
+          subschemaConfig.name === 'CATALOG' ? catalog : inventory,
+        );
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse('{ parts { id ... @defer { stock } } }'),
+    });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    const merged = mergeIncrementalResults(values);
+    expect(merged.data).toEqual({
+      parts: [{ id: '1', stock: null }, null, { id: '2', stock: null }],
+    });
+    expect(merged.errors?.map(error => error.path)).toEqual([
+      ['parts', 0, 'stock'],
+      ['parts', 2, 'stock'],
+    ]);
+  });
+});

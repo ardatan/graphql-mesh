@@ -1,5 +1,12 @@
 import DataLoader from 'dataloader';
-import { getNamedType, GraphQLList, print, type FieldNode, type GraphQLSchema } from 'graphql';
+import {
+  getNamedType,
+  GraphQLList,
+  print,
+  type FieldNode,
+  type GraphQLResolveInfo,
+  type GraphQLSchema,
+} from 'graphql';
 import {
   delegateToSchema,
   getActualFieldNodes,
@@ -71,6 +78,9 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
           args: argsFromKeys(keys),
           ...delegateOptions,
           fieldNodes: fieldNodesWithoutStream(fieldNodes),
+          // One batch serves every caller. The first caller's path would put
+          // every item error on that item; each load relocates with its own path.
+          info: withoutGatewayPath(delegateOptions.info ?? options.info),
         });
       })
       .then(results => {
@@ -184,4 +194,8 @@ export function getLoader<K = any, V = any, C = K>(
   }
 
   return loader;
+}
+
+function withoutGatewayPath(info: GraphQLResolveInfo | undefined): GraphQLResolveInfo | undefined {
+  return info == null ? info : ({ ...info, path: undefined } as unknown as GraphQLResolveInfo);
 }
