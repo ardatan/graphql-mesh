@@ -1,4 +1,4 @@
-import { buildSchema, parse, print } from 'graphql';
+import { buildSchema, Kind, parse, print } from 'graphql';
 import { type DelegationContext } from '@graphql-tools/delegate';
 import { bookingSchema, propertySchema } from '@internal/testing/fixtures/schemas';
 import { finalizeGatewayRequest } from '../src/finalizeGatewayRequest.js';
@@ -318,7 +318,7 @@ describe('finalizeGatewayRequest', () => {
     // Mirrors the @provides scenario in Federation: the gateway should
     // only forward the @provides fields the client actually requested, never
     // the full @provides selection set.
-    function buildEntityScenario() {
+    function buildEntityScenario(provides = '{ name description }') {
       // The provided fields (`name`, `description`) are listed on `Entity`
       // here so that the finalized subgraph document remains valid against
       // `targetSchema`; in a real federation setup the providing subgraph
@@ -358,14 +358,7 @@ describe('finalizeGatewayRequest', () => {
                         [
                           subschema,
                           {
-                            entity: (
-                              parse(/* GraphQL */ `
-                                {
-                                  name
-                                  description
-                                }
-                              `).definitions[0] as any
-                            ).selectionSet,
+                            entity: (parse(provides).definitions[0] as any).selectionSet,
                           },
                         ],
                       ]),
@@ -466,6 +459,53 @@ describe('finalizeGatewayRequest', () => {
           }
         }"
       `);
+    });
+
+    // The schema of the subgraph below has no `name` or `description`, so only
+    // the injected copies of them reach the request.
+    test.each([
+      {
+        case: 'keeps the later one when the earlier one can be skipped',
+        query: '{ entity { id name @skip(if: true) } entity { id name } }',
+        injected: 'name @skip(if: true) name',
+      },
+      {
+        case: 'keeps the condition of the parent field',
+        query: '{ entity @skip(if: true) { id name } entity { id description } }',
+        injected: '... @skip(if: true) { name } description',
+      },
+      {
+        case: 'keeps the condition of a fragment around the parent field',
+        query: '{ ... @include(if: false) { entity { id name } } entity { id description } }',
+        injected: 'description',
+      },
+      {
+        case: 'keeps every condition of the parent field',
+        query: '{ entity @skip(if: true) @include(if: true) { id name } entity { id name } }',
+        injected: '... @skip(if: true) { ... @include(if: true) { name } } name',
+      },
+      {
+        case: 'keeps both when only their sub-selections differ',
+        query: '{ entity { id owner { name } } entity { owner { nick } } }',
+        injected: 'owner { name } owner { nick }',
+        provides: '{ owner { name nick } }',
+      },
+      {
+        case: 'injects a field once when nothing differs',
+        query: '{ entity { id name } entity { id name } }',
+        injected: 'name',
+      },
+    ])('when the parent field is selected twice, $case', ({ query, injected, provides }) => {
+      const { makeContext } = buildEntityScenario(provides);
+      const context = {
+        ...makeContext(),
+        targetSchema: buildSchema('type Query { entity: Entity } type Entity { id: ID! }'),
+      } as DelegationContext;
+      const { document } = finalizeGatewayRequest({ document: parse(query) }, context, () => {});
+      const [operation] = document.definitions;
+      const last =
+        operation?.kind === Kind.OPERATION_DEFINITION && operation.selectionSet.selections.at(-1);
+      expect(last && print(last).replace(/\s+/g, ' ')).toBe(`entity { ${injected} id }`);
     });
 
     // When two concrete implementations of an interface declare the same
