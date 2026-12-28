@@ -69,6 +69,21 @@ export interface StitchBatchAlias {
   reuseSelection?: StitchReuseSelection;
   /** Requirement names that merge callbacks read from an isolated alias. */
   dependencyRemaps?: Record<string, string>;
+  /** Isolated aliases that differ by the concrete type of the parent. */
+  dependencyRemapsByType?: Record<string, Record<string, string>>;
+  /**
+   * Per flatten path, when producers of those paths fetched a requirement under
+   * different aliases. Absent when every path shares the remaps above.
+   */
+  dependencyRemapsByPath?: Array<
+    [
+      PathSegment[],
+      {
+        remaps?: Record<string, string>;
+        byType?: Record<string, Record<string, string>>;
+      },
+    ]
+  >;
   stitchKeyInjects?: StitchKeyInject[];
   /** Planner-marked private typename aliases compiled from {@link selectionSet}. */
   stitchTypenameInjects?: StitchTypenameInject[];
@@ -409,6 +424,18 @@ export type PlanDraftNode =
       reuseSelection?: StitchReuseSelection;
       /** Requirement names that merge callbacks read from an isolated alias. */
       dependencyRemaps?: Record<string, string>;
+      /** Isolated aliases that differ by the concrete type of the parent. */
+      dependencyRemapsByType?: Record<string, Record<string, string>>;
+      /** Per flatten path, when those paths need different isolated aliases. */
+      dependencyRemapsByPath?: Array<
+        [
+          PathSegment[],
+          {
+            remaps?: Record<string, string>;
+            byType?: Record<string, Record<string, string>>;
+          },
+        ]
+      >;
       stitchKeyInjects?: StitchKeyInject[];
       /** Planner-marked private typename aliases compiled from the node selection. */
       stitchTypenameInjects?: StitchTypenameInject[];

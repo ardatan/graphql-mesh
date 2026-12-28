@@ -35,7 +35,7 @@ import {
   filterVariableDefinitions,
 } from '../plan/selection/usedVariables.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
-import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import { parentWithStitchKeysAsFields, remapsAtGatewayPath } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
   clientFieldHasDifferentResolveToSource,
@@ -1170,13 +1170,21 @@ export function executeFetchNode(
   const groups = new Map<string, ParentWithGatewayPath[]>();
   const unhashed: ParentWithGatewayPath[] = [];
   for (const pp of parentsWithPaths) {
-    const hash = representationHash(
-      node.dependencyRemaps
-        ? parentWithStitchKeysAsFields(pp.parent, node.dependencyRemaps)
-        : pp.parent,
+    const remaps = remapsAtGatewayPath(
+      node.dependencyRemaps,
+      node.dependencyRemapsByType,
+      node.dependencyRemapsByPath,
+      pp.gatewayPath,
+      typeof pp.parent?.__typename === 'string' ? pp.parent.__typename : undefined,
+    );
+    let hash = representationHash(
+      remaps ? parentWithStitchKeysAsFields(pp.parent, remaps) : pp.parent,
       nodeSubschema,
       node.entityTypeName!,
     );
+    if (hash && node.dependencyRemapsByPath) {
+      hash += JSON.stringify(remaps ?? null);
+    }
     if (!hash) {
       unhashed.push(pp);
       continue;
@@ -1191,8 +1199,15 @@ export function executeFetchNode(
 
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
     const keyFields = node.mergeKeyNames;
-    const keyedParent = parentWithStitchKeysAsFields(primary.parent, node.dependencyRemaps);
-    const checkedParent = node.dependencyRemaps ? keyedParent : primary.parent;
+    const remaps = remapsAtGatewayPath(
+      node.dependencyRemaps,
+      node.dependencyRemapsByType,
+      node.dependencyRemapsByPath,
+      primary.gatewayPath,
+      typeof primary.parent?.__typename === 'string' ? primary.parent.__typename : undefined,
+    );
+    const keyedParent = parentWithStitchKeysAsFields(primary.parent, remaps);
+    const checkedParent = remaps ? keyedParent : primary.parent;
     // Explicit null-keys from a prior node: skip without SATISFIABILITY_ERROR.
     if (keyFields?.length && parentHasNullMergeKey(checkedParent, keyFields)) {
       return;

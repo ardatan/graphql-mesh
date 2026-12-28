@@ -18,3 +18,9 @@ for a field with a condition inside a fragment with the same kind of condition, 
 When fields need the same field with different arguments, such as `price(currency: 1)` and
 `price(currency: 2)`, Stitching fetches each variant under its own alias and gives each merge
 callback the variant its field needs.
+
+A requirement also gets its own alias when another concrete type selects a different field under
+the same response name. `{ me { item { ... on Book { needed: id } title } } }` failed validation
+when `title` needs `needed: rank`, because GraphQL requires those response shapes to agree. Each
+merge callback reads the alias of the path that fetched its requirement, so two paths can isolate
+the same requirement under different aliases.

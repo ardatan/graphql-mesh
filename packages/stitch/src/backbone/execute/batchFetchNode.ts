@@ -396,7 +396,10 @@ export function executeBatchFetchNode(
   if (
     node.document &&
     activeAliases.length === node.aliases.length &&
-    (allLeafOnly || mixedEntityTypes)
+    (allLeafOnly || mixedEntityTypes) &&
+    activeAliases.every(
+      alias => alias.dependencyRemapsByPath == null && alias.dependencyRemapsByType == null,
+    )
   ) {
     const prepared: BatchAliasPrep[] = [];
     const allKeys: any[] = [];
@@ -616,6 +619,8 @@ export function executeBatchFetchNode(
         leafKeySelection: a.leafKeySelection,
         reuseSelection: a.reuseSelection,
         dependencyRemaps: a.dependencyRemaps,
+        dependencyRemapsByType: a.dependencyRemapsByType,
+        dependencyRemapsByPath: a.dependencyRemapsByPath,
         stitchKeyInjects: a.stitchKeyInjects,
         stitchTypenameInjects: a.stitchTypenameInjects,
         nullEntityLeafNames: a.nullEntityLeafNames,

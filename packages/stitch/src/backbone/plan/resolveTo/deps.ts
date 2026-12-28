@@ -652,14 +652,20 @@ export function isolateResolveToDepAgainstSelection(
   // share a key: merge every owner's nested selections into the aliased fetch so
   // remapped nodes still see editorId / id (not only the first owner's children).
   const mergedType = planFieldNodesByField(planCtx)?.[typeName];
-  const sameKeyDeps: FieldNode[] = [];
+  // Compatibility is not transitive: `maker { score(currency: 1) }` and
+  // `maker { score(currency: 2) }` are each compatible with `maker { name }`.
+  // The group therefore starts from `dep` and accepts a candidate only when it
+  // conflicts with none of the owners already in the group.
+  const sameKeyDeps: FieldNode[] = [dep];
   const sameDep = (d: FieldNode) =>
+    d !== dep &&
     fieldNodeKey(d) === beforeKey &&
-    !(dep.selectionSet && fieldsConflict(d, dep, planCtx.schema, planCtx.fragments));
+    (!dep.selectionSet ||
+      sameKeyDeps.every(g => !fieldsConflict(d, g, planCtx.schema, planCtx.fragments)));
   if (mergedType) {
     for (const ownerDeps of Object.values(mergedType)) {
       for (const d of ownerDeps) {
-        if (sameDep(d)) {
+        if (!sameKeyDeps.includes(d) && sameDep(d)) {
           sameKeyDeps.push(d);
         }
       }
@@ -687,7 +693,7 @@ export function isolateResolveToDepAgainstSelection(
     const byType = overlayDepsForType(planCtx, typeName);
     for (const [ownerField, ownerDeps] of Object.entries(mergedType)) {
       for (let i = 0; i < ownerDeps.length; i++) {
-        if (sameDep(ownerDeps[i]!)) {
+        if (sameKeyDeps.includes(ownerDeps[i]!)) {
           if (!byType[ownerField]) {
             byType[ownerField] = [...ownerDeps];
           }

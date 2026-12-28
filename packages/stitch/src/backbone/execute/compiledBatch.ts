@@ -52,7 +52,12 @@ export function tryCompileBatchFetch(node: BatchNode): CompiledBatchFetch | null
     return null;
   }
   for (const alias of node.aliases) {
-    if (alias.runIf != null || alias.contextArguments?.length) {
+    if (
+      alias.runIf != null ||
+      alias.contextArguments?.length ||
+      alias.dependencyRemapsByPath ||
+      alias.dependencyRemapsByType
+    ) {
       return null;
     }
   }

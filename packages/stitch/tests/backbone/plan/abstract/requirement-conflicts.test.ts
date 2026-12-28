@@ -85,4 +85,76 @@ describe('requirements of interface fields that share response names', () => {
       data: { me: { item: { title: 'title b1 1', label: 'label b1 2' } } },
     });
   });
+
+  it('isolates a requirement that conflicts with a field on another concrete type', async () => {
+    const run = gateway({ targets: [ranked] });
+    const { result } = await run('{ me { item { ... on Book { needed: id } title } } }');
+    expect(result).toEqual({ data: { me: { item: { needed: 'b1', title: 'title b1 7' } } } });
+    const below = await run('{ reviews { item { ... on Book { needed: id } title } } }');
+    expect(below.result).toEqual({
+      data: {
+        reviews: [
+          { item: { needed: 'b1', title: 'title b1 7' } },
+          { item: { title: 'title t1 7' } },
+        ],
+      },
+    });
+  });
+
+  it('merges only requirements that are compatible with each other', async () => {
+    const run = gateway({
+      targets: [
+        { field: 'title', needs: 'maker { name }', reads: 'maker.name' },
+        { field: 'label', needs: 'maker { score(currency: 1) }', reads: 'maker.score' },
+        { field: 'note', needs: 'maker { score(currency: 2) }', reads: 'maker.score' },
+      ],
+    });
+    const maker = 'maker { name: score(currency: 3) }';
+    const { result } = await run(
+      `{ me { item { ... on Book { ${maker} } ... on Toy { ${maker} } title label note } } }`,
+    );
+    expect(result).toEqual({
+      data: {
+        me: {
+          item: {
+            maker: { name: 3 },
+            title: 'title b1 null',
+            label: 'label b1 1',
+            note: 'note b1 2',
+          },
+        },
+      },
+    });
+  });
+
+  it.each([false, true])(
+    'reads the requirement alias of the path that produced it (batched: %s)',
+    async batched => {
+      const run = gateway({
+        targets: [{ field: 'title', needs: 'price(currency: 1)', reads: 'price', batched }],
+      });
+      const both = await run(
+        '{ me { a: item { ... on Book { price(currency: 3) } title } b: item { ... on Book { __mesh_rss_price: price(currency: 4) } title } } }',
+      );
+      expect(both.result).toEqual({
+        data: {
+          me: {
+            a: { price: 3, title: 'title b1 1' },
+            b: { __mesh_rss_price: 4, title: 'title b1 1' },
+          },
+        },
+      });
+      const colliding = await run(
+        '{ me { a: item { ... on Book { price(currency: 3) } title } b: item { ... on Book { __mesh_rss_price: id } title } } }',
+      );
+      expect(colliding.result).toEqual({
+        data: {
+          me: {
+            a: { price: 3, title: 'title b1 1' },
+            b: { __mesh_rss_price: 'b1', title: 'title b1 1' },
+          },
+        },
+      });
+    },
+  );
 });

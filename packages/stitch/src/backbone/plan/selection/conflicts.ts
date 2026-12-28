@@ -24,12 +24,16 @@ function sameField(a: FieldNode, b: FieldNode): boolean {
   );
 }
 
-/** Fields that can land on one object of `typeName`, by response name. */
-export function fieldsOnType(
+/**
+ * Fields that can land on one object, by response name. Fields of every type condition count:
+ * `... on Book { needed: id }` and `... on Toy { needed: rank }` conflict. With `typeName`,
+ * fragments whose condition cannot match that type are left out.
+ */
+export function fieldsOnObject(
   selections: readonly SelectionNode[],
-  typeName: string,
   schema: GraphQLSchema,
   fragments: Fragments,
+  typeName?: string,
 ): Map<string, FieldNode[]> {
   const byName = new Map<string, FieldNode[]>();
   const seenSpreads = new Set<string>();
@@ -55,7 +59,9 @@ export function fieldsOnType(
       const condition = fragment?.typeCondition?.name.value;
       if (
         fragment &&
-        (condition == null || fragmentConditionCoversType(condition, typeName, schema))
+        (typeName == null ||
+          condition == null ||
+          fragmentConditionCoversType(condition, typeName, schema))
       ) {
         visit(fragment.selectionSet.selections);
       }

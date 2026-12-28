@@ -230,6 +230,37 @@ export function parentHasStitchedMergeKeyField(
   return Object.prototype.hasOwnProperty.call(parent, fieldName);
 }
 
+type PathRemap = {
+  remaps?: Record<string, string>;
+  byType?: Record<string, Record<string, string>>;
+};
+
+/** Remap for one parent. Paths and concrete types can need different isolated aliases. */
+export function remapsAtGatewayPath(
+  remaps: Record<string, string> | undefined,
+  byType: Record<string, Record<string, string>> | undefined,
+  byPath: ReadonlyArray<readonly [ReadonlyArray<string | number>, PathRemap]> | undefined,
+  gatewayPath: ReadonlyArray<string | number> | undefined,
+  typeName: string | undefined,
+): Record<string, string> | undefined {
+  let chosen = remaps;
+  let typed = byType;
+  if (byPath?.length && gatewayPath) {
+    const names = gatewayPath.filter(segment => typeof segment === 'string');
+    const match = byPath.find(
+      ([path]) => path.length === names.length && path.every((segment, i) => segment === names[i]),
+    );
+    if (match) {
+      chosen = match[1].remaps;
+      typed = match[1].byType ?? typed;
+    }
+  }
+  if (typeName && typed?.[typeName]) {
+    return { ...chosen, ...typed[typeName] };
+  }
+  return chosen;
+}
+
 /**
  * Prefer stamped planner inject values over a same-named response key that may
  * hold a different field. Proxy so classic merge resolvers still write onto

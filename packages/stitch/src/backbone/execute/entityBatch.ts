@@ -120,6 +120,10 @@ export function tryExecuteEntitiesBatch(
   if (!(node.document && node.leafOnly === true)) {
     return undefined;
   }
+  // One representation list cannot apply a different remap to each path.
+  if (node.dependencyRemapsByPath || node.dependencyRemapsByType) {
+    return undefined;
+  }
 
   const parents = parentsWithPaths.map(pp => pp.parent);
   const parentGatewayPaths = parentsWithPaths.map(pp => pp.gatewayPath);

@@ -15,7 +15,7 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import {
   compatibleKey,
   fieldsConflict,
-  fieldsOnType,
+  fieldsOnObject,
   hasArgumentsDeep,
   responseNameOf,
 } from '../selection/conflicts.js';
@@ -173,17 +173,18 @@ export function implementingTypeKeySelections(
     interfaceFields?.[dep.name.value] != null &&
     typesPerDep.get(depKey) === implementingTypes.length;
 
-  const fieldsByType = new Map<string, Map<string, FieldNode[]>>();
-  const fieldsOf = (typeName: string) => {
-    let fields = fieldsByType.get(typeName);
-    if (!fields) {
-      fields = fieldsOnType(occupied.selections, typeName, schema, fragments);
-      fieldsByType.set(typeName, fields);
+  const responseFields = fieldsOnObject(occupied.selections, schema, fragments);
+  const addPresent = (field: FieldNode) => {
+    const name = responseNameOf(field);
+    const fields = responseFields.get(name);
+    if (fields) {
+      fields.push(field);
+    } else {
+      responseFields.set(name, [field]);
     }
-    return fields;
   };
-  const conflictsOn = (typeName: string, dep: FieldNode) =>
-    fieldsOf(typeName)
+  const conflictsWith = (dep: FieldNode) =>
+    responseFields
       .get(responseNameOf(dep))
       ?.some(other => fieldsConflict(other, dep, schema, fragments)) ?? false;
   const typeNames = [...missingByType.keys()];
@@ -193,15 +194,11 @@ export function implementingTypeKeySelections(
       continue;
     }
     const shared = mergeKeyFieldForInjection(dep, occupied, fragments);
-    if (shared === dep && typeNames.some(typeName => conflictsOn(typeName, dep))) {
+    if (shared === dep && conflictsWith(dep)) {
       continue;
     }
     onInterface.set(depKey, shared);
-    const name = responseNameOf(shared);
-    for (const typeName of typeNames) {
-      const fields = fieldsOf(typeName);
-      fields.set(name, [...(fields.get(name) ?? []), shared]);
-    }
+    addPresent(shared);
   }
 
   const perType: SelectionNode[] = [];
@@ -213,8 +210,7 @@ export function implementingTypeKeySelections(
       if (onInterface.has(depKey)) {
         continue;
       }
-      const byName = fieldsOf(typeName);
-      const conflict = conflictsOn(typeName, dep);
+      const conflict = conflictsWith(dep);
       let injected = dep;
       if (conflict && !dep.alias && !hasArgumentsDeep(dep)) {
         injected = mergeKeyFieldForInjection(dep, occupied, fragments);
@@ -226,7 +222,7 @@ export function implementingTypeKeySelections(
         if (!isolated) {
           takenNames ??= new Set([
             ...collectObjectResponseKeys(occupied, fragments),
-            ...byName.keys(),
+            ...responseFields.keys(),
             ...[...missing.values()].map(responseNameOf),
           ]);
           // `price(currency: 1)` and `price(currency: 2)` cannot share a response name,
@@ -253,14 +249,8 @@ export function implementingTypeKeySelections(
         }
         injected = gates.length ? withGates(isolated, gates) : isolated;
       }
-      const name = responseNameOf(injected);
-      takenNames?.add(name);
-      const fields = byName.get(name);
-      if (fields) {
-        fields.push(injected);
-      } else {
-        byName.set(name, [injected]);
-      }
+      takenNames?.add(responseNameOf(injected));
+      addPresent(injected);
       selections.push(wrapFieldWithSkipIncludeGates(injected, typeName));
     }
     if (selections.length) {
