@@ -12,6 +12,7 @@ import {
   type GraphQLResolveInfo,
   type SelectionSetNode,
 } from 'graphql';
+import { isAsyncIterable } from '@graphql-tools/utils';
 import { createDeferredPromise, handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import { getCoercedVariableValues } from './getCoercedVariableValues.js';
 import { handleOverrideByDelegation } from './handleOverrideByDelegation.js';
@@ -159,25 +160,20 @@ export function defaultMergedResolver(
     return defaultFieldResolver(parent, args, context, info);
   }
 
-  // Nested @stream under a defer-capable subgraph: yield items as
-  // IncrementalReceiver fills list indices (initial payload may only have
-  // initialCount entries while hasNext is still true).
-  const receiver = getReceiver(parent);
-  if (receiver && fieldHasStreamDirective(info)) {
-    return receiver.streamList(info);
-  }
-
   // If the parent is satisfied for the left over after a nested delegation, try to resolve it
+  const receiver = getReceiver(parent);
+  // A `@stream` list can be present with only its first items.
+  if (receiver && (fieldHasStreamDirective(info) || isMissingFieldValue(parent, responseKey))) {
+    return resolveForwardedField(receiver, parent, args, context, info, responseKey);
+  }
   if (isMissingFieldValue(parent, responseKey)) {
-    return receiver
-      ? resolveForwardedField(receiver, parent, args, context, info, responseKey)
-      : resolveMissingField(parent, args, context, info, responseKey);
+    return resolveMissingField(parent, args, context, info, responseKey);
   }
   return handleResult(parent, responseKey, context, info);
 }
 
 /**
- * The parent comes from a request with a forwarded `@defer`, so
+ * The parent comes from a request with a forwarded `@defer` or `@stream`, so
  * the field can still arrive in a later payload. Mesh resolves a field that was
  * not part of that request, or that no payload delivered.
  */
@@ -189,16 +185,22 @@ function resolveForwardedField(
   info: GraphQLResolveInfo,
   responseKey: string,
 ) {
-  if (!canArriveInPayload(parent, context, info)) {
+  if (isMissingFieldValue(parent, responseKey) && !canArriveInPayload(parent, context, info)) {
     return resolveMissingField(parent, args, context, info, responseKey);
   }
   // Use object identity so batch-delegate splits of nested lists still resolve
   // deferred keys on the correct parent object.
   return handleMaybePromise(
-    () => receiver.requestField(parent, responseKey),
+    () =>
+      fieldHasStreamDirective(info)
+        ? receiver.requestList(parent, responseKey, info)
+        : receiver.requestField(parent, responseKey),
     value => {
       if (value === undefined && !receiver.aborted) {
         return resolveMissingField(parent, args, context, info, responseKey);
+      }
+      if (isAsyncIterable(value)) {
+        return value;
       }
       return resolveExternalValue(
         value,

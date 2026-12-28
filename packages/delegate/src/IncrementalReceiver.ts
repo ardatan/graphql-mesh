@@ -229,6 +229,20 @@ export class IncrementalReceiver {
   }
 
   /**
+   * Resolve a `@stream` list of `parent`. The list itself can be part of a
+   * deferred patch, so wait for it before waiting for its items.
+   */
+  requestList(
+    parent: Record<string, any>,
+    responseKey: string,
+    info: GraphQLResolveInfo,
+  ): Promise<any> {
+    return this.requestField(parent, responseKey).then(value =>
+      Array.isArray(value) ? this.streamList(info) : value,
+    );
+  }
+
+  /**
    * Yield list items as they arrive from subgraph `@stream` patches.
    * Used when a nested list is streamed under a non-list delegated field
    * (return type is an object, so delegateToSchema cannot use the root-list
@@ -263,9 +277,6 @@ export class IncrementalReceiver {
 
       const value = await this.waitForPath(itemPath);
       if (value === undefined) {
-        if (this.finished) {
-          return;
-        }
         continue;
       }
       yield value;
@@ -337,6 +348,7 @@ export class IncrementalReceiver {
           return;
         }
         setOwnProp(cursor, lastSegment, parent);
+        this.notifyField(cursor, String(lastSegment), parent);
       }
       for (let i = 0; i < patch.items.length; i++) {
         const item = patch.items[i];
