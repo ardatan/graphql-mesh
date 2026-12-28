@@ -1,0 +1,239 @@
+import { parse } from 'graphql';
+import { buildSubgraphSchema } from '@apollo/subgraph';
+import { normalizedExecutor } from '@graphql-tools/executor';
+import { getStitchedSchemaFromLocalSchemas } from '../getStitchedSchemaFromLocalSchemas';
+
+function favoriteSchemas() {
+  return {
+    library: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+          interface Media {
+            id: ID!
+          }
+          type Book implements Media @key(fields: "id") {
+            id: ID!
+            title: String
+            reviews: [Review]
+          }
+          type Movie implements Media @key(fields: "id") {
+            id: ID!
+            title: String
+          }
+          type Review {
+            id: ID!
+            book: Book
+          }
+          type Query {
+            favorite: Media
+          }
+        `),
+        resolvers: {
+          Query: { favorite: () => ({ __typename: 'Book', id: 'b1', title: 'Dune' }) },
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, title: 'Dune' }),
+            reviews: () => [{ id: 'r1', book: { id: 'b1' } }],
+          },
+          Media: { __resolveType: (obj: { __typename?: string }) => obj.__typename ?? 'Book' },
+        },
+      },
+    ]),
+    catalog: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@external"])
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            isbn: String
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, isbn: '978-0441172719' }),
+          },
+        },
+      },
+    ]),
+    shelves: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@external", "@requires"]
+            )
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            isbn: String @external
+            shelf: String @requires(fields: "isbn")
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: (ref: unknown) => ref,
+            shelf: (book: { isbn?: string }) => `shelf of ${book.isbn}`,
+          },
+        },
+      },
+    ]),
+  };
+}
+
+function shipSchemas() {
+  return {
+    books: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+          type Book @key(fields: "id") {
+            id: ID!
+            reviews: [Review]
+          }
+          type Review {
+            id: ID!
+            book: Book
+          }
+          type Query {
+            book: Book
+          }
+        `),
+        resolvers: {
+          Query: { book: () => ({ id: 'b1' }) },
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id }),
+            reviews: () => [{ id: 'r1', book: { id: 'b1' } }],
+          },
+        },
+      },
+    ]),
+    catalog: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@external"])
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            price: Int
+            weight: Int
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, price: 10, weight: 2 }),
+          },
+        },
+      },
+    ]),
+    shipping: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@external", "@requires"]
+            )
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            price: Int @external
+            weight: Int @external
+            ship: String @requires(fields: "price weight")
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: (ref: unknown) => ref,
+            ship: (book: { price?: number; weight?: number }) =>
+              `ship-${book.price}-${book.weight}`,
+          },
+        },
+      },
+    ]),
+  };
+}
+
+async function executeCounted(
+  localSchemas: Record<string, ReturnType<typeof buildSubgraphSchema>>,
+  query: string,
+) {
+  const calls: string[] = [];
+  const schema = await getStitchedSchemaFromLocalSchemas({
+    localSchemas,
+    onSubgraphExecute(name) {
+      calls.push(name);
+    },
+  });
+  const result: any = await normalizedExecutor({
+    schema,
+    document: parse(query),
+  });
+  return { result, calls };
+}
+
+describe('@requires inputs for mixed-path entity prefetch', () => {
+  it('loads isbn before shelf when favorite returns the book and a nested review returns the same book', async () => {
+    const { result, calls } = await executeCounted(
+      favoriteSchemas(),
+      `{ favorite { ... on Book { shelf reviews { book { shelf } } } } }`,
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      favorite: {
+        shelf: 'shelf of 978-0441172719',
+        reviews: [{ book: { shelf: 'shelf of 978-0441172719' } }],
+      },
+    });
+    expect(calls).toHaveLength(3);
+  });
+
+  it('keeps shelf data and request counts when only the root book or only the nested book is selected', async () => {
+    const schemas = favoriteSchemas();
+    const rootOnly = await executeCounted(schemas, `{ favorite { ... on Book { shelf } } }`);
+    expect(rootOnly.result.errors).toBeUndefined();
+    expect(rootOnly.result.data).toEqual({
+      favorite: { shelf: 'shelf of 978-0441172719' },
+    });
+    expect(rootOnly.calls).toHaveLength(3);
+
+    const nestedOnly = await executeCounted(
+      schemas,
+      `{ favorite { ... on Book { reviews { book { shelf } } } } }`,
+    );
+    expect(nestedOnly.result.errors).toBeUndefined();
+    expect(nestedOnly.result.data).toEqual({
+      favorite: { reviews: [{ book: { shelf: 'shelf of 978-0441172719' } }] },
+    });
+    expect(nestedOnly.calls).toHaveLength(3);
+  });
+
+  it('loads price and weight before ship when the root book and a review book are the same entity', async () => {
+    const { result, calls } = await executeCounted(
+      shipSchemas(),
+      `{ book { ship reviews { book { ship } } } }`,
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      book: {
+        ship: 'ship-10-2',
+        reviews: [{ book: { ship: 'ship-10-2' } }],
+      },
+    });
+    expect(calls).toHaveLength(3);
+  });
+
+  it('keeps ship data and request counts when only the root book or only the nested book is selected', async () => {
+    const schemas = shipSchemas();
+    const rootOnly = await executeCounted(schemas, `{ book { ship } }`);
+    expect(rootOnly.result.errors).toBeUndefined();
+    expect(rootOnly.result.data).toEqual({ book: { ship: 'ship-10-2' } });
+    expect(rootOnly.calls).toHaveLength(3);
+
+    const nestedOnly = await executeCounted(schemas, `{ book { reviews { book { ship } } } }`);
+    expect(nestedOnly.result.errors).toBeUndefined();
+    expect(nestedOnly.result.data).toEqual({
+      book: { reviews: [{ book: { ship: 'ship-10-2' } }] },
+    });
+    expect(nestedOnly.calls).toHaveLength(3);
+  });
+});

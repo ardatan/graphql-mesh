@@ -1,8 +1,9 @@
-import { Kind } from 'graphql';
+import { Kind, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import { collectExecutableNodes } from '../../planDependencies.js';
-import type { PlanDraftNode } from '../../types.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { selectionIsLeafOnly } from './batchShape.js';
+import { collectRequiresDeps } from './dependsOnCore.js';
 import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import { collectSelectedFieldNames, collectTopLevelFieldNames } from './requires.js';
 
@@ -56,11 +57,133 @@ function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): bool
   return false;
 }
 
+function selectionCoversSelection(
+  have: SelectionSetNode | undefined,
+  need: SelectionSetNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+): boolean {
+  if (!have) {
+    return false;
+  }
+  for (const sel of need.selections) {
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        continue;
+      }
+      if (!selectionCoversField(have, sel, fragments)) {
+        return false;
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (!selectionCoversSelection(have, sel.selectionSet, fragments)) {
+        return false;
+      }
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = fragments[sel.name.value];
+      if (!fragment || !selectionCoversSelection(have, fragment.selectionSet, fragments)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function selectionCoversField(
+  selectionSet: SelectionSetNode,
+  field: FieldNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD && sel.name.value === field.name.value) {
+      if (!field.selectionSet) {
+        return true;
+      }
+      if (
+        sel.selectionSet &&
+        selectionCoversSelection(sel.selectionSet, field.selectionSet, fragments)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      if (selectionCoversField(sel.selectionSet, field, fragments)) {
+        return true;
+      }
+      continue;
+    }
+    if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = fragments[sel.name.value];
+      if (fragment && selectionCoversField(fragment.selectionSet, field, fragments)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function rootFetchForPath(
+  path: PathSegment[],
+  dependsOn: readonly string[],
+  byId: Map<string, PrefetchDepNode>,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> | undefined {
+  const rootName = path[0];
+  if (typeof rootName !== 'string') {
+    return undefined;
+  }
+  for (const depId of dependsOn) {
+    const src = byId.get(depId);
+    if (src?.kind !== 'Fetch' || !src.rootField) {
+      continue;
+    }
+    const fields = src.rootFields?.length ? src.rootFields : [src.rootField];
+    if (fields.some(field => field.name.value === rootName || field.alias?.value === rootName)) {
+      return src;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * True when every prefetch root path already has the `@requires` inputs on the
+ * root producer. Nested paths still wait on the full `dependsOn`.
+ */
+function rootProducersSupplyRequires(
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  rootPaths: PathSegment[][],
+  requiredDeps: FieldNode[],
+  byId: Map<string, PrefetchDepNode>,
+  fragments: Record<string, FragmentDefinitionNode>,
+): boolean {
+  if (!requiredDeps.length) {
+    return true;
+  }
+  const dependsOn = node.dependsOn;
+  if (dependsOn == null) {
+    return false;
+  }
+  for (const path of rootPaths) {
+    const producer = rootFetchForPath(path, dependsOn, byId);
+    if (!producer) {
+      return false;
+    }
+    for (const dep of requiredDeps) {
+      if (!selectionCoversField(producer.selectionSet, dep, fragments)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /**
  * Mark leaf-only entity Fetches that mix root-depth and nested flatten paths
  * so syncTopo can start their HTTP after root producers only. Nested parents
  * still wait on the full dependsOn; the early HTTP seeds entity reuse so the
  * real node can copy without a second upstream round-trip.
+ *
+ * Prefetch also waits for `@requires` inputs that the root producer did not
+ * already return. Starting before those fields exist sends representations
+ * without them and the requiring resolver sees `undefined`.
  *
  * Node count is unchanged (prefetch is not a scheduled node).
  */
@@ -118,6 +241,18 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
         missingKeys.add(key);
       }
     }
+    const requiredDeps = collectRequiresDeps(planCtx.stitchingInfo, node, planCtx);
+    const missingRequires = new Set<string>();
+    if (
+      requiredDeps.length &&
+      !rootProducersSupplyRequires(node, rootPaths, requiredDeps, byId, planCtx.fragments)
+    ) {
+      for (const dep of requiredDeps) {
+        if (dep.name.value !== '__typename') {
+          missingRequires.add(dep.name.value);
+        }
+      }
+    }
     const nodeDependsOn = node.dependsOn;
     if (nodeDependsOn == null) {
       return node;
@@ -135,6 +270,27 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
       // itself. Prefetch HTTP before that key exists fails satisfiability.
       if (src && nodeSelectsAny(src, missingKeys)) {
         prefetchDeps.push(depId);
+        continue;
+      }
+      // Wait for nodes that supply a `@requires` input the root producer did
+      // not already return. Prefetch before that input exists yields wrong values.
+      if (src && nodeSelectsAny(src, missingRequires)) {
+        prefetchDeps.push(depId);
+      }
+    }
+    if (missingRequires.size) {
+      for (const name of missingRequires) {
+        let supplied = false;
+        for (const depId of prefetchDeps) {
+          const src = byId.get(depId);
+          if (src && nodeSelectsAny(src, new Set([name]))) {
+            supplied = true;
+            break;
+          }
+        }
+        if (!supplied) {
+          return node;
+        }
       }
     }
     if (!prefetchDeps.length) {
