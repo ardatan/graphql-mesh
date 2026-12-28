@@ -184,50 +184,8 @@ export function defaultMergedResolver(
       );
     }
     const leftOver = getPlanLeftOverFromParent(parent);
-    // Add this field to the deferred fields
-    if (leftOver) {
-      let missingFieldNodes = leftOver.missingFieldsParentMap.get(parent);
-      if (!missingFieldNodes) {
-        missingFieldNodes = [];
-        leftOver.missingFieldsParentMap.set(parent, missingFieldNodes);
-      }
-      missingFieldNodes.push(
-        ...info.fieldNodes.filter(fieldNode =>
-          leftOver.unproxiableFieldNodes.some(
-            unproxiableFieldNode => unproxiableFieldNode === fieldNode,
-          ),
-        ),
-      );
-      let missingDeferredFields = leftOver.missingFieldsParentDeferredMap.get(parent);
-      if (!missingDeferredFields) {
-        missingDeferredFields = new Map();
-        leftOver.missingFieldsParentDeferredMap.set(parent, missingDeferredFields);
-      }
-      const deferred = createDeferredPromise<unknown>();
-      missingDeferredFields.set(responseKey, deferred);
-      const stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo;
-      const parentTypeName = parent?.__typename || info.parentType.name;
-      leftOverDeferredContext.set(deferred, {
-        parentTypeName,
-        fieldName: info.fieldName,
-        responseKey,
-        path: responsePathAsArray(info.path),
-        sourceSubschema: parent[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined,
-      });
-      const fieldNodesByType = stitchingInfo?.fieldNodesByField?.[parentTypeName]?.[info.fieldName];
-      if (
-        fieldNodesByType?.every(fieldNode => {
-          const key = fieldNode.alias?.value ?? fieldNode.name.value;
-          return !isMissingFieldValue(parent, key);
-        })
-      ) {
-        handleResult(parent, responseKey, context, info);
-      } else {
-        // not all fields are present, we need to resolve more leftovers
-        // this can occur when there are circular @requires, see requires-circular audit test
-        handleLeftOver(parent, context, info, leftOver);
-      }
-      return deferred.promise;
+    if (leftOver && isLeftOverField(leftOver, responseKey)) {
+      return waitForLeftOverField(parent, responseKey, context, info, leftOver);
     }
     // plain resolver data merged into an external object is keyed by the
     // literal field name; when the request aliases the field, resolve it the
@@ -265,52 +223,8 @@ export function defaultMergedResolver(
           // otherwise multi-stage requires never settle (e.g.
           // requires-with-fragments from the owning subgraph).
           const leftOverAfter = getPlanLeftOverFromParent(parent);
-          if (leftOverAfter) {
-            let missingFieldNodes = leftOverAfter.missingFieldsParentMap.get(parent);
-            if (!missingFieldNodes) {
-              missingFieldNodes = [];
-              leftOverAfter.missingFieldsParentMap.set(parent, missingFieldNodes);
-            }
-            // Unproxiable nodes come from the plan builder and may not be
-            // reference-equal to info.fieldNodes (synthetic mergeFields node).
-            // Match by field name so leftover can still settle this key.
-            const unproxiableNames = new Set(
-              leftOverAfter.unproxiableFieldNodes.map(u => u.name.value),
-            );
-            if (unproxiableNames.has(info.fieldName)) {
-              missingFieldNodes.push(...info.fieldNodes);
-            }
-            let missingDeferredFields = leftOverAfter.missingFieldsParentDeferredMap.get(parent);
-            if (!missingDeferredFields) {
-              missingDeferredFields = new Map();
-              leftOverAfter.missingFieldsParentDeferredMap.set(parent, missingDeferredFields);
-            }
-            const existingDeferred = missingDeferredFields.get(responseKey);
-            if (existingDeferred) {
-              return existingDeferred.promise;
-            }
-            const deferred = createDeferredPromise<unknown>();
-            missingDeferredFields.set(responseKey, deferred);
-            leftOverDeferredContext.set(deferred, {
-              parentTypeName: parent?.__typename || info.parentType.name,
-              fieldName: info.fieldName,
-              responseKey,
-              path: responsePathAsArray(info.path),
-              sourceSubschema: parent[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined,
-            });
-            const fieldNodesByType =
-              stitchingInfo?.fieldNodesByField?.[parentTypeName]?.[info.fieldName];
-            if (
-              fieldNodesByType?.every(fn => {
-                const key = fn.alias?.value ?? fn.name.value;
-                return !isMissingFieldValue(parent, key);
-              })
-            ) {
-              handleResult(parent, responseKey, context, info);
-            } else {
-              handleLeftOver(parent, context, info, leftOverAfter);
-            }
-            return deferred.promise;
+          if (leftOverAfter && isLeftOverField(leftOverAfter, responseKey)) {
+            return waitForLeftOverField(parent, responseKey, context, info, leftOverAfter);
           }
           // Deferred selections are omitted from the initial subgraph request.
           // mergeFields only plans fields that live on *other* subschemas, so a
@@ -341,6 +255,81 @@ export function defaultMergedResolver(
  */
 function getParentInfo(info: GraphQLResolveInfo): GraphQLResolveInfo {
   return info.path?.prev ? { ...info, path: info.path.prev } : info;
+}
+
+/**
+ * A parent keeps the leftover of its latest delegation plan, and a deferred
+ * field gets a plan of its own. A leftover can only deliver the fields that its
+ * own plan could not place, so any other missing field needs a new plan.
+ */
+function isLeftOverField(leftOver: DelegationPlanLeftOver, responseKey: string): boolean {
+  // Compare by response key: the planner may have copied the field nodes.
+  return leftOver.unproxiableFieldNodes.some(
+    fieldNode => (fieldNode.alias?.value ?? fieldNode.name.value) === responseKey,
+  );
+}
+
+/** Queue a missing field on the leftover, and return a promise for its value. */
+function waitForLeftOverField(
+  parent: ExternalObject,
+  responseKey: string,
+  context: Record<string, any>,
+  info: GraphQLResolveInfo,
+  leftOver: DelegationPlanLeftOver,
+): Promise<unknown> {
+  let missingDeferredFields = leftOver.missingFieldsParentDeferredMap.get(parent);
+  if (!missingDeferredFields) {
+    missingDeferredFields = new Map();
+    leftOver.missingFieldsParentDeferredMap.set(parent, missingDeferredFields);
+  }
+  const existingDeferred = missingDeferredFields.get(responseKey);
+  if (existingDeferred) {
+    return existingDeferred.promise;
+  }
+  let missingFieldNodes = leftOver.missingFieldsParentMap.get(parent);
+  if (!missingFieldNodes) {
+    missingFieldNodes = [];
+    leftOver.missingFieldsParentMap.set(parent, missingFieldNodes);
+  }
+  missingFieldNodes.push(...info.fieldNodes);
+  const deferred = createDeferredPromise<unknown>();
+  missingDeferredFields.set(responseKey, deferred);
+  leftOverDeferredContext.set(deferred, {
+    parentTypeName: parent.__typename || info.parentType.name,
+    fieldName: info.fieldName,
+    responseKey,
+    path: responsePathAsArray(info.path),
+    sourceSubschema: parent[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined,
+  });
+  handleLeftOver(parent, context, info, leftOver);
+  return deferred.promise;
+}
+
+/**
+ * Take the queued fields that `subschema` should resolve. They leave the queue
+ * before the request starts, because the result can lead back here before the
+ * request is settled, and a field that is still queued would be requested again.
+ */
+function takeMissingFieldNodes(
+  leftOver: DelegationPlanLeftOver,
+  parent: ExternalObject,
+  subschema: Subschema,
+  mergedTypeInfo: MergedTypeInfo,
+): FieldNode[] {
+  const taken: FieldNode[] = [];
+  const remaining: FieldNode[] = [];
+  for (const fieldNode of leftOver.missingFieldsParentMap.get(parent) ?? []) {
+    const fieldName = fieldNode.name.value;
+    const uniqueOwner = mergedTypeInfo.uniqueFields[fieldName];
+    const owners = uniqueOwner ? [uniqueOwner] : mergedTypeInfo.nonUniqueFields[fieldName];
+    (!owners || owners.includes(subschema) ? taken : remaining).push(fieldNode);
+  }
+  if (remaining.length) {
+    leftOver.missingFieldsParentMap.set(parent, remaining);
+  } else {
+    leftOver.missingFieldsParentMap.delete(parent);
+  }
+  return taken;
 }
 
 /**
@@ -675,13 +664,13 @@ function handleResult<TContext extends Record<string, any>>(
   responseKey: string,
   context: TContext,
   info: GraphQLResolveInfo,
+  leftOver = getPlanLeftOverFromParent(parent),
 ) {
   const subschema = getSubschema(parent, responseKey);
   const data = parent[responseKey];
   const unpathedErrors = getUnpathedErrors(parent);
 
   const resolvedData$ = resolveExternalValue(data, unpathedErrors, subschema, context, info);
-  const leftOver = getPlanLeftOverFromParent(parent);
   // Handle possible deferred fields if any left over from the previous delegation plan is found
   if (leftOver) {
     const endWork = beginLeftOverWork(leftOver);
@@ -782,10 +771,16 @@ function handleFlattenedParent<TContext extends Record<string, any>>(
 ) {
   // If this subschema is satisfied now, try to resolve the deferred fields
   if (parentSatisfiedSelectionSet(flattenedParent, selectionSet, info.schema)) {
-    const missingFieldNodes = leftOver.missingFieldsParentMap.get(leftOverParent);
-    if (missingFieldNodes) {
-      const resolver = stitchingInfo.mergedTypes[parentTypeName]?.resolvers.get(possibleSubschema);
-      if (resolver) {
+    const mergedTypeInfo = stitchingInfo.mergedTypes[parentTypeName];
+    const resolver = mergedTypeInfo?.resolvers.get(possibleSubschema);
+    if (mergedTypeInfo && resolver) {
+      const missingFieldNodes = takeMissingFieldNodes(
+        leftOver,
+        leftOverParent,
+        possibleSubschema,
+        mergedTypeInfo,
+      );
+      if (missingFieldNodes.length) {
         // Extend the left over parent with missing fields
         Object.assign(leftOverParent, flattenedParent);
         const selectionSet: SelectionSetNode = {
@@ -798,7 +793,7 @@ function handleFlattenedParent<TContext extends Record<string, any>>(
             resolver(
               leftOverParent,
               context,
-              info,
+              getParentInfo(info),
               possibleSubschema,
               selectionSet,
               info.parentType,
@@ -942,14 +937,13 @@ function handleDeferredResolverResult<TContext extends Record<string, any>>(
     leftOverParent,
     leftOverParent[FIELD_SUBSCHEMA_MAP_SYMBOL],
     info,
-    responsePathAsArray(info.path),
+    responsePathAsArray(info.path).slice(0, -1),
     leftOverParent[UNPATHED_ERRORS_SYMBOL],
   );
   const deferredFields = leftOver.missingFieldsParentDeferredMap.get(leftOverParent);
   if (deferredFields) {
     const stitchingInfo = info.schema.extensions?.stitchingInfo as StitchingInfo;
     const parentTypeName = leftOverParent?.__typename || info.parentType.name;
-    const resolvedKeys = new Set<string>();
     const requestedKeys = new Set<string>();
     for (const selection of selectionSet.selections) {
       if (selection.kind === Kind.FIELD) {
@@ -959,14 +953,13 @@ function handleDeferredResolverResult<TContext extends Record<string, any>>(
     for (const [responseKey, deferred] of deferredFields) {
       // after handleResolverResult, check if the field is now usable (null is
       // delivered; undefined placeholders are still missing).
-      if (!isMissingFieldValue(leftOverParent, responseKey)) {
-        deferred.resolve(handleResult(leftOverParent, responseKey, context, info));
-        resolvedKeys.add(responseKey);
-      } else if (requestedKeys.has(responseKey)) {
-        // This fetch requested the field but it remains absent — settle so we
-        // cannot rearm the leftover timer indefinitely.
-        deferred.resolve(handleResult(leftOverParent, responseKey, context, info));
-        resolvedKeys.add(responseKey);
+      // A requested field that remains absent is settled too, so we cannot
+      // rearm the leftover timer indefinitely.
+      if (!isMissingFieldValue(leftOverParent, responseKey) || requestedKeys.has(responseKey)) {
+        // Remove it first: handleResult can request the next leftover field and
+        // return here before it is done.
+        deferredFields.delete(responseKey);
+        deferred.resolve(handleResult(leftOverParent, responseKey, context, info, leftOver));
       } else {
         // check if the required fields for this deferred field are now satisfied
         const fieldNodesByType = stitchingInfo?.fieldNodesByField?.[parentTypeName]?.[responseKey];
@@ -990,11 +983,7 @@ function handleDeferredResolverResult<TContext extends Record<string, any>>(
         }
       }
     }
-    // delete resolved deferred fields
-    for (const key of resolvedKeys) {
-      deferredFields.delete(key);
-    }
-    // and delete map if empty
+    // delete map if empty
     if (deferredFields.size === 0) {
       leftOver.missingFieldsParentDeferredMap.delete(leftOverParent);
     }
