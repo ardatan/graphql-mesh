@@ -1946,6 +1946,42 @@ describe('nested entities with fields their subgraph does not own', () => {
       data: { toy: { reviews: [{ author: { name: 'name of u2', text: 'text of u2' } }] } },
     });
   });
+
+  it.each([true, false])('keeps a key that is only selected conditionally: %s', async on => {
+    const { result } = await run(
+      `query ($on: Boolean!) {
+        toy { reviews { author { name ...Key @include(if: $on) } } }
+        items { reviews { author { id @include(if: $on) score } } }
+      }
+      fragment Key on User { id }`,
+      { on },
+    );
+    const key = (id: string) => (on ? { id } : {});
+    expect(result).toEqual({
+      data: {
+        toy: { reviews: [{ author: { name: 'name of u2', ...key('u2') } }] },
+        items: [
+          { reviews: [{ author: { score: 1, ...key('u1') } }] },
+          { reviews: [{ author: { score: 2, ...key('u2') } }] },
+        ],
+      },
+    });
+  });
+
+  it.each([true, false])(
+    'reads a field that a conditional named fragment selects too: %s',
+    async on => {
+      const { result } = await run(
+        `query ($on: Boolean!) {
+          toy { reviews { author { friend { ... on User { score } } ...Friend @include(if: $on) } } }
+        }
+        fragment Friend on User { friend { id } }`,
+        { on },
+      );
+      const friend = { score: 1, ...(on && { id: 'u1' }) };
+      expect(result).toEqual({ data: { toy: { reviews: [{ author: { friend } }] } } });
+    },
+  );
 });
 
 it('keeps the keys of a nested entity that has several keys', async () => {

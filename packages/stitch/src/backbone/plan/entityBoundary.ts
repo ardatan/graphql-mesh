@@ -470,6 +470,22 @@ function providedBelow(
   return below.length ? selectionSetOf(below) : undefined;
 }
 
+function inlineFragmentSpread(
+  selection: SelectionNode,
+  fragments: PlanCtx['fragments'],
+): SelectionNode {
+  const fragment =
+    selection.kind === Kind.FRAGMENT_SPREAD ? fragments[selection.name.value] : undefined;
+  return fragment
+    ? {
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: fragment.typeCondition,
+        directives: selection.directives,
+        selectionSet: fragment.selectionSet,
+      }
+    : selection;
+}
+
 /**
  * For entity Fetches: under nested merged / abstract entity-boundary return
  * types, keep only `__typename`, merge keys, and non-computed fields local to
@@ -540,7 +556,9 @@ export function shallowMergedNestedSelections(
 
   const next: SelectionNode[] = [];
   const foreignFieldDeps: FieldNode[] = [];
-  for (const sel of selectionSet.selections) {
+  for (const selection of selectionSet.selections) {
+    // The fields inside a named fragment need the same checks.
+    const sel = checksOwnership ? inlineFragmentSpread(selection, planCtx.fragments) : selection;
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       const cond = sel.typeCondition?.name.value ?? parentTypeName;
       next.push({
