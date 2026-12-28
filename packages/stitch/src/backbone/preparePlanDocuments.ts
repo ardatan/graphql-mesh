@@ -269,31 +269,60 @@ function providedLeafFilterFor(
   if (!stitchingInfo) {
     return undefined;
   }
-  const filterFor = (providedSelectionSet: SelectionSetNode | undefined): ProvidedLeafFilter => ({
-    has: (typeName, fieldName) =>
-      providedSelectionSet != null &&
-      fieldNamesFromProvidesSelectionSet(providedSelectionSet, typeName, gatewaySchema).has(
-        fieldName,
-      ),
-    below: (parentTypeName, fieldName) => {
-      const own =
-        stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
-          fieldName
-        ];
-      const nested = getNestedProvidesSelectionSet(
-        { providedSelectionSet },
-        fieldName,
-        parentTypeName,
-        gatewaySchema,
-      );
-      return filterFor(
-        own && nested
-          ? { ...own, selections: [...own.selections, ...nested.selections] }
-          : (own ?? nested),
-      );
-    },
-  });
-  return filterFor(undefined);
+  const providedBelow = (
+    providedSelectionSet: SelectionSetNode | undefined,
+    parentTypeName: string,
+    fieldName: string,
+  ): SelectionSetNode | undefined => {
+    const own =
+      stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
+        fieldName
+      ];
+    const nested = getNestedProvidesSelectionSet(
+      { providedSelectionSet },
+      fieldName,
+      parentTypeName,
+      gatewaySchema,
+    );
+    return own && nested
+      ? { ...own, selections: [...own.selections, ...nested.selections] }
+      : (own ?? nested);
+  };
+  // A field on an interface is requested for all of its types at once, and each
+  // of them can provide something else below it. There is one selection set per
+  // such type, and a leaf counts as provided only when all of them have it.
+  const filterFor = (
+    providedSelectionSets: readonly (SelectionSetNode | undefined)[],
+  ): ProvidedLeafFilter => {
+    const namesByType = new Map<string, Set<string>[]>();
+    return {
+      has: (typeName, fieldName) => {
+        let names = namesByType.get(typeName);
+        if (!names) {
+          names = providedSelectionSets.map(provided =>
+            provided
+              ? fieldNamesFromProvidesSelectionSet(provided, typeName, gatewaySchema)
+              : new Set(),
+          );
+          namesByType.set(typeName, names);
+        }
+        return names.every(provided => provided.has(fieldName));
+      },
+      below: (parentTypeName, fieldName) => {
+        const schema = subschema.transformedSchema;
+        const parentType = schema.getType(parentTypeName);
+        const parentTypeNames = isInterfaceType(parentType)
+          ? schema.getPossibleTypes(parentType).map(({ name }) => name)
+          : [parentTypeName];
+        const next = parentTypeNames.flatMap(name =>
+          providedSelectionSets.map(provided => providedBelow(provided, name, fieldName)),
+        );
+        // One type that provides nothing decides for all of them.
+        return filterFor(next.length && next.every(Boolean) ? next : [undefined]);
+      },
+    };
+  };
+  return filterFor([undefined]);
 }
 
 /**

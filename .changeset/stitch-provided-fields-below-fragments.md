@@ -29,4 +29,6 @@ For example, with `Review.author: User @provides(fields: "nick")`, `nick` was `n
 ```
 
 A field that is provided for only some types of an interface is now requested on those types, and not
-on the interface.
+on the interface. The same goes for fields below it: with
+`@provides(fields: "... on Book { owner { nick } }")` on a field that returns an interface, `nick` is
+requested only when the query asks for the `owner` of a `Book`.
