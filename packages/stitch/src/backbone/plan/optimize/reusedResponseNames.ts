@@ -20,7 +20,7 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { fieldResponseKey } from './fetchKeys.js';
 
 /** Field and arguments, which decide the value a response name stands for. */
-function fieldValueKey(field: FieldNode): string {
+export function fieldValueKey(field: FieldNode): string {
   const args = field.arguments?.map(arg => `${arg.name.value}:${print(arg.value)}`).sort();
   return `${field.name.value}(${args?.join() ?? ''})`;
 }

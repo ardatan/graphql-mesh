@@ -390,21 +390,22 @@ describe('entity lists of merged fetches', () => {
   });
   const link = (id: string) => () => ({ __typename: 'Book', id });
 
-  const catalog = federationSubschema(
-    /* GraphQL */ `
-      type Book @key(fields: "id") {
-        id: ID!
-        isbn: String
-        region: String
-        title: String
-      }
-      type Query {
-        book: Book
-      }
-    `,
-    { Query: { book: () => load({ id: '0' }) } },
-    load,
-  );
+  const createCatalog = (loadBook: (ref: Ref) => Ref) =>
+    federationSubschema(
+      /* GraphQL */ `
+        type Book @key(fields: "id") {
+          id: ID!
+          isbn: String
+          region: String
+          title: String
+        }
+        type Query {
+          book: Book
+        }
+      `,
+      { Query: { book: () => loadBook({ id: '0' }) } },
+      loadBook,
+    );
   const social = federationSubschema(
     /* GraphQL */ `
       type Book @key(fields: "id") {
@@ -438,24 +439,25 @@ describe('entity lists of merged fetches', () => {
     stock: (book: Ref, { plus = 0 }: { plus?: number }) => Number(book.id) * 10 + plus,
     sold: (book: Ref) => Number(book.id) + 100,
   };
-  const stock = federationSubschema(
-    /* GraphQL */ `
-      type Book @key(fields: "id") {
-        id: ID!
-        isbn: String @external
-        region: String @external
-        strict: String! @requires(fields: "isbn")
-        loose: String @requires(fields: "isbn")
-        zone: String! @requires(fields: "region")
-        stock(plus: Int): Int
-        sold: Int
-      }
-      type Query {
-        stock: String
-      }
-    `,
-    { Book: stockResolvers },
-  );
+  const createStock = (book: Record<string, any>) =>
+    federationSubschema(
+      /* GraphQL */ `
+        type Book @key(fields: "id") {
+          id: ID!
+          isbn: String @external
+          region: String @external
+          strict: String! @requires(fields: "isbn")
+          loose: String @requires(fields: "isbn")
+          zone: String! @requires(fields: "region")
+          stock(plus: Int): Int
+          sold: Int
+        }
+        type Query {
+          stock: String
+        }
+      `,
+      { Book: book },
+    );
 
   const createKeyedStock = (book: Record<string, any>) =>
     subschema(
@@ -509,13 +511,13 @@ describe('entity lists of merged fetches', () => {
       },
     );
 
-  const schemaWith = (stockSubschema: any) =>
+  const schemaWith = (stockSubschema: any, catalog = createCatalog(load)) =>
     stitchSchemas({
       subschemaConfigTransforms: [stitchingDirectivesTransformer],
       subschemas: [catalog, social, stockSubschema],
     });
   const schemas = {
-    _entities: schemaWith(stock),
+    _entities: schemaWith(createStock(stockResolvers)),
     'custom merge field': schemaWith(createKeyedStock(stockResolvers)),
   };
 
@@ -588,6 +590,12 @@ describe('entity lists of merged fetches', () => {
       name: 'different @requires fields that need the same input',
       query: '{ book { related { strict } sequel { loose } } }',
       book: { related: { strict: 'isbn-i1' }, sequel: { loose: 'isbn-i2' } },
+      lists: [['1'], ['2']],
+    },
+    {
+      name: 'the same non-null @requires field next to another field with the same input',
+      query: '{ book { related { x: strict } sequel { strict loose } } }',
+      book: { related: { x: 'isbn-i1' }, sequel: { strict: 'isbn-i2', loose: 'isbn-i2' } },
       lists: [['1', '2']],
     },
     {
@@ -615,6 +623,39 @@ describe('entity lists of merged fetches', () => {
         expect(idsOf(listVariables(stockRequests[0]!))).toEqual(lists);
       }
     });
+  });
+
+  it.each([
+    { name: '_entities', create: createStock },
+    { name: 'custom merge field', create: createKeyedStock },
+  ])('runs a non-null @requires field only where it is selected ($name)', async ({ create }) => {
+    const strictIds: string[] = [];
+    const schema = schemaWith(
+      create({
+        ...stockResolvers,
+        strict: ({ id, isbn }: Ref) => {
+          strictIds.push(id);
+          if (isbn == null) {
+            throw new Error(`strict failed for ${id}`);
+          }
+          return `strict-${isbn}`;
+        },
+        loose: ({ isbn }: Ref) => `loose-${isbn}`,
+      }),
+      createCatalog(ref => ({ ...load(ref), isbn: ref.id === '2' ? null : `i${ref.id}` })),
+    );
+    const document = parse('{ book { related { y: strict } sequel { z: loose sold } } }');
+    for (const run of [
+      () => execute({ schema, document }),
+      () => getBackboneExecutorBySchema(schema)({ document, context: {} }),
+    ]) {
+      stockRequests = [];
+      expect(JSON.parse(JSON.stringify(await run()))).toEqual({
+        data: { book: { related: { y: 'strict-i1' }, sequel: { z: 'loose-null', sold: 102 } } },
+      });
+      expect(stockRequests).toHaveLength(1);
+    }
+    expect(strictIds).toEqual(['1', '1']);
   });
 
   it('separates one field with different arguments', async () => {

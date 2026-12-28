@@ -1,5 +1,7 @@
 import {
   isAbstractType,
+  isNonNullType,
+  isObjectType,
   Kind,
   type GraphQLSchema,
   type SelectionNode,
@@ -8,7 +10,7 @@ import {
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { selectionIdentity } from './fetchKeys.js';
 import { requiresDepsForField } from './requiresMore.js';
-import { collectReusedNameUses } from './reusedResponseNames.js';
+import { collectReusedNameUses, fieldValueKey } from './reusedResponseNames.js';
 
 type EntitySelection = { entityTypeName: string; selectionSet: SelectionSetNode };
 
@@ -17,12 +19,19 @@ function possibleTypeNames(schema: GraphQLSchema, typeName: string): string[] {
   return isAbstractType(type) ? schema.getPossibleTypes(type).map(t => t.name) : [typeName];
 }
 
+function isNonNullField(schema: GraphQLSchema, typeName: string, fieldName: string): boolean {
+  const type = schema.getType(typeName);
+  return isObjectType(type) && isNonNullType(type.getFields()[fieldName]?.type);
+}
+
 /**
  * Pick an entity list for each batch member. Every inline fragment in a list
  * runs for every entity of its type in that list, and its values are written to
  * all of them. Members may share a list only when both are harmless:
  * - They load the same `@requires` inputs. Otherwise a field runs for an entity
- *   that has no value for its input, and a non-null field nulls that entity.
+ *   that has no value for its input.
+ * - They select the same non-null `@requires` fields. The input can be `null`, and
+ *   a non-null field that fails on it nulls an entity that did not select it.
  * - They select reused response names the same way. Otherwise the value that one
  *   place asked for replaces the value of another place.
  *
@@ -70,13 +79,13 @@ export function assignEntityLists(
           if (needs == null) {
             continue;
           }
-          for (const input of own) {
+          const inputs =
+            name === typeName ? own : [...own, ...inputsOf(name, selection.name.value)];
+          for (const input of inputs) {
             needs.add(input);
           }
-          if (name !== typeName) {
-            for (const input of inputsOf(name, selection.name.value)) {
-              needs.add(input);
-            }
+          if (inputs.length && isNonNullField(schema, name, selection.name.value)) {
+            needs.add(`!${fieldValueKey(selection)}`);
           }
           for (const use of reusedNameUses) {
             needs.add(use);
