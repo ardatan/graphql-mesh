@@ -1,8 +1,22 @@
-import { Kind, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
-import type { PlanDraftNode } from '../../types.js';
+import {
+  Kind,
+  OperationTypeNode,
+  type DirectiveNode,
+  type SelectionNode,
+  type SelectionSetNode,
+} from 'graphql';
+import { collectExecutableNodes, planHasCondition } from '../../planDependencies.js';
+import type { PlanDraftNode, QueryPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { directivesGateKey } from '../selection/setBasics.js';
 import { subschemaObjectId } from './fetchKeys.js';
+import { anotherNodeWritesPath, nestedReaderNeedsFetch } from './pathUse.js';
+import {
+  rootFieldCoversFetch,
+  rootProducersOf,
+  type FetchNode,
+  type RootProducer,
+} from './rootCoverage.js';
 
 type PathSeg = string | number;
 
@@ -16,6 +30,9 @@ type CoveredProducer = {
   flattenPath: PathSeg[];
   selectionSet: SelectionSetNode;
 };
+
+type Covering = ReadonlyArray<CoveredProducer | RootProducer>;
+type CoveringOf = (fetch: FetchNode) => Covering | null | undefined;
 
 type FieldSel = {
   field: Extract<SelectionNode, { kind: 'Field' }>;
@@ -157,18 +174,18 @@ function selectionCovers(have: SelectionSetNode, needed: SelectionSetNode): bool
 }
 
 function coveringProducersForFetch(
-  fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>,
-  producers: CoveredProducer[],
-): CoveredProducer[] | null {
+  fetch: FetchNode,
+  entities: readonly CoveredProducer[],
+  coveringRoot?: (path: PathSeg[]) => RootProducer | undefined,
+): Covering | null {
   if (fetch.entityTypeName == null || fetch.rootField != null || !fetch.flattenPaths?.length) {
     return null;
   }
   const subId = subschemaObjectId(fetch.subschema as object);
-  const covering: CoveredProducer[] = [];
-  const seen = new Set<CoveredProducer>();
+  const covering = new Set<CoveredProducer | RootProducer>();
   for (const path of fetch.flattenPaths) {
     let coveredThisPath = false;
-    for (const p of producers) {
+    for (const p of entities) {
       if (p.subId !== subId || p.entityTypeName !== fetch.entityTypeName) {
         continue;
       }
@@ -178,18 +195,67 @@ function coveringProducersForFetch(
       const tip = selectionAtPath(p.selectionSet, path.slice(p.flattenPath.length));
       if (tip != null && selectionCovers(tip, fetch.selectionSet)) {
         coveredThisPath = true;
-        if (!seen.has(p)) {
-          seen.add(p);
-          covering.push(p);
-        }
+        covering.add(p);
         break;
       }
     }
     if (!coveredThisPath) {
-      return null;
+      const root = coveringRoot?.(path);
+      if (!root) {
+        return null;
+      }
+      covering.add(root);
     }
   }
-  return covering;
+  return [...covering];
+}
+
+/**
+ * Every covered fetch of a query plan. Whether a root field can stand in for a
+ * fetch depends on which other fetches stay, so this starts with all candidates
+ * dropped and puts back the ones that do not hold up until the rest do.
+ */
+function coveredQueryFetches(
+  nodes: readonly QueryPlanNode[],
+  entities: readonly CoveredProducer[],
+  planCtx: PlanCtx,
+): Map<PlanDraftNode, Covering> {
+  const roots = rootProducersOf(nodes);
+  const covered = new Map<PlanDraftNode, Covering>();
+  const byRoot: Array<{ fetch: FetchNode; path: PathSeg[]; root: RootProducer }> = [];
+  for (const fetch of nodes) {
+    if (fetch.kind !== 'Fetch') {
+      continue;
+    }
+    const uses: typeof byRoot = [];
+    const covering = coveringProducersForFetch(fetch, entities, path => {
+      const root = roots.find(r => rootFieldCoversFetch(r, fetch, path, planCtx));
+      if (root) {
+        uses.push({ fetch, path, root });
+      }
+      return root;
+    });
+    if (covering != null) {
+      covered.set(fetch, covering);
+      byRoot.push(...uses);
+    }
+  }
+  let changed = byRoot.length > 0;
+  while (changed) {
+    changed = false;
+    const kept = nodes.filter(node => !covered.has(node));
+    for (const { fetch, path, root } of byRoot) {
+      if (
+        covered.has(fetch) &&
+        (anotherNodeWritesPath(kept, root, path) ||
+          nestedReaderNeedsFetch(kept, fetch, root, path, planCtx))
+      ) {
+        covered.delete(fetch);
+        changed = true;
+      }
+    }
+  }
+  return covered;
 }
 
 function collectProducers(node: PlanDraftNode, into: CoveredProducer[]): void {
@@ -253,7 +319,7 @@ function collectProducers(node: PlanDraftNode, into: CoveredProducer[]): void {
   }
 }
 
-function producerWaitIds(producers: CoveredProducer[]): string[] {
+function producerWaitIds(producers: Covering): string[] {
   const ids: string[] = [];
   const seen = new Set<string>();
   for (const p of producers) {
@@ -275,7 +341,7 @@ function producerWaitIds(producers: CoveredProducer[]): string[] {
 
 function recordElidedIds(
   fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>,
-  covering: CoveredProducer[],
+  covering: Covering,
   replacements: Map<string, string[]>,
 ): void {
   const waitIds = producerWaitIds(covering);
@@ -317,20 +383,20 @@ function rewriteDependsOn(node: PlanDraftNode, replacements: Map<string, string[
     }
     const next: string[] = [];
     const seen = new Set<string>();
-    for (const d of deps) {
-      const reps = replacements.get(d);
-      if (reps != null) {
-        for (const r of reps) {
-          if (!seen.has(r)) {
-            seen.add(r);
-            next.push(r);
-          }
-        }
-      } else if (!seen.has(d)) {
-        seen.add(d);
-        next.push(d);
+    const add = (id: string): void => {
+      if (seen.has(id)) {
+        return;
       }
-    }
+      seen.add(id);
+      const reps = replacements.get(id);
+      if (reps == null) {
+        next.push(id);
+        return;
+      }
+      // A covering fetch can itself be covered, so follow it to one that stays.
+      reps.forEach(add);
+    };
+    deps.forEach(add);
     return next;
   };
 
@@ -383,63 +449,73 @@ function rewriteDependsOn(node: PlanDraftNode, replacements: Map<string, string[
 /**
  * Drop entity Fetches whose parents are already hydrated by an earlier
  * BatchFetch/Fetch selection along a path prefix (nested objects in the
- * producer's response already carry the needed leaves).
+ * producer's response already carry the needed leaves), or by a query root
+ * field of the same subgraph that already selects everything they ask for.
  *
  * When a Fetch is elided, dependents that waited only on it are rewritten to
  * wait on the covering producer so stripDependsOnCycles does not orphan them.
  */
-export function elideCoveredEntityFetches(node: PlanDraftNode, _planCtx: PlanCtx): PlanDraftNode {
-  const producers: CoveredProducer[] = [];
-  collectProducers(node, producers);
-  if (!producers.length) {
+export function elideCoveredEntityFetches(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  const entities: CoveredProducer[] = [];
+  collectProducers(node, entities);
+  if (!entities.length) {
     return node;
   }
+  let coveringOf: CoveringOf = fetch => coveringProducersForFetch(fetch, entities);
+  if (planCtx.operation?.operation === OperationTypeNode.QUERY && !planHasCondition(node)) {
+    const nodes: QueryPlanNode[] = [];
+    collectExecutableNodes(node, nodes, {});
+    const covered = coveredQueryFetches(nodes, entities, planCtx);
+    coveringOf = fetch => covered.get(fetch);
+  }
   const replacements = new Map<string, string[]>();
-  const elided = elideNode(node, producers, replacements);
+  const elided = elideNode(node, coveringOf, replacements);
   return rewriteDependsOn(elided, replacements);
 }
 
 function elideNode(
   node: PlanDraftNode,
-  producers: CoveredProducer[],
+  coveringOf: CoveringOf,
   replacements: Map<string, string[]>,
 ): PlanDraftNode {
   if (node.kind === 'Fetch') {
-    const covering = coveringProducersForFetch(node, producers);
+    const covering = coveringOf(node);
     if (covering != null) {
       recordElidedIds(node, covering, replacements);
       // Keep continuation work the covering producer does not select.
       return node.continue
-        ? elideNode(node.continue, producers, replacements)
+        ? elideNode(node.continue, coveringOf, replacements)
         : { kind: 'Parallel', nodes: [] };
     }
     if (node.continue) {
-      return { ...node, continue: elideNode(node.continue, producers, replacements) };
+      return { ...node, continue: elideNode(node.continue, coveringOf, replacements) };
     }
     return node;
   }
   if (node.kind === 'BatchFetch') {
     if (node.continue) {
-      return { ...node, continue: elideNode(node.continue, producers, replacements) };
+      return { ...node, continue: elideNode(node.continue, coveringOf, replacements) };
     }
     return node;
   }
   if (node.kind === 'Island' || node.kind === 'Subscription') {
     if (node.continue) {
-      return { ...node, continue: elideNode(node.continue, producers, replacements) };
+      return { ...node, continue: elideNode(node.continue, coveringOf, replacements) };
     }
     return node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause ? elideNode(node.ifClause, producers, replacements) : undefined,
-      elseClause: node.elseClause ? elideNode(node.elseClause, producers, replacements) : undefined,
+      ifClause: node.ifClause ? elideNode(node.ifClause, coveringOf, replacements) : undefined,
+      elseClause: node.elseClause
+        ? elideNode(node.elseClause, coveringOf, replacements)
+        : undefined,
     };
   }
   if (node.kind === 'Sequence' || node.kind === 'Parallel') {
     const nodes = node.nodes
-      .map(c => elideNode(c, producers, replacements))
+      .map(c => elideNode(c, coveringOf, replacements))
       .flatMap(c => {
         if ((c.kind === 'Parallel' || c.kind === 'Sequence') && c.nodes.length === 0) {
           return [];
