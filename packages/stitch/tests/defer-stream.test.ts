@@ -824,6 +824,9 @@ describe('Defer/Stream within stitching', () => {
       'streamed list': '{ parts @stream(initialCount: 1) { ... @defer { name } } }',
     };
     const otherSubgraphQueries = {
+      'field of another subgraph without the key': '{ part { nick ... @defer { price } } }',
+      'subscription with a deferred object of both subgraphs':
+        'subscription { touched { ... @defer { maker { title } } } }',
       'field of another subgraph': '{ part { ... @defer { price } } }',
       'fields of both subgraphs': '{ parts { ... @defer { name price } } }',
       'nested object of both subgraphs': '{ part { name maker { ... @defer { title } } } }',
@@ -883,6 +886,20 @@ describe('Defer/Stream within stitching', () => {
           { message, path: ['part', field] },
         ]);
       }
+    });
+
+    // Subscription events do not load fields of another subschema later, so these must not succeed
+    // without the data.
+    it.each([
+      'subscription { touched { ... @defer { price } } }',
+      'subscription { touched { ... @defer { name price } } }',
+      'subscription { touched { ... @defer { name } ... @defer { price } } }',
+      'subscription { touched { ...F ... @defer { price } } } fragment F on Part { ... @defer { name } }',
+    ])('fails when a field of another subgraph cannot be loaded: %s', async query => {
+      const { schema } = createGateway();
+      const { data, messages } = await execute(schema, query);
+      expect(data).toBeUndefined();
+      expect(messages).toHaveLength(1);
     });
 
     it('does not change requests that already have the key', async () => {

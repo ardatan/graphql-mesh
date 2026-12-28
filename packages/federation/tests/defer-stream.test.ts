@@ -591,6 +591,26 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
     expect(mergeIncrementalResults(values)).toEqual({ data: { menuItems } });
   });
 
+  it('resolves a deferred field of another subgraph when the key is not selected', async () => {
+    const result = await normalizedExecutor({
+      schema,
+      document: parse('{ menuItems { name ... @defer { prepSequence { id } } } }'),
+    });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: {
+        menuItems: [
+          { name: 'Item 1', prepSequence: { id: 'seq-p1' } },
+          { name: 'Item 2', prepSequence: { id: 'seq-p2' } },
+        ],
+      },
+    });
+  });
+
   it('entity-level @defer stays gateway-owned even when the owning subgraph has defer: true', async () => {
     // Type-merge plans collect FieldNodes only, so the owning subgraph still
     // sees a plain `_entities` follow-up (no `@defer` on that selection).
