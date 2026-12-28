@@ -1,4 +1,4 @@
-import type { FieldNode } from 'graphql';
+import type { FieldNode, SelectionSetNode } from 'graphql';
 import type { MergedFieldConfig, StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import type { PathSegment, PlanDraftNode } from '../types.js';
 import type { PlanCtx } from './resolveTo/deps.js';
@@ -15,6 +15,13 @@ export type PlanCaches = {
   mergeIndex?: MergeFieldIndex;
   fetchMemo: WeakMap<EntityFetch, FetchPlanMemo>;
   dependsOn: WeakMap<EntityFetch, WeakMap<EntityFetch, boolean>>;
+  requestSelections: WeakMap<SelectionSetNode, RequestSelection[]>;
+};
+
+type RequestSelection = {
+  subschema: Subschema;
+  entityTypeName: string;
+  requested: SelectionSetNode;
 };
 
 type FetchPlanMemo = {
@@ -41,6 +48,7 @@ function cachesOf(planCtx: PlanCtx): PlanCaches {
     ctx.planCaches = {
       fetchMemo: new WeakMap(),
       dependsOn: new WeakMap(),
+      requestSelections: new WeakMap(),
     };
   }
   return ctx.planCaches;
@@ -222,6 +230,28 @@ export function memoSelectedFieldNames(
     memo.selectedFieldNames = compute();
   }
   return memo.selectedFieldNames;
+}
+
+/** Keyed by the planned selection, which stays the same object when a fetch is copied. */
+export function memoRequestSelection(
+  planCtx: PlanCtx,
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  entityTypeName: string,
+  compute: () => SelectionSetNode,
+): SelectionSetNode {
+  const { requestSelections } = cachesOf(planCtx);
+  let entries = requestSelections.get(selectionSet);
+  if (!entries) {
+    entries = [];
+    requestSelections.set(selectionSet, entries);
+  }
+  let entry = entries.find(e => e.subschema === subschema && e.entityTypeName === entityTypeName);
+  if (!entry) {
+    entry = { subschema, entityTypeName, requested: compute() };
+    entries.push(entry);
+  }
+  return entry.requested;
 }
 
 export function memoFetchDependsOn(

@@ -604,7 +604,18 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
       enter(node) {
         pathStack.push(node.alias?.value ?? node.name.value);
         if (node.selectionSet) {
-          selectionSetsByPath.set(pathStack.join('>'), node.selectionSet);
+          const path = pathStack.join('>');
+          const sibling = selectionSetsByPath.get(path);
+          // The same field can be selected more than once, each time with other fields.
+          selectionSetsByPath.set(
+            path,
+            sibling
+              ? {
+                  kind: Kind.SELECTION_SET,
+                  selections: [...sibling.selections, ...node.selectionSet.selections],
+                }
+              : node.selectionSet,
+          );
           if (node.alias) {
             // Also index the selection set by the response key built from the
             // field name. Some downstream transforms (e.g. the nullable/non

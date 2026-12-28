@@ -23,6 +23,7 @@ import { stampIslandIntrospectionDocuments } from '../island/introspection.js';
 import { flattenAndCoalescePlanNodes } from '../local/coalesce.js';
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore.js';
+import { dropCoveredEntityPaths } from '../optimize/dropCoveredPaths.js';
 import { dropRedundantSamePathKeyDeps } from '../optimize/dropRedundantKeyDeps.js';
 import { elideCoveredEntityFetches } from '../optimize/elideCoveredEntityFetches.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
@@ -293,6 +294,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     // Flatten leftover Condition trees so both branches participate in
     // coalesce / BatchFetch with per-node runIf (dependencies stays cacheable).
     flattenConditionsToRunIf,
+    ...(isMutation ? [] : [dropCoveredEntityPaths]),
     optimizeQueryPlanNode,
     coalesceSamePathEntityFields,
     // Second optimize pass feeds pack (same as the previous nested call).

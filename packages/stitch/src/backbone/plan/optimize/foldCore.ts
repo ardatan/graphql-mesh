@@ -1,12 +1,14 @@
+import { isObjectType, Kind, type FieldNode, type SelectionSetNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
-import { getDefinedRootType } from '@graphql-tools/utils';
+import { getDefinedRootType, memoize1 } from '@graphql-tools/utils';
 import {
   buildContextArgumentsForFetch,
   selectionHasContextArguments,
 } from '../../contextArguments.js';
 import { getBatchedMergeEntry, inferMergeArgName } from '../../mergeEntry.js';
 import { collectExecutableNodes } from '../../planDependencies.js';
-import type { PlanDraftNode } from '../../types.js';
+import { isNeverRunIf, runIfKey } from '../../runIf.js';
+import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS } from '../constants.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import {
@@ -15,9 +17,11 @@ import {
   selectionIsLeafOnly,
   selectionSafeForNestedPathMerge,
 } from './batchShape.js';
-import { fetchDependsOn } from './dependsOnCore.js';
+import { fetchDependsOn, tryUnionEntityFetches, waitsAmong } from './dependsOnCore.js';
 import { entityBatchKey, entityTypeKey } from './fetchKeys.js';
+import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import {
+  batchAliasFromEntityNode,
   buildCompletesWaveMap,
   countFoldableEntityNodes,
   earliestNodeWave,
@@ -30,8 +34,10 @@ import {
   unionCompletesIdList,
 } from './foldHelpers.js';
 import type { EntityFetchNode, ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
+import { writesObjectAt } from './pathUse.js';
 import { collapseSameSubschemaEntityFetches } from './peelCore.js';
-import { completesIdsForBatchAlias } from './peelMore.js';
+import { completesIdsForBatchAlias, mergeMultiPathFetches } from './peelMore.js';
+import { responseKeyOf, rootFieldsOf } from './rootCoverage.js';
 
 export function expandFoldableToEntityFetches(node: FoldableEntityNode): EntityFetchNode[] {
   if (node.kind === 'Fetch') {
@@ -287,6 +293,16 @@ export function withFoldDependencyMeta(
   return collapsed;
 }
 
+function collectFetches(root: PlanDraftNode): EntityFetchNode[] {
+  const fetches: EntityFetchNode[] = [];
+  forEachExecutableFetchOccurrence(root, occurrence => {
+    fetches.push(
+      (occurrence.kind === 'Fetch' ? occurrence.node : occurrence.synthetic) as EntityFetchNode,
+    );
+  });
+  return fetches;
+}
+
 /**
  * Inside each Parallel, collapse same-subschema entity Fetches:
  * - same type -> multi-path / selection union when safe
@@ -294,7 +310,18 @@ export function withFoldDependencyMeta(
  *   possibles nest; else BatchFetch (including same root)
  * - disjoint concretes (Book||Magazine) -> BatchFetch
  */
-export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+export function groupParallelBatchFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  let waits: ReturnType<typeof waitsAmong> | undefined;
+  const waitsFor = (fetch: EntityFetchNode) =>
+    (waits ??= waitsAmong(collectFetches(root), planCtx))(fetch);
+  return groupParallelFetches(root, planCtx, waitsFor);
+}
+
+function groupParallelFetches(
+  node: PlanDraftNode,
+  planCtx: PlanCtx,
+  waitsFor: (fetch: EntityFetchNode) => ReadonlySet<PlanDraftNode>,
+): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   if (
     node.kind === 'Island' ||
@@ -304,19 +331,21 @@ export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx)
     return node.continue
       ? {
           ...node,
-          continue: groupParallelBatchFetches(node.continue, planCtx),
+          continue: groupParallelFetches(node.continue, planCtx, waitsFor),
         }
       : node;
   }
   if (node.kind === 'Condition') {
     return {
       ...node,
-      ifClause: node.ifClause ? groupParallelBatchFetches(node.ifClause, planCtx) : undefined,
-      elseClause: node.elseClause ? groupParallelBatchFetches(node.elseClause, planCtx) : undefined,
+      ifClause: node.ifClause ? groupParallelFetches(node.ifClause, planCtx, waitsFor) : undefined,
+      elseClause: node.elseClause
+        ? groupParallelFetches(node.elseClause, planCtx, waitsFor)
+        : undefined,
     };
   }
   if (node.kind === 'Sequence') {
-    const mapped = node.nodes.map(c => groupParallelBatchFetches(c, planCtx));
+    const mapped = node.nodes.map(c => groupParallelFetches(c, planCtx, waitsFor));
     // Consecutive independent entity Fetches can BatchFetch. Stop the run when
     // a node depends on an earlier node in the run (requires-with-argument:
     // D.comments → C.authorId → D.author must stay sequenced).
@@ -348,7 +377,7 @@ export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx)
       if (run.length < 2) {
         out.push(...run);
       } else {
-        out.push(groupParallelBatchFetches({ kind: 'Parallel', nodes: run }, planCtx));
+        out.push(groupParallelFetches({ kind: 'Parallel', nodes: run }, planCtx, waitsFor));
       }
     }
     return out.length === 1 ? out[0]! : { kind: 'Sequence', nodes: out };
@@ -356,7 +385,7 @@ export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx)
   if (node.kind !== 'Parallel') {
     return node;
   }
-  const children = node.nodes.map(c => groupParallelBatchFetches(c, planCtx));
+  const children = node.nodes.map(c => groupParallelFetches(c, planCtx, waitsFor));
   const entityFetches = children.filter(isEntityFetchNode);
   if (entityFetches.length < 2) {
     return { kind: 'Parallel', nodes: children };
@@ -397,7 +426,25 @@ export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx)
     for (const g of group) {
       consumed.add(g);
     }
-    next.push(collapseSameSubschemaEntityFetches(stitchingInfo, group));
+    // A branch can wait for a fetch in another branch through a third one.
+    const independent: EntityFetchNode[][] = [];
+    for (const fetch of group) {
+      const target = independent.find(members =>
+        members.every(m => !waitsFor(m).has(fetch) && !waitsFor(fetch).has(m)),
+      );
+      if (target) {
+        target.push(fetch);
+      } else {
+        independent.push([fetch]);
+      }
+    }
+    for (const members of independent) {
+      next.push(
+        members.length > 1
+          ? collapseSameSubschemaEntityFetches(stitchingInfo, members)
+          : members[0]!,
+      );
+    }
   }
   return next.length === 1 ? next[0]! : { kind: 'Parallel', nodes: next };
 }
@@ -606,6 +653,308 @@ function nodeEligibleForCrossWaveSubgraphSink(node: FoldableEntityNode, planCtx:
  *    (many-plans Node).
  */
 export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  return foldReadyFetches(foldByWave(root, planCtx), planCtx);
+}
+
+type NodeGraph = {
+  nodes: readonly ExecutableNode[];
+  producersOf(node: ExecutableNode): ReadonlySet<ExecutableNode>;
+  ancestorsOf(node: ExecutableNode): ReadonlySet<ExecutableNode>;
+  /** Number of nodes that have to finish one after another before this one can start. */
+  stepOf(node: ExecutableNode): number;
+};
+
+function readNodeGraph(root: PlanDraftNode): NodeGraph {
+  const nodes: ExecutableNode[] = [];
+  collectExecutableNodes(root, nodes, {});
+  const nodeById = new Map<string, ExecutableNode>();
+  for (const node of nodes) {
+    for (const id of nodeCompletesIdList(node)) {
+      nodeById.set(id, node);
+    }
+  }
+  const producersOf = memoize1((node: ExecutableNode): ReadonlySet<ExecutableNode> => {
+    const producers = new Set<ExecutableNode>();
+    for (const id of node.dependsOn ?? []) {
+      const producer = nodeById.get(id);
+      if (producer && producer !== node) {
+        producers.add(producer);
+      }
+    }
+    return producers;
+  });
+  const ancestorsOf = memoize1((node: ExecutableNode): ReadonlySet<ExecutableNode> => {
+    // A set grows while it is iterated, so this also ends when nodes wait for each other.
+    const ancestors = new Set(producersOf(node));
+    for (const ancestor of ancestors) {
+      for (const producer of producersOf(ancestor)) {
+        ancestors.add(producer);
+      }
+    }
+    return ancestors;
+  });
+  const steps = new Map<ExecutableNode, number>();
+  const stepOf = (node: ExecutableNode): number => {
+    let step = steps.get(node);
+    if (step == null) {
+      steps.set(node, 0);
+      step = 0;
+      for (const producer of producersOf(node)) {
+        step = Math.max(step, stepOf(producer) + 1);
+      }
+      steps.set(node, step);
+    }
+    return step;
+  };
+  return { nodes, producersOf, ancestorsOf, stepOf };
+}
+
+/** Subgraph of a node that can join another one. */
+function joinKey(
+  node: ExecutableNode,
+  subKey: (subschema: FoldableEntityNode['subschema']) => string,
+): string | undefined {
+  if (!isFoldableEntityNode(node)) {
+    return undefined;
+  }
+  return expandFoldableToEntityFetches(node).every(fetch => !isNeverRunIf(fetch.runIf))
+    ? subKey(node.subschema)
+    : undefined;
+}
+
+/**
+ * Fold same-subgraph nodes that become ready at the same moment although their `dependsOn` lists
+ * differ. That happens when the lists name different parts of one batch, or when one of them also
+ * names a node that another entry waits for anyway.
+ */
+function foldSameReadyFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  const { producersOf, ancestorsOf } = readNodeGraph(root);
+  const subKey = makeSubschemaKeyFn();
+  return foldEntityNodesByKey(
+    root,
+    planCtx.stitchingInfo,
+    node => {
+      const key = joinKey(node, subKey);
+      if (key == null) {
+        return `keep:${node.id}`;
+      }
+      const producers = [...producersOf(node)];
+      const ids = producers
+        .filter(producer => !producers.some(other => ancestorsOf(other).has(producer)))
+        .map(producer => producer.id ?? '')
+        .sort();
+      return `${ids.join('\0')}::${key}`;
+    },
+    { requireTrueBatchHttp: true },
+  );
+}
+
+/**
+ * Fold a node into a later one for the same subgraph when nothing needs it before that one is
+ * done. The later node must wait for its producers anyway, so no other node starts later.
+ */
+function foldIntoLaterFetch(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  const { nodes, producersOf, ancestorsOf, stepOf } = readNodeGraph(root);
+  const subKey = makeSubschemaKeyFn();
+  const keys = new Map(nodes.map(node => [node, joinKey(node, subKey)]));
+  for (const early of nodes) {
+    const key = keys.get(early);
+    if (key == null) {
+      continue;
+    }
+    const dependents = nodes.filter(node => producersOf(node).has(early));
+    const later = nodes
+      .filter(
+        node =>
+          node !== early &&
+          keys.get(node) === key &&
+          stepOf(node) > stepOf(early) &&
+          [...producersOf(early)].every(producer => ancestorsOf(node).has(producer)) &&
+          dependents.every(dependent => stepOf(dependent) > stepOf(node)),
+      )
+      .sort((a, b) => stepOf(a) - stepOf(b));
+    for (const node of later) {
+      const next = foldEntityNodesByKey(
+        root,
+        planCtx.stitchingInfo,
+        n => (n === early || n === node ? 'join' : `keep:${n.id}`),
+        { requireTrueBatchHttp: true },
+      );
+      if (next !== root) {
+        return next;
+      }
+    }
+  }
+  return root;
+}
+
+/** Whether `node` selects on the objects at `path` all fields `fetch` asks for, and can return them. */
+function returnsFieldsAt(
+  node: ExecutableNode,
+  path: readonly PathSegment[],
+  { entityTypeName, selectionSet: { selections } }: EntityFetchNode,
+  { stitchingInfo }: PlanCtx,
+): boolean {
+  if (node.kind === 'Island') {
+    return false;
+  }
+  const { subschema } = node;
+  const type = subschema.schema.getType(entityTypeName);
+  const provided = Object.values(stitchingInfo.mergedTypes).flatMap(
+    merged =>
+      merged.providedSelectionsByField?.get(subschema)?.[String(path[path.length - 1])]
+        ?.selections ?? [],
+  );
+  const returns = (field: FieldNode): boolean =>
+    (isObjectType(type) && field.name.value in type.getFields()) ||
+    provided.some(sel => sel.kind === Kind.FIELD && sel.name.value === field.name.value);
+  const writes: { flattenPaths?: PathSegment[][]; selectionSet: SelectionSetNode }[] =
+    node.kind === 'BatchFetch'
+      ? node.aliases
+      : node.rootField
+        ? [
+            {
+              flattenPaths: [[]],
+              selectionSet: { kind: Kind.SELECTION_SET, selections: rootFieldsOf(node) },
+            },
+          ]
+        : [node];
+  return selections.every(
+    sel =>
+      sel.kind === Kind.FIELD &&
+      (sel.name.value === '__typename' ||
+        (returns(sel) &&
+          writes.some(({ flattenPaths, selectionSet }) =>
+            flattenPaths?.some(
+              base =>
+                base.length < path.length &&
+                writesObjectAt([...path, responseKeyOf(sel)], base, selectionSet),
+            ),
+          ))),
+  );
+}
+
+type BatchFetchNode = Extract<PlanDraftNode, { kind: 'BatchFetch' }>;
+
+/** Joins the aliases of a batch that ask for the same leaf fields of the same type. */
+function joinEqualAliases(batch: BatchFetchNode): PlanDraftNode {
+  const groups = new Map<string, EntityFetchNode[]>();
+  for (const fetch of expandFoldableToEntityFetches(batch)) {
+    const key =
+      (!fetch.contextArguments &&
+        selectionIsLeafOnly(fetch.selectionSet) &&
+        entityBatchKey(fetch)) ||
+      `keep:${groups.size}`;
+    groups.set(key, [...(groups.get(key) ?? []), fetch]);
+  }
+  if (groups.size === batch.aliases.length) {
+    return batch;
+  }
+  const fetches = [...groups.values()].map(group =>
+    group.length > 1 ? (mergeMultiPathFetches(group) as EntityFetchNode) : group[0]!,
+  );
+  return withFoldDependencyMeta(
+    fetches.length === 1
+      ? fetches[0]!
+      : { ...batch, aliases: fetches.map(batchAliasFromEntityNode) },
+    [batch],
+  );
+}
+
+/**
+ * A batch for one type sends a request for each alias when one of them selects nested objects.
+ * Aliases that fit together share a request then, and their entities get a few more fields.
+ */
+function joinSameTypeAliases(
+  batch: BatchFetchNode,
+  nodes: readonly ExecutableNode[],
+  planCtx: PlanCtx,
+): PlanDraftNode {
+  if (batch.resolveToBatch || batch.continue) {
+    return batch;
+  }
+  const [first] = batch.aliases;
+  // The other batches send one request, where only aliases with the same fields are worth joining.
+  const sendsOneRequest =
+    batch.aliases.some(alias => alias.entityTypeName !== first!.entityTypeName) ||
+    batch.aliases.every(alias => selectionIsLeafOnly(alias.selectionSet));
+  if (sendsOneRequest) {
+    return joinEqualAliases(batch);
+  }
+  const joined: EntityFetchNode[] = [];
+  // The entities can already have the fields, for example from `@provides`. Then there is no
+  // request for them, which joining would undo.
+  const mayHaveFields = memoize1((fetch: EntityFetchNode) =>
+    (fetch.flattenPaths ?? []).every(path =>
+      nodes.some(node => node !== batch && returnsFieldsAt(node, path, fetch, planCtx)),
+    ),
+  );
+  const pathKeys = memoize1(
+    (fetch: EntityFetchNode) => new Set((fetch.flattenPaths ?? []).map(path => path.join('\0'))),
+  );
+  /** Whether all entities `fetch` could send are in the request of `other` anyway. */
+  const sentWith = (fetch: EntityFetchNode, other: EntityFetchNode) =>
+    !mayHaveFields(other) && [...pathKeys(fetch)].every(key => pathKeys(other).has(key));
+  const fetches = expandFoldableToEntityFetches(batch);
+  const leafOnly = (fetch: EntityFetchNode) => selectionIsLeafOnly(fetch.selectionSet);
+  // Leaf fields first: only those can also join when one path is below the other.
+  for (const fetch of [...fetches.filter(leafOnly), ...fetches.filter(f => !leafOnly(f))]) {
+    let united: PlanDraftNode | null = null;
+    const index = joined.findIndex(other => {
+      united =
+        runIfKey(other.runIf) === runIfKey(fetch.runIf) &&
+        (!mayHaveFields(other) || sentWith(other, fetch)) &&
+        (!mayHaveFields(fetch) || sentWith(fetch, other))
+          ? tryUnionEntityFetches(planCtx.stitchingInfo, [other, fetch], planCtx, {
+              nestedPaths: leafOnly(other) && leafOnly(fetch),
+            })
+          : null;
+      return united != null;
+    });
+    if (united) {
+      joined[index] = united as EntityFetchNode;
+    } else {
+      joined.push(fetch);
+    }
+  }
+  if (joined.length === batch.aliases.length) {
+    return batch;
+  }
+  return withFoldDependencyMeta(
+    joined.length === 1
+      ? joined[0]!
+      : { ...batch, aliases: joined.map((fetch, i) => batchAliasFromEntityNode(fetch, i)) },
+    [batch],
+  );
+}
+
+function mapBatchFetches(
+  node: PlanDraftNode,
+  map: (batch: BatchFetchNode) => PlanDraftNode,
+): PlanDraftNode {
+  if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+    return { kind: node.kind, nodes: node.nodes.map(child => mapBatchFetches(child, map)) };
+  }
+  return node.kind === 'BatchFetch' ? map(node) : node;
+}
+
+function foldReadyFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  let current = root;
+  for (;;) {
+    let next = foldSameReadyFetches(current, planCtx);
+    if (next === current) {
+      next = foldIntoLaterFetch(current, planCtx);
+    }
+    if (next === current) {
+      const nodes: ExecutableNode[] = [];
+      collectExecutableNodes(current, nodes, {});
+      return mapBatchFetches(current, batch => joinSameTypeAliases(batch, nodes, planCtx));
+    }
+    current = next;
+  }
+}
+
+function foldByWave(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const stitchingInfo = planCtx.stitchingInfo;
   const subKey = makeSubschemaKeyFn();
   const depsKey = (node: FoldableEntityNode): string => {

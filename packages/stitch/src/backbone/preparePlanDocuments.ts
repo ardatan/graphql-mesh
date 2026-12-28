@@ -26,11 +26,13 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
+import { memoRequestSelection } from './plan/planCaches.js';
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
-import type { PlanDraftNode, StitchBatchAlias } from './types.js';
+import { asRunIfDnf, isNeverRunIf, runIfKey } from './runIf.js';
+import type { PlanDraftNode, StitchBatchAlias, StitchRunIf, StitchRunIfClause } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -949,6 +951,49 @@ function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
   };
 }
 
+/** `selectionSet` in one fragment for each group of conditions that turns it on. */
+function gateSelection(
+  selectionSet: SelectionSetNode,
+  runIf: StitchRunIf | undefined,
+): SelectionSetNode {
+  const groups = asRunIfDnf(runIf);
+  if (!groups) {
+    return selectionSet;
+  }
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: groups.flatMap(clauses => clauses.reduce(gateByClause, selectionSet).selections),
+  };
+}
+
+function gateByClause(
+  selectionSet: SelectionSetNode,
+  { variable, equals }: StitchRunIfClause,
+): SelectionSetNode {
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: [
+      {
+        kind: Kind.INLINE_FRAGMENT,
+        directives: [
+          {
+            kind: Kind.DIRECTIVE,
+            name: { kind: Kind.NAME, value: equals ? 'include' : 'skip' },
+            arguments: [
+              {
+                kind: Kind.ARGUMENT,
+                name: { kind: Kind.NAME, value: 'if' },
+                value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: variable } },
+              },
+            ],
+          },
+        ],
+        selectionSet,
+      },
+    ],
+  };
+}
+
 function requestedEntitySelection(
   subschema: Subschema,
   selectionSet: SelectionSetNode,
@@ -978,11 +1023,8 @@ export function entityFetchRequestSelection(
   entityTypeName: string,
   planCtx: PlanCtx,
 ): SelectionSetNode {
-  return requestedEntitySelection(
-    subschema,
-    selectionSet,
-    entityTypeName,
-    prepareOptionsFor(planCtx),
+  return memoRequestSelection(planCtx, selectionSet, subschema, entityTypeName, () =>
+    requestedEntitySelection(subschema, selectionSet, entityTypeName, prepareOptionsFor(planCtx)),
   );
 }
 
@@ -1140,6 +1182,10 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
+    // Aliases with their own condition carry it in the document, so one request also serves the
+    // others when it is off.
+    const gated = new Set(root.aliases.map(a => runIfKey(a.runIf))).size > 1;
+    const documentHasRunIf = gated && root.aliases.every(a => !isNeverRunIf(a.runIf));
     const built = canBatchDoc
       ? buildBatchedMergeDocument(
           schema,
@@ -1147,7 +1193,9 @@ function preparePlanDocumentsWithOptions(
           filteredAliases.map(a => ({
             alias: a.alias,
             entityTypeName: a.entityTypeName,
-            selectionSet: a.selectionSet,
+            selectionSet: documentHasRunIf
+              ? gateSelection(a.selectionSet, a.runIf)
+              : a.selectionSet,
           })),
           operation.name,
           operation,
@@ -1162,6 +1210,7 @@ function preparePlanDocumentsWithOptions(
     return {
       ...root,
       aliases,
+      ...(built && documentHasRunIf ? { documentHasRunIf } : {}),
       document: built?.document,
       variableNames: built?.clientVariableNames,
       mergeVariableName: built?.mergeVariableName,

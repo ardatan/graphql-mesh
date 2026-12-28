@@ -1,13 +1,17 @@
 ---
 '@graphql-tools/stitch': patch
+'@graphql-tools/delegate': patch
 ---
 
-Fix a field that is selected again with other nested fields, as in
-`{ me { item { reviews { id } ... on Book { reviews { author { name } } } } } }`. When another
-subgraph resolves `name`, it was `null` without an error, because Mesh looked only at the first
-`reviews` to decide which request must come first. A field with `@requires` could get a wrong value,
-because its subgraph was asked before the required field had arrived.
+Fix fields that were `null` without an error when a query selects the same field again with other
+nested fields, as in `{ me { item { reviews { id } ... on Book { reviews { author { name } } } } } }`.
+The request for `name` was sent before the one that returns the authors. The same could happen when
+two requests to one subgraph waited for each other through a third one, and when Mesh expected a
+parent request to return keys that it never asks for. A field with `@requires` could get a wrong
+value for the same reason.
 
-Also keep every place a request is needed for when two requests for the same type are joined. If one
-of them listed the same place more than once, the other one could lose places, and its fields came
-back as `null` there.
+Also keep every place a request is needed for when two requests for the same type are joined, and
+find the fields of `@provides` when the field that provides them is selected twice.
+
+Many queries now send fewer requests to subgraphs. Mesh leaves out a request when another one already
+returns its fields, and joins requests to the same subgraph that can wait for each other.

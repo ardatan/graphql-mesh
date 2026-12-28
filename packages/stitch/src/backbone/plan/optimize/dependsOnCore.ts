@@ -1,6 +1,7 @@
 import { Kind } from 'graphql';
 import type { FieldNode, FragmentDefinitionNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
+import { memoize1 } from '@graphql-tools/utils';
 import { selectionHasContextArguments } from '../../contextArguments.js';
 import { orRunIf } from '../../runIf.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
@@ -108,6 +109,7 @@ export function tryUnionEntityFetches(
   stitchingInfo: StitchingInfo,
   fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
   planCtx?: PlanCtx,
+  { nestedPaths = false }: { nestedPaths?: boolean } = {},
 ): Extract<PlanDraftNode, { kind: 'Fetch' }> | null {
   if (fetches.length < 2) {
     return null;
@@ -121,7 +123,7 @@ export function tryUnionEntityFetches(
     pathMap.set(p.join('\0'), p);
   }
   const paths = [...pathMap.values()];
-  if (!paths.length || pathsHaveNesting(paths)) {
+  if (!paths.length || (!nestedPaths && pathsHaveNesting(paths))) {
     return null;
   }
   // Do not union different field sets across different flatten paths when any
@@ -243,6 +245,29 @@ export function fetchDependsOn(
     return memoFetchDependsOn(planCtx, later, earlier, compute);
   }
   return compute();
+}
+
+/** Finds every one of `fetches` that a fetch waits for, directly or through others. */
+export function waitsAmong(
+  fetches: readonly Extract<PlanDraftNode, { kind: 'Fetch' }>[],
+  planCtx: PlanCtx,
+): (fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>) => ReadonlySet<PlanDraftNode> {
+  const producersOf = memoize1((fetch: Extract<PlanDraftNode, { kind: 'Fetch' }>) =>
+    fetches.filter(
+      other =>
+        other !== fetch && fetchDependsOn(planCtx.stitchingInfo, fetch, other, undefined, planCtx),
+    ),
+  );
+  return memoize1(fetch => {
+    // A set grows while it is iterated.
+    const waits = new Set(producersOf(fetch));
+    for (const other of waits) {
+      for (const producer of producersOf(other)) {
+        waits.add(producer);
+      }
+    }
+    return waits;
+  });
 }
 
 function fetchDependsOnUncached(

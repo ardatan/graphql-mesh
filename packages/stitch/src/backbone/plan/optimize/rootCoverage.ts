@@ -28,7 +28,7 @@ export type RootProducer = {
 };
 
 /** A selection set and every directive an object must satisfy to have it. */
-type GatedSelection = { selectionSet: SelectionSetNode; gates: readonly string[] };
+export type GatedSelection = { selectionSet: SelectionSetNode; gates: readonly string[] };
 type GatedField = { field: FieldNode; gates: readonly string[] };
 
 const NO_GATES: readonly string[] = [];
@@ -58,7 +58,7 @@ function conditionMatches(
 }
 
 /** Fields selected on `type`, or null when a fragment cannot be resolved here. */
-function fieldsOnType(
+export function fieldsOnType(
   schema: GraphQLSchema,
   selections: readonly GatedSelection[],
   type: GraphQLObjectType,
@@ -85,7 +85,10 @@ function fieldsOnType(
   return selections.every(visit) ? fields : null;
 }
 
-function objectTypesOf(schema: GraphQLSchema, typeName: string): readonly GraphQLObjectType[] {
+export function objectTypesOf(
+  schema: GraphQLSchema,
+  typeName: string,
+): readonly GraphQLObjectType[] {
   const type = schema.getType(typeName);
   if (isObjectType(type)) {
     return [type];
@@ -93,7 +96,7 @@ function objectTypesOf(schema: GraphQLSchema, typeName: string): readonly GraphQ
   return isAbstractType(type) ? schema.getPossibleTypes(type) : [];
 }
 
-function selectionsOf(fields: readonly GatedField[]): GatedSelection[] {
+export function selectionsOf(fields: readonly GatedField[]): GatedSelection[] {
   return fields.flatMap(({ field, gates }) =>
     field.selectionSet ? [{ selectionSet: field.selectionSet, gates }] : [],
   );
@@ -107,15 +110,28 @@ function gatesCover(have: readonly string[], need: readonly string[]): boolean {
   );
 }
 
+type CoverOptions = {
+  /** Finds fields that the subgraph schema lacks because `@provides` adds them. */
+  gatewaySchema?: GraphQLSchema;
+  /** Whether a leaf field that `have` lacks, on `type` at `path` below, comes from elsewhere. */
+  fetchedBelow?: (
+    path: readonly string[],
+    type: GraphQLObjectType,
+    leaf: GatedSelection,
+  ) => boolean;
+};
+
 /**
  * True when `have` returns every field `need` asks for on an object of `type`:
  * same response key, field, and arguments, whenever `need` is active.
  */
-function selectionCoversType(
+export function selectionCoversType(
   subschema: Subschema,
   have: readonly GatedSelection[],
   need: readonly GatedSelection[],
   type: GraphQLObjectType,
+  options: CoverOptions = {},
+  path: readonly string[] = [],
 ): boolean {
   const { schema } = subschema;
   const haveFields = fieldsOnType(schema, have, type);
@@ -129,14 +145,24 @@ function selectionCoversType(
       h => fieldNodeKey(h.field) === key && gatesCover(h.gates, gates),
     );
     if (!sources.length) {
-      return false;
+      return (
+        path.length > 0 &&
+        !field.selectionSet &&
+        !!options.fetchedBelow?.(path, type, {
+          selectionSet: { kind: Kind.SELECTION_SET, selections: [field] },
+          gates,
+        })
+      );
     }
     if (field.name.value === '__typename') {
       return true;
     }
     // These values depend on what the entity request sends with its keys.
     const mergeField = subschema.merge?.[type.name]?.fields?.[field.name.value];
-    const fieldDef = type.getFields()[field.name.value];
+    const gatewayType = options.gatewaySchema?.getType(type.name);
+    const fieldDef =
+      type.getFields()[field.name.value] ??
+      (isObjectType(gatewayType) ? gatewayType.getFields()[field.name.value] : undefined);
     if (!fieldDef || mergeField?.computed || mergeField?.contextArguments?.length) {
       return false;
     }
@@ -146,7 +172,10 @@ function selectionCoversType(
     const haveNested = selectionsOf(sources);
     const needNested = [{ selectionSet: field.selectionSet, gates }];
     return objectTypesOf(schema, getNamedType(fieldDef.type).name).every(nestedType =>
-      selectionCoversType(subschema, haveNested, needNested, nestedType),
+      selectionCoversType(subschema, haveNested, needNested, nestedType, options, [
+        ...path,
+        responseKeyOf(field),
+      ]),
     );
   });
 }
@@ -233,7 +262,7 @@ export function rootFieldCoversFetch(
   return entityTypes.every(type => selectionCoversType(subschema, at.selections, needed, type));
 }
 
-function selectsKey(
+export function selectsKey(
   schema: GraphQLSchema,
   selections: readonly GatedSelection[],
   type: GraphQLObjectType,

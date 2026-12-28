@@ -1,6 +1,7 @@
 import { Kind, type SelectionSetNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { collectExecutableNodes } from '../../planDependencies.js';
+import { entityFetchRequestSelection } from '../../preparePlanDocuments.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectRequiresDeps, contextProviderDependsOn } from './dependsOnCore.js';
@@ -114,11 +115,21 @@ function producerCoversLater(
     return false;
   }
   const paths = producerPaths(producer);
+  // The planned selection can still list fields that the subgraph is never asked for.
+  const selectionSet =
+    producer.entityTypeName && !producer.resolveToWrite
+      ? entityFetchRequestSelection(
+          producer.subschema,
+          producer.selectionSet,
+          producer.entityTypeName,
+          planCtx,
+        )
+      : producer.selectionSet;
   for (const laterPath of laterPaths) {
     let covered = false;
     for (const producerPath of paths) {
       if (pathsEqual(producerPath, laterPath)) {
-        if (selectionSatisfiesKeys(producer.selectionSet, keySets)) {
+        if (selectionSatisfiesKeys(selectionSet, keySets)) {
           covered = true;
           break;
         }
@@ -126,9 +137,9 @@ function producerCoversLater(
       if (pathIsPrefix(producerPath, laterPath) && producerPath.length < laterPath.length) {
         const suffix = laterPath.slice(producerPath.length);
         if (
-          selectionProducesPathSuffix(producer.selectionSet, suffix, planCtx.fragments) &&
+          selectionProducesPathSuffix(selectionSet, suffix, planCtx.fragments) &&
           selectionSatisfiesKeys(
-            selectionAtSuffix(producer.selectionSet, suffix, planCtx.fragments),
+            selectionAtSuffix(selectionSet, suffix, planCtx.fragments),
             keySets,
           )
         ) {

@@ -391,10 +391,11 @@ export function executeBatchFetchNode(
   );
   // Raw document unions every alias's selection; runIf only filters which
   // aliases contribute keys. Partial activity must use parallel Fetch so an
-  // inactive same-type alias is not selected (and cannot append errors).
+  // inactive same-type alias is not selected (and cannot append errors),
+  // unless the document has the conditions too.
   if (
     node.document &&
-    activeAliases.length === node.aliases.length &&
+    (activeAliases.length === node.aliases.length || node.documentHasRunIf) &&
     (allLeafOnly || mixedEntityTypes)
   ) {
     const prepared: BatchAliasPrep[] = [];
