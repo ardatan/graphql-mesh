@@ -95,7 +95,10 @@ import {
   trackSharedResults as trackSharedResultsImport,
 } from './sharedResults.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
-import { applyValuesFromResultsOnce as applyValuesFromResultsOnceImport } from './valuesFromResults.js';
+import {
+  applyValuesFromResultsOnce as applyValuesFromResultsOnceImport,
+  restoreUnownedErrorSuffix as restoreUnownedErrorSuffixImport,
+} from './valuesFromResults.js';
 import {
   ensureUsedVariableValues as ensureUsedVariableValuesImport,
   pickClientVariables as pickClientVariablesImport,
@@ -611,8 +614,15 @@ function remapThinBatchErrors(
       const absKeyIndices =
         rawToKeyIndices == null ? [rawIdx] : (rawToKeyIndices.get(rawIdx) ?? []);
       if (absKeyIndices.length === 0) {
-        // Provenance unavailable after valuesFromResults: keep the subgraph path.
-        ctx.errors.push(error);
+        // Provenance unavailable after valuesFromResults: keep the subgraph path
+        // with the client field names.
+        const suffix = restoreUnownedErrorSuffixImport(
+          path.slice(2),
+          preps.map(prep => prep.fieldAliasRestore),
+        );
+        ctx.errors.push(
+          suffix == null ? error : relocatedError(error, [mergeField, rawIdx, ...suffix]),
+        );
         continue;
       }
       let remapped = false;

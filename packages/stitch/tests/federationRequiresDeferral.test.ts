@@ -658,6 +658,70 @@ describe('entity lists of merged fetches', () => {
     expect(strictIds).toEqual(['1', '1']);
   });
 
+  it.each([
+    { name: 'on the field', gated: 'strict @include(if: $on)' },
+    { name: 'on an inline fragment', gated: '... @include(if: $on) { strict }' },
+    { name: 'on a fragment spread', gated: '...Strict @include(if: $on)' },
+    { name: 'nested', gated: '... @skip(if: $off) { strict @include(if: $on) }' },
+    { name: 'on two occurrences', gated: 'strict @include(if: $on) strict @skip(if: $off)' },
+  ])('keeps a non-null @requires field behind its condition $name', async ({ gated }) => {
+    const strictIds: string[] = [];
+    const schema = schemaWith(
+      createStock({
+        ...stockResolvers,
+        strict: ({ id, isbn }: Ref) => {
+          strictIds.push(id);
+          if (isbn == null) {
+            throw new Error(`strict failed for ${id}`);
+          }
+          return `strict-${isbn}`;
+        },
+        loose: ({ isbn }: Ref) => `loose-${isbn}`,
+      }),
+      createCatalog(ref => ({ ...load(ref), isbn: ref.id === '2' ? null : `i${ref.id}` })),
+    );
+    const document = parse(
+      `query ($on: Boolean!, $off: Boolean!) {
+        book { related { strict } sequel { ${gated} loose } }
+      } ${gated.includes('...Strict') ? 'fragment Strict on Book { strict }' : ''}`,
+    );
+    const run = (on: boolean): any =>
+      getBackboneExecutorBySchema(schema)({
+        document,
+        variables: { on, off: !on },
+        context: {},
+      });
+    expect(await run(false)).toEqual({
+      data: { book: { related: { strict: 'strict-i1' }, sequel: { loose: 'loose-null' } } },
+    });
+    expect(strictIds).toEqual(['1']);
+    expect((await run(true)).data).toEqual({
+      book: { related: { strict: 'strict-i1' }, sequel: null },
+    });
+  });
+
+  it('shares a list between fields behind the same condition', async () => {
+    const result = await getBackboneExecutorBySchema(schemas._entities)({
+      document: parse(`query ($on: Boolean!) {
+        book {
+          related { strict @include(if: $on) loose }
+          sequel { ... @include(if: $on) { strict } loose }
+        }
+      }`),
+      variables: { on: true },
+      context: {},
+    });
+    expect(result).toEqual({
+      data: {
+        book: {
+          related: { strict: 'isbn-i1', loose: 'isbn-i1' },
+          sequel: { strict: 'isbn-i2', loose: 'isbn-i2' },
+        },
+      },
+    });
+    expect(stockRequests.map(request => idsOf(listVariables(request)))).toEqual([[['1', '2']]]);
+  });
+
   it('separates one field with different arguments', async () => {
     const result: any = await getBackboneExecutorBySchema(schemas._entities)({
       document: parse('{ book { related { stock(plus: 1) } sequel { stock(plus: 2) sold } } }'),
