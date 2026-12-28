@@ -23,6 +23,8 @@ interface ScopedField {
   scopes: readonly InlineFragmentNode[];
   /** Narrowest type the field is selected on. */
   typeName: string | undefined;
+  /** Every type an object must match, outermost first. Interfaces can overlap. */
+  typeConditions: readonly string[];
   /** Every `@skip` / `@include` that applies, including the field's own. */
   gates: readonly string[];
 }
@@ -55,12 +57,19 @@ function scopedFields(
   ctx: SelectionScope,
   scopes: readonly InlineFragmentNode[] = [],
   gates: readonly string[] = [],
+  typeConditions: readonly string[] = typeName == null ? [] : [typeName],
   out: ScopedField[] = [],
 ): ScopedField[] {
   for (const sel of selections) {
     if (sel.kind === Kind.FIELD) {
       const own = gatesOf(sel.directives).map(skipIncludeGateKey);
-      out.push({ field: sel, scopes, typeName, gates: own.length ? [...gates, ...own] : gates });
+      out.push({
+        field: sel,
+        scopes,
+        typeName,
+        typeConditions,
+        gates: own.length ? [...gates, ...own] : gates,
+      });
       continue;
     }
     const fragment = sel.kind === Kind.FRAGMENT_SPREAD ? ctx.fragments[sel.name.value] : sel;
@@ -68,7 +77,8 @@ function scopedFields(
       continue;
     }
     const condition = fragment.typeCondition?.name.value;
-    const narrows = !typeSatisfies(ctx.schema, typeName, condition);
+    const narrows =
+      condition != null && !typeConditions.some(t => typeSatisfies(ctx.schema, t, condition));
     const directives =
       fragment === sel
         ? gatesOf(sel.directives)
@@ -89,22 +99,48 @@ function scopedFields(
           ]
         : scopes,
       directives.length ? [...gates, ...directives.map(skipIncludeGateKey)] : gates,
+      narrows ? [...typeConditions, condition] : typeConditions,
       out,
     );
   }
   return out;
 }
 
+/** Fields by name, alias and arguments, so that large selections stay cheap to compare. */
+function byFieldKey(fields: readonly ScopedField[]): Map<string, ScopedField[]> {
+  const byKey = new Map<string, ScopedField[]>();
+  for (const field of fields) {
+    const key = fieldNodeKey(field.field);
+    const list = byKey.get(key);
+    if (list) {
+      list.push(field);
+    } else {
+      byKey.set(key, [field]);
+    }
+  }
+  return byKey;
+}
+
+/** True when every object of type `typeName` gets the field. */
+function selectedOnEvery(
+  { typeConditions }: ScopedField,
+  typeName: string | undefined,
+  schema: GraphQLSchema,
+): boolean {
+  return typeConditions.every(condition => typeSatisfies(schema, typeName, condition));
+}
+
 /** True when `have` is selected whenever `want` is. */
 function appliesTo(have: ScopedField, want: ScopedField, schema: GraphQLSchema): boolean {
   return (
-    typeSatisfies(schema, want.typeName, have.typeName) &&
-    have.gates.every(gate => want.gates.includes(gate))
+    have.typeConditions.every(condition =>
+      want.typeConditions.some(t => typeSatisfies(schema, t, condition)),
+    ) && have.gates.every(gate => want.gates.includes(gate))
   );
 }
 
 function childTypeName(
-  { field, typeName }: ScopedField,
+  { field, typeName }: Pick<ScopedField, 'field' | 'typeName'>,
   schema: GraphQLSchema,
 ): string | undefined {
   const type = typeName == null ? undefined : schema.getType(typeName);
@@ -142,16 +178,17 @@ export function uncoveredSelections(
   if (!planned.length) {
     return [...wanted];
   }
-  const have = scopedFields(planned, typeName, ctx);
+  const haveByKey = byFieldKey(scopedFields(planned, typeName, ctx));
   const uncovered: Array<{ scopes: readonly InlineFragmentNode[]; fields: FieldNode[] }> = [];
   for (const want of scopedFields(wanted, typeName, ctx, [], outerGates)) {
     const { field, scopes } = want;
     if (field.name.value === '__typename') {
       continue;
     }
-    const key = fieldNodeKey(field);
-    const same = have.filter(h => fieldNodeKey(h.field) === key && appliesTo(h, want, ctx.schema));
-    if (!same.length) {
+    const same = haveByKey
+      .get(fieldNodeKey(field))
+      ?.filter(have => appliesTo(have, want, ctx.schema));
+    if (!same?.length) {
       pushScoped(uncovered, scopes, field);
     } else if (field.selectionSet) {
       const rest = uncoveredSelections(
@@ -188,6 +225,7 @@ export function completeSelections(
   if (!candidates.length) {
     return planned;
   }
+  const candidatesByKey = byFieldKey(candidates);
   const complete = (
     selections: readonly SelectionNode[],
     parentTypeName: string | undefined,
@@ -195,8 +233,11 @@ export function completeSelections(
     let changed = false;
     // A field can be listed more than once. Its occurrences are judged together,
     // and only the first one is extended.
-    const occurrences = scopedFields(selections, parentTypeName, ctx).filter(
-      o => !o.gates.length && typeSatisfies(ctx.schema, parentTypeName, o.typeName),
+    const occurrencesByKey = byFieldKey(
+      scopedFields(selections, parentTypeName, ctx).filter(
+        o =>
+          o.field.selectionSet && !o.gates.length && selectedOnEvery(o, parentTypeName, ctx.schema),
+      ),
     );
     const completedKeys = new Set<string>();
     const next = selections.map(sel => {
@@ -219,20 +260,16 @@ export function completeSelections(
       }
       completedKeys.add(key);
       const missing = uncoveredSelections(
-        candidates.flatMap(w =>
-          fieldNodeKey(w.field) === key && typeSatisfies(ctx.schema, parentTypeName, w.typeName)
-            ? underGates(w)
-            : [],
+        (candidatesByKey.get(key) ?? []).flatMap(w =>
+          selectedOnEvery(w, parentTypeName, ctx.schema) ? underGates(w) : [],
         ),
         [
           ...sel.selectionSet.selections,
-          ...occurrences.flatMap(o =>
-            o.field !== sel && fieldNodeKey(o.field) === key
-              ? (o.field.selectionSet?.selections ?? [])
-              : [],
+          ...(occurrencesByKey.get(key) ?? []).flatMap(o =>
+            o.field === sel ? [] : (o.field.selectionSet?.selections ?? []),
           ),
         ],
-        childTypeName({ field: sel, typeName: parentTypeName, scopes: [], gates: [] }, ctx.schema),
+        childTypeName({ field: sel, typeName: parentTypeName }, ctx.schema),
         ctx,
       );
       if (!missing.length) {
