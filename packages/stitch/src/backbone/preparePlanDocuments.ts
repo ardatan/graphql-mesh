@@ -24,6 +24,7 @@ import { getDefinedRootType } from '@graphql-tools/utils';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
+  hasSeveralMergeFields,
   inferMergeArgName,
 } from './mergeEntry.js';
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
@@ -1153,18 +1154,40 @@ function preparePlanDocumentsWithOptions(
           operation,
         )
       : null;
-    const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);
+    if (built == null) {
+      const queryFields = schema.getQueryType()?.getFields();
+      return {
+        ...root,
+        aliases: filteredAliases.map((a, i) => {
+          const entry = entries[i];
+          const own =
+            entry != null && !hasSeveralMergeFields(root.subschema, a.entityTypeName)
+              ? buildBatchedMergeDocument(schema, entry, [a], operation.name, operation)
+              : null;
+          return {
+            ...a,
+            document: own?.document,
+            variableNames: own?.clientVariableNames,
+            mergeVariableName: own?.mergeVariableName,
+          };
+        }),
+        joinAliasDocuments: entries.every(entry => {
+          const field = entry != null ? queryFields?.[entry.fieldName] : undefined;
+          return field != null && isNullableType(field.type);
+        }),
+      };
+    }
     const aliases: StitchBatchAlias[] = filteredAliases.map((a, i) => ({
       ...a,
-      representationsVariable: mergeVar,
-      ...(built?.fieldAliasRestores?.[i] ? { fieldAliasRestore: built.fieldAliasRestores[i] } : {}),
+      representationsVariable: built.mergeVariableName,
+      ...(built.fieldAliasRestores?.[i] ? { fieldAliasRestore: built.fieldAliasRestores[i] } : {}),
     }));
     return {
       ...root,
       aliases,
-      document: built?.document,
-      variableNames: built?.clientVariableNames,
-      mergeVariableName: built?.mergeVariableName,
+      document: built.document,
+      variableNames: built.clientVariableNames,
+      mergeVariableName: built.mergeVariableName,
     };
   }
   return root;

@@ -25,12 +25,14 @@ import {
   OperationTypeNode,
   type SelectionSetNode,
 } from 'graphql';
+import { createBatchingExecutor } from '@graphql-tools/batch-execute';
 import { OBJECT_SUBSCHEMA_SYMBOL, type Subschema } from '@graphql-tools/delegate';
 import {
   getDefinedRootType,
   relocatedError,
   type ExecutionRequest,
   type ExecutionResult,
+  type Executor,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
@@ -46,6 +48,7 @@ import type {
   PathSegment,
   QueryPlanNode,
   QueryPlanNodes,
+  StitchBatchAlias,
 } from '../types.js';
 import {
   bindMergeNodeVariables as bindMergeNodeVariablesImport,
@@ -68,17 +71,23 @@ import {
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
 } from './entityReuse.js';
 import {
+  emitSatisfiabilityIfUnresolvable,
   errorFromFetchThrow as errorFromFetchThrowImport,
   locateRootFieldErrors as locateRootFieldErrorsImport,
   pushMergeFailureErrors as pushMergeFailureErrorsImport,
 } from './errors.js';
-import { getSubschemaExecutor as getSubschemaExecutorImport } from './executors.js';
+import {
+  awaitMaybePromises,
+  getSubschemaExecutor as getSubschemaExecutorImport,
+} from './executors.js';
 import {
   executeFetchNode as executeFetchNodeImport,
   prefetchEntityFetch as prefetchEntityFetchImport,
 } from './fetchNode.js';
 import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
 import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
+import { parentHasNullMergeKey } from './mergeKeys.js';
+import { stampConcreteTypename } from './mergeResults.js';
 import { prefetchPlanFor as prefetchPlanForImport } from './prefetchSchedule.js';
 import {
   copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
@@ -478,7 +487,8 @@ function runRootFetch(
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
-  if (!node.document || !node.rootField) return;
+  // The classic runner reports the missing document.
+  if (!node.document || !node.rootField) return executeFetchNode(node, ctx);
   const responseKey = node.rootField.alias?.value ?? node.rootField.name.value;
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   const variables = hopVariables(ctx, node.variableNames);
@@ -510,6 +520,13 @@ function runRootFetch(
           node.stitchTypenameInjects,
           ctx.schema,
         );
+        // Entity hops match parents by type, also when the subgraph leaves out
+        // `__typename`.
+        const rootType = getDefinedRootType(ctx.schema, ctx.operation.operation);
+        const returnType = rootType.getFields()[node.rootField!.name.value]?.type;
+        if (returnType != null) {
+          stampConcreteTypename((result.data as any)[responseKey], returnType);
+        }
         if (ctx.leanWire === true) {
           // Single root field hop: assign into the plain bag (no deepMerge walk).
           // Shared-root Parallel: do not replace an existing non-null with null —
@@ -703,6 +720,39 @@ function thinMergeKeyNames(
   return entityMergeKeyFieldNames(nodeSubschema, entityTypeName);
 }
 
+/** Reports the fields of parents that miss a merge key, as classic runners do. */
+function reportMissingMergeKeys(
+  ctx: BackboneExecutionContext,
+  subschema: Subschema,
+  target: Pick<
+    StitchBatchAlias,
+    'entityTypeName' | 'selectionSet' | 'flattenPaths' | 'leafKeySelection' | 'mergeKeyNames'
+  >,
+  parents: ReadonlyArray<Record<string, any>>,
+): void {
+  const { entityTypeName, mergeKeyNames } = target;
+  const mergedTypeInfo = getStitchingInfo(ctx.schema)?.mergedTypes[entityTypeName];
+  if (mergedTypeInfo == null || !mergeKeyNames?.length) return;
+  const pathMap = gatewayPathByParent(ctx.data, target.flattenPaths, entityTypeName, ctx);
+  for (const parent of parents) {
+    // A null key means that the entity does not exist, which is not an error.
+    if (parentHasNullMergeKey(parent, mergeKeyNames)) continue;
+    for (const path of gatewayPathsFor(pathMap, parent)) {
+      emitSatisfiabilityIfUnresolvable(
+        ctx,
+        parent,
+        subschema,
+        entityTypeName,
+        target.selectionSet,
+        path,
+        mergedTypeInfo,
+        target.leafKeySelection,
+        mergeKeyNames,
+      );
+    }
+  }
+}
+
 /** In-place assign when source keys are absent on target (fed entity hops). */
 function leanAssignEntityFields(parent: Record<string, any>, entity: Record<string, any>): void {
   // Caller stamps planner-marked private aliases via selection before assign.
@@ -735,6 +785,7 @@ function runEntityFetch(
   ctx: BackboneExecutionContext,
   node: Extract<QueryPlanNode, { kind: 'Fetch' }>,
   producerIdsNeeded?: Set<string> | null,
+  joinedExecutor?: Executor,
 ): MaybePromise<void> {
   if (!node.entityTypeName || !node.flattenPaths?.length) return;
   // Fuse collect + reuseFrom filter (one pass).
@@ -769,6 +820,7 @@ function runEntityFetch(
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex = new Array<number>(parents.length);
   const mergeKeyNames = thinMergeKeyNames(node.subschema, node.entityTypeName!, node.mergeKeyNames);
+  let withoutKey: Array<Record<string, any>> | undefined;
   for (let i = 0; i < parents.length; i++) {
     const parent = parents[i]!;
     // Prior hop marked this entity unavailable — skip before key()/submit so a
@@ -783,6 +835,7 @@ function runEntityFetch(
     const key = entry.key(parentWithStitchKeysAsFields(parent));
     if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
       parentKeyIndex[i] = -1;
+      (withoutKey ??= []).push(parent);
       continue;
     }
     // Match classic entityBatch: no `{ __typename, ...key }` alloc per parent.
@@ -795,6 +848,20 @@ function runEntityFetch(
     }
     parentKeyIndex[i] = idx;
   }
+  if (withoutKey) {
+    reportMissingMergeKeys(
+      ctx,
+      node.subschema,
+      {
+        entityTypeName: node.entityTypeName,
+        selectionSet: node.selectionSet,
+        flattenPaths: node.flattenPaths,
+        leafKeySelection: node.leafKeySelection,
+        mergeKeyNames: node.mergeKeyNames,
+      },
+      withoutKey,
+    );
+  }
   if (!keys.length) return;
 
   const variables = bindMergeNodeVariables(
@@ -803,7 +870,7 @@ function runEntityFetch(
     ctx,
     node.mergeVariableName,
   );
-  const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
+  const executor = joinedExecutor ?? getSubschemaExecutor(node.subschema, ctx.contextValue);
   let pathMap: GatewayPathMap | null = null;
   const ensurePaths = () => {
     if (pathMap == null) {
@@ -937,12 +1004,76 @@ function runEntityFetch(
   );
 }
 
+/** Joins the requests of one merged fetch into a single operation. */
+function createJoinedExecutor(executor: Executor): Executor {
+  const joined = createBatchingExecutor(executor);
+  const unlocated = new Set<GraphQLError>();
+  return request =>
+    handleMaybePromise(
+      () => joined(request) as MaybePromise<ExecutionResult>,
+      result => {
+        // Splitting copies an error without a path to every request. Keep one.
+        const errors = result.errors?.filter(
+          error => error.path != null || (!unlocated.has(error) && unlocated.add(error)),
+        );
+        return errors?.length === result.errors?.length ? result : { ...result, errors };
+      },
+    );
+}
+
+/**
+ * Aliases with different merge fields have no combined document. Each one runs
+ * as its own entity Fetch, and the requests are joined when the plan allows it.
+ */
+function runAliasFetches(
+  ctx: BackboneExecutionContext,
+  node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
+  producerIdsNeeded?: Set<string> | null,
+): MaybePromise<void> {
+  // A subschema with `batch` already joins requests of the same tick.
+  const joinedExecutor =
+    node.joinAliasDocuments && !node.subschema.batch
+      ? createJoinedExecutor(getSubschemaExecutor(node.subschema, ctx.contextValue))
+      : undefined;
+  return awaitMaybePromises(
+    node.aliases.map(alias =>
+      runEntityFetch(
+        ctx,
+        {
+          kind: 'Fetch',
+          id: node.id,
+          subschema: node.subschema,
+          reuseFrom: node.reuseFrom,
+          entityTypeName: alias.entityTypeName,
+          selectionSet: alias.selectionSet,
+          flattenPaths: alias.flattenPaths,
+          document: alias.document,
+          variableNames: alias.variableNames,
+          mergeVariableName: alias.mergeVariableName,
+          leafOnly: alias.leafOnly,
+          leafKeySelection: alias.leafKeySelection,
+          reuseSelection: alias.reuseSelection,
+          stitchKeyInjects: alias.stitchKeyInjects,
+          stitchTypenameInjects: alias.stitchTypenameInjects,
+          nullEntityLeafNames: alias.nullEntityLeafNames,
+          mergeKeyNames: alias.mergeKeyNames,
+          allMergeKeyNames: alias.allMergeKeyNames,
+        },
+        producerIdsNeeded,
+        joinedExecutor,
+      ),
+    ),
+  );
+}
+
 function runBatchFetch(
   ctx: BackboneExecutionContext,
   node: Extract<QueryPlanNode, { kind: 'BatchFetch' }>,
   producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
-  if (!node.document || !node.aliases.length) return;
+  if (!node.document) {
+    return runAliasFetches(ctx, node, producerIdsNeeded);
+  }
   const allKeys: any[] = [];
   const prepared: Array<{
     parents: Array<Record<string, any>>;
@@ -986,6 +1117,7 @@ function runBatchFetch(
     const identityToIndex = new Map<string, number>();
     const parentKeyIndex = new Array<number>(parents.length);
     const mergeKeyNames = thinMergeKeyNames(node.subschema, a.entityTypeName, a.mergeKeyNames);
+    let withoutKey: Array<Record<string, any>> | undefined;
     for (let i = 0; i < parents.length; i++) {
       const parent = parents[i]!;
       if (isNullEntityParent(parent)) {
@@ -996,6 +1128,7 @@ function runBatchFetch(
       const key = entry.key(parentWithStitchKeysAsFields(parent));
       if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
         parentKeyIndex[i] = -1;
+        (withoutKey ??= []).push(parent);
         continue;
       }
       const identity = batchedKeyIdentity(entry, key);
@@ -1007,6 +1140,7 @@ function runBatchFetch(
       }
       parentKeyIndex[i] = idx;
     }
+    if (withoutKey) reportMissingMergeKeys(ctx, node.subschema, a, withoutKey);
     const keyOffset = allKeys.length;
     for (const k of keys) allKeys.push(k);
     prepared.push({
