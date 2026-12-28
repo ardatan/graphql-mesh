@@ -869,11 +869,11 @@ describe('errors of entity fetches keep their message, extensions and client pat
       badge: ({ id }: Ref) => ({ id }),
       badges: (ref: Ref) => [{ id: `${ref.id}a` }, { id: `${ref.id}b` }],
     },
-    Product: { rank: field('Product.rank', 20) },
+    Product: { rank: field('Product.rank', 20), score: field('Product.score', 'high') },
     Badge: { label: field('Badge.label', 'gold'), code: field('Badge.code', 'g') },
   };
   const userFields = 'id: ID! score: Int strict: Int! badge: Badge! badges: [Badge]';
-  const productFields = 'id: ID! rank: Int';
+  const productFields = 'id: ID! rank: Int score: String';
 
   const federated = makeExecutableSchema({
     typeDefs: federationToStitchingSDL(`
@@ -956,19 +956,29 @@ describe('errors of entity fetches keep their message, extensions and client pat
     }),
   };
 
-  async function run(schema: GraphQLSchema, source: string, direct: boolean) {
+  async function run(
+    schema: GraphQLSchema,
+    source: string,
+    direct: boolean,
+    variables: Record<string, unknown> = {},
+  ) {
     const document = parse(source);
     requests = 0;
     const result = (await (direct
-      ? getBackboneExecutorBySchema(schema)({ document, variables: {}, context: {} } as any)
-      : execute({ schema, document, contextValue: {} }))) as ExecutionResult;
+      ? getBackboneExecutorBySchema(schema)({ document, variables, context: {} } as any)
+      : execute({
+          schema,
+          document,
+          variableValues: variables,
+          contextValue: {},
+        }))) as ExecutionResult;
     return {
       data: JSON.parse(JSON.stringify(result.data)),
       errors: (result.errors ?? [])
         .map(({ message, path, extensions }) => ({
           message,
           path: path?.join('.'),
-          code: extensions?.['code'],
+          code: extensions?.code,
         }))
         .sort((a, b) => `${a.path}`.localeCompare(`${b.path}`)),
       requests,
@@ -1133,6 +1143,351 @@ describe('errors of entity fetches keep their message, extensions and client pat
         expect(error).toMatchObject({ message: 'denied', code: 'FAILED' });
         expect(['user.score', 'product.rank']).toContain(error.path);
       }
+    });
+  });
+
+  describe('fields that the client did not select', () => {
+    const book = (id: string): Ref => ({ __typename: 'Book', id });
+    const library = makeExecutableSchema({
+      typeDefs: federationToStitchingSDL(/* GraphQL */ `
+        type Book @key(fields: "isbn") {
+          isbn: ID
+          title: String
+          weight: Int
+          size: Size
+          sequel: Book
+        }
+        type Size {
+          height: Int
+          depth: Int
+          width: Int
+        }
+        type Query {
+          book: Book
+          books: [Book]
+        }
+      `),
+      resolvers: {
+        _Entity: resolveType,
+        Query: {
+          book: () => book('1'),
+          books: () => [book('1'), book('2')],
+          // Without an id, a book that is loaded again does not fail again.
+          _entities: (_: unknown, args: { representations: Ref[] }) => args.representations,
+        },
+        Book: {
+          isbn: (ref: Ref & { isbn?: string }) => ref.isbn ?? field('Book.isbn', `i${ref.id}`)(ref),
+          title: field('Book.title', 'Dune'),
+          weight: field('Book.weight', 5),
+          size: (ref: Ref) => field('Book.size', { id: ref.id })(ref),
+          sequel: () => book('2'),
+        },
+        Size: { height: field('Size.height', 1), depth: field('Size.depth', 2), width: () => 3 },
+      },
+    });
+    const shop = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        input BookKey {
+          isbn: ID!
+          weight: Int
+          height: Int
+          depth: Int
+        }
+        type Book {
+          isbn: ID
+          ean: ID
+          stock: Int
+          postage: Int
+          shelf: Int
+          drawer: Int
+          note: String
+        }
+        type Query {
+          booksByKeys(keys: [BookKey!]!): [Book]!
+        }
+      `,
+      resolvers: {
+        Query: { booksByKeys: (_: unknown, { keys }: { keys: unknown[] }) => keys },
+        Book: {
+          ean: (ref: { isbn: string }) =>
+            field('Book.ean', `e-${ref.isbn}`)({ id: ref.isbn } as Ref),
+          stock: () => 3,
+          postage: ({ weight }: { weight?: number }) => weight,
+          shelf: ({ height }: { height?: number }) => height,
+          drawer: ({ depth }: { depth?: number }) => depth,
+          note: () => null,
+        },
+      },
+    });
+    const prices = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Book {
+          ean: ID
+          price: Int
+        }
+        type Query {
+          booksByEans(eans: [ID!]!): [Book]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          booksByEans: (_: unknown, { eans }: { eans: string[] }) => eans.map(ean => ({ ean })),
+        },
+        Book: { price: () => 9 },
+      },
+    });
+    const books = stitchSchemas({
+      subschemaConfigTransforms: [stitchingDirectivesTransformer],
+      subschemas: [
+        { schema: library, executor: createDefaultExecutor(library) },
+        {
+          ...withFailures(shop),
+          merge: {
+            Book: {
+              selectionSet: '{ isbn }',
+              fieldName: 'booksByKeys',
+              key: ({ isbn, weight, size }: any) =>
+                isbn == null ? null : { isbn, weight, height: size?.height, depth: size?.depth },
+              argsFromKeys: (keys: readonly any[]) => ({ keys }),
+              fields: {
+                postage: { selectionSet: '{ weight }', computed: true },
+                shelf: { selectionSet: '{ size { height } }', computed: true },
+                drawer: { selectionSet: '{ size { depth } }', computed: true },
+              },
+            },
+          },
+        },
+        {
+          ...withFailures(prices),
+          merge: {
+            Book: {
+              selectionSet: '{ ean }',
+              fieldName: 'booksByEans',
+              key: ({ ean }: any) => ean,
+              argsFromKeys: (eans: readonly string[]) => ({ eans }),
+            },
+          },
+        },
+      ],
+    });
+
+    const hiddenCases: (Case & {
+      schema: GraphQLSchema;
+      variables?: Record<string, unknown>;
+      directErrors?: Case['errors'];
+    })[] = [
+      {
+        name: 'one entity with different selections',
+        schema: schemas._entities,
+        source: '{ user { score } users { badge { label } } }',
+        failing: ['User.score.1'],
+        data: {
+          user: { score: null },
+          users: [{ badge: { label: 'gold' } }, { badge: { label: 'gold' } }],
+        },
+        errors: failed('User.score.1', 'user.score'),
+      },
+      {
+        name: 'a non-null field that empties the entity elsewhere',
+        schema: schemas._entities,
+        source: '{ user { score } users { strict } }',
+        failing: ['User.strict.1'],
+        data: { user: { score: null }, users: [null, { strict: 11 }] },
+        errors: failed('User.strict.1', 'user.score', 'users.0.strict'),
+      },
+      {
+        name: 'one entity with different selections, merge fields',
+        schema: schemas['merge fields'],
+        source: '{ user { score } users { badge { label } } }',
+        failing: ['User.score.1'],
+        data: {
+          user: { score: null },
+          users: [{ badge: { label: 'gold' } }, { badge: { label: 'gold' } }],
+        },
+        errors: failed('User.score.1', 'user.score'),
+      },
+      {
+        name: 'a non-null field that empties the entity elsewhere, merge fields',
+        schema: schemas['merge fields'],
+        source: '{ user { score } users { strict } }',
+        failing: ['User.strict.1'],
+        data: { user: { score: null }, users: [null, { strict: 11 }] },
+        errors: failed('User.strict.1', 'user.score', 'users.0.strict'),
+      },
+      {
+        name: 'aliases of one field',
+        schema: schemas._entities,
+        source: '{ user { mine: score } users { theirs: score } }',
+        failing: ['User.score.1'],
+        data: { user: { mine: null }, users: [{ theirs: null }, { theirs: 10 }] },
+        errors: failed('User.score.1', 'user.mine', 'users.0.theirs'),
+      },
+      {
+        name: 'excluded field',
+        schema: schemas._entities,
+        source:
+          'query ($no: Boolean!) { user { score @include(if: $no) badge { label } } users { score } }',
+        variables: { no: false },
+        failing: ['User.score.1'],
+        data: { user: { badge: { label: 'gold' } }, users: [{ score: null }, { score: 10 }] },
+        errors: failed('User.score.1', 'users.0.score'),
+      },
+      {
+        name: 'type condition',
+        schema: schemas._entities,
+        source:
+          '{ users { badge { label } } nodes { ... on User { score } ... on Product { rank } } }',
+        failing: ['User.score.2'],
+        data: {
+          users: [{ badge: { label: 'gold' } }, { badge: { label: 'gold' } }],
+          nodes: [{ score: null }, { rank: 20 }],
+        },
+        errors: failed('User.score.2', 'nodes.0.score'),
+      },
+      {
+        name: 'error of a merge resolver without another error',
+        schema: schemas['merge fields'],
+        source: '{ nodes { ... on User { score } } product { score } }',
+        failing: ['Product.score.1'],
+        data: { nodes: [{ score: 10 }, {}], product: { score: null } },
+        errors: failed('Product.score.1', 'product.score'),
+      },
+      {
+        name: 'fetched object below two root fields',
+        schema: schemas['merge fields'],
+        source: '{ user { badge { label } } users { badge { label } } product { score } }',
+        failing: ['Badge.label.1'],
+        data: {
+          user: { badge: { label: null } },
+          users: [{ badge: { label: null } }, { badge: { label: 'gold' } }],
+          product: { score: 'high' },
+        },
+        errors: failed('Badge.label.1', 'user.badge.label', 'users.0.badge.label'),
+      },
+      {
+        name: 'key',
+        schema: books,
+        source: '{ book { title stock } }',
+        failing: ['Book.isbn.1'],
+        data: { book: { title: 'Dune', stock: null } },
+        errors: failed('Book.isbn.1', 'book.stock'),
+      },
+      {
+        name: 'key below an entity',
+        schema: books,
+        source: '{ book { sequel { stock } } }',
+        failing: ['Book.isbn.2'],
+        data: { book: { sequel: { stock: null } } },
+        errors: failed('Book.isbn.2', 'book.sequel.stock'),
+      },
+      {
+        name: 'key of a key',
+        schema: books,
+        source: '{ book { price } }',
+        failing: ['Book.isbn.1'],
+        data: { book: { price: null } },
+        errors: failed('Book.isbn.1', 'book.price'),
+      },
+      {
+        name: 'key from another subgraph',
+        schema: books,
+        source: '{ books { price } }',
+        failing: ['Book.ean.i2'],
+        data: { books: [{ price: 9 }, { price: null }] },
+        errors: failed('Book.ean.i2', 'books.1.price'),
+      },
+      {
+        name: 'key under an internal name',
+        schema: books,
+        source: '{ book { isbn: title stock } }',
+        failing: ['Book.isbn.1'],
+        data: { book: { isbn: 'Dune', stock: null } },
+        errors: failed('Book.isbn.1', 'book.stock'),
+      },
+      {
+        name: 'required field',
+        schema: books,
+        source: '{ book { stock postage } }',
+        failing: ['Book.weight.1'],
+        data: { book: { stock: 3, postage: null } },
+        errors: failed('Book.weight.1', 'book.postage'),
+      },
+      {
+        name: 'nested required field under the name of a scalar',
+        schema: books,
+        source: '{ book { size: title shelf } }',
+        failing: ['Size.height.1'],
+        data: { book: expect.objectContaining({ shelf: null }) },
+        errors: failed('Size.height.1', 'book.shelf'),
+      },
+      {
+        name: 'required field that is selected',
+        schema: books,
+        source: '{ book { postage weight } }',
+        failing: ['Book.weight.1'],
+        data: { book: { postage: null, weight: null } },
+        errors: failed('Book.weight.1', 'book.weight'),
+      },
+      {
+        name: 'required field that is selected with an alias',
+        schema: books,
+        source: '{ book { postage grams: weight } }',
+        failing: ['Book.weight.1'],
+        data: { book: { postage: null, grams: null } },
+        errors: failed('Book.weight.1', 'book.grams'),
+      },
+      {
+        name: 'required field that is selected elsewhere',
+        schema: books,
+        source: '{ book { postage } books { weight } }',
+        failing: ['Book.weight.1'],
+        data: { book: { postage: null }, books: [{ weight: null }, { weight: 5 }] },
+        errors: failed('Book.weight.1', 'book.postage', 'books.0.weight'),
+      },
+      {
+        name: 'required field of an excluded field',
+        schema: books,
+        source: 'query ($no: Boolean!) { book { title postage @include(if: $no) } }',
+        variables: { no: false },
+        failing: ['Book.weight.1'],
+        data: { book: { title: 'Dune' } },
+        errors: [],
+      },
+      {
+        name: 'nested required field',
+        schema: books,
+        source: '{ book { shelf size { depth } } }',
+        failing: ['Size.height.1'],
+        data: { book: { shelf: null, size: { depth: 2 } } },
+        errors: failed('Size.height.1', 'book.shelf'),
+      },
+      {
+        name: 'object that another fetch filled in part',
+        schema: books,
+        source: '{ book { shelf drawer sequel { drawer size { width } } } }',
+        failing: ['Book.size.2'],
+        data: { book: { shelf: 1, drawer: 2, sequel: { drawer: 2, size: { width: null } } } },
+        errors: failed('Book.size.2', 'book.sequel.size.width'),
+        // `execute` cannot report an error on an object that is not null.
+        directErrors: failed('Book.size.2', 'book.sequel.size'),
+      },
+    ];
+
+    describe.each([
+      { route: 'execute', direct: false },
+      { route: 'direct executor', direct: true },
+    ])('$route', ({ direct }) => {
+      it.each(hiddenCases)(
+        '$name',
+        async ({ schema, source, variables, failing: names, data, errors, directErrors }) => {
+          const healthy = await run(schema, source, direct, variables);
+          expect(healthy.errors).toEqual([]);
+          failing = names;
+          const result = await run(schema, source, direct, variables);
+          expect(result.data).toEqual(data);
+          expect(result.errors).toEqual((direct && directErrors) || errors);
+        },
+      );
     });
   });
 });

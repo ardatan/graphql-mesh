@@ -902,6 +902,8 @@ export interface BackboneExecutionContext {
    * that still use plan-stamped reuseFrom; prefetch may keep a hash store.
    */
   leanWire?: boolean;
+  /** Set on the lean path when a merge resolver left errors in place of failed fields. */
+  hasEmbeddedErrors?: boolean;
   /**
    * When true, {@link rememberEntityForReuse} skips the hash store except when
    * prefetch force-seeds it (reuseFrom / presence otherwise). Natural leanWire
@@ -935,6 +937,8 @@ export interface BackboneExecutionContext {
    * activeConcreteNode reads this list instead of a plan tree.
    */
   concreteNodes?: readonly QueryPlanNode[];
+  /** Nodes of the execution that is running. Read only to place errors. */
+  planNodes?: readonly QueryPlanNode[];
   /** Plan-time mutation root fields for publish suppression. */
   publishRootFields?: StitchPublishRootField[];
   finalizeRootFields?: StitchFinalizeRootField[];

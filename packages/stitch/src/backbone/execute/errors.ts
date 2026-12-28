@@ -235,6 +235,18 @@ export function liftEmbeddedFieldErrors(
   }
 }
 
+/** Whether a fetched value holds errors in place of failed fields. */
+export function hasEmbeddedFieldErrors(value: any, seen = new WeakSet<object>()): boolean {
+  if (value == null || typeof value !== 'object' || seen.has(value)) {
+    return false;
+  }
+  if (value instanceof Error) {
+    return true;
+  }
+  seen.add(value);
+  return Object.values(value).some(child => hasEmbeddedFieldErrors(child, seen));
+}
+
 function liftFromChildren(
   value: any,
   path: Array<string | number>,

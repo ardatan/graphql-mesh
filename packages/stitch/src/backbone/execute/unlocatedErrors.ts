@@ -22,6 +22,19 @@ export function rememberErrorSites(
   }
 }
 
+/** Drop the remembered fields that the client did not select. */
+export function keepErrorSites(
+  errors: readonly Error[],
+  isSelected: (site: Path) => boolean,
+): void {
+  for (const error of errors as readonly GraphQLError[]) {
+    const sites = errorSites.get(error);
+    if (sites != null) {
+      errorSites.set(error, sites.filter(isSelected));
+    }
+  }
+}
+
 /**
  * Report the errors that a merge resolver left on a fetched entity because they
  * have no path. Entities of one batch share them, so each is pushed only once.
