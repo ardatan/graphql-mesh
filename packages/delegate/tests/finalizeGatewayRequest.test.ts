@@ -223,6 +223,47 @@ describe('finalizeGatewayRequest', () => {
   }
 }`);
     });
+    it.each([
+      {
+        case: 'one member',
+        overridden: ['A'],
+        expected: '{ thing { __typename ... on B { name } ... on B { owner { id } } } }',
+      },
+      { case: 'every member', overridden: ['A', 'B'], expected: '{ thing { __typename } }' },
+    ])('should not request a field that is overridden on $case', ({ overridden, expected }) => {
+      const override = () => false;
+      const fields = { name: { override }, owner: { override } };
+      const filteredQuery = finalizeGatewayRequest(
+        { document: parse('{ thing { name owner { id } } }') },
+        {
+          targetSchema: buildSchema(/* GraphQL */ `
+            type Query {
+              thing: Thing
+            }
+            union Thing = A | B
+            type A {
+              name: String
+              owner: User
+            }
+            type B {
+              name: String
+              owner: User
+            }
+            type User {
+              id: ID!
+            }
+          `),
+          context: {},
+          info: {},
+          subschemaConfig: {
+            merge: Object.fromEntries(overridden.map(name => [name, { fields }])),
+          },
+        } as unknown as DelegationContext,
+        () => {},
+      );
+      expect(print(filteredQuery.document)).toBe(print(parse(expected)));
+    });
+
     it('should remove fields that dont exist in schema', () => {
       const query = parse(/* GraphQL */ `
         query foo {

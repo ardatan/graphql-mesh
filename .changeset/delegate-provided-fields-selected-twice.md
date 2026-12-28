@@ -24,7 +24,8 @@ subgraph provides. With `Review.author: User @provides(fields: "nick")`, `nick` 
 
 All selections of the field are now checked, and each keeps its own `@skip` and `@include`.
 
-A provided field that an `override` routes to another subgraph is no longer requested.
+A field that an `override` routes to another subgraph is no longer requested when it is a provided
+field, or when it is selected on a union.
 
 `@defer` and `@stream` on a provided field are no longer sent to a subgraph that did not opt in with
 `defer: true`. Such a subgraph rejected the whole request.
