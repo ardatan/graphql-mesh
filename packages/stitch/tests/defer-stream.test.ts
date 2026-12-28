@@ -740,7 +740,12 @@ describe('Defer/Stream within stitching', () => {
       },
     });
 
-    function createGateway({ batch = false, local = false, keyed = true } = {}) {
+    function createGateway({
+      batch = false,
+      local = false,
+      keyed = true,
+      partsKeys = { Part: 'partsByIds' } as Record<string, string>,
+    } = {}) {
       const requests: string[] = [];
       const subschema = (schema: GraphQLSchema, keys: Record<string, string>): SubschemaConfig => {
         const executor = executorFromSchema(schema);
@@ -764,7 +769,7 @@ describe('Defer/Stream within stitching', () => {
       };
       const schema = stitchSchemas({
         subschemas: [
-          subschema(partsSchema, { Part: 'partsByIds' }),
+          subschema(partsSchema, partsKeys),
           ...(keyed
             ? [subschema(pricesSchema, { Part: 'pricesByIds', Maker: 'makersByIds' })]
             : []),
@@ -871,6 +876,29 @@ describe('Defer/Stream within stitching', () => {
       const { first } = await execute(schema, '{ store { ... @defer { city } } }');
       expect(first).toEqual({ data: { store: {} }, hasNext: true });
       expect(requests).toEqual(['{ store { ... { city } } }']);
+    });
+
+    // The gateway runs the resolver of `nick`, but still needs the key to load `price`.
+    it.each([
+      ['{ part { name ... @defer { nick price } } }', '{ part { __typename name id } }'],
+      ['{ parts { name ... @defer { nick price } } }', '{ parts { __typename name id } }'],
+      [
+        '{ part { name ... @defer { nick ... @defer { price } } } }',
+        '{ part { __typename name id } }',
+      ],
+      [
+        '{ node { name ... on Part @defer { nick price } } }',
+        '{ node { __typename name ... on Part { id } } }',
+      ],
+      ['{ part { name ... @defer { nick } } }', '{ part { name } }'],
+      ['{ part { id name ... @defer { nick price } } }', '{ part { id name } }'],
+    ])('selects the key beside fields with local resolvers: %s', async (query, firstRequest) => {
+      const { schema, requests } = createGateway({ local: true, partsKeys: {} });
+      const { first, data, messages } = await execute(schema, query);
+      expect(requests[0]).toBe(firstRequest);
+      expect(JSON.stringify(first)).not.toContain('nick');
+      const expected = await execute(schema, query.replaceAll('@defer', ''));
+      expect({ data, messages }).toEqual({ data: expected.data, messages: undefined });
     });
 
     it.each([
