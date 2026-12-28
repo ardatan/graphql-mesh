@@ -16,6 +16,7 @@ import { getDefinedRootType } from '@graphql-tools/utils';
 import type { StitchingInfo } from '../types.js';
 import type { ClientResponseKeys } from './clientResponseKeys.js';
 import { getDependencyFieldIndex } from './dependencyFields.js';
+import { addFieldUse, fieldsToRename, type FieldUsesByKey } from './reusedKeys.js';
 
 export const CLIENT_KEY_ALIAS_PREFIX = '__stitch_alias_';
 
@@ -96,7 +97,8 @@ function collectRootFragments(selectionSet: SelectionSetNode, fragments: Fragmen
 /**
  * Find client response names that Stitching also needs for itself on the same type,
  * as in `{ book { id: title } }` where `id` is the key of `Book`. Two fields
- * cannot share a response name, so one of them has to move.
+ * cannot share a response name, so one of them has to move. The same goes for a
+ * name that stands for two fields of one entity, see {@link fieldsToRename}.
  *
  * Returns undefined when nothing has to change, which leaves the operation as it is.
  */
@@ -109,6 +111,7 @@ export function findClientKeyClashes(
   const dependencies = getDependencyFieldIndex(schema, stitchingInfo);
   const signaturesByKey = new Map<string, Set<string>>();
   const usedKeys = new Set<string>();
+  const usesByKey: FieldUsesByKey = new Map();
   let hasOwnNameAlias = false;
 
   const takesDependencyName = (
@@ -154,6 +157,9 @@ export function findClientKeyClashes(
       const responseKey = responseKeyOf(selection);
       usedKeys.add(responseKey);
       hasOwnNameAlias ||= !atRoot && hasOwnNameAsAlias(selection);
+      if (!atRoot) {
+        addFieldUse(usesByKey, responseKey, selection, parentType);
+      }
       if (!atRoot && takesDependencyName(selection, responseKey, parentType)) {
         let signatures = signaturesByKey.get(responseKey);
         if (signatures == null) {
@@ -214,6 +220,15 @@ export function findClientKeyClashes(
       schema.getType(fragment.typeCondition.name.value),
       rootFragments.has(name),
     );
+  }
+  for (const [responseKey, uses] of usesByKey) {
+    // Aliases that take the name of a dependency are all renamed already.
+    const renamed = signaturesByKey.has(responseKey)
+      ? []
+      : fieldsToRename(schema, responseKey, uses);
+    if (renamed.length > 0) {
+      signaturesByKey.set(responseKey, new Set(renamed.map(fieldSignature)));
+    }
   }
   if (signaturesByKey.size === 0 && !hasOwnNameAlias) {
     return undefined;

@@ -568,7 +568,7 @@ describe('entity lists of merged fetches', () => {
       name: 'three groups',
       query: '{ book { related { strict } sequel { x: stock } prequel { x: sold } } }',
       book: { related: { strict: 'isbn-i1' }, sequel: { x: 20 }, prequel: { x: 103 } },
-      lists: [['1'], ['2'], ['3']],
+      lists: [['1'], ['2', '3']],
     },
     {
       name: 'the same entity in two groups',
@@ -586,7 +586,7 @@ describe('entity lists of merged fetches', () => {
       name: 'one alias for two fields',
       query: '{ book { related { x: stock } sequel { x: sold } } }',
       book: { related: { x: 10 }, sequel: { x: 102 } },
-      lists: [['1'], ['2']],
+      lists: [['1', '2']],
     },
     {
       name: 'one alias for two @requires fields with the same input',
@@ -598,7 +598,7 @@ describe('entity lists of merged fetches', () => {
       name: 'an alias that another subgraph answers for one entity',
       query: '{ book { related { x: stock } sequel { x: title sold } } }',
       book: { related: { x: 10 }, sequel: { x: 't2', sold: 102 } },
-      lists: [['1'], ['2']],
+      lists: [['1', '2']],
     },
     {
       name: 'different @requires fields that need the same input',
@@ -940,10 +940,25 @@ describe('entity lists of merged fetches', () => {
         'related { x: loose } sequel { x: strict } prequel { x: strict }',
         runner,
       );
-      expect(errors).toEqual([
-        { message: 'strict failed for 3', path: ['_e1', 0, 'x'] },
-        { message: 'strict failed for 2', path: ['_e1', 1, 'x'] },
-      ]);
+      expect(errors).toEqual(
+        runner.runner === 'lean'
+          ? [
+              { message: 'strict failed for 3', path: ['_e1', 0, 'x'] },
+              { message: 'strict failed for 2', path: ['_e1', 1, 'x'] },
+              {
+                message: 'Cannot return null for non-nullable field Book.strict.',
+                path: ['book', 'sequel', 'x'],
+              },
+              {
+                message: 'Cannot return null for non-nullable field Book.strict.',
+                path: ['book', 'prequel', 'x'],
+              },
+            ]
+          : [
+              { message: 'strict failed for 3', path: ['_e1', 0, 'x'] },
+              { message: 'strict failed for 2', path: ['_e1', 1, 'x'] },
+            ],
+      );
     });
   });
 
@@ -982,7 +997,7 @@ describe('entity lists of merged fetches', () => {
     ]);
     expect(stockRequests.map(request => idsOf(listVariables(request)))).toEqual([
       [['1', '2']],
-      [['1'], ['2']],
+      [['1', '2']],
     ]);
   });
 
