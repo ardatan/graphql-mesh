@@ -786,6 +786,11 @@ describe('Defer / Stream with aliases that take the name of a field Mesh needs',
       { part: { label: 'Label p1', num: 'Name p1 d1', cost: 'Cost p1 10' } },
     ],
     [
+      'a key, when everything under the field is deferred',
+      '{ part { ... @defer { num: name cost } } }',
+      { part: { num: 'Name p1 d1', cost: 'Cost p1 10' } },
+    ],
+    [
       'a nested key field',
       '{ part { depot { code: city } ... @defer { name } } }',
       { part: { depot: { code: 'City d1' }, name: 'Name p1 d1' } },
