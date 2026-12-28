@@ -431,6 +431,7 @@ export function tryCoalesceOverlappingEntityFetches(
 export function collapseSameSubschemaEntityFetches(
   stitchingInfo: StitchingInfo,
   group: EntityFetchNode[],
+  planCtx?: PlanCtx,
 ): PlanDraftNode {
   if (group.length === 0) {
     throw new Error('collapseSameSubschemaEntityFetches: empty group');
@@ -451,7 +452,7 @@ export function collapseSameSubschemaEntityFetches(
   }
   const collapsed: EntityFetchNode[] = [];
   for (const typeGroup of byEntityType.values()) {
-    const united = tryUnionEntityFetches(stitchingInfo, typeGroup);
+    const united = tryUnionEntityFetches(stitchingInfo, typeGroup, planCtx);
     if (united) {
       collapsed.push(united as EntityFetchNode);
       continue;
