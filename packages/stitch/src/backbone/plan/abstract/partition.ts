@@ -46,6 +46,7 @@ import { expandsTypenameOnlyArms, skipIncludeDirectives } from '../selection/wra
 import { typePresentOnSubschema } from './availability.js';
 import { expandAbstractSelectionsForSubschema } from './expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
+import { implementingTypeKeySelections } from './implementingTypeKeys.js';
 
 /**
  * Nested response keys under sibling occurrences along a response-key path.
@@ -514,6 +515,7 @@ export function partitionSelectionsForSubschema(
     }
   };
 
+  const interfaceFieldsOwnedElsewhere: FieldNode[] = [];
   const visit = (selections: readonly SelectionNode[]) => {
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
@@ -537,6 +539,9 @@ export function partitionSelectionsForSubschema(
             concretesOnSubschema(subschema, typeName, gatewaySchema).some(concrete =>
               fieldAvailableOnSubschema(subschema, concrete.name, selection.name.value),
             );
+          if (isInterfaceType(subParent)) {
+            interfaceFieldsOwnedElsewhere.push(selection);
+          }
           if (
             stitchingInfo &&
             gatewaySchema &&
@@ -1398,5 +1403,15 @@ export function partitionSelectionsForSubschema(
   };
 
   visit(selectionSet.selections);
+  for (const keySelection of implementingTypeKeySelections(
+    subschema,
+    typeName,
+    interfaceFieldsOwnedElsewhere,
+    available,
+    selectionSet,
+    planCtx,
+  )) {
+    pushAvailable(keySelection, true);
+  }
   return { available, unavailable };
 }

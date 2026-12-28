@@ -66,11 +66,16 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { readPubSubTopicConfig } from '../resolveTo/pubsubTopic.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
-import { stripCoveredRemnantField } from '../selection/mergeKeyInject.js';
+import { isSkipOrIncludeDirective } from '../selection/mergeFieldsOccupancy.js';
+import {
+  mergeKeyFieldForInjection,
+  stripCoveredRemnantField,
+} from '../selection/mergeKeyInject.js';
 import { availableSelectionsForConcrete, selectionsUnderFieldName } from '../selection/remnant.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf, TYPENAME_FIELD } from '../selection/setBasics.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
+import { createFieldCoverage } from './fieldCoverage.js';
 
 export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraftNode {
   const schema = planCtx.schema;
@@ -652,50 +657,41 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   // Fields already fetched on any root contribution.
   // Unconditional fields (shared) vs type-conditioned (`... on Book { title }`)
   // stay separate - Book.title must not suppress Movie.title nodes.
-  const coveredNames = new Set<string>();
-  const coveredByType = new Map<string, Set<string>>();
-  const markCovered = (fieldName: string, typeCond?: string | null) => {
-    if (typeCond) {
-      let set = coveredByType.get(typeCond);
-      if (!set) {
-        set = new Set();
-        coveredByType.set(typeCond, set);
-      }
-      set.add(fieldName);
-    } else {
-      coveredNames.add(fieldName);
-    }
-  };
-  const isFieldCovered = (fieldName: string, typeName?: string) => {
-    if (coveredNames.has(fieldName)) {
-      return true;
-    }
-    if (typeName && coveredByType.get(typeName)?.has(fieldName)) {
-      return true;
-    }
-    // Abstract parent (Media.publisher): covered under any concrete arm
-    // (`... on Book { publisher }`) counts — avoid re-planning owner nodes for
-    // @provides leaves already on the root fetch.
-    if (typeName) {
-      const t = schema.getType(typeName);
-      if (t && isAbstractType(t)) {
-        return schema.getPossibleTypes(t).some(pt => coveredByType.get(pt.name)?.has(fieldName));
-      }
-    }
-    return false;
-  };
-  const collectCovered = (sels: readonly SelectionNode[], typeCond?: string | null) => {
+  const covered = createFieldCoverage(schema);
+  // The subset a follow-up fetch can read as its key: a field under an alias, or
+  // behind `@skip` / `@include`, is not reliably there under its own name.
+  const usableAsKey = createFieldCoverage(schema);
+  const { names: coveredNames, mark: markCovered, has: isFieldCovered } = covered;
+  const collectCovered = (
+    sels: readonly SelectionNode[],
+    typeCond?: string | null,
+    gated = false,
+  ) => {
     for (const sel of sels) {
+      const selGated = gated || !!sel.directives?.some(isSkipOrIncludeDirective);
       if (sel.kind === Kind.FIELD) {
         markCovered(sel.name.value, typeCond);
+        if (!sel.alias && !selGated) {
+          usableAsKey.mark(sel.name.value, typeCond);
+        }
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-        collectCovered(sel.selectionSet.selections, sel.typeCondition?.name.value ?? typeCond);
+        collectCovered(
+          sel.selectionSet.selections,
+          sel.typeCondition?.name.value ?? typeCond,
+          selGated,
+        );
       }
     }
   };
   for (const p of usedPartitions) {
     collectCovered(p.available);
   }
+  // Response names an injected key must not take, including those of fields that
+  // only other subgraphs have (`{ id: title }`).
+  const rootSelections = selectionSetOf([
+    ...usedPartitions.flatMap(p => p.available),
+    ...(fieldNode.selectionSet?.selections ?? []),
+  ]);
 
   const primary = usedPartitions[0]!.owner;
 
@@ -1499,13 +1495,14 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
         const withDeps = expandFieldDependencies(planCtx, returnType.name, interfaceFields);
         const bridge = withDeps.filter(
           fn =>
-            !isFieldCovered(fn.name.value, returnType.name) &&
+            !usableAsKey.has(fn.name.value, returnType.name) &&
             !interfaceFields.some(m => m.name.value === fn.name.value) &&
             fieldAvailableOnSubschema(primary, returnType.name, fn.name.value),
         );
         for (const b of bridge) {
           markCovered(b.name.value, returnType.name);
-          bridgeFragments.push(b);
+          usableAsKey.mark(b.name.value, returnType.name);
+          bridgeFragments.push(mergeKeyFieldForInjection(b, rootSelections));
         }
       }
 
@@ -1575,7 +1572,9 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
           absMerged!,
           primary,
           returnType.name,
-          coveredNames,
+          usableAsKey.names,
+        ).map(sel =>
+          sel.kind === Kind.FIELD ? mergeKeyFieldForInjection(sel, rootSelections) : sel,
         );
         const withKeys = keySels.length
           ? injectSelectionsIntoRootFetches(rooted, keySels, {
@@ -1612,7 +1611,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
       const bridge = withDeps.filter(
         fn =>
           fn.name.value !== '__typename' &&
-          !isFieldCovered(fn.name.value, concrete.name) &&
+          !usableAsKey.has(fn.name.value, concrete.name) &&
           !missing.some(m => m.name.value === fn.name.value) &&
           fieldAvailableOnSubschema(primary, concrete.name, fn.name.value),
       );
@@ -1625,7 +1624,9 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
             kind: Kind.NAMED_TYPE,
             name: { kind: Kind.NAME, value: concrete.name },
           },
-          selectionSet: selectionSetOf(bridge),
+          selectionSet: selectionSetOf(
+            bridge.map(fn => mergeKeyFieldForInjection(fn, rootSelections)),
+          ),
         });
         // Do not add type-conditioned bridge fields to the shared coveredNames
         // set - Book.dimensions must not suppress Magazine.dimensions.
