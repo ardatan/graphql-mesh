@@ -87,17 +87,20 @@ export function leanMergeEntityIntoParent(
     if (Array.isArray(prior) && Array.isArray(next) && prior.length === next.length) {
       let onlyObjectSlots = true;
       for (let i = 0; i < prior.length; i++) {
-        const a = prior[i];
-        const b = next[i];
-        if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') {
+        // A null item does not stop the merge of the items next to it.
+        if (typeof (prior[i] ?? null) !== 'object' || typeof (next[i] ?? null) !== 'object') {
           onlyObjectSlots = false;
           break;
         }
       }
       if (onlyObjectSlots) {
         for (let i = 0; i < prior.length; i++) {
-          const left = prior[i] as Record<string, any>;
-          const right = next[i] as Record<string, any>;
+          const left = prior[i] as Record<string, any> | null | undefined;
+          const right = next[i] as Record<string, any> | null | undefined;
+          if (left == null || right == null) {
+            prior[i] = left ?? right;
+            continue;
+          }
           const lt = readRuntimeTypename(left);
           const rt = readRuntimeTypename(right);
           if (lt != null && rt != null && lt !== rt) {

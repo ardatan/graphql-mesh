@@ -2217,6 +2217,22 @@ describe('CodeRabbit stitch regressions', () => {
       expect(parent.items[1]).toMatchObject({ __typename: 'Common', c: 2 });
     });
 
+    it('lean wire merges the items of a list that also has null items', async () => {
+      const { leanMergeEntityIntoParent } = await import('../../src/backbone/execute/leanWire.js');
+      const parent = { reviews: [{ id: '1', text: 'one' }, null, null, { id: '4', text: 'four' }] };
+      leanMergeEntityIntoParent(
+        parent,
+        { reviews: [{ id: '1', item: 'a' }, null, { id: '3', item: 'c' }, null] },
+        { name: 'S' } as any,
+      );
+      expect(parent.reviews).toMatchObject([
+        { id: '1', text: 'one', item: 'a' },
+        null,
+        { id: '3', item: 'c' },
+        { id: '4', text: 'four' },
+      ]);
+    });
+
     it('leanSkipHashRemember skips non-forced hash remember', async () => {
       const { rememberEntityForReuse, createEntityReuseStore } =
         await import('../../src/backbone/execute/entityReuse.js');
