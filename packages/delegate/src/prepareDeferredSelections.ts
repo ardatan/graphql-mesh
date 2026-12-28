@@ -253,14 +253,16 @@ export function prepareDeferredSelections(
       deferred.push({ field, types });
     });
 
+    const resolveLocally =
+      !forwardDefer && facts.hasImmediateData && canResolveLocally(type, deferred);
     const result: SelectionNode[] = [];
     for (const objectType of getObjectTypes(type)) {
-      const dependencies = getObjectDependencies(objectType, deferred, facts);
+      const dependencies = getObjectDependencies(objectType, deferred, facts, resolveLocally);
       if (!dependencies) {
-        if (forwardDefer) {
+        if (forwardDefer || resolveLocally) {
           continue;
         }
-        return facts.hasImmediateData && canResolveLocally(type, deferred) ? [] : undefined;
+        return undefined;
       }
       if (!dependencies.length) {
         continue;
@@ -310,11 +312,15 @@ export function prepareDeferredSelections(
     });
   }
 
-  /** Returns `undefined` when the gateway cannot load the deferred fields of this type later. */
+  /**
+   * Returns `undefined` when the gateway cannot load the deferred fields of this type later. With
+   * `resolveLocally`, only the fields of other subschemas need a key.
+   */
   function getObjectDependencies(
     objectType: GraphQLObjectType,
     deferred: ConditionedField[],
     facts: ObjectFacts,
+    resolveLocally: boolean,
   ): SelectionNode[] | undefined {
     const ownFields = objectType.getFields();
     const dependencies = new Set<SelectionNode>();
@@ -353,10 +359,10 @@ export function prepareDeferredSelections(
 
     if (needsSourceKey && !forwardDefer) {
       const keys = getKeySelectionSets(objectType.name);
-      if (!keys) {
+      if (!keys && !resolveLocally) {
         return undefined;
       }
-      if (!keys.some(key => key.selections.every(isSelected))) {
+      if (keys && !keys.some(key => key.selections.every(isSelected))) {
         for (const key of keys) {
           for (const node of key.selections) {
             dependencies.add(node);
