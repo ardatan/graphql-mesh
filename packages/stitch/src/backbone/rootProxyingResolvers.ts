@@ -19,9 +19,15 @@ import {
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
 } from '@graphql-tools/delegate';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
-import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
+import {
+  memoize2,
+  relocatedError,
+  type ExecutionRequest,
+  type ExecutionResult,
+} from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
+import { locateUnlocatedErrors } from './execute/unlocatedErrors.js';
 import { executor } from './executor.js';
 import { EMPTY_FRAGMENTS } from './types.js';
 
@@ -127,13 +133,30 @@ function pushUnpathedError(target: object, error: GraphQLError): void {
 }
 
 /**
+ * Put an error into a null list item so that completion reports it. An item that
+ * is shared by several response paths takes the error without a path, and
+ * graphql-js then adds the path of each position.
+ */
+function setListItemError(list: any[], index: number, error: GraphQLError, depth: number): void {
+  const current = list[index];
+  if (current == null) {
+    list[index] = error;
+    return;
+  }
+  const samePosition = error.path!.slice(0, depth).every((key, i) => key === current.path?.[i]);
+  if (!samePosition) {
+    list[index] = relocatedError(error, undefined as any);
+  }
+}
+
+/**
  * Stamp plan errors onto the object that owns each null leaf.
  * Deep paths (`propertyById.bookings.0.error`) must land on the booking
  * object — stamping everything on the root makes `reportUnpathedErrorsViaNull`
  * only fire for root-level null leaves (Property.error), never Booking.error.
  */
 function stampFieldErrorsOnTree(
-  value: Record<string, any>,
+  value: object,
   responseKey: string | number,
   errors: readonly GraphQLError[],
 ): void {
@@ -146,27 +169,28 @@ function stampFieldErrorsOnTree(
       pushUnpathedError(value, error);
       continue;
     }
-    // path: [responseKey] → whole-field; [responseKey, leaf] → root object;
-    // [responseKey, …, parent, leaf] → navigate to parent object.
-    if (path.length <= 2) {
-      pushUnpathedError(value, error);
-      continue;
-    }
     // Walk to the object that owns the failed leaf. If a non-null child already
     // nulled its parent (`owner` after `email`), stamp the nearest surviving
     // ancestor so resolving that null parent reports the original error.
     let target: any = value;
-    for (let i = 1; i < path.length - 1; i++) {
-      const next = target?.[path[i] as string | number];
-      if (next == null || typeof next !== 'object') {
+    let reported = false;
+    for (let i = 1; i < path.length; i++) {
+      const key = path[i]!;
+      const next = target[key];
+      if (Array.isArray(target) && typeof key === 'number' && key < target.length) {
+        if (next == null || next instanceof Error) {
+          setListItemError(target, key, error, i + 1);
+          reported = true;
+          break;
+        }
+      }
+      if (i === path.length - 1 || next == null || typeof next !== 'object') {
         break;
       }
       target = next;
     }
-    if (target != null && typeof target === 'object') {
+    if (!reported) {
       pushUnpathedError(target, error);
-    } else {
-      pushUnpathedError(value, error);
     }
   }
 }
@@ -210,55 +234,7 @@ function applyBackboneResult(
     throw new AggregateError(fieldErrors, fieldErrors.map(e => e.message).join(',\n'));
   }
   if (fieldErrors.length && value != null && typeof value === 'object') {
-    if (Array.isArray(value)) {
-      // List-valued roots: whole-root → array; whole-item / field-in-item → item.
-      for (const error of fieldErrors) {
-        if (error.extensions?.[CRITICAL_ERROR]) {
-          continue;
-        }
-        const path = error.path;
-        if (!path?.length || path[0] !== responseKey || path.length === 1) {
-          pushUnpathedError(value, error);
-          continue;
-        }
-        // Failed list slot (`['items', 0]` or nested `['items', 0, 1]` → null):
-        // put the Error in that numeric slot so completion reports it (siblings stay).
-        const lastSeg = path[path.length - 1];
-        if (typeof lastSeg === 'number') {
-          let parentArr: any = value;
-          let ok = true;
-          for (let i = 1; i < path.length - 1; i++) {
-            parentArr = parentArr?.[path[i] as string | number];
-            if (parentArr == null) {
-              ok = false;
-              break;
-            }
-          }
-          if (ok && Array.isArray(parentArr) && parentArr[lastSeg] == null) {
-            parentArr[lastSeg] = error;
-            continue;
-          }
-        }
-        let target: any = value;
-        // Walk to parent of the leaf for object-field errors inside list items.
-        // Stop at the nearest surviving ancestor when a parent is already null.
-        const last = path.length - 1;
-        for (let i = 1; i < last; i++) {
-          const next = target?.[path[i] as string | number];
-          if (next == null || typeof next !== 'object') {
-            break;
-          }
-          target = next;
-        }
-        if (target != null && typeof target === 'object') {
-          pushUnpathedError(target, error);
-        } else {
-          pushUnpathedError(value, error);
-        }
-      }
-    } else {
-      stampFieldErrorsOnTree(value, responseKey, fieldErrors);
-    }
+    stampFieldErrorsOnTree(value, responseKey, fieldErrors);
   }
   return value;
 }
@@ -415,10 +391,11 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
           pending = handleMaybePromise(
             () => executor(request),
             result => {
+              const located = locateUnlocatedErrors(result as ExecutionResult);
               if (cacheKey) {
-                planResultByExecution.set(cacheKey, result);
+                planResultByExecution.set(cacheKey, located);
               }
-              return result;
+              return located;
             },
           );
           if (cacheKey) {

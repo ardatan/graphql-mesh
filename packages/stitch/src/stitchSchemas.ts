@@ -537,6 +537,16 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           // Missing key: rethrow unpathed subgraph errors (shared-root non-null).
           // Otherwise fall through so subscription / local resolvers still run.
           const unpathed = getUnpathedErrors(parent);
+          const reported = resolveExternalValue(
+            null,
+            unpathed,
+            getSubschema(parent, responseKey),
+            context,
+            info,
+          );
+          if (reported != null) {
+            return reported;
+          }
           const match = unpathed.find(error => {
             const path = error.path;
             if (!path?.length) {

@@ -1,6 +1,16 @@
-import { buildSchema, graphql, GraphQLError, GraphQLScalarType, parse } from 'graphql';
+import {
+  buildSchema,
+  execute,
+  graphql,
+  GraphQLError,
+  GraphQLScalarType,
+  parse,
+  type GraphQLSchema,
+} from 'graphql';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
+import { federationToStitchingSDL, stitchingDirectives } from '@graphql-tools/stitching-directives';
 import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
 import { fakeRejectPromise } from '@whatwg-node/promise-helpers';
 
@@ -779,5 +789,350 @@ describe('stitch 12 preserves subschema error identity', () => {
       ['order', 'customer', 'invoice'],
       { order: { customer: { invoice: null } } },
     );
+  });
+});
+
+describe('errors of entity fetches keep their message, extensions and client path', () => {
+  type Ref = { __typename: string; id: string };
+  type Failure = 'none' | 'pathless' | 'nullData' | 'reject';
+
+  /** `Type.field.id`, or `Type.id` for a whole entity. */
+  let failing: string[] = [];
+  let failure: Failure = 'none';
+  let requests = 0;
+  beforeEach(() => {
+    failing = [];
+    failure = 'none';
+    requests = 0;
+  });
+
+  const user = (id: string): Ref => ({ __typename: 'User', id });
+  const product = (id: string): Ref => ({ __typename: 'Product', id });
+  const fail = (name: string) => new GraphQLError(name, { extensions: { code: 'FAILED' } });
+  const field = (typeAndField: string, value: unknown) => (ref: Ref) => {
+    if (failing.includes(`${typeAndField}.${ref.id}`)) {
+      throw fail(`${typeAndField}.${ref.id}`);
+    }
+    return value;
+  };
+  const entity = (ref: Ref) => {
+    const name = `${ref.__typename}.${ref.id}`;
+    return failing.includes(name) ? fail(name) : ref;
+  };
+  const resolveType = { __resolveType: (ref: Ref) => ref.__typename };
+
+  const catalog = makeExecutableSchema({
+    typeDefs: federationToStitchingSDL(/* GraphQL */ `
+      interface Node {
+        id: ID!
+      }
+      type User implements Node @key(fields: "id") {
+        id: ID!
+      }
+      type Product implements Node @key(fields: "id") {
+        id: ID!
+        owner: User
+      }
+      type Query {
+        user: User
+        users: [User]
+        product: Product
+        nodes: [Node]
+      }
+    `),
+    resolvers: {
+      Node: resolveType,
+      _Entity: resolveType,
+      Product: { owner: () => user('1') },
+      Query: {
+        user: () => user('1'),
+        users: () => [user('1'), user('2')],
+        product: () => product('1'),
+        nodes: () => [user('2'), product('2')],
+      },
+    },
+  });
+
+  const scoreFields = /* GraphQL */ `
+    type Badge {
+      label: String
+      code: String!
+    }
+    type Query {
+      ping: String
+    }
+  `;
+  const scoreResolvers = {
+    User: {
+      score: field('User.score', 10),
+      strict: field('User.strict', 11),
+      badge: ({ id }: Ref) => ({ id }),
+      badges: (ref: Ref) => [{ id: `${ref.id}a` }, { id: `${ref.id}b` }],
+    },
+    Product: { rank: field('Product.rank', 20) },
+    Badge: { label: field('Badge.label', 'gold'), code: field('Badge.code', 'g') },
+  };
+  const userFields = 'id: ID! score: Int strict: Int! badge: Badge! badges: [Badge]';
+  const productFields = 'id: ID! rank: Int';
+
+  const federated = makeExecutableSchema({
+    typeDefs: federationToStitchingSDL(`
+      type User @key(fields: "id") { ${userFields} }
+      type Product @key(fields: "id") { ${productFields} }
+      ${scoreFields}
+    `),
+    resolvers: {
+      ...scoreResolvers,
+      _Entity: resolveType,
+      Query: {
+        _entities: (_: unknown, args: { representations: Ref[] }) =>
+          args.representations.map(entity),
+      },
+    },
+  });
+  const mergeFields = makeExecutableSchema({
+    typeDefs: `
+      type User { ${userFields} }
+      type Product { ${productFields} }
+      ${scoreFields}
+      extend type Query {
+        usersByIds(ids: [ID!]!): [User]!
+        productsByIds(ids: [ID!]!): [Product]!
+      }
+    `,
+    resolvers: {
+      ...scoreResolvers,
+      Query: {
+        usersByIds: (_: unknown, { ids }: { ids: string[] }) => ids.map(id => entity(user(id))),
+        productsByIds: (_: unknown, { ids }: { ids: string[] }) =>
+          ids.map(id => entity(product(id))),
+      },
+    },
+  });
+
+  function withFailures(schema: GraphQLSchema): { schema: GraphQLSchema; executor: Executor } {
+    const executor = createDefaultExecutor(schema);
+    return {
+      schema,
+      async executor(request) {
+        requests++;
+        if (failure === 'reject') {
+          throw new Error('subgraph down');
+        }
+        if (failure === 'nullData') {
+          return { data: null, errors: [fail('denied')] } as any;
+        }
+        const result = (await executor(request)) as ExecutionResult;
+        if (failure === 'pathless' && result.errors) {
+          return {
+            ...result,
+            errors: result.errors.map(
+              ({ message, extensions }) => new GraphQLError(message, { extensions }),
+            ),
+          } as any;
+        }
+        return result;
+      },
+    };
+  }
+
+  const byIds = (fieldName: string) => ({
+    selectionSet: '{ id }',
+    fieldName,
+    key: ({ id }: { id: string }) => id,
+    argsFromKeys: (ids: readonly string[]) => ({ ids }),
+  });
+  const { stitchingDirectivesTransformer } = stitchingDirectives();
+  const stitchWith = (scores: any) =>
+    stitchSchemas({
+      subschemaConfigTransforms: [stitchingDirectivesTransformer],
+      subschemas: [{ schema: catalog, executor: createDefaultExecutor(catalog) }, scores],
+    });
+  const schemas = {
+    _entities: stitchWith(withFailures(federated)),
+    'merge fields': stitchWith({
+      ...withFailures(mergeFields),
+      merge: { User: byIds('usersByIds'), Product: byIds('productsByIds') },
+    }),
+  };
+
+  async function run(schema: GraphQLSchema, source: string, direct: boolean) {
+    const document = parse(source);
+    requests = 0;
+    const result = (await (direct
+      ? getBackboneExecutorBySchema(schema)({ document, variables: {}, context: {} } as any)
+      : execute({ schema, document, contextValue: {} }))) as ExecutionResult;
+    return {
+      data: JSON.parse(JSON.stringify(result.data)),
+      errors: (result.errors ?? [])
+        .map(({ message, path, extensions }) => ({
+          message,
+          path: path?.join('.'),
+          code: extensions?.['code'],
+        }))
+        .sort((a, b) => `${a.path}`.localeCompare(`${b.path}`)),
+      requests,
+    };
+  }
+
+  const failed = (message: string, ...paths: string[]) =>
+    paths.map(path => ({ message, path, code: 'FAILED' }));
+
+  type Case = {
+    name: string;
+    source: string;
+    failing: string[];
+    data: unknown;
+    errors: ReturnType<typeof failed>;
+  };
+  const cases: Case[] = [
+    {
+      name: 'nullable field, merged fetch',
+      source: '{ user { score } product { rank } }',
+      failing: ['User.score.1'],
+      data: { user: { score: null }, product: { rank: 20 } },
+      errors: failed('User.score.1', 'user.score'),
+    },
+    {
+      name: 'nullable field, single fetch',
+      source: '{ user { score } }',
+      failing: ['User.score.1'],
+      data: { user: { score: null } },
+      errors: failed('User.score.1', 'user.score'),
+    },
+    {
+      name: 'non-null field, merged fetch',
+      source: '{ user { strict } product { rank } }',
+      failing: ['User.strict.1'],
+      data: { user: null, product: { rank: 20 } },
+      errors: failed('User.strict.1', 'user.strict'),
+    },
+    {
+      name: 'non-null field, single fetch',
+      source: '{ user { strict } }',
+      failing: ['User.strict.1'],
+      data: { user: null },
+      errors: failed('User.strict.1', 'user.strict'),
+    },
+    {
+      name: 'non-null field below a non-null object, merged fetch',
+      source: '{ users { badge { code } } product { rank } }',
+      failing: ['Badge.code.2'],
+      data: { users: [{ badge: { code: 'g' } }, null], product: { rank: 20 } },
+      errors: failed('Badge.code.2', 'users.1.badge.code'),
+    },
+    {
+      name: 'non-null field below a non-null object, single fetch',
+      source: '{ users { badge { code } } }',
+      failing: ['Badge.code.2'],
+      data: { users: [{ badge: { code: 'g' } }, null] },
+      errors: failed('Badge.code.2', 'users.1.badge.code'),
+    },
+    {
+      name: 'every member fails',
+      source: '{ user { score } product { rank } }',
+      failing: ['User.score.1', 'Product.rank.1'],
+      data: { user: { score: null }, product: { rank: null } },
+      errors: [
+        ...failed('Product.rank.1', 'product.rank'),
+        ...failed('User.score.1', 'user.score'),
+      ],
+    },
+    {
+      name: 'list of entities',
+      source: '{ users { score } product { rank } }',
+      failing: ['User.score.2'],
+      data: { users: [{ score: 10 }, { score: null }], product: { rank: 20 } },
+      errors: failed('User.score.2', 'users.1.score'),
+    },
+    {
+      name: 'list inside an entity',
+      source: '{ user { badges { label } } product { rank } }',
+      failing: ['Badge.label.1b'],
+      data: { user: { badges: [{ label: 'gold' }, { label: null }] }, product: { rank: 20 } },
+      errors: failed('Badge.label.1b', 'user.badges.1.label'),
+    },
+    {
+      name: 'one entity at several paths',
+      source: '{ user { score } product { rank owner { score } } }',
+      failing: ['User.score.1'],
+      data: { user: { score: null }, product: { rank: 20, owner: { score: null } } },
+      errors: failed('User.score.1', 'product.owner.score', 'user.score'),
+    },
+    {
+      name: 'aliases',
+      source: '{ me: user { points: score } item: product { rank } }',
+      failing: ['User.score.1'],
+      data: { me: { points: null }, item: { rank: 20 } },
+      errors: failed('User.score.1', 'me.points'),
+    },
+    {
+      name: 'abstract type',
+      source: '{ nodes { ... on User { score } ... on Product { rank } } }',
+      failing: ['Product.rank.2'],
+      data: { nodes: [{ score: 10 }, { rank: null }] },
+      errors: failed('Product.rank.2', 'nodes.1.rank'),
+    },
+    {
+      name: 'whole entity',
+      source: '{ user { score } product { rank } }',
+      failing: ['User.1'],
+      data: { user: { score: null }, product: { rank: 20 } },
+      errors: failed('User.1', 'user.score'),
+    },
+  ];
+
+  describe.each(Object.entries(schemas))('%s', (_, schema) => {
+    describe.each([
+      { route: 'execute', direct: false },
+      { route: 'direct executor', direct: true },
+    ])('$route', ({ direct }) => {
+      // The direct executor merges fetches of `_entities` only.
+      const merges = !direct || schema === schemas._entities;
+
+      it.each(cases.filter(({ source }) => merges || !source.includes('rank')))(
+        '$name',
+        async ({ source, failing: names, data, errors }) => {
+          const healthy = await run(schema, source, direct);
+          expect(healthy.errors).toEqual([]);
+          failing = names;
+          const result = await run(schema, source, direct);
+          expect(result.data).toEqual(data);
+          expect(result.errors).toEqual(errors);
+          expect(result.requests).toBe(healthy.requests);
+        },
+      );
+
+      it('rejected request', async () => {
+        failure = 'reject';
+        const source = merges ? '{ user { score } product { rank } }' : '{ user { score } }';
+        const result = await run(schema, source, direct);
+        const paths = merges ? ['product.rank', 'user.score'] : ['user.score'];
+        expect(result.data).toMatchObject({ user: { score: null } });
+        expect(result.errors).toEqual(
+          paths.map(path => ({ message: 'subgraph down', path, code: undefined })),
+        );
+      });
+    });
+
+    it('execute gives an error without a path to the null field it caused', async () => {
+      failing = ['User.score.1'];
+      failure = 'pathless';
+      const source = '{ user { score } product { rank } }';
+      const result = await run(schema, source, false);
+      expect(result.data).toEqual({ user: { score: null }, product: { rank: 20 } });
+      expect(result.errors).toEqual(failed('User.score.1', 'user.score'));
+    });
+
+    it('execute reports the error of a response without data', async () => {
+      failure = 'nullData';
+      const result = await run(schema, '{ user { score } product { rank } }', false);
+      expect(result.data).toEqual({ user: { score: null }, product: { rank: null } });
+      expect(result.errors.length).toBeGreaterThan(0);
+      for (const error of result.errors) {
+        expect(error).toMatchObject({ message: 'denied', code: 'FAILED' });
+        expect(['user.score', 'product.rank']).toContain(error.path);
+      }
+    });
   });
 });

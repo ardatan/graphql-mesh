@@ -213,14 +213,35 @@ export function liftEmbeddedFieldErrors(
   path: Array<string | number>,
   errors: Error[],
   seen: WeakSet<object> = new WeakSet(),
+  /** Errors already lifted from an object, for its other response paths. */
+  liftedByObject: Map<object, { errors: Error[]; depth: number }> = new Map(),
 ): void {
   if (value == null || typeof value !== 'object' || value instanceof Error) {
     return;
   }
   if (seen.has(value)) {
+    const lifted = liftedByObject.get(value);
+    for (const error of lifted?.errors ?? []) {
+      const suffix = (error as GraphQLError).path!.slice(lifted!.depth);
+      errors.push(errorFromEmbeddedLeaf(error, [...path, ...suffix]));
+    }
     return;
   }
   seen.add(value);
+  const firstError = errors.length;
+  liftFromChildren(value, path, errors, seen, liftedByObject);
+  if (errors.length > firstError) {
+    liftedByObject.set(value, { errors: errors.slice(firstError), depth: path.length });
+  }
+}
+
+function liftFromChildren(
+  value: any,
+  path: Array<string | number>,
+  errors: Error[],
+  seen: WeakSet<object>,
+  liftedByObject: Map<object, { errors: Error[]; depth: number }>,
+): void {
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const child = value[i];
@@ -228,7 +249,7 @@ export function liftEmbeddedFieldErrors(
         errors.push(errorFromEmbeddedLeaf(child, [...path, i] as Array<string | number>));
         value[i] = null;
       } else {
-        liftEmbeddedFieldErrors(child, [...path, i] as Array<string | number>, errors, seen);
+        liftEmbeddedFieldErrors(child, [...path, i], errors, seen, liftedByObject);
       }
     }
     return;
@@ -240,7 +261,7 @@ export function liftEmbeddedFieldErrors(
       errors.push(errorFromEmbeddedLeaf(child, childPath));
       value[key] = null;
     } else {
-      liftEmbeddedFieldErrors(child, childPath, errors, seen);
+      liftEmbeddedFieldErrors(child, childPath, errors, seen, liftedByObject);
     }
   }
 }
@@ -515,6 +536,38 @@ export function pushMergeFailureErrors(
       extensions,
     }),
   );
+}
+
+/**
+ * {@link pushMergeFailureErrors} for the result of a merge resolver. A failed
+ * entity can carry several subgraph errors in one `AggregateError`, and each
+ * error can name the field that it belongs to.
+ */
+export function pushMergeResolverErrors(
+  ctx: BackboneExecutionContext,
+  err: unknown,
+  flattenPath: PathSegment[],
+  selectionSet: SelectionSetNode,
+  runtimeTypeName?: string,
+  leafSelection?: readonly StitchLeafKeyNode[],
+): void {
+  const errors: unknown[] = err instanceof AggregateError ? err.errors : [err];
+  const leaves = leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName);
+  for (const error of errors) {
+    // `relocatedError` and `batchDelegateToSchema` keep the longer path of the
+    // subgraph error on the original error.
+    let source: any = error;
+    while (source != null && !leaves.includes(source.path?.[1])) {
+      source = source.originalError;
+    }
+    if (source != null) {
+      ctx.errors.push(
+        relocatedError(error as GraphQLError, [...flattenPath, ...source.path.slice(1)]),
+      );
+    } else {
+      pushMergeFailureErrors(ctx, error, flattenPath, selectionSet, runtimeTypeName, leafSelection);
+    }
+  }
 }
 
 export function formatSubschemaLabel(subschema: Subschema | undefined, fallback: string): string {

@@ -71,12 +71,13 @@ import {
   harvestEmbeddedErrors,
   locateRootFieldErrors,
   maybeAbortMutationAfterNullifiedRoot,
-  pushMergeFailureErrors,
+  pushMergeResolverErrors,
   responsePathFromSegments,
 } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { defineDataProperty } from './hydrateEventPayload.js';
 import { parentMatchesIslandType } from './islandNode.js';
+import { leafKeysFromSelection } from './leafKeys.js';
 import {
   annotateValue,
   mergeEntityIntoParent,
@@ -96,6 +97,7 @@ import {
 import { stampStitchTypenamesFromInjects as stampStitchTypenamesFromInjectsImport } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
+import { pushUnlocatedEntityErrors } from './unlocatedErrors.js';
 import {
   ensureUsedVariableValues,
   isLeafOutputType,
@@ -1249,7 +1251,7 @@ export function executeFetchNode(
           // Stamp per requested leaf at every grouped gateway path.
           for (const { gatewayPath, parent: p } of siblings) {
             const parentTypeName = p?.__typename;
-            pushMergeFailureErrors(
+            pushMergeResolverErrors(
               ctx,
               resolverResult,
               gatewayPath,
@@ -1261,6 +1263,14 @@ export function executeFetchNode(
           return;
         }
         const entity = resolverResult as Record<string, any>;
+        pushUnlocatedEntityErrors(ctx, entity, () =>
+          siblings.flatMap(({ gatewayPath, parent: p }) =>
+            leafKeysFromSelection(node.leafKeySelection, ctx.schema, p?.__typename).map(leaf => [
+              ...gatewayPath,
+              leaf,
+            ]),
+          ),
+        );
         const mergedParents: Array<Record<string, any>> = [];
         for (const { parent: p } of siblings) {
           mergeEntityIntoParent(
@@ -1292,7 +1302,7 @@ export function executeFetchNode(
         // instead of failing the whole plan (microservice-down parity).
         for (const { gatewayPath, parent: p } of siblings) {
           const parentTypeName = p?.__typename;
-          pushMergeFailureErrors(
+          pushMergeResolverErrors(
             ctx,
             err,
             gatewayPath,
