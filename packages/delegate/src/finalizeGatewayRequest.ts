@@ -551,6 +551,7 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
   fragments: Map<string, FragmentDefinitionNode>;
 } {
   const selectionSetsByPath = new Map<string, SelectionSetNode>();
+  const selectionSetsByNamePath = new Map<string, SelectionSetNode>();
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const def of document.definitions) {
     if (def.kind === Kind.FRAGMENT_DEFINITION) {
@@ -604,15 +605,26 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
       enter(node) {
         pathStack.push(node.alias?.value ?? node.name.value);
         if (node.selectionSet) {
-          selectionSetsByPath.set(pathStack.join('>'), node.selectionSet);
+          const path = pathStack.join('>');
+          const sameField = selectionSetsByPath.get(path);
+          // GraphQL merges a field that is selected twice, so keep both selections.
+          selectionSetsByPath.set(
+            path,
+            sameField
+              ? {
+                  kind: Kind.SELECTION_SET,
+                  selections: [...sameField.selections, ...node.selectionSet.selections],
+                }
+              : node.selectionSet,
+          );
           if (node.alias) {
             // Also index the selection set by the response key built from the
             // field name. Some downstream transforms (e.g. the nullable/non
             // nullable alias handling) inject synthetic aliases that the
             // visit-time path stack would fail to find otherwise.
             const namePath = [...pathStack.slice(0, -1), node.name.value].join('>');
-            if (!selectionSetsByPath.has(namePath)) {
-              selectionSetsByPath.set(namePath, node.selectionSet);
+            if (!selectionSetsByNamePath.has(namePath)) {
+              selectionSetsByNamePath.set(namePath, node.selectionSet);
             }
           }
         }
@@ -622,6 +634,11 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
       },
     },
   });
+  for (const [namePath, selectionSet] of selectionSetsByNamePath) {
+    if (!selectionSetsByPath.has(namePath)) {
+      selectionSetsByPath.set(namePath, selectionSet);
+    }
+  }
   return { selectionSetsByPath, fragments };
 }
 
