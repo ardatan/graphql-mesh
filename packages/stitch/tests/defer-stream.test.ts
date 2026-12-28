@@ -720,6 +720,7 @@ describe('Defer/Stream within stitching', () => {
         type Part {
           id: ID!
           price: Int
+          stock: Int
         }
         type Maker {
           id: ID!
@@ -730,6 +731,11 @@ describe('Defer/Stream within stitching', () => {
         Query: {
           pricesByIds: (_root, { ids }) => ids.map((id: string) => ({ id, price: +id * 10 })),
           makersByIds: (_root, { ids }) => ids.map((id: string) => ({ id, title: `Title ${id}` })),
+        },
+        Part: {
+          stock: () => {
+            throw new Error('no stock');
+          },
         },
       },
     });
@@ -779,7 +785,7 @@ describe('Defer/Stream within stitching', () => {
       }
       const first = _.cloneDeep(values[0]!);
       const { data, errors } = mergeIncrementalResults(values);
-      return { first, data, messages: errors?.map(error => error.message) };
+      return { first, data, errors, messages: errors?.map(error => error.message) };
     }
 
     const ownFieldQueries = {
@@ -862,6 +868,19 @@ describe('Defer/Stream within stitching', () => {
       const { first } = await execute(schema, '{ store { ... @defer { city } } }');
       expect(first).toEqual({ data: { store: {} }, hasNext: true });
       expect(requests).toEqual(['{ store { ... { city } } }']);
+    });
+
+    it.each([
+      ['the same subgraph', '{ part { id ... @defer { boom } } }', 'boom', 'boom'],
+      ['another subgraph', '{ part { id ... @defer { stock } } }', 'no stock', 'stock'],
+    ])('reports errors of fields from %s at their path', async (_name, query, message, field) => {
+      for (const batch of [true, false]) {
+        const { schema } = createGateway({ batch });
+        const { errors } = await execute(schema, query);
+        expect(errors?.map(error => ({ message: error.message, path: error.path }))).toEqual([
+          { message, path: ['part', field] },
+        ]);
+      }
     });
 
     it('does not change requests that already have the key', async () => {
