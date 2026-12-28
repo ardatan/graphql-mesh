@@ -698,3 +698,121 @@ describe('Defer/Stream within stitching', () => {
     });
   });
 });
+
+describe('Aliases that take the name of a merge key', () => {
+  const parts = [{ num: 'p1' }, { num: 'p2' }];
+  const store = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        part: Part
+        parts: [Part!]!
+      }
+      type Subscription {
+        partTouched: Part
+      }
+      type Part {
+        num: ID!
+        label: String
+      }
+    `,
+    resolvers: {
+      Query: { part: () => parts[0], parts: () => parts },
+      Subscription: {
+        partTouched: {
+          async *subscribe() {
+            yield* parts.map(partTouched => ({ partTouched }));
+          },
+        },
+      },
+      Part: { label: ({ num }) => `Label ${num}` },
+    },
+  });
+  const catalog = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        partByNum(num: ID!): Part
+        partsByNum(nums: [ID!]!): [Part]!
+      }
+      type Part {
+        num: ID!
+        name: String
+        cost: String
+      }
+    `,
+    resolvers: {
+      Query: {
+        partByNum: (_, { num }) => ({ num }),
+        partsByNum: (_, { nums }) => nums.map((num: string) => ({ num })),
+      },
+      Part: { name: ({ num }) => `Name ${num}`, cost: ({ num }) => `Cost ${num}` },
+    },
+  });
+
+  describe.each([
+    ['one by one', { fieldName: 'partByNum', args: ({ num }: any) => ({ num }) }],
+    [
+      'in batches',
+      {
+        fieldName: 'partsByNum',
+        key: ({ num }: any) => num,
+        argsFromKeys: (nums: readonly string[]) => ({ nums }),
+      },
+    ],
+  ])('merged %s', (_, merge) => {
+    const schema = stitchSchemas({
+      subschemas: [
+        store,
+        { schema: catalog, merge: { Part: { selectionSet: '{ num }', ...merge } } },
+      ],
+    });
+    async function run(query: string) {
+      const result = await normalizedExecutor({ schema, document: parse(query) });
+      if (!isAsyncIterable(result)) {
+        throw new Error(`Expected several results, got ${inspect(result)}`);
+      }
+      const values: ExecutionResult[] = [];
+      for await (const value of result) {
+        values.push(value as ExecutionResult);
+      }
+      return values;
+    }
+
+    it('returns the client field in subscriptions', async () => {
+      expect(await run('subscription { partTouched { num: label name } }')).toEqual([
+        { data: { partTouched: { num: 'Label p1', name: 'Name p1' } } },
+        { data: { partTouched: { num: 'Label p2', name: 'Name p2' } } },
+      ]);
+    });
+
+    it('returns the client field next to deferred fields', async () => {
+      expect(
+        mergeIncrementalResults(await run('{ part { num: label name ... @defer { cost } } }')),
+      ).toEqual({ data: { part: { num: 'Label p1', name: 'Name p1', cost: 'Cost p1' } } });
+    });
+
+    it('returns the client field of streamed items', async () => {
+      expect(
+        mergeIncrementalResults(
+          await run('{ parts @stream(initialCount: 1) { num: label name } }'),
+        ),
+      ).toEqual({
+        data: {
+          parts: [
+            { num: 'Label p1', name: 'Name p1' },
+            { num: 'Label p2', name: 'Name p2' },
+          ],
+        },
+      });
+    });
+
+    // Operations that run without a context share their loaders.
+    it('returns the client field when an earlier operation stored it elsewhere', async () => {
+      const part = { num: 'Name p1', cost: 'Cost p1' };
+      const selection = 'part { num: name ... @defer { cost } }';
+      expect(mergeIncrementalResults(await run(`{ ${selection} }`))).toEqual({ data: { part } });
+      expect(
+        mergeIncrementalResults(await run(`{ first: part { num: label } ${selection} }`)),
+      ).toEqual({ data: { first: { num: 'Label p1' }, part } });
+    });
+  });
+});

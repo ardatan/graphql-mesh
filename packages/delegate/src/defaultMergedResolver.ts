@@ -13,6 +13,12 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { createDeferredPromise, handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+import {
+  canReadByFieldName,
+  getDelegatedClientKeys,
+  getStoredResponseKey,
+  storedKeyOf,
+} from './clientKeys/delegatedClientKeys.js';
 import { getCoercedVariableValues } from './getCoercedVariableValues.js';
 import { handleOverrideByDelegation } from './handleOverrideByDelegation.js';
 import { getReceiver as getReceiverImport } from './IncrementalReceiver.js';
@@ -148,13 +154,13 @@ export function defaultMergedResolver(
     return null;
   }
 
-  const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
-
   // check to see if parent is not a proxied result, i.e. if parent resolver was manually overwritten
   // See https://github.com/ardatan/graphql-tools/issues/967
   if (!isExternalObject(parent)) {
     return defaultFieldResolver(parent, args, context, info);
   }
+
+  const responseKey = getStoredResponseKey(info);
 
   // Nested @stream under a defer-capable subgraph: yield items as
   // IncrementalReceiver fills list indices (initial payload may only have
@@ -232,7 +238,7 @@ export function defaultMergedResolver(
     // plain resolver data merged into an external object is keyed by the
     // literal field name; when the request aliases the field, resolve it the
     // way graphql-js default resolution would on a plain object
-    if (!isMissingFieldValue(parent, info.fieldName)) {
+    if (canReadByFieldName(info, responseKey) && !isMissingFieldValue(parent, info.fieldName)) {
       return defaultFieldResolver(parent, args, context, info);
     }
     const stitchingInfo = info.schema?.extensions?.stitchingInfo as StitchingInfo;
@@ -348,7 +354,7 @@ function resolveMissingFieldFromSourceSubschema(
   subschema: GraphQLSchema | SubschemaConfig | Subschema,
   mergedTypeInfo?: MergedTypeInfo,
 ) {
-  const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
+  const responseKey = getStoredResponseKey(info);
   const typedSubschema = subschema as Subschema;
   const parentTypeName = parent.__typename || info.parentType.name;
 
@@ -940,9 +946,10 @@ function handleDeferredResolverResult<TContext extends Record<string, any>>(
     const parentTypeName = leftOverParent?.__typename || info.parentType.name;
     const resolvedKeys = new Set<string>();
     const requestedKeys = new Set<string>();
+    const clientKeys = getDelegatedClientKeys(info);
     for (const selection of selectionSet.selections) {
       if (selection.kind === Kind.FIELD) {
-        requestedKeys.add(selection.alias?.value ?? selection.name.value);
+        requestedKeys.add(storedKeyOf(selection, clientKeys));
       }
     }
     for (const [responseKey, deferred] of deferredFields) {

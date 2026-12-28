@@ -976,3 +976,88 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
     });
   });
 });
+
+describe('forwarded @defer with aliases that take the name of a merge key', () => {
+  const store = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        shelf: Shelf
+      }
+      type Shelf {
+        part: Part
+      }
+      type Part {
+        num: ID!
+        label: String
+        retired: String
+      }
+    `,
+    resolvers: {
+      Query: { shelf: () => ({ part: { num: 'p1' } }) },
+      Part: {
+        label: ({ num }) => setTimeout(1, `Label ${num}`),
+        retired: async ({ num }) => {
+          await setTimeout(1);
+          throw new Error(`No retirement data for ${num}`);
+        },
+      },
+    },
+  });
+  const catalog = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        partByNum(num: ID!): Part
+      }
+      type Part {
+        num: ID!
+        name: String
+      }
+    `,
+    resolvers: {
+      Query: { partByNum: (_, { num }) => ({ num, name: `Name ${num}` }) },
+    },
+  });
+  const schema = stitchSchemas({
+    subschemas: [
+      { schema: store, defer: true },
+      {
+        schema: catalog,
+        merge: {
+          Part: { selectionSet: '{ num }', fieldName: 'partByNum', args: ({ num }) => ({ num }) },
+        },
+      },
+    ],
+  });
+
+  async function patchesFor(query: string) {
+    const result = await normalizedExecutor({ schema, document: parse(query) });
+    const patches: any[] = [];
+    for await (const { incremental } of result as AsyncIterable<any>) {
+      patches.push(...(incremental ?? []));
+    }
+    return patches;
+  }
+
+  it('returns the client field from a patch', async () => {
+    expect(
+      await patchesFor('{ shelf { part { name ... @defer { num: label key: num } } } }'),
+    ).toEqual([{ path: ['shelf', 'part'], data: { num: 'Label p1', key: 'p1' } }]);
+  });
+
+  it('returns the client field below a deferred object', async () => {
+    expect(await patchesFor('{ shelf { __typename ... @defer { part { num: label } } } }')).toEqual(
+      [{ path: ['shelf'], data: { part: { num: 'Label p1' } } }],
+    );
+  });
+
+  it('reports an error in a patch under the name the client used', async () => {
+    const [patch, ...others] = await patchesFor(
+      '{ shelf { part { name ... @defer { num: retired } } } }',
+    );
+    expect(others).toEqual([]);
+    expect(patch).toMatchObject({ path: ['shelf', 'part'], data: { num: null } });
+    expect(patch.errors.map(({ message, path }: any) => ({ message, path }))).toEqual([
+      { message: 'No retirement data for p1', path: ['shelf', 'part', 'num'] },
+    ]);
+  });
+});

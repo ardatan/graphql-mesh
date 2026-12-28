@@ -26,3 +26,9 @@ export {
   isolateClientKeys,
   type ClientKeyClashes,
 } from './clientKeys/isolateClientKeys.js';
+export {
+  canReadByFieldName,
+  getStoredKeysCacheKey,
+  getStoredResponseKey,
+  isDelegatedOperation,
+} from './clientKeys/delegatedClientKeys.js';

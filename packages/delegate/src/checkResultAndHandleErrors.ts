@@ -5,6 +5,7 @@ import {
   type GraphQLResolveInfo,
 } from 'graphql';
 import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
+import { getDelegatedClientKeys, toClientError } from './clientKeys/delegatedClientKeys.js';
 import { resolveExternalValue as resolveExternalValueImport } from './resolveExternalValue.js';
 import { type DelegationContext } from './types.js';
 
@@ -28,17 +29,22 @@ export function checkResultAndHandleErrors<TContext extends Record<string, any>>
     skipTypeMerging,
     onLocatedError,
   } = delegationContext;
+  const clientKeys = getDelegatedClientKeys(info);
 
   const { data, unpathedErrors } = mergeDataAndErrors(
     result.data == null ? undefined : result.data[responseKey],
     result.errors == null ? [] : result.errors,
     info != null && info.path ? responsePathAsArray(info.path) : undefined,
-    onLocatedError,
+    clientKeys == null
+      ? onLocatedError
+      : error => toClientError(onLocatedError ? onLocatedError(error) : error, clientKeys),
   );
 
   return resolveExternalValue(
     data,
-    unpathedErrors,
+    clientKeys == null
+      ? unpathedErrors
+      : unpathedErrors.map(error => toClientError(error, clientKeys)),
     subschema,
     context,
     info,
