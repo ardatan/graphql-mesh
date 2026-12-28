@@ -6,40 +6,66 @@ import { entityFetchRequestSelection } from '../../../../src/backbone/preparePla
 const selectionSetOf = (source: string) =>
   (parse(source).definitions[0] as OperationDefinitionNode).selectionSet;
 
-it('keeps a provided field deep below a recursive interface', () => {
-  const schema = buildSchema(/* GraphQL */ `
-    type Query {
-      item: Item
-    }
-    interface Item {
-      next: Item
-      owner: User
-    }
-    type Book implements Item {
-      next: Item
-      owner: User
-    }
-    type Toy implements Item {
-      next: Item
-      owner: User
-    }
-    type User {
-      id: ID!
-    }
-  `);
-  const subschema = { schema } as Subschema;
-  const providesNick = () => ({
-    providedSelectionsByField: new Map([
-      [subschema, { next: selectionSetOf('{ owner { nick } }') }],
-    ]),
-  });
-  // Doubling per level would run out of memory long before this depth.
-  const depth = 30;
-  const selection = `${'{ next '.repeat(depth)} { owner { nick } } ${'}'.repeat(depth)}`;
-  const requested = entityFetchRequestSelection(subschema, selectionSetOf(selection), 'Toy', {
-    schema,
-    fragments: {},
-    stitchingInfo: { mergedTypes: { Book: providesNick(), Toy: providesNick() } },
-  } as unknown as PlanCtx);
-  expect(print(requested)).toContain('nick');
-});
+const depth = 30;
+const nested = (leaves: string) => `${'{ next '.repeat(depth)} ${leaves} ${'}'.repeat(depth)}`;
+
+// Doubling per level would run out of memory long before this depth.
+it.each([
+  {
+    case: 'every type provides the same',
+    provides: { Book: '{ owner { nick } }', Toy: '{ owner { nick } }' },
+    requested: ['nick'],
+  },
+  {
+    case: 'every type also provides something else',
+    provides: {
+      Book: nested('{ owner { nick name } }'),
+      Toy: nested('{ owner { nick email } }'),
+    },
+    requested: ['nick'],
+  },
+])(
+  'filters provided fields deep below a recursive interface when $case',
+  ({ provides, requested }) => {
+    const schema = buildSchema(/* GraphQL */ `
+      type Query {
+        item: Item
+      }
+      interface Item {
+        next: Item
+        owner: User
+      }
+      type Book implements Item {
+        next: Item
+        owner: User
+      }
+      type Toy implements Item {
+        next: Item
+        owner: User
+      }
+      type User {
+        id: ID!
+      }
+    `);
+    const subschema = { schema } as Subschema;
+    const mergedType = (next: string) => ({
+      providedSelectionsByField: new Map([[subschema, { next: selectionSetOf(next) }]]),
+    });
+    // The first `next` is on `Toy` only. What both types provide starts at the second one.
+    const document = print(
+      entityFetchRequestSelection(
+        subschema,
+        selectionSetOf(`{ next { next ${nested('{ owner { nick name email } }')} } }`),
+        'Toy',
+        {
+          schema,
+          fragments: {},
+          stitchingInfo: {
+            mergedTypes: { Book: mergedType(provides.Book), Toy: mergedType(provides.Toy) },
+          },
+        } as unknown as PlanCtx,
+      ),
+    );
+    expect(document.match(/\b(nick|name|email)\b/g)).toEqual(requested);
+  },
+);

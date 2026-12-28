@@ -270,66 +270,111 @@ function providedLeafFilterFor(
   if (!stitchingInfo) {
     return undefined;
   }
-  const providedBelow = (
-    providedSelectionSet: SelectionSetNode | undefined,
-    parentTypeName: string,
-    fieldName: string,
-  ): SelectionSetNode | undefined => {
-    const own =
-      stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
-        fieldName
-      ];
-    const nested = getNestedProvidesSelectionSet(
-      { providedSelectionSet },
-      fieldName,
-      parentTypeName,
-      gatewaySchema,
-    );
-    return own && nested
-      ? { ...own, selections: [...own.selections, ...nested.selections] }
-      : (own ?? nested);
-  };
-  // A field on an interface is requested for all of its types at once, and each
-  // of them can provide something else below it. There is one selection set per
-  // such type, and a leaf counts as provided only when all of them have it.
-  const filterFor = (
-    providedSelectionSets: readonly (SelectionSetNode | undefined)[],
+  const schema = targetSchema(subschema);
+  const known = new Map<string, ProvidedLeafFilter>();
+  const ids = new Map<ProvidedLeafFilter, number>();
+  // Equal filters are one object, and each remembers its answers. The filters
+  // below a recursive interface share most of their parts, so without this the
+  // work doubles with every level of the query.
+  const filterOf = (
+    key: string,
+    has: ProvidedLeafFilter['has'],
+    below: ProvidedLeafFilter['below'],
   ): ProvidedLeafFilter => {
-    const namesByType = new Map<string, Set<string>[]>();
-    return {
-      has: (typeName, fieldName) => {
-        let names = namesByType.get(typeName);
-        if (!names) {
-          names = providedSelectionSets.map(provided =>
-            provided
-              ? fieldNamesFromProvidesSelectionSet(provided, typeName, gatewaySchema)
-              : new Set(),
-          );
-          namesByType.set(typeName, names);
-        }
-        return names.every(provided => provided.has(fieldName));
-      },
-      below: (parentTypeName, fieldName) => {
-        const schema = targetSchema(subschema);
-        const parentType = schema.getType(parentTypeName);
-        const parentTypeNames = isInterfaceType(parentType)
-          ? schema.getPossibleTypes(parentType).map(({ name }) => name)
-          : [parentTypeName];
-        const next = parentTypeNames.flatMap(name =>
-          providedSelectionSets.map(provided => providedBelow(provided, name, fieldName)),
-        );
-        // One type that provides nothing decides for all of them.
-        if (!next.length || !next.every(selectionSet => selectionSet != null)) {
-          return filterFor([undefined]);
-        }
-        // Equal ones add up with each nested field of a recursive interface.
-        return filterFor([
-          ...new Map(next.map(selectionSet => [print(selectionSet), selectionSet])).values(),
-        ]);
-      },
-    };
+    let filter = known.get(key);
+    if (!filter) {
+      filter = { has: memoizeByNames(has), below: memoizeByNames(below) };
+      known.set(key, filter);
+      ids.set(filter, ids.size);
+    }
+    return filter;
   };
-  return filterFor([undefined]);
+  const nothing: ProvidedLeafFilter = { has: () => false, below: () => nothing };
+  const listed = (selectionSet: SelectionSetNode | undefined): ProvidedLeafFilter =>
+    selectionSet
+      ? filterOf(
+          print(selectionSet),
+          (typeName, fieldName) =>
+            fieldNamesFromProvidesSelectionSet(selectionSet, typeName, gatewaySchema).has(
+              fieldName,
+            ),
+          (typeName, fieldName) =>
+            listed(
+              getNestedProvidesSelectionSet(
+                { providedSelectionSet: selectionSet },
+                fieldName,
+                typeName,
+                gatewaySchema,
+              ),
+            ),
+        )
+      : nothing;
+  const combine = (
+    operator: '&' | '|',
+    filters: readonly ProvidedLeafFilter[],
+  ): ProvidedLeafFilter => {
+    const parts = [...new Set(filters)];
+    if (parts.length === 1) {
+      return parts[0]!;
+    }
+    return filterOf(
+      operator + parts.map(part => ids.get(part)).join(operator),
+      (typeName, fieldName) =>
+        operator === '&'
+          ? parts.every(part => part.has(typeName, fieldName))
+          : parts.some(part => part.has(typeName, fieldName)),
+      (typeName, fieldName) =>
+        (operator === '&' ? allOf : anyOf)(parts.map(part => part.below(typeName, fieldName))),
+    );
+  };
+  const allOf = (filters: readonly ProvidedLeafFilter[]) =>
+    !filters.length || filters.includes(nothing) ? nothing : combine('&', filters);
+  const anyOf = (filters: readonly ProvidedLeafFilter[]) => {
+    const some = filters.filter(filter => filter !== nothing);
+    return some.length ? combine('|', some) : nothing;
+  };
+  const selected = (inherited: ProvidedLeafFilter): ProvidedLeafFilter => ({
+    has: inherited.has,
+    below: (parentTypeName, fieldName) => {
+      const parentType = schema.getType(parentTypeName);
+      const parentTypeNames = isInterfaceType(parentType)
+        ? schema.getPossibleTypes(parentType).map(({ name }) => name)
+        : [parentTypeName];
+      // A field on an interface is requested for all of its types at once, and
+      // each of them can provide something else below it. A leaf counts as
+      // provided only when all of them have it.
+      return selected(
+        allOf(
+          parentTypeNames.map(name =>
+            anyOf([
+              listed(
+                stitchingInfo.mergedTypes[name]?.providedSelectionsByField?.get(subschema)?.[
+                  fieldName
+                ],
+              ),
+              inherited.below(name, fieldName),
+            ]),
+          ),
+        ),
+      );
+    },
+  });
+  return selected(nothing);
+}
+
+function memoizeByNames<T>(
+  getValue: (typeName: string, fieldName: string) => T,
+): (typeName: string, fieldName: string) => T {
+  const values = new Map<string, T>();
+  return (typeName, fieldName) => {
+    const key = `${typeName}.${fieldName}`;
+    let value = values.get(key);
+    if (value === undefined) {
+      value = getValue(typeName, fieldName);
+      values.set(key, value);
+    }
+    return value;
+  };
 }
 
 /**
