@@ -20,7 +20,7 @@ import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
 import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
 import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
-import { flattenToFieldNodes } from '../selection/runIfGates.js';
+import { flattenToFieldNodes, unwrapUntypedFragments } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { stripSkipIncludeDeep } from '../selection/skipIncludeDeep.js';
 import { completeSelections, uncoveredSelections } from '../selection/uncoveredSelections.js';
@@ -332,16 +332,13 @@ export function planMergedTypeFollowUps(
           const absKey = nestedKey(namedReturn.name, childPath);
           const interfaceFields: FieldNode[] = [];
           const concreteFragments: SelectionNode[] = [];
-          for (const sel of fieldNode.selectionSet.selections) {
+          for (const sel of unwrapUntypedFragments(fieldNode.selectionSet.selections, fragments)) {
             if (sel.kind === Kind.FIELD) {
               if (sel.name.value !== '__typename') {
                 interfaceFields.push(sel);
               }
             } else if (sel.kind === Kind.INLINE_FRAGMENT) {
               const cond = sel.typeCondition?.name.value;
-              if (!cond) {
-                continue;
-              }
               const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
                 fn => fn.name.value !== '__typename',
               );

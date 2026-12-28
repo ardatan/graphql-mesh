@@ -91,3 +91,42 @@ export function flattenToFieldNodes(
   }
   return fieldNodes;
 }
+
+/**
+ * Replace each inline fragment without a type condition by its selections, which
+ * keep its `@skip` / `@include`. Unlike {@link flattenToFieldNodes}, type
+ * conditions inside it stay.
+ */
+export function unwrapUntypedFragments(
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+): SelectionNode[] {
+  return selections.flatMap(selection => {
+    if (selection.kind !== Kind.INLINE_FRAGMENT || selection.typeCondition) {
+      return [selection];
+    }
+    const inner = unwrapUntypedFragments(selection.selectionSet.selections, fragments);
+    if (!selection.directives?.length) {
+      return inner;
+    }
+    return inner.flatMap((sel): SelectionNode[] => {
+      if (sel.kind === Kind.FIELD) {
+        return stampSkipIncludeOntoFields([sel], selection.directives);
+      }
+      const typed = sel.kind === Kind.FRAGMENT_SPREAD ? fragments[sel.name.value] : sel;
+      return typed
+        ? [
+            {
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: typed.typeCondition,
+              directives: sel.directives,
+              selectionSet: {
+                kind: Kind.SELECTION_SET,
+                selections: [{ ...selection, selectionSet: typed.selectionSet }],
+              },
+            },
+          ]
+        : [];
+    });
+  });
+}
