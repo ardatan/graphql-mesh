@@ -8,8 +8,8 @@ the client also selected the key. The key was also missing when the client selec
 on a root field, as in `{ items { key: id title } }`, or behind `@skip` or `@include`.
 
 When several selected fields need different parts of the same object through `@requires`, such as
-`maker { name }` and `maker { code }`, Mesh now asks for all parts together. Before, it sent one more
-request to the same subgraph.
+`maker { name }` and `maker { code }`, Stitching now asks for all parts together. Before, it sent one
+more request to the same subgraph.
 
 Requests no longer repeat `@include` or `@skip` in one place, which is not valid GraphQL. It happened
 for a field with a condition inside a fragment with the same kind of condition, as in
