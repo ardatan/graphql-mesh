@@ -1,5 +1,9 @@
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { checkResultAndHandleErrors } from './checkResultAndHandleErrors.js';
+import {
+  getDelegatedClientKeys,
+  isolateDelegatedDocument,
+} from './clientKeys/delegatedClientKeys.js';
 import { finalizeGatewayRequest } from './finalizeGatewayRequest.js';
 import { prepareGatewayDocument } from './prepareGatewayDocument.js';
 import { type DelegationContext, type Transform } from './types.js';
@@ -28,9 +32,14 @@ export class Transformer<TContext extends Record<string, any> = Record<string, a
   }
 
   public transformRequest(originalRequest: ExecutionRequest): ExecutionRequest {
+    const clientKeys = getDelegatedClientKeys(this.delegationContext.info);
+    const document =
+      clientKeys == null
+        ? originalRequest.document
+        : isolateDelegatedDocument(originalRequest.document, clientKeys);
     let request = {
       ...originalRequest,
-      document: prepareGatewayDocument(originalRequest.document, this.delegationContext),
+      document: prepareGatewayDocument(document, this.delegationContext),
     };
 
     for (const transformation of this.transformations) {

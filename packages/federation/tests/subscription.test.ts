@@ -1,4 +1,4 @@
-import { parse } from 'graphql';
+import { parse, type ExecutionResult } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
@@ -8,6 +8,7 @@ import {
   assertAsyncIterable,
   assertSingleExecutionValue,
   composeLocalSchemasWithApollo,
+  createPartGateway,
 } from './helpers';
 
 describe('Subscriptions in Federation', () => {
@@ -168,5 +169,126 @@ describe('Subscriptions in Federation', () => {
     } finally {
       await asyncIterator.return?.();
     }
+  });
+});
+
+describe('Subscriptions with aliases that take the name of a field Mesh needs', () => {
+  let gateway: Awaited<ReturnType<typeof createPartGateway>>;
+  beforeAll(async () => {
+    gateway = await createPartGateway();
+  });
+  beforeEach(() => {
+    gateway.requests.length = 0;
+  });
+
+  async function eventsOf(query: string): Promise<ExecutionResult[]> {
+    const result = await normalizedExecutor({
+      schema: gateway.schema,
+      document: parse(query),
+      contextValue: {},
+    });
+    assertAsyncIterable(result);
+    const events: ExecutionResult[] = [];
+    for await (const event of result) {
+      events.push(event as ExecutionResult);
+    }
+    return events;
+  }
+
+  it.each([
+    [
+      'a key, from the subgraph that sends the event',
+      '{ num: label name }',
+      { num: 'Label p1', name: 'Name p1 d1' },
+      { num: 'Label p2', name: 'Name p2 d2' },
+    ],
+    ['a key, from another subgraph', '{ num: name }', { num: 'Name p1 d1' }, { num: 'Name p2 d2' }],
+    [
+      'an object in a composite key',
+      '{ depot: label name }',
+      { depot: 'Label p1', name: 'Name p1 d1' },
+      { depot: 'Label p2', name: 'Name p2 d2' },
+    ],
+    [
+      'a nested key field',
+      '{ depot { code: city } name }',
+      { depot: { code: 'City d1' }, name: 'Name p1 d1' },
+      { depot: { code: 'City d2' }, name: 'Name p2 d2' },
+    ],
+    [
+      'a @requires field',
+      '{ weight: label cost }',
+      { weight: 'Label p1', cost: 'Cost p1 10' },
+      { weight: 'Label p2', cost: 'Cost p2 20' },
+    ],
+    [
+      '__typename',
+      '{ __typename: label name }',
+      { __typename: 'Label p1', name: 'Name p1 d1' },
+      { __typename: 'Label p2', name: 'Name p2 d2' },
+    ],
+    [
+      'a key, with __typename',
+      '{ num: __typename name }',
+      { num: 'Part', name: 'Name p1 d1' },
+      { num: 'Part', name: 'Name p2 d2' },
+    ],
+    [
+      'a key in a named fragment',
+      '{ ...P } } fragment P on Part { num: label name key: num',
+      { num: 'Label p1', name: 'Name p1 d1', key: 'p1' },
+      { num: 'Label p2', name: 'Name p2 d2', key: 'p2' },
+    ],
+  ])('returns the client field for %s', async (_, selection, first, second) => {
+    expect(await eventsOf(`subscription { partTouched ${selection} }`)).toEqual([
+      { data: { partTouched: first } },
+      { data: { partTouched: second } },
+    ]);
+  });
+
+  it('returns the client field for entities in a list', async () => {
+    expect(await eventsOf('subscription { partsTouched { num: label name } }')).toEqual([
+      {
+        data: {
+          partsTouched: [
+            { num: 'Label p1', name: 'Name p1 d1' },
+            { num: 'Label p2', name: 'Name p2 d2' },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it.each(['retired', 'recalled'])(
+    'reports an error of %s under the name the client used',
+    async field => {
+      const events = await eventsOf(`subscription { partTouched { num: ${field} name } }`);
+      expect(events.map(({ data }) => data)).toEqual([
+        { partTouched: { num: null, name: 'Name p1 d1' } },
+        { partTouched: { num: null, name: 'Name p2 d2' } },
+      ]);
+      for (const { errors } of events) {
+        expect(errors).toHaveLength(1);
+        expect(errors![0]!.path).toEqual(['partTouched', 'num']);
+      }
+    },
+  );
+
+  const nameRequests = Array(2).fill(
+    'catalog: query($representations:[_Any!]!){_entities(representations:$representations){__typename ...on Part{name}}}',
+  );
+
+  it('changes the subgraph requests only for an alias that takes such a name', async () => {
+    await eventsOf('subscription { partTouched { label: num text: label name } }');
+    const requests = gateway.requests.splice(0);
+    expect(requests).toEqual([
+      'store: subscription{partTouched{__typename label:num text:label num depot{code}}}',
+      ...nameRequests,
+    ]);
+    await eventsOf('subscription { partTouched { num: label name } }');
+    expect(gateway.requests).toEqual([
+      'store: subscription{partTouched{__typename __stitch_alias_num:label num depot{code}}}',
+      ...nameRequests,
+    ]);
   });
 });

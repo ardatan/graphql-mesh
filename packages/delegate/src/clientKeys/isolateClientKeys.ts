@@ -43,7 +43,7 @@ function hasOwnNameAsAlias(node: FieldNode): boolean {
 }
 
 /** Selected field and its arguments, without the response name. */
-function fieldSignature(node: FieldNode): string {
+export function fieldSignature(node: FieldNode): string {
   const args = node.arguments;
   if (!args?.length) {
     return node.name.value;

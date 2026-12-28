@@ -19,10 +19,13 @@ import {
   type GraphQLTypeResolver,
 } from 'graphql';
 import {
+  canReadByFieldName,
   defaultMergedResolver as classicDefaultMergedResolverImport,
   getReceiver as getReceiverImport,
+  getStoredResponseKey,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
+  isDelegatedOperation,
   isExternalObject as isExternalObjectImport,
   isSubschemaConfig,
   resolveExternalValue as resolveExternalValueImport,
@@ -356,36 +359,6 @@ function cloneResolverMap(resolverMap: IResolvers, schema: GraphQLSchema): IReso
  * key fields of a merged type; those get delegated to the owning subschema so
  * the rest of the fields resolve through regular type merging.
  */
-/** True when this resolve runs under classic execute (no stitch plan hydration). */
-function needsClassicTypeMerging(info: {
-  operation?: { operation?: string; selectionSet?: { selections: readonly any[] } };
-  fragments?: Record<string, { selectionSet?: { selections: readonly any[] } }>;
-}): boolean {
-  if (info?.operation?.operation === 'subscription') {
-    return true;
-  }
-  const stack = [...(info?.operation?.selectionSet?.selections ?? [])];
-  for (const frag of Object.values(info?.fragments ?? {})) {
-    if (frag?.selectionSet?.selections) {
-      stack.push(...frag.selectionSet.selections);
-    }
-  }
-  while (stack.length) {
-    const sel = stack.pop()!;
-    if (
-      sel?.directives?.some(
-        (d: { name: { value: string } }) => d.name.value === 'defer' || d.name.value === 'stream',
-      )
-    ) {
-      return true;
-    }
-    if (sel?.selectionSet?.selections) {
-      stack.push(...sel.selectionSet.selections);
-    }
-  }
-  return false;
-}
-
 /**
  * Prefer planner/runtime typename stamps when GraphQL.js completes an interface
  * or union. Client-owned `__typename: id` occupies the enumerable key, so the
@@ -476,8 +449,8 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
         // mergeFields for nested entity stubs (Comment.post → Post.title,
         // deferred author.name, etc.).
         if (parent != null && isExternalObject(parent)) {
-          const responseKey = info.fieldNodes[0]?.alias?.value ?? info.fieldName;
-          const skipTypeMerging = !needsClassicTypeMerging(info);
+          const responseKey = getStoredResponseKey(info);
+          const skipTypeMerging = !isDelegatedOperation(info);
           // Nested @stream under SubschemaConfig.defer: initial payload may
           // only include initialCount items. Classic DMR yields the rest via
           // IncrementalReceiver.streamList — must run even when the key is
@@ -514,7 +487,7 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
               skipTypeMerging,
             );
           }
-          if (hasUsableKey(info.fieldName)) {
+          if (hasUsableKey(info.fieldName) && canReadByFieldName(info, responseKey)) {
             return resolveExternalValue(
               parent[info.fieldName],
               getUnpathedErrors(parent),
@@ -543,7 +516,7 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
               return true;
             }
             return (
-              path[path.length - 1] === responseKey || path[path.length - 1] === info.fieldName
+              path[path.length - 1] === info.path?.key || path[path.length - 1] === info.fieldName
             );
           });
           if (match) {

@@ -17,6 +17,7 @@ import {
   relocatedError as relocatedErrorImport,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { getDelegatedClientKeys, storedKeyOf } from './clientKeys/delegatedClientKeys.js';
 import { getCoercedVariableValues, getVariableValues } from './getCoercedVariableValues.js';
 import { setOwnProp } from './isPrototypePollutingKey.js';
 import { leftOverByDelegationPlan, PLAN_LEFT_OVER } from './leftOver.js';
@@ -151,19 +152,21 @@ export function handleResolverResult(
       type,
       selectionSet,
     );
+    const clientKeys = getDelegatedClientKeys(info);
     const nullResult: Record<string, any> = {};
     for (const [responseKey, fieldNodes] of fields) {
       const combinedPath = [...path, responseKey];
+      const storedKey = storedKeyOf(fieldNodes[0]!, clientKeys);
       if (resolverResult instanceof GraphQLError) {
         if (resolverResult.message.includes('Cannot return null for non-nullable field')) {
-          nullResult[responseKey] = null;
+          nullResult[storedKey] = null;
         } else {
-          nullResult[responseKey] = relocatedError(resolverResult, combinedPath);
+          nullResult[storedKey] = relocatedError(resolverResult, combinedPath);
         }
       } else if (resolverResult instanceof Error) {
-        nullResult[responseKey] = locatedError(resolverResult, fieldNodes, combinedPath);
+        nullResult[storedKey] = locatedError(resolverResult, fieldNodes, combinedPath);
       } else {
-        nullResult[responseKey] = null;
+        nullResult[storedKey] = null;
       }
     }
     resolverResult = nullResult;

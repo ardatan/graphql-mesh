@@ -3,6 +3,7 @@ import { getNamedType, GraphQLList, print, type GraphQLSchema } from 'graphql';
 import {
   delegateToSchema,
   getActualFieldNodes,
+  getStoredKeysCacheKey,
   type SubschemaConfig,
 } from '@graphql-tools/delegate';
 import { memoize1, memoize3, relocatedError } from '@graphql-tools/utils';
@@ -120,7 +121,7 @@ export function getLoader<K = any, V = any, C = K>(
     schema,
   );
 
-  let cacheKey = fieldName;
+  let cacheKey = fieldName + getStoredKeysCacheKey(info);
 
   if (returnType) {
     const namedType = getNamedType(returnType);

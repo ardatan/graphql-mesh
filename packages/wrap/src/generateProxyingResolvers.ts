@@ -1,6 +1,7 @@
 import type { GraphQLFieldResolver } from 'graphql';
 import {
   delegateToSchema,
+  getStoredResponseKey,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
   isExternalObject as isExternalObjectImport,
@@ -66,10 +67,9 @@ function createPossiblyNestedProxyingResolver<TContext extends Record<string, an
 ): GraphQLFieldResolver<any, TContext, any> {
   return function possiblyNestedProxyingResolver(parent, args, context, info) {
     if (parent != null) {
-      const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
-
       // Check to see if the parent contains a proxied result
       if (isExternalObject(parent)) {
+        const responseKey = getStoredResponseKey(info);
         const unpathedErrors = getUnpathedErrors(parent);
         const subschema = getSubschema(parent, responseKey);
 
