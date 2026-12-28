@@ -1528,7 +1528,7 @@ function filterSelectionSet(
  * True when an active `@defer` is present (`if` omitted, true, or a variable
  * that is not explicitly false). `@defer(if: false)` is not deferred.
  */
-function hasDeferDirective(
+export function hasDeferDirective(
   directives: ReadonlyArray<DirectiveNode> | undefined,
   variableValues: Record<string, unknown> = {},
 ): boolean {
@@ -1612,7 +1612,7 @@ function isOperationRootType(
   );
 }
 
-function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
+export function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
   const config = delegationContext.subschemaConfig as { defer?: boolean } | undefined;
   return config?.defer === true;
 }

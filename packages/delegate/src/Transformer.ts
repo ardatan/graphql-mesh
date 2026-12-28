@@ -5,6 +5,7 @@ import {
   isolateDelegatedDocument,
 } from './clientKeys/delegatedClientKeys.js';
 import { finalizeGatewayRequest } from './finalizeGatewayRequest.js';
+import { prepareDeferredSelections } from './prepareDeferredSelections.js';
 import { prepareGatewayDocument } from './prepareGatewayDocument.js';
 import { type DelegationContext, type Transform } from './types.js';
 
@@ -39,7 +40,10 @@ export class Transformer<TContext extends Record<string, any> = Record<string, a
         : isolateDelegatedDocument(originalRequest.document, clientKeys);
     let request = {
       ...originalRequest,
-      document: prepareGatewayDocument(document, this.delegationContext),
+      document: prepareGatewayDocument(
+        prepareDeferredSelections(document, this.delegationContext),
+        this.delegationContext,
+      ),
     };
 
     for (const transformation of this.transformations) {
