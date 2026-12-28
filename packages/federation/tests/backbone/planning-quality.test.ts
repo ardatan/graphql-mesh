@@ -26,7 +26,7 @@ const LARGE_SDL = readFileSync(
 const LARGE_STICKY = {
   product_page: { fetches: 53, steps: 7 },
   search: { fetches: 35, steps: 7 },
-  checkout: { fetches: 55, steps: 7 },
+  checkout: { fetches: 54, steps: 7 },
   order_history: { fetches: 58, steps: 8 },
 } as const;
 
