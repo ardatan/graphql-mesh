@@ -15,6 +15,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLSchema,
   type InlineFragmentNode,
+  type OperationTypeNode,
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
@@ -84,6 +85,12 @@ export function prepareDeferredSelections(
     }
   }
 
+  // Fields of another subschema are not loaded later for subscription events. Changing the request
+  // would turn the error for a selection without data into a silent `null`.
+  if (isSubscription && (forwardDefer || defersFieldOfAnotherSubschema())) {
+    return document;
+  }
+
   return {
     ...document,
     definitions: document.definitions.map(definition => {
@@ -94,8 +101,6 @@ export function prepareDeferredSelections(
       if (definition.kind !== Kind.OPERATION_DEFINITION) {
         return definition;
       }
-      const rootType = getDefinedRootType(schema, definition.operation);
-      const delegatedType = schema.getType(getNamedType(returnType).name);
       return {
         ...definition,
         selectionSet: {
@@ -104,14 +109,63 @@ export function prepareDeferredSelections(
             if (selection.kind !== Kind.FIELD || !selection.selectionSet) {
               return selection;
             }
-            const type =
-              delegatedType ?? getNamedType(rootType.getFields()[selection.name.value]?.type);
+            const type = getDelegatedType(definition.operation, selection);
             return type ? withSelectionSet(selection, type) : selection;
           }),
         },
       };
     }),
   };
+
+  function getDelegatedType(
+    operation: OperationTypeNode,
+    rootField: FieldNode,
+  ): GraphQLNamedType | undefined {
+    return (
+      schema.getType(getNamedType(returnType).name) ??
+      getNamedType(getDefinedRootType(schema, operation).getFields()[rootField.name.value]?.type)
+    );
+  }
+
+  function defersFieldOfAnotherSubschema(): boolean {
+    return document.definitions.some(
+      definition =>
+        definition.kind === Kind.OPERATION_DEFINITION &&
+        definition.selectionSet.selections.some(selection => {
+          const type =
+            selection.kind === Kind.FIELD && getDelegatedType(definition.operation, selection);
+          return type && hasDeferredFieldOfAnotherSubschema(selection as FieldNode, type);
+        }),
+    );
+  }
+
+  function hasDeferredFieldOfAnotherSubschema(
+    { selectionSet }: FieldNode,
+    parentType: GraphQLNamedType,
+  ): boolean {
+    let found = false;
+    walkFields(selectionSet?.selections ?? [], parentType, ({ field, type, deferred }) => {
+      const fieldName = field.name.value;
+      if (found || fieldName === '__typename') {
+        return;
+      }
+      const fieldType = getNamedType(getFieldMap(type)?.[fieldName]?.type);
+      found =
+        (deferred &&
+          getObjectTypes(type).some(
+            objectType =>
+              !objectType.getFields()[fieldName] &&
+              isFieldOfAnySubschema(objectType.name, fieldName),
+          )) ||
+        (fieldType != null && hasDeferredFieldOfAnotherSubschema(field, fieldType));
+    });
+    return found;
+  }
+
+  function isFieldOfAnySubschema(typeName: string, fieldName: string): boolean {
+    const typeMaps = stitchingInfo?.mergedTypes[typeName]?.typeMaps.values() ?? [];
+    return Array.from(typeMaps).some(typeMap => getFieldMap(typeMap[typeName])?.[fieldName]);
+  }
 
   function withSelectionSet<TNode extends FieldNode | FragmentDefinitionNode>(
     node: TNode,
@@ -418,7 +472,7 @@ function withoutDirectives<TNode extends InlineFragmentNode | FragmentSpreadNode
   return { ...node, directives: [] };
 }
 
-function getFieldMap(type: GraphQLNamedType) {
+function getFieldMap(type: GraphQLNamedType | undefined) {
   return isObjectType(type) || isInterfaceType(type) ? type.getFields() : undefined;
 }
 
