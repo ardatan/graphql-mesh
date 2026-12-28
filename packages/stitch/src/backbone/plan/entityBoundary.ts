@@ -11,11 +11,13 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { implementingTypeKeySelections } from './abstract/implementingTypeKeys.js';
 import { entityTypeIsSelfRecursive } from './optimize/batchShape.js';
 import { fieldAvailableOnSubschema, isEntityBoundaryType } from './ownership.js';
 import { fieldNamesFromProvidesSelectionSet } from './provides.js';
 import { planFieldNodesByField } from './resolveTo/deps.js';
 import type { PlanCtx } from './resolveTo/deps.js';
+import { fieldNodeKey } from './selection/fieldNodeKey.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
 import { mergeKeyFieldForInjection } from './selection/mergeKeyInject.js';
 import { selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
@@ -209,6 +211,8 @@ export function shallowEntityBoundarySelections(
   const kept: SelectionNode[] = [];
   let hasTypename = false;
   const pathForChildren = entityPath.includes(typeName) ? entityPath : [...entityPath, typeName];
+  const interfaceFieldsOwnedElsewhere: FieldNode[] = [];
+  const injectedDeps = new Map<string, FieldNode>();
 
   const injectFieldDeps = (ownerTypeName: string, fieldName: string): void => {
     // Gateway-local / computed field deps that *are* fetchable here
@@ -221,6 +225,14 @@ export function shallowEntityBoundarySelections(
       kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
     );
     for (const dep of deps) {
+      const added = injectedDeps.get(fieldNodeKey(dep));
+      if (added && dep.selectionSet) {
+        // `maker { name }` for one field and `maker { code }` for another.
+        const merged = mergeFieldNodes(added, dep);
+        kept[kept.indexOf(added)] = merged;
+        injectedDeps.set(fieldNodeKey(dep), merged);
+        continue;
+      }
       if (dep.name.value === '__typename' || keptNames.has(dep.name.value)) {
         continue;
       }
@@ -229,6 +241,7 @@ export function shallowEntityBoundarySelections(
       }
       // Keep composite key subtrees (e.g. warehouse { code }) when injecting deps.
       kept.push(dep);
+      injectedDeps.set(fieldNodeKey(dep), dep);
       keptNames.add(dep.name.value);
     }
   };
@@ -270,18 +283,22 @@ export function shallowEntityBoundarySelections(
         ownerTypeName,
         nestedName,
         !fieldSel.selectionSet && ownerTypeName === typeName ? providedLeafNames : undefined,
-      ) &&
-      !(
+      )
+    ) {
+      if (isInterfaceType(ownerGw)) {
+        interfaceFieldsOwnedElsewhere.push(fieldSel);
+      }
+      if (!(
         ownerGw &&
         isAbstractType(ownerGw) &&
         schema
           .getPossibleTypes(ownerGw)
           .some(pt => fieldAvailableOnSubschema(subschema, pt.name, nestedName))
-      )
-    ) {
-      // Foreign field: still pull fetchable key deps (same as partitionSelections).
-      injectFieldDeps(ownerTypeName, nestedName);
-      return;
+      )) {
+        // Foreign field: still pull fetchable key deps (same as partitionSelections).
+        injectFieldDeps(ownerTypeName, nestedName);
+        return;
+      }
     }
     if (!fieldSel.selectionSet) {
       kept.push(fieldSel);
@@ -449,6 +466,8 @@ export function shallowEntityBoundarySelections(
   // Bare interface keys (or synthesizing new `... on HomeAddress { id }`
   // fragments) defeat type-conditioned @requires such as
   // `address { ... on WorkAddress { id } }` by also fetching id for HomeAddress.
+  // An interface field that another subgraph owns is different: every implementing
+  // type then needs its key, or the follow-up fetch has nothing to look up.
   // Skip keys already present unaliased under inline fragments (client
   // `fragment Product on Product { upc }`). Aliased identity does not count;
   // inject full FieldNodes so composite keys keep nested selections.
@@ -492,6 +511,16 @@ export function shallowEntityBoundarySelections(
       }
       kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
     }
+    kept.push(
+      ...implementingTypeKeySelections(
+        subschema,
+        typeName,
+        interfaceFieldsOwnedElsewhere,
+        kept,
+        selectionSet,
+        planCtx,
+      ),
+    );
     if (!hasTypename) {
       kept.unshift(TYPENAME_FIELD);
     }

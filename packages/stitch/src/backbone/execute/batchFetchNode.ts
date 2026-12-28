@@ -216,6 +216,7 @@ export function projectRepresentations(
   nodeSubschema: Subschema,
   entityTypeName: string,
   preboundEntry?: ReturnType<typeof getBatchedMergeEntry>,
+  dependencyRemaps?: Record<string, string>,
 ): {
   keys: any[];
   parentKeyIndex: number[];
@@ -233,7 +234,7 @@ export function projectRepresentations(
   const identityToIndex = new Map<string, number>();
   const parentKeyIndex: number[] = new Array(parents.length);
   for (let i = 0; i < parents.length; i++) {
-    const key = entry.key(parentWithStitchKeysAsFields(parents[i]!));
+    const key = entry.key(parentWithStitchKeysAsFields(parents[i]!, dependencyRemaps));
     if (key == null) {
       parentKeyIndex[i] = -1;
       continue;
@@ -395,7 +396,8 @@ export function executeBatchFetchNode(
   if (
     node.document &&
     activeAliases.length === node.aliases.length &&
-    (allLeafOnly || mixedEntityTypes)
+    (allLeafOnly || mixedEntityTypes) &&
+    activeAliases.every(alias => alias.dependencyRemapsByScope == null)
   ) {
     const prepared: BatchAliasPrep[] = [];
     const allKeys: any[] = [];
@@ -456,7 +458,13 @@ export function executeBatchFetchNode(
         });
         continue;
       }
-      const projected = projectRepresentations(parents, node.subschema, a.entityTypeName);
+      const projected = projectRepresentations(
+        parents,
+        node.subschema,
+        a.entityTypeName,
+        undefined,
+        a.dependencyRemaps,
+      );
       if (!projected) {
         canRawBatch = false;
         break;
@@ -608,6 +616,8 @@ export function executeBatchFetchNode(
         leafOnly: a.leafOnly,
         leafKeySelection: a.leafKeySelection,
         reuseSelection: a.reuseSelection,
+        dependencyRemaps: a.dependencyRemaps,
+        dependencyRemapsByScope: a.dependencyRemapsByScope,
         stitchKeyInjects: a.stitchKeyInjects,
         stitchTypenameInjects: a.stitchTypenameInjects,
         nullEntityLeafNames: a.nullEntityLeafNames,

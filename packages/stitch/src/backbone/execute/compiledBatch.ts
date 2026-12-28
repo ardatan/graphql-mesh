@@ -52,7 +52,7 @@ export function tryCompileBatchFetch(node: BatchNode): CompiledBatchFetch | null
     return null;
   }
   for (const alias of node.aliases) {
-    if (alias.runIf != null || alias.contextArguments?.length) {
+    if (alias.runIf != null || alias.contextArguments?.length || alias.dependencyRemapsByScope) {
       return null;
     }
   }
@@ -158,7 +158,13 @@ export function executeCompiledBatchFetch(
       });
       continue;
     }
-    const projected = projectRepresentations(parents, nodeSubschema, a.entityTypeName, entry);
+    const projected = projectRepresentations(
+      parents,
+      nodeSubschema,
+      a.entityTypeName,
+      entry,
+      a.dependencyRemaps,
+    );
     if (!projected) {
       for (const typeName of begunTypes) {
         undoEntityReuseNode(ctx, nodeSubschema, typeName);

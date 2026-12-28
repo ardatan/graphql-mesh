@@ -34,6 +34,13 @@ export interface StitchRunIfClause {
  */
 export type StitchRunIf = StitchRunIfClause[][];
 
+export interface StitchScopedDependencyRemaps {
+  path: readonly PathSegment[];
+  /** Concrete types required at a depth of {@link path}. Depth 1 is the root field value. */
+  guards: ReadonlyArray<{ depth: number; types: ReadonlySet<string> }>;
+  remaps: Record<string, string>;
+}
+
 /**
  * One node inside a multi-type BatchFetch. The batched document uses a single
  * merge field (from MergedTypeConfig.fieldName) with inline fragments when
@@ -67,6 +74,10 @@ export interface StitchBatchAlias {
   /** Leaf response keys compiled from {@link selectionSet}. */
   leafKeySelection?: StitchLeafKeyNode[];
   reuseSelection?: StitchReuseSelection;
+  /** Requirement names that merge callbacks read from an isolated alias. */
+  dependencyRemaps?: Record<string, string>;
+  /** Remaps that apply on one flatten path and for certain types along it. */
+  dependencyRemapsByScope?: readonly StitchScopedDependencyRemaps[];
   stitchKeyInjects?: StitchKeyInject[];
   /** Planner-marked private typename aliases compiled from {@link selectionSet}. */
   stitchTypenameInjects?: StitchTypenameInject[];
@@ -405,6 +416,10 @@ export type PlanDraftNode =
       /** Client selection the concrete node must cover before abstract suppression. */
       neededCoverage?: StitchCoverageNode[];
       reuseSelection?: StitchReuseSelection;
+      /** Requirement names that merge callbacks read from an isolated alias. */
+      dependencyRemaps?: Record<string, string>;
+      /** Remaps that apply on one flatten path and for certain types along it. */
+      dependencyRemapsByScope?: readonly StitchScopedDependencyRemaps[];
       stitchKeyInjects?: StitchKeyInject[];
       /** Planner-marked private typename aliases compiled from the node selection. */
       stitchTypenameInjects?: StitchTypenameInject[];

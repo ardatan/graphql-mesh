@@ -44,6 +44,7 @@ import {
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
 import { executeDelegatedDocument } from './delegateDocument.js';
+import { remapsAtGatewayPath } from './dependencyRemaps.js';
 import {
   collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
   collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
@@ -1170,7 +1171,15 @@ export function executeFetchNode(
   const groups = new Map<string, ParentWithGatewayPath[]>();
   const unhashed: ParentWithGatewayPath[] = [];
   for (const pp of parentsWithPaths) {
-    const hash = representationHash(pp.parent, nodeSubschema, node.entityTypeName!);
+    const remaps = remapsAtGatewayPath(node, ctx.data, pp.gatewayPath);
+    let hash = representationHash(
+      remaps ? parentWithStitchKeysAsFields(pp.parent, remaps) : pp.parent,
+      nodeSubschema,
+      node.entityTypeName!,
+    );
+    if (hash && node.dependencyRemapsByScope) {
+      hash += JSON.stringify(remaps ?? null);
+    }
     if (!hash) {
       unhashed.push(pp);
       continue;
@@ -1185,8 +1194,11 @@ export function executeFetchNode(
 
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
     const keyFields = node.mergeKeyNames;
+    const remaps = remapsAtGatewayPath(node, ctx.data, primary.gatewayPath);
+    const keyedParent = parentWithStitchKeysAsFields(primary.parent, remaps);
+    const checkedParent = remaps ? keyedParent : primary.parent;
     // Explicit null-keys from a prior node: skip without SATISFIABILITY_ERROR.
-    if (keyFields?.length && parentHasNullMergeKey(primary.parent, keyFields)) {
+    if (keyFields?.length && parentHasNullMergeKey(checkedParent, keyFields)) {
       return;
     }
     // Unresolvable leftover (bio needing email): do not call merge with
@@ -1194,7 +1206,7 @@ export function executeFetchNode(
     if (
       emitSatisfiabilityIfUnresolvable(
         ctx,
-        primary.parent,
+        checkedParent,
         nodeSubschema,
         node.entityTypeName!,
         node.selectionSet,
@@ -1209,7 +1221,7 @@ export function executeFetchNode(
     return handleMaybePromise(
       () =>
         resolver(
-          parentWithStitchKeysAsFields(primary.parent),
+          keyedParent,
           ctx.contextValue,
           info,
           nodeSubschema,

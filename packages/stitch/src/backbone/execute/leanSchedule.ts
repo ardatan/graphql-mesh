@@ -737,6 +737,10 @@ function runEntityFetch(
   producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.entityTypeName || !node.flattenPaths?.length) return;
+  // Lean collect has no gateway paths, so a per-path remap stays on the classic fetch.
+  if (node.dependencyRemapsByScope) {
+    return executeFetchNode(node, ctx);
+  }
   // Fuse collect + reuseFrom filter (one pass).
   const collected = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
   const emptySelection = node.selectionSet as SelectionSetNode;
@@ -780,7 +784,7 @@ function runEntityFetch(
     // Prefer planner-stamped merge keys over a same-named client alias on the
     // parent — even when this leaf node has no stitchKeyInjects of its own
     // (classic entityBatch / batchFetch always read stamped keys).
-    const key = entry.key(parentWithStitchKeysAsFields(parent));
+    const key = entry.key(parentWithStitchKeysAsFields(parent, node.dependencyRemaps));
     if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
       parentKeyIndex[i] = -1;
       continue;
@@ -943,6 +947,9 @@ function runBatchFetch(
   producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.document || !node.aliases.length) return;
+  if (node.aliases.some(alias => alias.dependencyRemapsByScope)) {
+    return executeBatchFetchNode(node, ctx);
+  }
   const allKeys: any[] = [];
   const prepared: Array<{
     parents: Array<Record<string, any>>;
@@ -993,7 +1000,7 @@ function runBatchFetch(
         continue;
       }
       // Same as thin Fetch: stamped keys win over client aliases on the parent.
-      const key = entry.key(parentWithStitchKeysAsFields(parent));
+      const key = entry.key(parentWithStitchKeysAsFields(parent, a.dependencyRemaps));
       if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
         parentKeyIndex[i] = -1;
         continue;
