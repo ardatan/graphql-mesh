@@ -298,6 +298,47 @@ describe('finalizeGatewayRequest', () => {
   }
 }`);
     });
+    it.each([
+      {
+        case: 'one member',
+        overridden: ['A'],
+        expected: '{ thing { __typename ... on B { name } ... on B { owner { id } } } }',
+      },
+      { case: 'every member', overridden: ['A', 'B'], expected: '{ thing { __typename } }' },
+    ])('should not request a field that is overridden on $case', ({ overridden, expected }) => {
+      const override = () => false;
+      const fields = { name: { override }, owner: { override } };
+      const filteredQuery = finalizeGatewayRequest(
+        { document: parse('{ thing { name owner { id } } }') },
+        {
+          targetSchema: buildSchema(/* GraphQL */ `
+            type Query {
+              thing: Thing
+            }
+            union Thing = A | B
+            type A {
+              name: String
+              owner: User
+            }
+            type B {
+              name: String
+              owner: User
+            }
+            type User {
+              id: ID!
+            }
+          `),
+          context: {},
+          info: {},
+          subschemaConfig: {
+            merge: Object.fromEntries(overridden.map(name => [name, { fields }])),
+          },
+        } as unknown as DelegationContext,
+        () => {},
+      );
+      expect(print(filteredQuery.document)).toBe(print(parse(expected)));
+    });
+
     it('should remove fields that dont exist in schema', () => {
       const query = parse(/* GraphQL */ `
         query foo {
@@ -646,6 +687,46 @@ describe('finalizeGatewayRequest', () => {
         },
       );
       expect(print(document)).toBe(print(parse('{ entity { id } entity { description id } }')));
+    });
+
+    test.each([
+      {
+        case: 'on an earlier selection of the parent',
+        query: '{ entity { id ... @defer { name } } entity { id } }',
+        expected: '{ entity { ... { name } id } entity { id } }',
+      },
+      {
+        case: 'on a named fragment',
+        query: '{ entity { id ...Name @defer } } fragment Name on Entity { name }',
+        expected: '{ entity { ... on Entity { name } id } }',
+      },
+      {
+        case: 'that is turned off',
+        query: '{ entity { id ... @defer(if: false) { name } } }',
+        expected: '{ entity { ... { name } id } }',
+      },
+      {
+        case: '(@stream) on a nested list',
+        query: '{ entity { id subCategories @stream { name } } }',
+        expected: '{ entity { subCategories { name } id } }',
+        provides: '{ subCategories { name } }',
+      },
+    ])(
+      'keeps @defer at the gateway for a provided field $case',
+      ({ query, expected, provides }) => {
+        expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
+      },
+    );
+
+    test('forwards @defer of a provided field to a subgraph that opted in', () => {
+      const document = finalizeForEntitySubgraph(
+        '{ entity { id ... @defer { name } } }',
+        undefined,
+        {
+          subschemaConfig: { defer: true } as any,
+        },
+      );
+      expect(print(document)).toBe(print(parse('{ entity { ... @defer { name } id } }')));
     });
 
     // When two concrete implementations of an interface declare the same

@@ -117,10 +117,11 @@ function finalizeGatewayDocument<TContext>(
 
     const variableDefinitions: VariableDefinitionNode[] = [];
 
+    const variableDefsByName = new Map(
+      operation.variableDefinitions?.map(varDef => [varDef.variable.name.value, varDef]),
+    );
     for (const variableName of operationOrFragmentVariables) {
-      const variableDef = operation.variableDefinitions?.find(
-        varDef => varDef.variable.name.value === variableName,
-      );
+      const variableDef = variableDefsByName.get(variableName);
       if (variableDef != null) {
         variableDefinitions.push(variableDef);
       }
@@ -479,7 +480,9 @@ function intersectProvidedSelections(
  * Drops fields that an override routes to another subgraph, and fragments that
  * can never match. Planning turns `... on Item { ... on Toy { id } }` into one
  * fragment for each type of `Item`, which leaves `... on Book { ... on Toy { id } }`.
- * A subgraph rejects the whole request because of that.
+ * A subgraph rejects the whole request because of that. The gateway handles
+ * `@defer` and `@stream` itself for a subgraph that did not opt in, so the
+ * fields are requested without them.
  */
 function removeUnusableSelections(
   selections: readonly SelectionNode[],
@@ -496,8 +499,16 @@ function removeUnusableSelections(
     ) {
       return [];
     }
-    if (selection.kind === Kind.FRAGMENT_SPREAD || !selection.selectionSet) {
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
       return selection;
+    }
+    const directives = shouldForwardDefer(delegationContext)
+      ? selection.directives
+      : selection.directives?.filter(
+          ({ name }) => name.value !== 'defer' && name.value !== 'stream',
+        );
+    if (!selection.selectionSet) {
+      return { ...selection, directives };
     }
     let typeName: string | undefined;
     if (selection.kind === Kind.FIELD) {
@@ -523,7 +534,11 @@ function removeUnusableSelections(
       delegationContext,
     );
     return inner.length
-      ? { ...selection, selectionSet: { ...selection.selectionSet, selections: inner } }
+      ? {
+          ...selection,
+          directives,
+          selectionSet: { ...selection.selectionSet, selections: inner },
+        }
       : [];
   });
 }
@@ -1001,7 +1016,10 @@ function filterSelectionSet(
             for (const memberType of parentType.getTypes()) {
               const memberFields = memberType.getFields();
               const possibleField = memberFields[fieldName];
-              if (possibleField != null) {
+              if (
+                possibleField != null &&
+                !isOverridden(delegationContext, memberType.name, fieldName)
+              ) {
                 const namedType = getNamedType(possibleField.type);
                 // If the field is a leaf type, it cannot have a selection set
                 if (node.selectionSet?.selections?.length && isLeafType(namedType)) {
@@ -1284,6 +1302,9 @@ function filterSelectionSet(
           const snappedDependencies = deferredDependencyStack.pop() ?? null;
           // Disabled @defer(if: false): strip the directive but keep selections.
           if (hasDisabledDeferDirective(selection.directives, variableValues)) {
+            if (!selection.selectionSet?.selections?.length) {
+              return null;
+            }
             return {
               ...selection,
               directives: selection.directives?.filter?.(
