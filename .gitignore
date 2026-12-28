@@ -46,6 +46,9 @@ docker/supergraph.graphql
 eslint_report.json
 .cache
 bench/results.json
+bench/results-run-*.json
+bench/base/
+bench/measurement.json
 bench/planning-large-hops.json
 bench/planning-large-plan-times.json
 .wrangler/

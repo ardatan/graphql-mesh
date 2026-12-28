@@ -64,6 +64,9 @@ const PLAN_TIME_QUERIES: Array<{ name: string; source: string }> = [
   { name: 'product_page', source: QUERIES.product_page.replaceAll('__ID__', '1') },
 ];
 
+/** Comma-separated names: time only these queries and skip the hop sidecar. */
+const ONLY_QUERIES = process.env.BENCH_PLAN_TIME_QUERIES?.split(',');
+
 function parsePlanDoc(source: string): {
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
@@ -178,6 +181,9 @@ const planTimes: Record<
 > = {};
 
 for (const { name, source } of PLAN_TIME_QUERIES) {
+  if (ONLY_QUERIES && !ONLY_QUERIES.includes(name)) {
+    continue;
+  }
   const { operation, fragments } = parsePlanDoc(source);
   const meshRuns: number[] = [];
   const routerQpRuns: number[] = [];
@@ -220,16 +226,25 @@ for (const { name, source } of PLAN_TIME_QUERIES) {
   }
 }
 
-const hopQueries: typeof queries = {};
-for (const name of Object.keys(QUERIES) as Array<keyof typeof QUERIES>) {
-  hopQueries[name] = queries[name]!;
-}
+if (!ONLY_QUERIES) {
+  const hopQueries: typeof queries = {};
+  for (const name of Object.keys(QUERIES) as Array<keyof typeof QUERIES>) {
+    hopQueries[name] = queries[name]!;
+  }
 
-const payload = {
-  generatedAt: new Date().toISOString(),
-  queries: hopQueries,
-  maxRatio: Math.max(...Object.values(hopQueries).map(q => q.ratio)),
-};
+  const payload = {
+    generatedAt: new Date().toISOString(),
+    queries: hopQueries,
+    maxRatio: Math.max(...Object.values(hopQueries).map(q => q.ratio)),
+  };
+  writeFileSync(OUT, JSON.stringify(payload, null, 2));
+  console.log(`wrote ${OUT}`);
+  for (const [name, row] of Object.entries(hopQueries)) {
+    console.log(
+      `  ${name}: Stitching ${row.backbone} fetches / ${row.meshSteps} steps, Router QP ${row.hiveRouterRustQp} fetches / ${row.queryPlannerSteps} steps`,
+    );
+  }
+}
 
 const planTimePayload = {
   generatedAt: new Date().toISOString(),
@@ -237,14 +252,7 @@ const planTimePayload = {
   queries: planTimes,
 };
 
-writeFileSync(OUT, JSON.stringify(payload, null, 2));
 writeFileSync(OUT_PLAN_TIMES, JSON.stringify(planTimePayload, null, 2));
-console.log(`wrote ${OUT}`);
-for (const [name, row] of Object.entries(hopQueries)) {
-  console.log(
-    `  ${name}: Stitching ${row.backbone} fetches / ${row.meshSteps} steps, Router QP ${row.hiveRouterRustQp} fetches / ${row.queryPlannerSteps} steps`,
-  );
-}
 console.log(`wrote ${OUT_PLAN_TIMES}`);
 for (const [name, row] of Object.entries(planTimes)) {
   console.log(

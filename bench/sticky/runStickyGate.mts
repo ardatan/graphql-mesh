@@ -2,139 +2,59 @@
  * CI entry: build sticky PR comment body + regression list from Bench artifacts.
  *
  * Env:
- *   BENCH_ARTIFACTS_DIR   (default bench-artifacts) — current PR downloads
- *   BASELINE_DIR          (default baseline-bench-artifacts)
+ *   BENCH_ARTIFACTS_DIR   (default bench-artifacts): downloads of this run. The node
+ *                         artifact holds the PR results and, in base/, the PR base
+ *                         results from the same machine.
  *   PREVIOUS_DIR          (default previous-bench-artifacts)
- *   BASELINE_AVAILABLE / PREVIOUS_AVAILABLE — "true" | "false"
- *   BASELINE_BRANCH / BASELINE_REQUESTED / BASELINE_FALLBACK
+ *   PREVIOUS_AVAILABLE    "true" | "false"
+ *   BASE_BRANCH           branch the PR targets
  *   PREVIOUS_COMMIT_SHA / PREVIOUS_FIRST
  *   HEAD_SHA / RUN_ID / REPO
  *   OUT_BODY / OUT_REGRESSIONS / OUT_SNAPSHOT
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildResultsTable,
   compareStickySnapshots,
-  rowsFromResultsJson,
+  measurementGaps,
+  previousOnThisMachine,
   snapshotFromResults,
-  type PlanningLargeHops,
-  type PlanningLargePlanTimes,
-  type StickySnapshot,
 } from './gate.ts';
+import { latestRows, loadRows, loadSides } from './results.ts';
 
 function envFlag(name: string): boolean {
   return process.env[name] === 'true';
 }
 
-function readJson(path: string): unknown | null {
-  if (!existsSync(path)) {
-    return null;
-  }
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-function loadHops(dir: string, runner: string): PlanningLargeHops | null {
-  const raw = readJson(join(dir, `bench-results-${runner}`, 'planning-large-hops.json'));
-  if (!raw || typeof raw !== 'object') {
-    return null;
-  }
-  const q = (raw as { queries?: PlanningLargeHops['queries'] }).queries;
-  if (!q) {
-    return null;
-  }
-  return raw as PlanningLargeHops;
-}
-
-function loadPlanTimes(dir: string, runner: string): PlanningLargePlanTimes | null {
-  const raw = readJson(join(dir, `bench-results-${runner}`, 'planning-large-plan-times.json'));
-  if (!raw || typeof raw !== 'object') {
-    return null;
-  }
-  const q = (raw as { queries?: PlanningLargePlanTimes['queries'] }).queries;
-  if (!q) {
-    return null;
-  }
-  return raw as PlanningLargePlanTimes;
-}
-
-function loadResultsRepeats(dir: string, runner: string): unknown[] {
-  const base = join(dir, `bench-results-${runner}`);
-  if (!existsSync(base)) {
-    return [];
-  }
-  const repeats: unknown[] = [];
-  const names = readdirSync(base);
-  // Numbered repeats are the measurement. results.json is a copy of the last
-  // repeat and is only a fallback for older artifacts that have no numbered files.
-  const numbered = names.filter(f => /^results-run-\d+\.json$/.test(f)).sort();
-  const files = numbered.length ? numbered : names.filter(f => f === 'results.json');
-  for (const f of files) {
-    const raw = readJson(join(base, f));
-    if (raw) {
-      repeats.push(raw);
-    }
-  }
-  return repeats;
-}
-
-function loadPeerSnapshot(dir: string, available: boolean): StickySnapshot | null {
-  if (!available) {
-    return null;
-  }
-  const repeats = loadResultsRepeats(dir, 'node');
-  if (!repeats.length) {
-    // Single results.json layout from older artifacts
-    const single = readJson(join(dir, 'bench-results-node', 'results.json'));
-    if (!single) {
-      return null;
-    }
-    return snapshotFromResults([single], loadHops(dir, 'node'), loadPlanTimes(dir, 'node'));
-  }
-  return snapshotFromResults(repeats, loadHops(dir, 'node'), loadPlanTimes(dir, 'node'));
-}
-
 const artifactsDir = process.env.BENCH_ARTIFACTS_DIR || 'bench-artifacts';
-const baselineDir = process.env.BASELINE_DIR || 'baseline-bench-artifacts';
-const previousDir = process.env.PREVIOUS_DIR || 'previous-bench-artifacts';
-
-if (!existsSync(artifactsDir)) {
-  const body = '### 📊 Federation / stitch benches\n\n_No bench artifacts uploaded._\n';
-  writeFileSync(process.env.OUT_BODY || 'bench-sticky-body.md', body);
-  writeFileSync(process.env.OUT_REGRESSIONS || 'bench-ratio-regressions.txt', '');
-  process.stdout.write('has_regress=false\n');
-  process.exit(0);
-}
-
-const nodeRepeats = loadResultsRepeats(artifactsDir, 'node');
-const bunRepeats = loadResultsRepeats(artifactsDir, 'bun');
-const nodeRows = nodeRepeats.length
-  ? rowsFromResultsJson(nodeRepeats[nodeRepeats.length - 1]!)
-  : [];
-const bunRows = bunRepeats.length ? rowsFromResultsJson(bunRepeats[bunRepeats.length - 1]!) : [];
-
-const current = snapshotFromResults(
-  nodeRepeats,
-  loadHops(artifactsDir, 'node'),
-  loadPlanTimes(artifactsDir, 'node'),
+const nodeDir = join(artifactsDir, 'bench-results-node');
+const previousDir = join(
+  process.env.PREVIOUS_DIR || 'previous-bench-artifacts',
+  'bench-results-node',
 );
-const base = loadPeerSnapshot(baselineDir, envFlag('BASELINE_AVAILABLE'));
-const previous = loadPeerSnapshot(previousDir, envFlag('PREVIOUS_AVAILABLE'));
+
+const nodeRows = latestRows(loadRows(nodeDir));
+const bunRows = latestRows(loadRows(join(artifactsDir, 'bench-results-bun')));
+
+const { measurement, head, base } = loadSides(nodeDir);
+const current = head ?? snapshotFromResults([], null);
+const previousRun = envFlag('PREVIOUS_AVAILABLE') ? loadSides(previousDir) : null;
+const previous = previousRun?.head
+  ? previousOnThisMachine(previousRun.head, previousRun.base, base)
+  : null;
 
 const refs = {
-  baseBranch: process.env.BASELINE_BRANCH || 'master',
-  baseRequested: process.env.BASELINE_REQUESTED || process.env.BASELINE_BRANCH || 'master',
-  baseFallback: envFlag('BASELINE_FALLBACK'),
+  baseBranch: process.env.BASE_BRANCH || 'master',
+  measurement,
   previousCommitSha: process.env.PREVIOUS_COMMIT_SHA || null,
   firstCommit: envFlag('PREVIOUS_FIRST') || !previous,
 };
 
 const table = buildResultsTable(nodeRows, bunRows);
 const gate = compareStickySnapshots(current, { base, previous }, refs, table);
+const gaps = measurementGaps(current, base, refs);
+const failures = [...gaps, ...gate.regressions];
 
 const headSha = process.env.HEAD_SHA || '';
 const short = headSha ? headSha.slice(0, 7) : 'unknown';
@@ -148,6 +68,14 @@ const body = [
   '',
   `Commit \`${short}\`${runLink}`,
   '',
+  ...(gaps.length
+    ? [
+        '**Not everything could be measured, so the gate fails:**',
+        '',
+        ...gaps.map(g => `- ${g}`),
+        '',
+      ]
+    : []),
   gate.sections.table.trim(),
   gate.sections.ratioBlock,
   gate.sections.vsBase,
@@ -165,7 +93,7 @@ const outBody = process.env.OUT_BODY || 'bench-sticky-body.md';
 const outReg = process.env.OUT_REGRESSIONS || 'bench-ratio-regressions.txt';
 const outSnap = process.env.OUT_SNAPSHOT || 'bench/sticky-snapshot.json';
 writeFileSync(outBody, body);
-writeFileSync(outReg, gate.regressions.join('\n') + (gate.regressions.length ? '\n' : ''));
+writeFileSync(outReg, failures.map(f => `${f}\n`).join(''));
 mkdirSync(join(outSnap, '..'), { recursive: true });
 writeFileSync(
   outSnap,
@@ -177,7 +105,7 @@ writeFileSync(
       ratioVariance: current.ratioVariance,
       hops: current.hops,
       planTimes: current.planTimes ?? null,
-      regressions: gate.regressions,
+      regressions: failures,
       refs,
     },
     null,
@@ -185,9 +113,7 @@ writeFileSync(
   ),
 );
 
-process.stdout.write(`has_regress=${gate.regressions.length ? 'true' : 'false'}\n`);
-if (gate.regressions.length) {
-  for (const r of gate.regressions) {
-    process.stderr.write(`${r}\n`);
-  }
+process.stdout.write(`has_regress=${failures.length ? 'true' : 'false'}\n`);
+for (const failure of failures) {
+  process.stderr.write(`${failure}\n`);
 }

@@ -40,6 +40,8 @@ env:
   NODE_NO_WARNINGS: 1
   APOLLO_TELEMETRY_DISABLED: 1
   CI: true
+  # Outside the checkout, so the base cannot resolve packages from the PR.
+  BENCH_BASE_DIR: /tmp/bench-base
 
 jobs:
   bench:
@@ -52,6 +54,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          # A pull request checkout is a merge commit; its first parent is the base.
+          fetch-depth: 2
       - name: Set up env
         uses: the-guild-org/shared-config/setup@v1
         with:
@@ -62,10 +67,27 @@ jobs:
           bun-version: 1.4.4
       - name: Build
         run: yarn build
-      # Node: repeat Vitest bench twice so sticky ratios use a same-job mean
-      # (noise reduction). Gate stays strict on that mean — no silent tolerance.
-      # Bun: single run (display table only; sticky ratios/hops use node).
+      # The gate compares the PR with its base, so on pull requests the node job
+      # measures both, on this machine, in alternating rounds. A result from another
+      # run is not comparable: absolute times and even the Hz ratios depend on the
+      # runner. A base that cannot be measured is recorded and fails the gate.
+      - name: Prepare PR base
+        if: github.event_name == 'pull_request' && matrix.runner == 'node'
+        run: node --import tsx bench/sticky/prepareBase.mts
+      - name: Bench PR and base
+        if: github.event_name == 'pull_request' && matrix.runner == 'node'
+        env:
+          BENCH_ROUNDS: '4'
+          # Only for the part that is over a limit after BENCH_ROUNDS.
+          BENCH_MAX_ROUNDS: '7'
+          BENCH_DURATION: '6000'
+          BENCH_WARMUP_TIME: '2000'
+          BENCH_WARMUP_ITERATIONS: '10'
+        run: node --import tsx bench/sticky/runRounds.mts
+      # Bun is only shown in the results table. Pushes to master and manual runs have
+      # nothing to compare with and keep a longer measurement as history.
       - name: Bench
+        if: github.event_name != 'pull_request' || matrix.runner != 'node'
         env:
           BENCH_DURATION: '30000'
           BENCH_WARMUP_TIME: '5000'
@@ -85,9 +107,8 @@ jobs:
             echo "::endgroup::"
           done
           cp "bench/results-run-${repeats}.json" bench/results.json
-      # Deterministic hop counts and cold plan-time means for the sticky gate.
       - name: Write planning-large hop sidecar
-        if: matrix.runner == 'node'
+        if: github.event_name != 'pull_request' && matrix.runner == 'node'
         run: yarn node --import tsx bench/write-planning-large-hops.mts
       # Sticky previous-peer identity for fork runs (pull_requests often empty).
       - name: Write PR identity for sticky previous peer
@@ -105,6 +126,8 @@ jobs:
             bench/results-run-*.json
             bench/planning-large-hops.json
             bench/planning-large-plan-times.json
+            bench/base/
+            bench/measurement.json
             bench/pr-number.txt
           if-no-files-found: ignore
 
@@ -131,111 +154,12 @@ jobs:
           pattern: bench-results-*
           path: bench-artifacts
           merge-multiple: false
-      # Absolute Hz drifts across runners/days; sticky Hz ratios are gated vs
-      # (a) the PR base Bench and (b) the previous successful Bench commit on
-      # this PR with a 5% floor (current >= peer * 0.95). Hops stay strict
-      # (mesh <= qp / base / previous). Plan time uses the same two peers and
-      # fails when mean plan ms rises more than 5% (current > peer * 1.05).
-      # Stack-aware: prefer exact base SHA, else latest on base branch, else
-      # master. Never use pull_request runs for the base peer.
-      - name: Download baseline node bench
-        id: baseline
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BASE_BRANCH: ${{ github.base_ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          DEST=baseline-bench-artifacts/bench-results-node
-          # Newest successful push/workflow_dispatch run ids, newest first. Event is
-          # filtered in the API request so pull_request runs cannot fill the page.
-          # Extra args are query params via -f (branch names may contain `&` etc.).
-          latest_runs() {
-            local ev lines cands=""
-            for ev in push workflow_dispatch; do
-              lines="$(gh api --method GET \
-                "repos/${{ github.repository }}/actions/workflows/bench.yml/runs" \
-                -f event="$ev" \
-                -f status=success \
-                -f per_page=5 \
-                "$@" \
-                --jq '.workflow_runs[] | "\(.created_at) \(.id)"')" || lines=""
-              if [ -n "$lines" ]; then
-                cands="${cands}${lines}"$'\n'
-              fi
-            done
-            printf '%s' "$cands" | sort -r | awk '{ print $2 }'
-          }
-          # A candidate is usable only when its node artifact still exists
-          # (artifacts expire or get deleted independently of the run) and
-          # results.json parses.
-          try_download() {
-            local run_id="$1"
-            [ -n "$run_id" ] || return 1
-            rm -rf "$DEST"
-            mkdir -p "$DEST"
-            if ! gh run download "$run_id" -n bench-results-node -D "$DEST" -R "${{ github.repository }}"; then
-              echo "Bench run ${run_id}: node artifact unavailable."
-              return 1
-            fi
-            if ! jq -e . "$DEST/results.json" > /dev/null 2>&1; then
-              echo "Bench run ${run_id}: results.json missing or unreadable."
-              return 1
-            fi
-          }
-          # Sets RUN_ID to the first candidate whose artifact is usable.
-          pick_usable() {
-            local id
-            RUN_ID=""
-            for id in $(latest_runs "$@"); do
-              if try_download "$id"; then
-                RUN_ID="$id"
-                return 0
-              fi
-            done
-            return 1
-          }
-          REQUESTED="${BASE_BRANCH:-master}"
-          BRANCH="$REQUESTED"
-          FALLBACK=false
-          RUN_ID=""
-          if [ -n "${BASE_SHA:-}" ]; then
-            pick_usable -f head_sha="$BASE_SHA" || true
-          fi
-          if [ -z "$RUN_ID" ]; then
-            echo "No usable exact-SHA push/workflow_dispatch Bench for ${BASE_SHA:-?}; trying latest on ${REQUESTED}."
-            if pick_usable -f branch="$REQUESTED"; then
-              FALLBACK=true
-            fi
-          fi
-          if [ -z "$RUN_ID" ] && [ "$REQUESTED" != "master" ]; then
-            echo "No usable Bench on base branch ${REQUESTED}; falling back to master."
-            if pick_usable -f branch=master; then
-              BRANCH=master
-              FALLBACK=true
-            fi
-          fi
-          if [ -z "$RUN_ID" ]; then
-            echo "No usable push/workflow_dispatch Bench on PR base (or master); skip ratio/hop gate."
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "branch=" >> "$GITHUB_OUTPUT"
-            echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
-            echo "fallback=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-          echo "requested=$REQUESTED" >> "$GITHUB_OUTPUT"
-          echo "fallback=$FALLBACK" >> "$GITHUB_OUTPUT"
-          echo "available=true" >> "$GITHUB_OUTPUT"
-          if [ "$FALLBACK" = "true" ]; then
-            echo "Using fallback comparison branch=${BRANCH} requested=${REQUESTED} base_sha=${BASE_SHA:-?} run_id=${RUN_ID}"
-          else
-            echo "Using exact base_sha=${BASE_SHA} comparison branch=${BRANCH} requested=${REQUESTED} run_id=${RUN_ID}"
-          fi
-      # Previous successful Bench on this PR (any head SHA). Force-pushes/rebases
-      # still compare against the last usable artifact for the PR number.
+      # The base results are in this run's node artifact. Sticky Hz ratios and plan
+      # times are gated vs that base with a 5% limit. Hops and steps do not depend on
+      # the machine and stay strict (mesh <= qp / base / previous).
+      # Previous successful Bench on this PR (any head SHA). It ran on another machine,
+      # so its timings are only shown. Force-pushes/rebases still compare against the
+      # last usable artifact for the PR number.
       - name: Download previous PR node bench
         id: previous
         continue-on-error: true
@@ -341,12 +265,8 @@ jobs:
         id: md
         env:
           BENCH_ARTIFACTS_DIR: bench-artifacts
-          BASELINE_DIR: baseline-bench-artifacts
           PREVIOUS_DIR: previous-bench-artifacts
-          BASELINE_AVAILABLE: ${{ steps.baseline.outputs.available }}
-          BASELINE_BRANCH: ${{ steps.baseline.outputs.branch }}
-          BASELINE_REQUESTED: ${{ steps.baseline.outputs.requested }}
-          BASELINE_FALLBACK: ${{ steps.baseline.outputs.fallback }}
+          BASE_BRANCH: ${{ github.base_ref }}
           PREVIOUS_AVAILABLE: ${{ steps.previous.outputs.available }}
           PREVIOUS_COMMIT_SHA: ${{ steps.previous.outputs.commit_sha }}
           PREVIOUS_FIRST: ${{ steps.previous.outputs.first }}
@@ -387,10 +307,10 @@ jobs:
           name: bench-sticky-body
           path: bench-sticky-body.md
           if-no-files-found: ignore
-      - name: Fail on sticky ratio, hop, or plan-time regression
+      - name: Fail on regression or missing measurement
         if: steps.md.outputs.has_regress == 'true'
         run: |
-          echo "Sticky bench regression (Hz ratio must stay within 5% of base and previous; hops must not rise; plan time must stay within 5% of base and previous):"
+          echo "Sticky bench regression or missing measurement (Hz ratios and plan times must stay within 5% of the base; hops and steps must not rise):"
           cat bench-ratio-regressions.txt
           exit 1
 

@@ -1,19 +1,20 @@
 /**
- * Pure sticky Bench gate: Mesh sticky Hz ratios may drop up to 5% vs the PR
- * base Bench snapshot or the previous successful Bench run on the same PR
- * (`current >= reference * 0.95`). Fetch counts stay strict (Stitching <= Router QP
- * and Stitching <= base / previous; no fetch %). Step counts stay strict the same way
- * against Router QP steps and base / previous, in the same sticky table.
- * Cold plan time may rise up to 5% vs
- * base (`current > base * 1.05` fails), and vs `max(previous, base)` when a
- * previous Bench exists. A missing peer is skipped. Plan time is not gated
- * against the other planner.
+ * Pure sticky Bench gate. Timings are compared with the PR base only, which is
+ * measured in the same job on the same machine: Mesh sticky Hz ratios may drop up
+ * to 5% (`current >= base * 0.95`) and cold plan time may rise up to 5%
+ * (`current <= base * 1.05`). The previous successful Bench run on the same PR used
+ * another machine, so its timings are shown but never fail the gate.
+ *
+ * Fetch and step counts do not depend on the machine and stay strict: Stitching <=
+ * Router QP, <= base and <= previous, with no %. Plan time is not gated against the
+ * other planner. {@link measurementGaps} fails a comparison that did not happen.
  */
+import { measurementProblem, type Measurement } from './measurement.ts';
 
-/** Floor for sticky Hz-ratio comparisons vs base / previous (5% drop allowed). */
+/** Floor for sticky Hz-ratio comparisons vs base (5% drop allowed). */
 export const RATIO_REGRESSION_FLOOR = 0.95;
 
-/** Ceiling for sticky plan-time comparisons vs base / previous (5% rise allowed). */
+/** Ceiling for sticky plan-time comparisons vs base (5% rise allowed). */
 export const PLAN_TIME_REGRESSION_CEILING = 1.05;
 
 export type BenchRow = {
@@ -63,7 +64,7 @@ export type RatioVariance = {
   key: string;
   /**
    * Gated aggregate for the sticky ratio across same-job repeats.
-   * CI uses two runs and gates on their mean (for n=2 this equals the median).
+   * CI gates on the mean of all rounds.
    */
   median: number;
   min: number;
@@ -82,11 +83,10 @@ export type StickySnapshot = {
 };
 
 export type CompareRefs = {
-  /** Branch name used for the base comparison (may be master after fallback). */
+  /** Branch the PR targets. */
   baseBranch: string;
-  /** Branch the PR actually targets (before master fallback). */
-  baseRequested: string;
-  baseFallback: boolean;
+  /** What was measured, for the notes below the tables. */
+  measurement: Measurement | null;
   /** Short or full SHA of the previous successful Bench commit on this PR. */
   previousCommitSha: string | null;
   /** True when this is the first successful Bench on the PR (no previous). */
@@ -235,6 +235,15 @@ export function mean(values: number[]): number {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
+/**
+ * Mean of the fastest quarter, but of at least four values. Other load on the machine
+ * only ever adds time, so the slower repeats of a timing say more about the machine
+ * than about the code. A single fastest value would be down to luck.
+ */
+export function fastestQuarterMean(times: number[]): number {
+  return mean([...times].sort((a, b) => a - b).slice(0, Math.max(4, Math.ceil(times.length / 4))));
+}
+
 export function stdDev(values: number[]): number {
   if (values.length < 2) {
     return 0;
@@ -254,8 +263,8 @@ export function coefficientOfVariation(values: number[]): number {
 
 /**
  * Aggregate sticky ratios across repeated same-job Vitest result files.
- * Gates on the mean per key (CI runs twice; for n=2 mean equals median).
- * Reports run-to-run variance. Callers gate on the mean with the 5% ratio floor.
+ * Gates on the mean per key and reports run-to-run variance.
+ * Callers gate on the mean with the 5% ratio floor.
  */
 export function aggregateStickyRatios(repeats: BenchRow[][]): {
   ratios: StickyRatio[];
@@ -272,8 +281,6 @@ export function aggregateStickyRatios(repeats: BenchRow[][]): {
   const ratios: StickyRatio[] = [];
   const variance: RatioVariance[] = [];
   for (const [key, samples] of byKey) {
-    // Mean of repeats is the gated value (n=2 in CI). For two samples this is
-    // identical to median([...]); prefer mean so the rule stays explicit.
     const gated = mean(samples);
     ratios.push({ key, value: gated });
     variance.push({
@@ -288,12 +295,33 @@ export function aggregateStickyRatios(repeats: BenchRow[][]): {
   return { ratios, variance };
 }
 
+/**
+ * Apollo Gateway runs no code from this repository. With the same dependencies and
+ * benchmark code, base and PR therefore sample the same thing, and it is the noisiest
+ * cell, so give both sides the mean of all its samples as their common reference.
+ */
+export function poolApolloGateway(head: BenchRow[][], base: BenchRow[][]): void {
+  const cells = [...head, ...base].flatMap(rows => findNamed(rows, 'Apollo Gateway') ?? []);
+  const hz = mean(cells.map(cell => cell.hz));
+  for (const cell of cells) {
+    cell.hz = hz;
+  }
+}
+
 export function snapshotFromResults(
   resultsJsonList: unknown[],
   hops: PlanningLargeHops | null,
   planTimes: PlanningLargePlanTimes | null = null,
 ): StickySnapshot {
-  const repeats = resultsJsonList.map(rowsFromResultsJson).filter(r => r.length > 0);
+  return snapshotFromRows(resultsJsonList.map(rowsFromResultsJson), hops, planTimes);
+}
+
+export function snapshotFromRows(
+  rows: BenchRow[][],
+  hops: PlanningLargeHops | null,
+  planTimes: PlanningLargePlanTimes | null = null,
+): StickySnapshot {
+  const repeats = rows.filter(r => r.length > 0);
   if (!repeats.length) {
     return { ratios: [], hops, planTimes, ratioVariance: [] };
   }
@@ -346,11 +374,125 @@ export function planTimeRegressed(currentMs: number, peerMs: number): boolean {
   );
 }
 
+/** The parts of the bench job that can be repeated on their own. */
+export type BenchPart = 'federation' | 'gateway' | 'plans';
+
+/** Which parts have a timing over its limit vs a base measured on the same machine. */
+export function partsOverLimit(current: StickySnapshot, base: StickySnapshot): BenchPart[] {
+  const parts = new Set<BenchPart>();
+  for (const { key, value } of current.ratios) {
+    if (ratioRegressed(value, base.ratios.find(r => r.key === key)?.value ?? Number.NaN)) {
+      parts.add(key.startsWith('Hive GW') ? 'gateway' : 'federation');
+    }
+  }
+  for (const [name, { meshMs }] of Object.entries(current.planTimes?.queries ?? {})) {
+    if (planTimeRegressed(meshMs, base.planTimes?.queries[name]?.meshMs ?? Number.NaN)) {
+      parts.add('plans');
+    }
+  }
+  return [...parts];
+}
+
 export function planTimeRatio(meshMs: number, routerQpMs: number): number {
   if (!isFiniteNumber(meshMs) || !isFiniteNumber(routerQpMs) || routerQpMs <= 0) {
     return Number.NaN;
   }
   return meshMs / routerQpMs;
+}
+
+/** Every sticky ratio the gate expects; a benchmark rename must not drop one unnoticed. */
+export const STICKY_RATIO_KEYS = [
+  'Stitching / Apollo (node)',
+  'Stitching (backbone) / Router QP (node)',
+  'Hive GW w/ Stitching / Hive GW w/ Router QP (node)',
+];
+
+/**
+ * The previous Bench of a PR ran on another machine, where both the Hz ratios and
+ * the plan times come out differently for the same code. Each run also measures its
+ * base, so scale the previous values by `base now / base then`. What is left is how
+ * far each PR commit is from the base. Still for display only: both runs add their
+ * own noise. Fetch and step counts need no scaling.
+ */
+export function previousOnThisMachine(
+  previous: StickySnapshot,
+  previousBase: StickySnapshot | null,
+  base: StickySnapshot | null,
+): StickySnapshot {
+  const scaled = (value: number, then: number | undefined, now: number | undefined) =>
+    isFiniteNumber(then) && then > 0 && isFiniteNumber(now) ? value * (now / then) : Number.NaN;
+  const ratioIn = (snapshot: StickySnapshot | null, key: string) =>
+    snapshot?.ratios.find(r => r.key === key)?.value;
+  const planTimes: Record<string, StickyPlanTimeQuery> = {};
+  for (const [name, row] of Object.entries(previous.planTimes?.queries ?? {})) {
+    planTimes[name] = {
+      ...row,
+      meshMs: scaled(
+        row.meshMs,
+        previousBase?.planTimes?.queries[name]?.meshMs,
+        base?.planTimes?.queries[name]?.meshMs,
+      ),
+    };
+  }
+  return {
+    ratios: previous.ratios.map(({ key, value }) => ({
+      key,
+      value: scaled(value, ratioIn(previousBase, key), ratioIn(base, key)),
+    })),
+    hops: previous.hops,
+    planTimes: { queries: planTimes },
+  };
+}
+
+/**
+ * Values that should have been compared with the base but were not measured on one
+ * side. The gate fails on these: a comparison that did not happen is not a pass.
+ */
+export function measurementGaps(
+  current: StickySnapshot,
+  base: StickySnapshot | null,
+  refs: CompareRefs,
+): string[] {
+  const problem = measurementProblem(refs.measurement);
+  if (problem) {
+    return [`Not compared with ${refs.baseBranch}: ${problem}`];
+  }
+  const gaps: string[] = [];
+  const check = (what: string, onPr: unknown, onBase: unknown) => {
+    if (!isFiniteNumber(onPr)) {
+      gaps.push(`${what}: no result for this PR`);
+    } else if (!isFiniteNumber(onBase) && refs.measurement?.benchCode !== 'own') {
+      // A side that ran its own benchmark code can lack what this PR adds.
+      gaps.push(`${what}: no result for ${refs.baseBranch}`);
+    }
+  };
+  for (const key of STICKY_RATIO_KEYS) {
+    const find = (snapshot: StickySnapshot | null) =>
+      snapshot?.ratios.find(r => r.key === key)?.value;
+    check(key, find(current), find(base));
+  }
+  const checkQueries = <T>(
+    what: string,
+    onPr: Record<string, T> = {},
+    onBase: Record<string, T> = {},
+    value: (row: T | undefined) => unknown,
+  ) => {
+    const names = Object.keys({ ...onPr, ...onBase });
+    if (!names.length) {
+      gaps.push(`${what}: no results`);
+    }
+    for (const name of names) {
+      check(`${name} ${what}`, value(onPr[name]), value(onBase[name]));
+    }
+  };
+  checkQueries(
+    'plan time',
+    current.planTimes?.queries,
+    base?.planTimes?.queries,
+    row => row?.meshMs,
+  );
+  checkQueries('fetches', current.hops?.queries, base?.hops?.queries, row => row?.backbone);
+  return gaps;
 }
 
 function shortSha(sha: string | null | undefined): string {
@@ -413,14 +555,8 @@ export function compareStickySnapshots(
       }
       const delta = (pr.value - prev) / prev;
       const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
-      const bad = ratioRegressed(pr.value, prev);
-      if (bad) {
-        regressions.push(
-          `${pr.key}: ${pr.value.toFixed(2)}× < ${prevLabel} ${prev.toFixed(2)}× (${pct})`,
-        );
-      }
       vsPrevLines.push(
-        `- ${pr.key}: PR **${pr.value.toFixed(2)}×** vs ${prevLabel} **${prev.toFixed(2)}×** (${pct})${bad ? ' ❌' : ''}`,
+        `- ${pr.key}: PR **${pr.value.toFixed(2)}×** vs ${prevLabel} **${prev.toFixed(2)}×** (${pct})`,
       );
     }
   }
@@ -576,19 +712,9 @@ export function compareStickySnapshots(
         vsBase = `${meshMs.toFixed(1)} (no \`${baseBranch}\` plan time)`;
       }
       if (isFiniteNumber(prevMs) && !refs.firstCommit) {
-        // Previous Bench may land on a faster runner than `master` (common after
-        // rebase). Gate previous against max(previous, base) so a lucky previous
-        // colder than base cannot fail a PR that still matches base plan time.
-        const prevPeerMs = isFiniteNumber(baseMs) ? Math.max(prevMs, baseMs) : prevMs;
         const delta = (meshMs - prevMs) / prevMs;
         const pct = `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`;
         vsPrev = `${meshMs.toFixed(1)} vs ${prevMs.toFixed(1)} (${pct})`;
-        if (planTimeRegressed(meshMs, prevPeerMs)) {
-          planBad = true;
-          regressions.push(
-            `${name} Mesh plan ms: ${meshMs.toFixed(1)} > ${prevLabel} ${prevMs.toFixed(1)} (${pct})`,
-          );
-        }
       } else if (refs.firstCommit) {
         vsPrev = 'first Bench on PR';
       } else if (isFiniteNumber(meshMs)) {
@@ -601,7 +727,7 @@ export function compareStickySnapshots(
     }
     planTimeLines.push(
       '',
-      `_Plan-time gate: Mesh plan ms <= \`${baseBranch}\` * 1.05, and <= max(previous, \`${baseBranch}\`) * 1.05 when a previous Bench exists (lower is better). Router QP ms and Mesh/QP are shown for comparison and are not a Mesh <= QP gate._`,
+      `_Plan-time gate: Mesh plan ms <= \`${baseBranch}\` * 1.05 (lower is better). The previous commit is shown for comparison only. Router QP ms and Mesh/QP are shown for comparison and are not a Mesh <= QP gate._`,
     );
   }
 
@@ -612,7 +738,7 @@ export function compareStickySnapshots(
       v =>
         `${v.key}: mean ${v.median.toFixed(2)}× (n=${v.samples}, min ${v.min.toFixed(2)}×, max ${v.max.toFixed(2)}×, CV ${(v.cv * 100).toFixed(1)}%)`,
     );
-    varianceNote = `\n_Run-to-run sticky ratio variance (same job repeats; gate uses 2-run mean with a 5% ratio floor vs peers):_\n${parts.map(p => `- ${p}`).join('\n')}\n`;
+    varianceNote = `\n_Run-to-run sticky ratio variance (same job repeats; gate uses the mean with a 5% ratio floor vs \`${baseBranch}\`):_\n${parts.map(p => `- ${p}`).join('\n')}\n`;
   }
 
   let vsBase = '';
@@ -626,13 +752,12 @@ export function compareStickySnapshots(
       `_Gate: fail if a sticky Hz ratio drops more than 5% below \`${baseBranch}\` (OK when current >= base * 0.95)._`,
     ].join('\n');
   } else {
-    vsBase =
-      '\n_No successful `push`/`workflow_dispatch` Bench on PR base (or master); base ratio/hop peer skipped._\n';
+    vsBase = `\n_\`${baseBranch}\` was not measured; there is no base comparison._\n`;
   }
 
   let vsPrevious = '';
   if (refs.firstCommit) {
-    vsPrevious = '\n_First successful Bench on this PR; previous-commit gate skipped._\n';
+    vsPrevious = '\n_First successful Bench on this PR; no previous commit to compare with._\n';
   } else if (peers.previous) {
     vsPrevious = [
       '',
@@ -640,22 +765,36 @@ export function compareStickySnapshots(
       '',
       ...vsPrevLines,
       '',
-      `_Gate: fail if a sticky Hz ratio drops more than 5% below the previous successful Bench commit (OK when current >= previous * 0.95)._`,
+      `_Not gated: the previous commit ran on another machine. Its ratios and plan times are scaled by how \`${baseBranch}\` measured then and now._`,
     ].join('\n');
   } else {
     vsPrevious =
-      '\n_No previous successful Bench artifact on this PR; previous-commit gate skipped._\n';
+      '\n_No previous successful Bench artifact on this PR; no previous commit to compare with._\n';
   }
 
   const notes: string[] = [varianceNote];
-  if (refs.baseFallback) {
-    if (refs.baseRequested === baseBranch) {
+  if (peers.base && refs.measurement) {
+    const { baseSha, rounds, confirmed, benchCode, lockfileChanged } = refs.measurement;
+    notes.push(
+      `\n_\`${baseBranch}\` (\`${shortSha(baseSha)}\`) and this PR were measured in one job on one machine, in ${rounds} alternating rounds._\n`,
+    );
+    if (confirmed) {
       notes.push(
-        `\n_No exact-SHA \`push\`/\`workflow_dispatch\` Bench for the PR base commit yet; using latest successful \`${baseBranch}\` Bench._\n`,
+        `\n_Over the limit after ${rounds} rounds, so measured for ${confirmed.rounds} rounds: ${confirmed.parts.join(', ')}._\n`,
       );
-    } else {
+    }
+    if (benchCode === 'pr') {
       notes.push(
-        `\n_No successful Bench on PR base \`${refs.baseRequested}\`; fell back to \`master\`._\n`,
+        `\n_The benchmark code differs from \`${baseBranch}\`; both sides ran this PR's version._\n`,
+      );
+    } else if (benchCode === 'own') {
+      notes.push(
+        `\n_This PR's benchmark code does not run on \`${baseBranch}\`, so each side ran its own version. The differences above include the benchmark change._\n`,
+      );
+    }
+    if (lockfileChanged) {
+      notes.push(
+        `\n_\`yarn.lock\` differs from \`${baseBranch}\`; each side ran with its own dependencies._\n`,
       );
     }
   }

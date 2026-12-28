@@ -4,17 +4,24 @@ import {
   compareStickySnapshots,
   hopsExceedQp,
   hopsRegressed,
+  measurementGaps,
   median,
+  partsOverLimit,
   PLAN_TIME_REGRESSION_CEILING,
   planTimeRegressed,
+  poolApolloGateway,
+  previousOnThisMachine,
   RATIO_REGRESSION_FLOOR,
   ratioRegressed,
   rowsFromResultsJson,
   snapshotFromResults,
+  STICKY_RATIO_KEYS,
   stickyRatiosFromRows,
   type BenchRow,
   type StickySnapshot,
 } from './gate';
+import { measurementProblem, sidesForRound, type Measurement } from './measurement';
+import { latestRows, mergePlanTimes } from './results';
 
 function row(name: string, hz: number, rme = 1): BenchRow {
   return { suite: 'federation/federation', name, hz, rme, complete: true };
@@ -179,8 +186,7 @@ describe('bench sticky gate', () => {
 
     const refs = {
       baseBranch: 'master',
-      baseRequested: 'master',
-      baseFallback: false,
+      measurement: null,
       previousCommitSha: 'abcdef0123456789',
       firstCommit: false,
     };
@@ -242,44 +248,37 @@ describe('bench sticky gate', () => {
       expect(result.regressions.some(r => r.includes('master'))).toBe(true);
     });
 
-    it('fails when mean plan time rises more than 5% above base or previous', () => {
-      const vsBase = compareStickySnapshots(
+    it('fails when mean plan time rises more than 5% above base', () => {
+      const result = compareStickySnapshots(
         snap(2.0, 53, 211),
         { base: snap(2.0, 53, 200), previous: snap(2.0, 53, 210) },
         refs,
         '| table |\n',
       );
-      expect(vsBase.regressions.some(r => r.includes('Mesh plan ms') && r.includes('master'))).toBe(
-        true,
-      );
-      expect(vsBase.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(false);
+      expect(result.regressions).toEqual([
+        'product_page Mesh plan ms: 211.0 > master 200.0 (+5.5%)',
+      ]);
+      expect(result.sections.planTimesBlock).toContain('Mesh plan ms');
+      expect(result.sections.planTimesBlock).toContain('Router QP plan ms');
+      expect(result.sections.planTimesBlock).toContain('Mesh/QP');
+      expect(result.sections.planTimesBlock).toContain('vs `master`');
+      expect(result.sections.planTimesBlock).toContain('vs previous');
+    });
 
-      // Lucky previous (faster than base) must not fail when current still
-      // matches base: previous peer is max(previous, base).
-      const luckyPrevious = compareStickySnapshots(
-        snap(2.0, 53, 211),
-        { base: snap(2.0, 53, 210), previous: snap(2.0, 53, 200) },
+    it('shows but does not fail on timings of the previous commit', () => {
+      // Stitching / Apollo as measured for one PR on two runners, two commits apart.
+      const result = compareStickySnapshots(
+        snap(3.595, 53, 300),
+        { base: snap(3.635, 53, 300), previous: snap(3.872, 53, 200) },
         refs,
         '| table |\n',
       );
-      expect(luckyPrevious.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(false);
-      expect(luckyPrevious.regressions.some(r => r.includes('master'))).toBe(false);
-
-      // Previous slower than base still gates on that previous when current
-      // rises more than 5% above it (and above base).
-      const vsPrevious = compareStickySnapshots(
-        snap(2.0, 53, 320),
-        { base: snap(2.0, 53, 210), previous: snap(2.0, 53, 300) },
-        refs,
-        '| table |\n',
-      );
-      expect(vsPrevious.regressions.some(r => r.includes('commit `abcdef0`'))).toBe(true);
-      expect(vsPrevious.regressions.some(r => r.includes('master'))).toBe(true);
-      expect(vsPrevious.sections.planTimesBlock).toContain('Mesh plan ms');
-      expect(vsPrevious.sections.planTimesBlock).toContain('Router QP plan ms');
-      expect(vsPrevious.sections.planTimesBlock).toContain('Mesh/QP');
-      expect(vsPrevious.sections.planTimesBlock).toContain('vs `master`');
-      expect(vsPrevious.sections.planTimesBlock).toContain('vs previous');
+      expect(result.regressions).toEqual([]);
+      expect(result.sections.vsPrevious).toContain('**3.87×** (-7.2%)');
+      expect(result.sections.vsPrevious).toContain('Not gated');
+      expect(result.sections.vsPrevious).not.toContain('❌');
+      expect(result.sections.planTimesBlock).toContain('300.0 vs 200.0 (+50.0%)');
+      expect(result.sections.planTimesBlock).not.toContain('FAIL');
     });
 
     it('passes plan time at exactly 5% above both peers', () => {
@@ -432,21 +431,230 @@ describe('bench sticky gate', () => {
       expect(missing.sections.hopsBlock).toContain('no previous steps');
     });
 
-    it('notes master fallback in sticky prose', () => {
-      const result = compareStickySnapshots(
-        snap(2.0, 53),
-        { base: snap(2.0, 53), previous: null },
-        {
-          baseBranch: 'master',
-          baseRequested: 'ardatan/parent-pr',
-          baseFallback: true,
-          previousCommitSha: null,
-          firstCommit: true,
-        },
-        '| table |\n',
+    it('says how the base was measured', () => {
+      const notesFor = (measurement: Measurement, base: StickySnapshot | null = snap(2.0, 53)) =>
+        compareStickySnapshots(
+          snap(2.0, 53),
+          { base, previous: null },
+          { ...refs, measurement, firstCommit: true },
+          '| table |\n',
+        ).sections.notes;
+      const measured: Measurement = { baseSha: '1234567890', rounds: 4, benchCode: 'same' };
+
+      expect(notesFor(measured)).toContain('`master` (`1234567`)');
+      expect(notesFor(measured)).toContain('4 alternating rounds');
+      expect(notesFor(measured)).not.toContain('Over the limit');
+      expect(notesFor({ ...measured, confirmed: { parts: ['gateway'], rounds: 7 } })).toContain(
+        'measured for 7 rounds: gateway',
       );
-      expect(result.sections.notes).toContain('fell back to `master`');
-      expect(result.sections.notes).toContain('ardatan/parent-pr');
+      expect(notesFor(measured)).not.toContain('benchmark code');
+      expect(notesFor(measured)).not.toContain('yarn.lock');
+      expect(notesFor({ ...measured, benchCode: 'pr' })).toContain("this PR's version");
+      expect(notesFor({ ...measured, benchCode: 'own' })).toContain('include the benchmark change');
+      expect(notesFor({ ...measured, lockfileChanged: true })).toContain('yarn.lock');
+      expect(notesFor({ error: 'building base failed' }, null)).not.toContain('alternating');
+    });
+  });
+
+  describe('previousOnThisMachine', () => {
+    const snap = (ratio: number, meshMs: number, mesh = 53): StickySnapshot => ({
+      ratios: [{ key: 'Stitching / Apollo (node)', value: ratio }],
+      hops: { queries: { search: { backbone: mesh, hiveRouterRustQp: 53 } } },
+      planTimes: { queries: { search: { meshMs, routerQpMs: 10, ratio: meshMs / 10 } } },
+    });
+    const refs = {
+      baseBranch: 'master',
+      measurement: null,
+      previousCommitSha: 'abcdef0123456789',
+      firstCommit: false,
+    };
+    const compare = (
+      current: StickySnapshot,
+      base: StickySnapshot,
+      previousRun: StickySnapshot,
+      previousBase: StickySnapshot | null,
+    ) =>
+      compareStickySnapshots(
+        current,
+        { base, previous: previousOnThisMachine(previousRun, previousBase, base) },
+        refs,
+        '',
+      );
+
+    it('shows no change for the same code on a runner with other timings', () => {
+      // The previous machine: higher ratio and twice the speed, for PR and base alike.
+      const { regressions, sections } = compare(
+        snap(3.4, 1000),
+        snap(3.4, 1000),
+        snap(3.8, 500),
+        snap(3.8, 500),
+      );
+      expect(regressions).toEqual([]);
+      expect(sections.vsPrevious).toContain('**3.40×** (+0.0%)');
+      expect(sections.planTimesBlock).toContain('1000.0 vs 1000.0 (+0.0%)');
+    });
+
+    it('shows what this commit gave up of an earlier gain over the base', () => {
+      const { sections } = compare(
+        snap(3.4, 1000),
+        snap(3.4, 1000),
+        snap(4.18, 500),
+        snap(3.8, 500),
+      );
+      expect(sections.vsPrevious).toContain('**3.74×** (-9.1%)');
+    });
+
+    it('compares only fetches and steps when the previous run did not measure its base', () => {
+      const { regressions, sections } = compare(
+        snap(3.4, 1000, 53),
+        snap(3.4, 1000, 53),
+        snap(9, 1, 52),
+        null,
+      );
+      expect(regressions).toEqual([
+        expect.stringContaining('search: Stitching 53 fetches > commit `abcdef0` 52'),
+      ]);
+      expect(sections.vsPrevious).toContain('no commit `abcdef0` baseline');
+      expect(sections.planTimesBlock).toContain('no previous plan time');
+    });
+  });
+
+  describe('measurementGaps', () => {
+    const full: StickySnapshot = {
+      ratios: STICKY_RATIO_KEYS.map(key => ({ key, value: 1 })),
+      hops: { queries: { search: { backbone: 35, hiveRouterRustQp: 38 } } },
+      planTimes: { queries: { medium: { meshMs: 200, routerQpMs: 4, ratio: 50 } } },
+    };
+    const refsFor = (measurement: Measurement | null) => ({
+      baseBranch: 'master',
+      measurement,
+      previousCommitSha: null,
+      firstCommit: true,
+    });
+    const measured: Measurement = { rounds: 4, benchCode: 'same' };
+
+    it('accepts a complete comparison', () => {
+      expect(measurementGaps(full, full, refsFor(measured))).toEqual([]);
+    });
+
+    it('fails with the reason when there is no usable base measurement', () => {
+      expect(measurementGaps(full, null, refsFor({ error: 'building base abc failed' }))).toEqual([
+        'Not compared with master: building base abc failed',
+      ]);
+      expect(measurementGaps(full, null, refsFor(null))).toHaveLength(1);
+      expect(measurementGaps(full, null, refsFor({ benchCode: 'same' }))).toHaveLength(1);
+    });
+
+    it('reports every value that one side did not measure', () => {
+      const empty: StickySnapshot = { ratios: [], hops: null, planTimes: null };
+      expect(measurementGaps(full, empty, refsFor(measured))).toEqual([
+        ...STICKY_RATIO_KEYS.map(key => `${key}: no result for master`),
+        'medium plan time: no result for master',
+        'search fetches: no result for master',
+      ]);
+      expect(measurementGaps(empty, full, refsFor(measured))).toHaveLength(5);
+      // For example a benchmark renamed on both sides, or a sidecar that wrote nothing.
+      expect(measurementGaps(empty, empty, refsFor(measured))).toEqual([
+        ...STICKY_RATIO_KEYS.map(key => `${key}: no result for this PR`),
+        'plan time: no results',
+        'fetches: no results',
+      ]);
+    });
+
+    it('allows a value the base lacks when each side ran its own benchmark code', () => {
+      const base = { ...full, ratios: full.ratios.slice(1) };
+      expect(measurementGaps(full, base, refsFor({ ...measured, benchCode: 'own' }))).toEqual([]);
+      expect(measurementGaps(base, full, refsFor({ ...measured, benchCode: 'own' }))).toHaveLength(
+        1,
+      );
+    });
+  });
+
+  describe('measurement rounds', () => {
+    it('swaps which side goes first every round', () => {
+      expect([1, 2, 3, 4].flatMap(sidesForRound)).toEqual([
+        'base',
+        'head',
+        'head',
+        'base',
+        'base',
+        'head',
+        'head',
+        'base',
+      ]);
+    });
+
+    it('accepts a measurement only once every round has finished', () => {
+      expect(measurementProblem({ rounds: 4 })).toBeNull();
+      expect(measurementProblem({ rounds: 4, error: 'base failed' })).toBe('base failed');
+      expect(measurementProblem({})).toContain('stopped before');
+      expect(measurementProblem(null)).toContain('no measurement');
+    });
+
+    it('repeats only the parts with a timing over its limit', () => {
+      const snap = (ratio: number, meshMs: number, fetches = 53, gateway = 1): StickySnapshot => ({
+        ratios: [
+          { key: 'Stitching / Apollo (node)', value: ratio },
+          { key: 'Hive GW w/ Stitching / Hive GW w/ Router QP (node)', value: gateway },
+        ],
+        hops: { queries: { search: { backbone: fetches, hiveRouterRustQp: 53 } } },
+        planTimes: { queries: { search: { meshMs, routerQpMs: 10, ratio: meshMs / 10 } } },
+      });
+      expect(partsOverLimit(snap(1.9, 210), snap(2, 200))).toEqual([]);
+      expect(partsOverLimit(snap(1.89, 200), snap(2, 200))).toEqual(['federation']);
+      expect(partsOverLimit(snap(2, 200, 53, 0.9), snap(2, 200))).toEqual(['gateway']);
+      expect(partsOverLimit(snap(2, 211), snap(2, 200))).toEqual(['plans']);
+      // Fetch counts do not vary between rounds, so repeating cannot change them.
+      expect(partsOverLimit(snap(2, 200, 60), snap(2, 200, 53))).toEqual([]);
+    });
+
+    it('takes the fastest quarter of the plan-time processes, but at least four', () => {
+      const row = (meshMs: number, routerQpMs: number) => ({
+        meshMs,
+        routerQpMs,
+        ratio: meshMs / routerQpMs,
+        meshRuns: [meshMs],
+        routerQpRuns: [routerQpMs],
+      });
+      const times = [
+        100, 180, 110, 190, 130, 170, 120, 200, 210, 220, 230, 240, 250, 260, 270, 280, 90,
+      ];
+      const merged = mergePlanTimes([
+        { queries: { search: row(900, 10) } },
+        { queries: { search: row(1100, 20) } },
+        ...times.map(ms => ({ queries: { medium: row(ms, ms / 10) } })),
+      ]);
+      expect(merged.queries.medium).toEqual({
+        meshMs: 110,
+        routerQpMs: 11,
+        ratio: 10,
+        meshRuns: times,
+        routerQpRuns: times.map(ms => ms / 10),
+      });
+      // Too few to drop any.
+      expect(merged.queries.search!.meshMs).toBe(1000);
+    });
+
+    it('compares Stitching against one Apollo Gateway reference for both sides', () => {
+      const head = [[row('Stitching', 300), row('Apollo Gateway', 110)]];
+      const base = [[row('Stitching', 300), row('Apollo Gateway', 90)]];
+      poolApolloGateway(head, base);
+      expect(stickyRatiosFromRows(head[0]!)).toEqual(stickyRatiosFromRows(base[0]!));
+      expect(stickyRatiosFromRows(head[0]!)[0]!.value).toBe(3);
+    });
+
+    it('keeps the newest row of each benchmark when later rounds ran only some', () => {
+      expect(
+        latestRows([
+          [row('Stitching', 1), row('Apollo Gateway', 2)],
+          [row('Hive GW w/ Stitching', 3)],
+          [row('Hive GW w/ Stitching', 4)],
+        ]).map(r => [r.name, r.hz]),
+      ).toEqual([
+        ['Stitching', 1],
+        ['Apollo Gateway', 2],
+        ['Hive GW w/ Stitching', 4],
+      ]);
     });
   });
 
