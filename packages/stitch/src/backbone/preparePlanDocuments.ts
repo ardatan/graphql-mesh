@@ -290,25 +290,32 @@ function providedLeafFilterFor(
     return filter;
   };
   const nothing: ProvidedLeafFilter = { has: () => false, below: () => nothing };
-  const listed = (selectionSet: SelectionSetNode | undefined): ProvidedLeafFilter =>
-    selectionSet
-      ? filterOf(
-          print(selectionSet),
-          (typeName, fieldName) =>
-            fieldNamesFromProvidesSelectionSet(selectionSet, typeName, gatewaySchema).has(
-              fieldName,
-            ),
-          (typeName, fieldName) =>
-            listed(
-              getNestedProvidesSelectionSet(
-                { providedSelectionSet: selectionSet },
-                fieldName,
-                typeName,
-                gatewaySchema,
-              ),
-            ),
-        )
-      : nothing;
+  const listed = (selectionSet: SelectionSetNode | undefined): ProvidedLeafFilter => {
+    if (!selectionSet) {
+      return nothing;
+    }
+    const namesByType = new Map<string, Set<string>>();
+    return filterOf(
+      print(selectionSet),
+      (typeName, fieldName) => {
+        let names = namesByType.get(typeName);
+        if (!names) {
+          names = fieldNamesFromProvidesSelectionSet(selectionSet, typeName, gatewaySchema);
+          namesByType.set(typeName, names);
+        }
+        return names.has(fieldName);
+      },
+      (typeName, fieldName) =>
+        listed(
+          getNestedProvidesSelectionSet(
+            { providedSelectionSet: selectionSet },
+            fieldName,
+            typeName,
+            gatewaySchema,
+          ),
+        ),
+    );
+  };
   const combine = (
     operator: '&' | '|',
     filters: readonly ProvidedLeafFilter[],
@@ -335,7 +342,7 @@ function providedLeafFilterFor(
   };
   const selected = (inherited: ProvidedLeafFilter): ProvidedLeafFilter => ({
     has: inherited.has,
-    below: (parentTypeName, fieldName) => {
+    below: memoizeByNames((parentTypeName, fieldName) => {
       const parentType = schema.getType(parentTypeName);
       const parentTypeNames = isInterfaceType(parentType)
         ? schema.getPossibleTypes(parentType).map(({ name }) => name)
@@ -357,7 +364,7 @@ function providedLeafFilterFor(
           ),
         ),
       );
-    },
+    }),
   });
   return selected(nothing);
 }
