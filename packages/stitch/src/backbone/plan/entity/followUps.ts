@@ -1,4 +1,11 @@
-import { getNamedType, isAbstractType, isInterfaceType, isObjectType, Kind } from 'graphql';
+import {
+  getNamedType,
+  isAbstractType,
+  isInterfaceType,
+  isNonNullType,
+  isObjectType,
+  Kind,
+} from 'graphql';
 import type {
   FieldNode,
   FragmentDefinitionNode,
@@ -19,6 +26,10 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
 import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
 import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
+import {
+  restampAlternativeSkipInclude,
+  restoreNestedSkipInclude,
+} from '../selection/nestedGates.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { stripSkipIncludeDeep } from '../selection/skipIncludeDeep.js';
@@ -132,11 +143,22 @@ export function planMergedTypeFollowUps(
       // keys stay distinct after DPB.
       const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
       const entitySelectionSet = withEntityTypename(restamped);
+      const mergeFields = targetSubschema.merge?.[typeName]?.fields;
+      const entityType = schema.getType(typeName);
       parallel.push({
         kind: 'Fetch',
         subschema: targetSubschema,
         entityTypeName: typeName,
-        selectionSet: entitySelectionSet,
+        selectionSet:
+          mergeFields && isObjectType(entityType)
+            ? restampAlternativeSkipInclude(entitySelectionSet, fieldNodes, fieldName => {
+                const mergeField = mergeFields[fieldName];
+                return (
+                  (mergeField?.computed === true || mergeField?.selectionSet != null) &&
+                  isNonNullType(entityType.getFields()[fieldName]?.type)
+                );
+              })
+            : entitySelectionSet,
         flattenPaths: [flattenPath],
         // Multi-gate restamp leaves fields ungated — OR originals onto runIf
         // so both-false skips the foreign resolver (not only projection).
@@ -510,7 +532,15 @@ export function planMergedTypeFollowUps(
   // leftover client-field node that depends on those keys.
   for (const delegationMap of delegationMaps) {
     for (const [target, selectionSet] of delegationMap) {
-      appendNestedForFields(flattenToFieldNodes(selectionSet.selections, fragments), target);
+      appendNestedForFields(
+        restoreNestedSkipInclude(
+          flattenToFieldNodes(selectionSet.selections, fragments),
+          fieldNodes,
+          fragments,
+          fieldName => planFieldNodesByField(planCtx)?.[typeName]?.[fieldName],
+        ),
+        target,
+      );
     }
   }
 
@@ -555,6 +585,8 @@ export function planMergedTypeFollowUps(
       }
       list.push(fieldNode);
     }
+    const leftoverSelectionSet = (fields: FieldNode[]) =>
+      withEntityTypename(restampSkipIncludeFromOriginals(selectionSetOf(fields), fieldNodes));
     // Order leftovers by @requires edges among themselves (byNovice before
     // byExpert in requires-circular). Independent leftovers stay Parallel.
     const leftoverEntries = [...leftoverByTarget.entries()];
@@ -575,7 +607,7 @@ export function planMergedTypeFollowUps(
           kind: 'Fetch',
           subschema: target,
           entityTypeName: typeName,
-          selectionSet: withEntityTypename(selectionSetOf(fields)),
+          selectionSet: leftoverSelectionSet(fields),
           flattenPaths: [flattenPath],
         });
       } else if (leftoverByTarget.size > 1) {
@@ -585,7 +617,7 @@ export function planMergedTypeFollowUps(
             kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
-            selectionSet: withEntityTypename(selectionSetOf(fields)),
+            selectionSet: leftoverSelectionSet(fields),
             flattenPaths: [flattenPath],
           })),
         });
@@ -636,7 +668,7 @@ export function planMergedTypeFollowUps(
             kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
-            selectionSet: withEntityTypename(selectionSetOf(fields)),
+            selectionSet: leftoverSelectionSet(fields),
             flattenPaths: [flattenPath],
           };
         }
@@ -646,7 +678,7 @@ export function planMergedTypeFollowUps(
             kind: 'Fetch' as const,
             subschema: target,
             entityTypeName: typeName,
-            selectionSet: withEntityTypename(selectionSetOf(fields)),
+            selectionSet: leftoverSelectionSet(fields),
             flattenPaths: [flattenPath],
           })),
         };
