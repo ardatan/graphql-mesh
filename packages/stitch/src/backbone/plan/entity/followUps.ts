@@ -22,6 +22,7 @@ import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js'
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { stripSkipIncludeDeep } from '../selection/skipIncludeDeep.js';
+import { unplannedSelections } from '../selection/unplannedSelections.js';
 
 export function planMergedTypeFollowUps(
   typeName: string,
@@ -162,37 +163,22 @@ export function planMergedTypeFollowUps(
   // Avoid planning the same nested entity path twice - once from a delegation
   // map selection (deep reviews tree) and again from the original fieldNodes.
   //
-  // Object / abstract-entry paths: plan once (Set). Re-planning the full client
-  // selection after a shallow pass inflated planning-large order_history (+3).
-  //
-  // Nested object and abstract concrete fan-out (Product -> Book|Toy): track
-  // field names. A shallowed first pass may drop computed leaves
-  // (`OrderItem.refundableCents`) or keep only `... on Toy { price }`; the later
-  // client-field pass must still plan omitted fields without re-planning fields
-  // already covered.
-  const plannedNestedKeys = new Set<string>();
-  const plannedNestedFields = new Map<string, Set<string>>();
+  // Track what was planned per path and plan only the rest later. A first pass can hold
+  // less than the client selected: computed leaves (`OrderItem.refundableCents`) are
+  // dropped, and a field that is only partly on the source is trimmed to its missing
+  // part. Re-planning the full client selection instead inflated planning-large
+  // order_history (+3).
+  const plannedNested = new Map<string, SelectionNode[]>();
   const nestedKey = (nodeType: string, path: Array<string | number>): string =>
     `${nodeType}::${path.join('\0')}`;
-  const unplannedNestedFields = (key: string, fields: readonly FieldNode[]): FieldNode[] => {
-    const prev = plannedNestedFields.get(key);
-    const meaningful = fields.filter(f => f.name.value !== '__typename');
-    if (!prev) {
-      return meaningful;
-    }
-    return meaningful.filter(f => !prev.has(f.name.value));
+  const unplannedNested = <T extends SelectionNode>(key: string, selections: readonly T[]): T[] => {
+    const planned = plannedNested.get(key);
+    return planned
+      ? (unplannedSelections(selections, planned, fragments) as T[])
+      : selections.filter(sel => sel.kind !== Kind.FIELD || sel.name.value !== '__typename');
   };
-  const markNestedFields = (key: string, fields: readonly FieldNode[]): void => {
-    let set = plannedNestedFields.get(key);
-    if (!set) {
-      set = new Set();
-      plannedNestedFields.set(key, set);
-    }
-    for (const field of fields) {
-      if (field.name.value !== '__typename') {
-        set.add(field.name.value);
-      }
-    }
+  const markNested = (key: string, selections: readonly SelectionNode[]): void => {
+    plannedNested.set(key, [...(plannedNested.get(key) ?? []), ...selections]);
   };
   // Leaf fields a producer node already returns under a nested merged path
   // (same-subgraph `parent { name slug }`, or `@provides` externals such as
@@ -293,6 +279,18 @@ export function planMergedTypeFollowUps(
         pushUnique(s);
       }
 
+      // The delegation maps hold only what the source is missing. When a trimmed copy of
+      // this field is already planned, the rest of it came from the source, so another
+      // subgraph must not be asked for it again.
+      const onSource = fieldFetchableOnSubschema(
+        stitchingInfo,
+        sourceSubschema,
+        typeName,
+        fieldNode.name.value,
+      );
+      const sourcesFor = (key: string) =>
+        onSource && plannedNested.has(key) ? [sourceSubschema] : sourcesToTry;
+
       // Nested abstract (Review.product -> Product): fan out Book/Magazine nodes.
       // Unions/interfaces with their own merge entry points (Major @merge): node
       // on the abstract type and pass `... on Member` as extraSelections —
@@ -307,7 +305,11 @@ export function planMergedTypeFollowUps(
           const absKey = nestedKey(namedReturn.name, childPath);
           const interfaceFields: FieldNode[] = [];
           const concreteFragments: SelectionNode[] = [];
-          for (const sel of fieldNode.selectionSet.selections) {
+          const toPlan = unplannedNested(absKey, fieldNode.selectionSet.selections);
+          if (plannedNested.has(absKey) && !toPlan.length) {
+            continue;
+          }
+          for (const sel of toPlan) {
             if (sel.kind === Kind.FIELD) {
               if (sel.name.value !== '__typename') {
                 interfaceFields.push(sel);
@@ -355,28 +357,27 @@ export function planMergedTypeFollowUps(
               }
             }
           }
-          if (!plannedNestedKeys.has(absKey)) {
-            let childPlan: PlanDraftNode | null = null;
-            for (const candidate of sourcesToTry) {
-              childPlan = planMergedTypeFollowUps(
-                namedReturn.name,
-                candidate,
-                interfaceFields,
-                childPath,
-                planCtx,
-                concreteFragments,
-                opts,
-              );
-              if (childPlan) {
-                break;
-              }
-            }
+          let childPlan: PlanDraftNode | null = null;
+          for (const candidate of sourcesFor(absKey)) {
+            childPlan = planMergedTypeFollowUps(
+              namedReturn.name,
+              candidate,
+              interfaceFields,
+              childPath,
+              planCtx,
+              concreteFragments,
+              opts,
+            );
             if (childPlan) {
-              plannedNestedKeys.add(absKey);
-              stages.push(childPlan);
-              continue;
+              break;
             }
-          } else {
+          }
+          if (childPlan) {
+            markNested(absKey, toPlan);
+            stages.push(childPlan);
+            continue;
+          }
+          if (plannedNested.has(absKey)) {
             continue;
           }
         }
@@ -394,12 +395,12 @@ export function planMergedTypeFollowUps(
             fragments,
             schema,
           );
-          const toPlan = unplannedNestedFields(key, forConcrete);
+          const toPlan = unplannedNested(key, forConcrete);
           if (!toPlan.length) {
             continue;
           }
           let childPlan: PlanDraftNode | null = null;
-          for (const candidate of sourcesToTry) {
+          for (const candidate of sourcesFor(key)) {
             childPlan = planMergedTypeFollowUps(
               concrete.name,
               candidate,
@@ -414,7 +415,7 @@ export function planMergedTypeFollowUps(
             }
           }
           if (childPlan) {
-            markNestedFields(key, toPlan);
+            markNested(key, toPlan);
             nestedFollowUps.push(childPlan);
           }
         }
@@ -445,7 +446,7 @@ export function planMergedTypeFollowUps(
         continue;
       }
       const key = nestedKey(childTypeName, childPath);
-      const nestedToPlan = unplannedNestedFields(key, nestedFieldNodes);
+      const nestedToPlan = unplannedNested(key, nestedFieldNodes);
       if (!nestedToPlan.length) {
         continue;
       }
@@ -480,11 +481,11 @@ export function planMergedTypeFollowUps(
         ? nestedToPlan.filter(f => f.selectionSet || !alreadyServed.has(f.name.value))
         : nestedToPlan;
       if (!remainingNested.some(f => f.name.value !== '__typename')) {
-        markNestedFields(key, nestedToPlan);
+        markNested(key, nestedToPlan);
         continue;
       }
       let childPlan: PlanDraftNode | null = null;
-      for (const candidate of sourcesToTry) {
+      for (const candidate of sourcesFor(key)) {
         childPlan = planMergedTypeFollowUps(
           childTypeName,
           candidate,
@@ -499,7 +500,7 @@ export function planMergedTypeFollowUps(
         }
       }
       if (childPlan) {
-        markNestedFields(key, nestedToPlan);
+        markNested(key, nestedToPlan);
         stages.push(childPlan);
       }
     }

@@ -142,6 +142,22 @@ describe('finalizeGatewayRequest', () => {
     expect(print(filteredQuery.document)).toBe(print(expected));
   });
 
+  test.each([
+    ['without a type', '... { __typename id } ... { name }'],
+    ['on the parent type', '... on Customer { __typename id } ... on Customer { name }'],
+    ['nested in each other', '... { ... { __typename id } name }'],
+  ])('should move `__typename` out of fragments %s', (_, selections) => {
+    const { document } = finalizeGatewayRequest(
+      { document: parse(`{ customerById(id: "c1") { ${selections} } }`) },
+      { targetSchema: bookingSchema } as DelegationContext,
+      () => {},
+    );
+    const withoutTypename = selections.replace('__typename ', '');
+    expect(print(document)).toBe(
+      print(parse(`{ customerById(id: "c1") { __typename ${withoutTypename} } }`)),
+    );
+  });
+
   describe('Spreading on unions', () => {
     const targetSchema = buildSchema(/* GraphQL */ `
       type Query {

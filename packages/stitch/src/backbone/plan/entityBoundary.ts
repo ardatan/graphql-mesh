@@ -13,7 +13,7 @@ import {
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { entityTypeIsSelfRecursive } from './optimize/batchShape.js';
 import { fieldAvailableOnSubschema, isEntityBoundaryType } from './ownership.js';
-import { fieldNamesFromProvidesSelectionSet } from './provides.js';
+import { fieldNamesFromProvidesSelectionSet, providesTypeConditionMatches } from './provides.js';
 import { planFieldNodesByField } from './resolveTo/deps.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
@@ -260,6 +260,7 @@ export function shallowEntityBoundarySelections(
             planCtx,
             stripComputed,
             nestedIsEntity ? pathForChildren : entityPath,
+            subschema.merge?.[typeName]?.fields?.[nestedName]?.provides,
           ),
         });
       }
@@ -441,6 +442,34 @@ export function shallowEntityBoundarySelections(
   return selectionSetOf(kept);
 }
 
+/** What `provided` selects below `typeName.fieldName`, for example `nick` below `owner`. */
+function providedBelow(
+  provided: SelectionSetNode | undefined,
+  typeName: string,
+  fieldName: string,
+  schema: GraphQLSchema,
+): SelectionSetNode | undefined {
+  const below: SelectionNode[] = [];
+  const collect = (selectionSet: SelectionSetNode, activeType: string | null): void => {
+    for (const sel of selectionSet.selections) {
+      if (sel.kind === Kind.INLINE_FRAGMENT) {
+        collect(sel.selectionSet, sel.typeCondition?.name.value ?? activeType);
+      } else if (
+        sel.kind === Kind.FIELD &&
+        sel.name.value === fieldName &&
+        sel.selectionSet &&
+        providesTypeConditionMatches(activeType, typeName, schema)
+      ) {
+        below.push(...sel.selectionSet.selections);
+      }
+    }
+  };
+  if (provided) {
+    collect(provided, null);
+  }
+  return below.length ? selectionSetOf(below) : undefined;
+}
+
 /**
  * For entity Fetches: under nested merged / abstract entity-boundary return
  * types, keep only `__typename`, merge keys, and non-computed fields local to
@@ -463,6 +492,11 @@ export function shallowMergedNestedSelections(
    * `parentTypeName` is itself an entity boundary (entity Fetch root).
    */
   entityPath?: readonly string[],
+  /**
+   * What the field that returns `parentTypeName` `@provides`. Value types pass it on, so that
+   * `box: Box @provides(fields: "owner { nick }")` keeps `nick`.
+   */
+  provided?: SelectionSetNode,
 ): SelectionSetNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
@@ -490,6 +524,20 @@ export function shallowMergedNestedSelections(
   const fieldComputedOnType = (fieldName: string, typeName: string): boolean =>
     subschema.merge?.[typeName]?.fields?.[fieldName]?.computed === true;
 
+  // Later passes read this selection to decide which fetch a field comes from, so a nested
+  // entity must not list fields this subgraph does not have.
+  const checksOwnership =
+    stripComputedLeaves &&
+    isObjectType(parentType) &&
+    stitchingInfo.mergedTypes[parentTypeName] != null;
+  const providedNames =
+    checksOwnership && provided
+      ? fieldNamesFromProvidesSelectionSet(provided, parentTypeName, schema)
+      : undefined;
+  const isForeignField = (fieldName: string): boolean =>
+    checksOwnership &&
+    !fieldAvailableOnSubschema(subschema, parentTypeName, fieldName, providedNames);
+
   const next: SelectionNode[] = [];
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -503,8 +551,12 @@ export function shallowMergedNestedSelections(
           planCtx,
           stripComputedLeaves,
           path,
+          provided,
         ),
       });
+      continue;
+    }
+    if (sel.kind === Kind.FIELD && isForeignField(sel.name.value)) {
       continue;
     }
     if (sel.kind !== Kind.FIELD || !sel.selectionSet) {
@@ -559,6 +611,9 @@ export function shallowMergedNestedSelections(
       next.push(sel);
       continue;
     }
+    const providedByField =
+      providedBelow(provided, parentTypeName, sel.name.value, schema) ??
+      subschema.merge?.[parentTypeName]?.fields?.[sel.name.value]?.provides;
     if (!isEntityBoundaryType(namedReturn.name, schema, stitchingInfo)) {
       next.push({
         ...sel,
@@ -569,44 +624,16 @@ export function shallowMergedNestedSelections(
           planCtx,
           stripComputedLeaves,
           path,
+          providedByField,
         ),
       });
       continue;
     }
+    // Prefer the plan-time map; fall back to merge config when it is empty.
     const providedSelection =
       stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
         sel.name.value
-      ];
-    const providedLeafNames = providedSelection
-      ? fieldNamesFromProvidesSelectionSet(providedSelection, namedReturn.name, schema)
-      : undefined;
-    if (
-      path.includes(namedReturn.name) &&
-      !entityTypeIsSelfRecursive(namedReturn.name, schema, stitchingInfo)
-    ) {
-      // Prefer field @provides from merge config when plan-time map is empty.
-      const providesSS =
-        providedLeafNames == null
-          ? subschema.merge?.[parentTypeName]?.fields?.[sel.name.value]?.provides
-          : undefined;
-      const provided =
-        providedLeafNames ??
-        (providesSS
-          ? fieldNamesFromProvidesSelectionSet(providesSS, namedReturn.name, schema)
-          : undefined);
-      next.push({
-        ...sel,
-        selectionSet: shallowEntityBoundarySelections(
-          sel.selectionSet,
-          subschema,
-          namedReturn.name,
-          planCtx,
-          provided,
-          path,
-        ),
-      });
-      continue;
-    }
+      ] ?? providedByField;
     next.push({
       ...sel,
       selectionSet: shallowEntityBoundarySelections(
@@ -614,7 +641,9 @@ export function shallowMergedNestedSelections(
         subschema,
         namedReturn.name,
         planCtx,
-        providedLeafNames,
+        providedSelection
+          ? fieldNamesFromProvidesSelectionSet(providedSelection, namedReturn.name, schema)
+          : undefined,
         path,
       ),
     });

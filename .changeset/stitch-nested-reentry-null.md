@@ -1,8 +1,24 @@
 ---
 '@graphql-tools/stitch': patch
+'@graphql-tools/delegate': patch
 ---
 
 Fetch every field of an entity that appears again below another entity. For
 `topProducts { reviews { author { name reviews { product { reviews { id } } } } } }`, the innermost
 `product.reviews` came back as `null` without an error. The planner cut the inner product down to its
 key, and planned no other fetch for the fields it had cut.
+
+The same `null` also appeared when the inner entity selected an interface field from another subgraph
+next to a nested entity, for example `item { title reviews { author { name } } }`. The planner first
+planned only `title`, and then treated the whole `item` as planned.
+
+Three related cases are fixed too:
+
+- A fetch was lost when an entity selects the same field as another entity of its type below it, for
+  example `author { score friend { score } }`. The planner counted fields the subgraph does not have
+  as returned.
+- A field covered by `@provides` below a value type, such as
+  `box: Box @provides(fields: "owner { nick }")`, is no longer fetched again from another subgraph.
+- Fields came back as `null` when all fields of an entity were in inline fragments, for example
+  `author { ... on User { name } ... on User { text } }`. The request did not ask for `__typename`,
+  so the next fetch was skipped.
