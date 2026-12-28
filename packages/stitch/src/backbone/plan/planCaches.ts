@@ -1,6 +1,7 @@
 import type { FieldNode } from 'graphql';
 import type { MergedFieldConfig, StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import type { PathSegment, PlanDraftNode } from '../types.js';
+import type { AskedSelections } from './optimize/entityLists/asked.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 
 type EntityFetch = Extract<PlanDraftNode, { kind: 'Fetch' }>;
@@ -16,6 +17,7 @@ export type PlanCaches = {
   fetchMemo: WeakMap<EntityFetch, FetchPlanMemo>;
   dependsOn: WeakMap<EntityFetch, WeakMap<EntityFetch, boolean>>;
   reusedResponseNames?: ReadonlySet<string>;
+  askedSelections?: AskedSelections;
 };
 
 type FetchPlanMemo = {
@@ -36,7 +38,7 @@ type MergeFieldIndex = {
 
 type PlanCtxWithCaches = PlanCtx & { planCaches?: PlanCaches };
 
-function cachesOf(planCtx: PlanCtx): PlanCaches {
+export function planCachesOf(planCtx: PlanCtx): PlanCaches {
   const ctx = planCtx as PlanCtxWithCaches;
   if (!ctx.planCaches) {
     ctx.planCaches = {
@@ -48,7 +50,7 @@ function cachesOf(planCtx: PlanCtx): PlanCaches {
 }
 
 function fetchMemo(planCtx: PlanCtx, fetch: EntityFetch): FetchPlanMemo {
-  const caches = cachesOf(planCtx);
+  const caches = planCachesOf(planCtx);
   let memo = caches.fetchMemo.get(fetch);
   if (!memo) {
     memo = {};
@@ -87,7 +89,7 @@ function buildMergeIndex(stitchingInfo: StitchingInfo): MergeFieldIndex {
 }
 
 function mergeIndexOf(planCtx: PlanCtx): MergeFieldIndex {
-  const caches = cachesOf(planCtx);
+  const caches = planCachesOf(planCtx);
   if (!caches.mergeIndex) {
     caches.mergeIndex = buildMergeIndex(planCtx.stitchingInfo);
   }
@@ -229,7 +231,7 @@ export function memoReusedResponseNames(
   planCtx: PlanCtx,
   compute: () => ReadonlySet<string>,
 ): ReadonlySet<string> {
-  return (cachesOf(planCtx).reusedResponseNames ??= compute());
+  return (planCachesOf(planCtx).reusedResponseNames ??= compute());
 }
 
 export function memoFetchDependsOn(
@@ -238,7 +240,7 @@ export function memoFetchDependsOn(
   earlier: EntityFetch,
   compute: () => boolean,
 ): boolean {
-  const caches = cachesOf(planCtx);
+  const caches = planCachesOf(planCtx);
   let byEarlier = caches.dependsOn.get(later);
   if (!byEarlier) {
     byEarlier = new WeakMap();

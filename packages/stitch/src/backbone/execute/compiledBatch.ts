@@ -65,7 +65,7 @@ export function tryCompileBatchFetch(node: BatchNode): CompiledBatchFetch | null
   const mixedEntityTypes = node.aliases.some(
     a => a.entityTypeName !== node.aliases[0]!.entityTypeName,
   );
-  if (!allLeafOnly && !mixedEntityTypes) {
+  if (!allLeafOnly && !mixedEntityTypes && node.entityLists == null) {
     return null;
   }
   const entries: BatchedMergeEntry[] = [];
@@ -75,7 +75,11 @@ export function tryCompileBatchFetch(node: BatchNode): CompiledBatchFetch | null
     if (entry == null) {
       return null;
     }
-    if (entries.length && entries[0]!.valuesFromResults !== entry.valuesFromResults) {
+    if (
+      node.entityLists == null &&
+      entries.length &&
+      entries[0]!.valuesFromResults !== entry.valuesFromResults
+    ) {
       return null;
     }
     entries.push(entry);
@@ -97,7 +101,7 @@ export function executeCompiledBatchFetch(
   compiled: CompiledBatchFetch,
   ctx: BackboneExecutionContext,
 ): MaybePromise<void> {
-  const { node, entries, fieldName } = compiled;
+  const { node, entries } = compiled;
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   const prepared: Array<
     EntityErrorTarget & { aliasIndex: number; keyCount: number; rememberEntities: boolean }

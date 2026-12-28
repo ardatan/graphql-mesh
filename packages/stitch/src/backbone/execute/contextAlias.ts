@@ -61,11 +61,33 @@ export function fillContextAliasedDocument(
   template: StitchContextAliasTemplate,
   groups: number,
 ): ContextAliasedDocument {
-  const reserved = new Set(template.reservedVarNames);
-  const variableDefinitions = [...template.sharedDefinitions];
+  return fillContextAliasedTemplates(new Array(groups).fill(template));
+}
+
+/** Expand one alias template per group, for groups that select different fields. */
+export function fillContextAliasedTemplates(
+  templates: readonly StitchContextAliasTemplate[],
+): ContextAliasedDocument {
+  const first = templates[0]!;
+  const reserved = new Set<string>();
+  const groupedVariables = new Set<string>();
+  const shared = new Map<string, StitchContextAliasTemplate['sharedDefinitions'][number]>();
+  for (const template of templates) {
+    for (const name of template.reservedVarNames) {
+      reserved.add(name);
+    }
+    for (const name of template.groupedVariables) {
+      groupedVariables.add(name);
+    }
+    for (const definition of template.sharedDefinitions) {
+      shared.set(definition.variable.name.value, definition);
+    }
+  }
+  const variableDefinitions = [...shared.values()];
   const selections: FieldNode[] = [];
   const groupFragments: FragmentDefinitionNode[] = [];
-  for (let group = 0; group < groups; group++) {
+  for (let group = 0; group < templates.length; group++) {
+    const template = templates[group]!;
     variableDefinitions.push(
       ...template.groupedDefinitions.map((definition, index) =>
         fillNode(definition, template.groupedDefinitionSites[index]!, group, reserved),
@@ -91,15 +113,15 @@ export function fillContextAliasedDocument(
       kind: Kind.DOCUMENT,
       definitions: [
         {
-          ...template.operation,
+          ...first.operation,
           variableDefinitions,
-          selectionSet: { ...template.operation.selectionSet, selections },
+          selectionSet: { ...first.operation.selectionSet, selections },
         },
         ...groupFragments,
       ],
     },
-    responseKeys: template.responseKeys,
-    groupedVariables: new Set(template.groupedVariables),
+    responseKeys: first.responseKeys,
+    groupedVariables,
     reservedVarNames: reserved,
   };
 }

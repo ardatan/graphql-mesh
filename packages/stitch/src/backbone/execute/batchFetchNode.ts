@@ -397,6 +397,8 @@ export function executeBatchFetchNode(
   // prebuilt doc unions same-type inline fragments for every key, which
   // mis-merges deep many-plans trees (n1.n0.n4.n5.f6). Gateway `batch`
   // still collapses same-tick Fetches.
+  // Separate entity lists keep conflicting selections apart, so they can use
+  // the raw path.
   const allLeafOnly = activeAliases.every(a => a.leafOnly === true);
   const mixedEntityTypes = activeAliases.some(
     a => a.entityTypeName !== activeAliases[0]!.entityTypeName,
@@ -407,7 +409,7 @@ export function executeBatchFetchNode(
   if (
     node.document &&
     activeAliases.length === node.aliases.length &&
-    (allLeafOnly || mixedEntityTypes) &&
+    (allLeafOnly || mixedEntityTypes || node.entityLists != null) &&
     activeAliases.every(alias => alias.dependencyRemapsByScope == null)
   ) {
     const prepared: BatchAliasPrep[] = [];
@@ -487,7 +489,12 @@ export function executeBatchFetchNode(
       }
       // Raw BatchFetch applies one valuesFromResults to the combined payload.
       // Mixed callbacks across aliases would reorder/reshape the wrong slice.
-      if (mergeEntry != null && mergeEntry.valuesFromResults !== nextEntry.valuesFromResults) {
+      // Separate entity lists each run their own callback.
+      if (
+        node.entityLists == null &&
+        mergeEntry != null &&
+        mergeEntry.valuesFromResults !== nextEntry.valuesFromResults
+      ) {
         canRawBatch = false;
         break;
       }
@@ -512,7 +519,6 @@ export function executeBatchFetchNode(
       if (!allKeys.length) {
         return;
       }
-      const fieldName = mergeEntry.fieldName;
       const batch = prepareBatchRequest(node, mergeEntry, allKeys, prepared);
       const variables = bindMergeNodeVariables(
         batch.mergeArgs,

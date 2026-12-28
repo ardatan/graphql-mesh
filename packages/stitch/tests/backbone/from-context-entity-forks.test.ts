@@ -1,11 +1,11 @@
-import { Kind, parse, type SelectionSetNode } from 'graphql';
+import { execute, Kind, parse, print, type SelectionSetNode } from 'graphql';
 import { createDefaultExecutor, OBJECT_SUBSCHEMA_SYMBOL } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { compileQueryPlanNodes } from '../../src/backbone/compileQueryPlan.js';
 import { executeDataflowPlan } from '../../src/backbone/execute/dataflow.js';
 import { createEntityReuseStore } from '../../src/backbone/execute/entityReuse.js';
-import { buildQueryPlan } from '../../src/backbone/index.js';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../src/backbone/index.js';
 import type { BackboneExecutionContext, PlanDraftNode } from '../../src/backbone/types.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 import { planTree } from './planTree';
@@ -1335,5 +1335,106 @@ describe('fromContext entity forks (plan fixtures with shared ctx.data)', () => 
     const paths = ctx.errors.map(e => (e as { path?: ReadonlyArray<string | number> }).path);
     expect(paths).toContainEqual(['shelves', 0, 'movie', 'movieTag']);
     expect(paths.some(p => p && p[p.length - 1] === 'bookTag')).toBe(false);
+  });
+});
+
+describe('fromContext fetches with a failing non-null field', () => {
+  function createSchema(codeType: string) {
+    const requests: string[] = [];
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Item {
+          id: ID!
+          label(code: String): String
+          strict(code: String): String!
+        }
+        type Bag {
+          id: ID!
+          currency: String
+          item: Item
+        }
+        type Query {
+          bags: [Bag]
+          itemsByIds(ids: [ID!]!): [Item]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          bags: () => [
+            { id: 'b1', currency: 'USD', item: { __typename: 'Item', id: 'i1' } },
+            { id: 'b2', currency: 'GBP', item: { __typename: 'Item', id: 'i2' } },
+          ],
+          itemsByIds: (_: unknown, { ids }: { ids: string[] }) =>
+            ids.map(id => ({ __typename: 'Item', id })),
+        },
+        Item: {
+          label: (_: unknown, { code }: { code?: string }) => `label:${code}`,
+          strict: (_: unknown, { code }: { code?: string }) => {
+            throw new Error(`strict failed for ${code}`);
+          },
+        },
+      },
+    });
+    const executor = createDefaultExecutor(subgraph);
+    const contextual = {
+      contextArguments: [
+        { context: 'bagContext', name: 'code', type: codeType, selection: '{ currency }' },
+      ],
+    };
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: subgraph,
+          executor: request => {
+            const query = print(request.document);
+            if (query.includes('itemsByIds')) {
+              requests.push(query);
+            }
+            return executor(request);
+          },
+          merge: {
+            Item: {
+              selectionSet: '{ id }',
+              fieldName: 'itemsByIds',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly string[]) => ({ ids }),
+              fields: { label: contextual, strict: contextual },
+            },
+          },
+        },
+      ],
+      contextProviders: { bagContext: ['Bag'] },
+    });
+    return { schema, requests };
+  }
+
+  describe.each([
+    { codeType: 'String', requestCount: 1 },
+    { codeType: 'String!', requestCount: 2 },
+  ])('with a $codeType context argument', ({ codeType, requestCount }) => {
+    it.each(['execute', 'direct executor'])('keeps the data of other parts (%s)', async route => {
+      const { schema, requests } = createSchema(codeType);
+      const document = parse(
+        '{ bags { currency item { label } } again: bags { currency item { strict } } }',
+      );
+      const result = (await (route === 'execute'
+        ? execute({ schema, document, contextValue: {} })
+        : getBackboneExecutorBySchema(schema)({ document, context: {} }))) as ExecutionResult;
+      expect(JSON.parse(JSON.stringify(result.data))).toEqual({
+        bags: [
+          { currency: 'USD', item: { label: 'label:USD' } },
+          { currency: 'GBP', item: { label: 'label:GBP' } },
+        ],
+        again: [
+          { currency: 'USD', item: null },
+          { currency: 'GBP', item: null },
+        ],
+      });
+      expect(result.errors?.map(error => error.path?.join('.')).sort()).toEqual([
+        'again.0.item.strict',
+        'again.1.item.strict',
+      ]);
+      expect(requests).toHaveLength(requestCount);
+    });
   });
 });

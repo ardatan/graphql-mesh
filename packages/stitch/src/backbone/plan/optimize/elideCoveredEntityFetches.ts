@@ -9,6 +9,7 @@ import { collectExecutableNodes, planHasCondition } from '../../planDependencies
 import type { PlanDraftNode, QueryPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { directivesGateKey } from '../selection/setBasics.js';
+import { keepCoveredSelection } from './entityLists/asked.js';
 import { subschemaObjectId } from './fetchKeys.js';
 import { anotherNodeWritesPath, nestedReaderNeedsFetch } from './pathUse.js';
 import {
@@ -469,7 +470,32 @@ export function elideCoveredEntityFetches(node: PlanDraftNode, planCtx: PlanCtx)
     coveringOf = fetch => covered.get(fetch);
   }
   const replacements = new Map<string, string[]>();
-  const elided = elideNode(node, coveringOf, replacements);
+  const elided = elideNode(
+    node,
+    fetch => {
+      const covering = coveringOf(fetch);
+      for (const producer of covering ?? []) {
+        if (!('selectionSet' in producer)) {
+          continue;
+        }
+        for (const path of fetch.flattenPaths ?? []) {
+          if (pathPrefixEquals(path, producer.flattenPath)) {
+            keepCoveredSelection(
+              planCtx,
+              fetch.subschema,
+              producer.entityTypeName,
+              producer.flattenPath,
+              producer.selectionSet,
+              path,
+              fetch.selectionSet,
+            );
+          }
+        }
+      }
+      return covering;
+    },
+    replacements,
+  );
   return rewriteDependsOn(elided, replacements);
 }
 

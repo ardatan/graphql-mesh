@@ -366,7 +366,7 @@ export function nodeUsesThinRunner(node: QueryPlanNode, ctx: BackboneExecutionCo
       if (!haveShared) {
         sharedValuesFromResults = entry.valuesFromResults;
         haveShared = true;
-      } else if (entry.valuesFromResults !== sharedValuesFromResults) {
+      } else if (node.entityLists == null && entry.valuesFromResults !== sharedValuesFromResults) {
         return false;
       }
     }
@@ -835,7 +835,6 @@ function runBatchFetch(
     batch.mergeVariableName,
   );
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
-  const fieldName = mergeEntry.fieldName;
   let stitchingInfo: ReturnType<typeof getStitchingInfo> | undefined;
   return handleMaybePromise(
     () =>

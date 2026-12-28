@@ -24,11 +24,11 @@ function operationOf(document: DocumentNode): OperationDefinitionNode {
 /**
  * Build the document of a batch whose members need separate entity lists: one
  * operation with an aliased merge field and a variable per list. `listOf` gives
- * the list index of each member.
+ * the list index of each member, and `entries` its merge entry.
  */
 export function buildEntityListDocument(
   schema: GraphQLSchema,
-  entry: BatchedMergeEntry,
+  entries: readonly BatchedMergeEntry[],
   members: readonly StitchBatchAlias[],
   listOf: readonly number[],
   clientOperation: OperationDefinitionNode,
@@ -45,7 +45,7 @@ export function buildEntityListDocument(
     const aliasIndices = [...listOf.keys()].filter(i => listOf[i] === index);
     const built = buildBatchedMergeDocument(
       schema,
-      entry,
+      entries[aliasIndices[0]!]!,
       aliasIndices.map(i => members[i]!),
       clientOperation.name,
       clientOperation,

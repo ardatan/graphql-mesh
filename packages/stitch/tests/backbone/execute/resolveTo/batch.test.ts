@@ -690,3 +690,150 @@ describe('resolveTo BatchFetch', () => {
     });
   });
 });
+
+describe('resolveTo BatchFetch with a failing non-null field', () => {
+  const fail = () => {
+    throw new Error('strict failed');
+  };
+  const authors = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Author {
+        id: ID!
+        name: String
+        strict: String!
+        friend: Author
+      }
+      type Query {
+        authors(ids: [ID!]!): [Author]!
+      }
+    `,
+    resolvers: {
+      Query: {
+        authors: (_: unknown, { ids }: { ids: string[] }) =>
+          ids.map(id => ({ __typename: 'Author', id, name: `A${id}` })),
+      },
+      Author: { strict: fail, friend: () => ({ __typename: 'Author', id: '1', name: 'A1' }) },
+    },
+  });
+  const books = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Book {
+        id: ID!
+        authorId: ID!
+      }
+      type Query {
+        books: [Book]
+      }
+    `,
+    resolvers: { Query: { books: () => [{ id: '0', authorId: '1' }] } },
+  });
+  const scores = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Author {
+        id: ID!
+        score: Int
+        rank: Int!
+      }
+      type Query {
+        scoresByIds(ids: [ID!]!): [Author]!
+      }
+    `,
+    resolvers: {
+      Query: {
+        scoresByIds: (_: unknown, { ids }: { ids: string[] }) =>
+          ids.map(id => ({ __typename: 'Author', id, score: 10 })),
+      },
+      Author: { rank: fail },
+    },
+  });
+  const scoreRequests: string[] = [];
+  const scoresExecutor = createDefaultExecutor(scores);
+  const schema = stitchSchemas({
+    subschemas: [
+      {
+        name: 'authors',
+        schema: authors,
+        executor: createDefaultExecutor(authors),
+        merge: { Author: { selectionSet: '{ id }' } },
+      },
+      { name: 'books', schema: books, executor: createDefaultExecutor(books) },
+      {
+        name: 'scores',
+        schema: scores,
+        executor: request => {
+          scoreRequests.push(print(request.document));
+          return scoresExecutor(request);
+        },
+        merge: {
+          Author: {
+            selectionSet: '{ id }',
+            fieldName: 'scoresByIds',
+            key: ({ id }: { id: string }) => id,
+            argsFromKeys: (ids: readonly string[]) => ({ ids }),
+          },
+        },
+      },
+    ],
+    typeDefs: /* GraphQL */ `
+      extend type Book {
+        author: Author
+      }
+    `,
+    resolvers: { Book: { author: () => null } },
+  });
+  const field = (schema.getType('Book') as any).getFields().author;
+  field.extensions = {
+    ...field.extensions,
+    directives: {
+      resolveTo: [
+        {
+          sourceName: 'authors',
+          sourceTypeName: 'Query',
+          sourceFieldName: 'authors',
+          keyField: 'authorId',
+          keysArg: 'ids',
+          valueKeyField: 'id',
+        },
+      ],
+    },
+  };
+
+  function planNodes(document: ReturnType<typeof parse>) {
+    const plan = buildQueryPlan(schema, document.definitions[0] as any, {}, undefined);
+    return nodesOf(planTree(plan));
+  }
+
+  function nodesOf(root: any) {
+    const nodes: any[] = [];
+    const walk = (node: any) => {
+      if (!node) return;
+      nodes.push(node);
+      walk(node.continue);
+      node.nodes?.forEach(walk);
+    };
+    walk(root);
+    return nodes;
+  }
+
+  it('keeps the data of another resolveTo batch', async () => {
+    const document = parse('{ books { author { name } other: author { strict } } }');
+    expect(planNodes(document).filter(node => node.resolveToBatch)).toHaveLength(2);
+    const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+    expect(result.data).toEqual({ books: [{ author: { name: 'A1' }, other: null }] });
+  });
+
+  it('splits merged entity fetches in the continuation of a resolveTo batch', async () => {
+    const document = parse('{ books { author { friend { score } other: friend { rank } } } }');
+    const [batch] = planNodes(document).filter(node => node.resolveToBatch);
+    expect(nodesOf(batch.continue).filter(node => node.entityLists)).toHaveLength(1);
+    scoreRequests.length = 0;
+    const result = await exec(getBackboneExecutorBySchema(schema), { document, context: {} });
+    expect(result.data).toEqual({
+      books: [{ author: { friend: { score: 10 }, other: null } }],
+    });
+    expect(result.errors?.map(error => error.path)).toEqual([
+      ['books', 0, 'author', 'other', 'rank'],
+    ]);
+    expect(scoreRequests).toHaveLength(1);
+  });
+});

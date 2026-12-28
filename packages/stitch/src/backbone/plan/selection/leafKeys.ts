@@ -39,6 +39,15 @@ export function stampLeafKeySelections(root: PlanDraftNode, _planCtx?: PlanCtx):
     const stamped: PlanDraftNode = {
       ...root,
       leafKeySelection: compileLeafKeySelection(root.selectionSet),
+      ...(root.contextParts && {
+        contextParts: {
+          ...root.contextParts,
+          parts: root.contextParts.parts.map(part => ({
+            ...part,
+            leafKeySelection: compileLeafKeySelection(part.selectionSet),
+          })),
+        },
+      }),
       rootLeafKeySelection: root.rootField?.selectionSet
         ? compileLeafKeySelection(root.rootField.selectionSet)
         : root.rootLeafKeySelection,

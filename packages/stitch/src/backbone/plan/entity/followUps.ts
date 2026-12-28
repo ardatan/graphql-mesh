@@ -146,22 +146,16 @@ export function planMergedTypeFollowUps(
       // keys stay distinct after DPB.
       const restamped = restampSkipIncludeFromOriginals(shallowed, gatedFields);
       const entitySelectionSet = withEntityTypename(restamped);
-      const mergeFields = targetSubschema.merge?.[typeName]?.fields;
       const entityType = schema.getType(typeName);
       parallel.push({
         kind: 'Fetch',
         subschema: targetSubschema,
         entityTypeName: typeName,
-        selectionSet:
-          mergeFields && isObjectType(entityType)
-            ? restampAlternativeSkipInclude(entitySelectionSet, gatedFields, fieldName => {
-                const mergeField = mergeFields[fieldName];
-                return (
-                  (mergeField?.computed === true || mergeField?.selectionSet != null) &&
-                  isNonNullType(entityType.getFields()[fieldName]?.type)
-                );
-              })
-            : entitySelectionSet,
+        selectionSet: isObjectType(entityType)
+          ? restampAlternativeSkipInclude(entitySelectionSet, gatedFields, fieldName =>
+              isNonNullType(entityType.getFields()[fieldName]?.type),
+            )
+          : entitySelectionSet,
         flattenPaths: [flattenPath],
         // Multi-gate restamp leaves fields ungated — OR originals onto runIf
         // so both-false skips the foreign resolver (not only projection).

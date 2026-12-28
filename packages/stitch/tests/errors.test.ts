@@ -956,12 +956,22 @@ describe('errors of entity fetches keep their message, extensions and client pat
     }),
   };
 
-  async function run(schema: GraphQLSchema, source: string, direct: boolean) {
+  async function run(
+    schema: GraphQLSchema,
+    source: string,
+    direct: boolean,
+    variables: Record<string, unknown> = {},
+  ) {
     const document = parse(source);
     requests = 0;
     const result = (await (direct
-      ? getBackboneExecutorBySchema(schema)({ document, variables: {}, context: {} } as any)
-      : execute({ schema, document, contextValue: {} }))) as ExecutionResult;
+      ? getBackboneExecutorBySchema(schema)({ document, variables, context: {} } as any)
+      : execute({
+          schema,
+          document,
+          variableValues: variables,
+          contextValue: {},
+        }))) as ExecutionResult;
     return {
       data: JSON.parse(JSON.stringify(result.data)),
       errors: (result.errors ?? [])
@@ -1082,32 +1092,126 @@ describe('errors of entity fetches keep their message, extensions and client pat
     },
   ];
 
+  /** A failing non-null field nulls only the parts that select it. */
+  const isolated: Case[] = [
+    {
+      name: 'another part of the same entity',
+      source: '{ user { score } again: user { strict } }',
+      failing: ['User.strict.1'],
+      data: { user: { score: 10 }, again: null },
+      errors: failed('User.strict.1', 'again.strict'),
+    },
+    {
+      name: 'another entity',
+      source: '{ user { strict } nodes { ... on User { score } } }',
+      failing: ['User.strict.1', 'User.strict.2'],
+      data: { user: null, nodes: [{ score: 10 }, {}] },
+      errors: failed('User.strict.1', 'user.strict'),
+    },
+    {
+      name: 'another depth',
+      source: '{ user { score } product { owner { strict } } }',
+      failing: ['User.strict.1'],
+      data: { user: { score: 10 }, product: { owner: null } },
+      errors: failed('User.strict.1', 'product.owner.strict'),
+    },
+    {
+      name: 'a list of entities',
+      source: '{ users { score } user { strict } }',
+      failing: ['User.strict.1', 'User.strict.2'],
+      data: { users: [{ score: 10 }, { score: 10 }], user: null },
+      errors: failed('User.strict.1', 'user.strict'),
+    },
+    {
+      name: 'a nested object',
+      source: '{ user { badge { label } } again: user { badge { code } } }',
+      failing: ['Badge.code.1'],
+      data: { user: { badge: { label: 'gold' } }, again: null },
+      errors: failed('Badge.code.1', 'again.badge.code'),
+    },
+    {
+      name: 'a nested object under another name',
+      source: '{ user { b: badge { label } } again: user { badge { code } } }',
+      failing: ['Badge.code.1'],
+      data: { user: { b: { label: 'gold' } }, again: null },
+      errors: failed('Badge.code.1', 'again.badge.code'),
+    },
+    {
+      name: 'a nested list',
+      source: '{ user { badges { label } } again: user { badges { code } } }',
+      failing: ['Badge.code.1b'],
+      data: {
+        user: { badges: [{ label: 'gold' }, { label: 'gold' }] },
+        again: { badges: [{ code: 'g' }, null] },
+      },
+      errors: failed('Badge.code.1b', 'again.badges.1.code'),
+    },
+    {
+      name: 'a part that skips the field',
+      source: '{ user { score strict @skip(if: true) } again: user { strict } }',
+      failing: ['User.strict.1'],
+      data: { user: { score: 10 }, again: null },
+      errors: failed('User.strict.1', 'again.strict'),
+    },
+    {
+      name: 'a part that does not include the field',
+      source: '{ user { score strict @include(if: false) } again: user { strict } }',
+      failing: ['User.strict.1'],
+      data: { user: { score: 10 }, again: null },
+      errors: failed('User.strict.1', 'again.strict'),
+    },
+    {
+      name: 'parts next to another entity type',
+      source: '{ user { score } again: user { strict } product { rank } }',
+      failing: ['User.strict.1'],
+      data: { user: { score: 10 }, again: null, product: { rank: 20 } },
+      errors: failed('User.strict.1', 'again.strict'),
+    },
+  ];
+
   describe.each(Object.entries(schemas))('%s', (_, schema) => {
     describe.each([
       { route: 'execute', direct: false },
       { route: 'direct executor', direct: true },
     ])('$route', ({ direct }) => {
-      // The direct executor merges fetches of `_entities` only.
-      const merges = !direct || schema === schemas._entities;
+      it.each(cases)('$name', async ({ source, failing: names, data, errors }) => {
+        const healthy = await run(schema, source, direct);
+        expect(healthy.errors).toEqual([]);
+        failing = names;
+        const result = await run(schema, source, direct);
+        expect(result.data).toEqual(data);
+        expect(result.errors).toEqual(errors);
+        expect(result.requests).toBe(healthy.requests);
+      });
 
-      it.each(cases.filter(({ source }) => merges || !source.includes('rank')))(
-        '$name',
+      it.each(isolated)(
+        'keeps the data of $name',
         async ({ source, failing: names, data, errors }) => {
-          const healthy = await run(schema, source, direct);
-          expect(healthy.errors).toEqual([]);
           failing = names;
-          const result = await run(schema, source, direct);
-          expect(result.data).toEqual(data);
-          expect(result.errors).toEqual(errors);
-          expect(result.requests).toBe(healthy.requests);
+          expect(await run(schema, source, direct)).toEqual({ data, errors, requests: 1 });
         },
       );
 
+      it.each([
+        'strict @include(if: $on)',
+        '... @include(if: $on) { strict }',
+        'strict @include(if: $on) strict @skip(if: $off)',
+      ])('keeps the data of a part behind %s', async gated => {
+        failing = ['User.strict.1'];
+        const source = `query ($on: Boolean!, $off: Boolean!) {
+          user { score ${gated} } again: user { strict score @skip(if: $off) }
+        }`;
+        expect(await run(schema, source, direct, { on: false, off: true })).toEqual({
+          data: { user: { score: 10 }, again: null },
+          errors: failed('User.strict.1', 'again.strict'),
+          requests: 1,
+        });
+      });
+
       it('rejected request', async () => {
         failure = 'reject';
-        const source = merges ? '{ user { score } product { rank } }' : '{ user { score } }';
-        const result = await run(schema, source, direct);
-        const paths = merges ? ['product.rank', 'user.score'] : ['user.score'];
+        const result = await run(schema, '{ user { score } product { rank } }', direct);
+        const paths = ['product.rank', 'user.score'];
         expect(result.data).toMatchObject({ user: { score: null } });
         expect(result.errors).toEqual(
           paths.map(path => ({ message: 'subgraph down', path, code: undefined })),

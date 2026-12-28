@@ -187,6 +187,27 @@ export function stampContextFetchDocument(
   };
 }
 
+/** Build a document for each part of a split contextual Fetch. */
+function stampContextPartDocuments(
+  node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  operation: OperationDefinitionNode,
+): Extract<PlanDraftNode, { kind: 'Fetch' }> {
+  if (node.contextParts == null) {
+    return node;
+  }
+  const parts = node.contextParts.parts.map(part => ({
+    ...part,
+    document: stampContextFetchDocument({ ...node, selectionSet: part.selectionSet }, operation)
+      .document,
+  }));
+  return {
+    ...node,
+    contextParts: parts.every(part => part.document != null)
+      ? { ...node.contextParts, parts }
+      : undefined,
+  };
+}
+
 /** Stamp contextual Fetch documents after node selection is final. */
 export function stampContextFetchDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const operation = stampOperation(planCtx);
@@ -213,7 +234,7 @@ export function stampContextFetchDocuments(root: PlanDraftNode, planCtx: PlanCtx
   if (root.kind === 'Fetch') {
     const stamped =
       root.contextArguments?.length && root.entityTypeName
-        ? stampContextFetchDocument(root, operation)
+        ? stampContextPartDocuments(stampContextFetchDocument(root, operation), operation)
         : root;
     return stamped.continue
       ? { ...stamped, continue: stampContextFetchDocuments(stamped.continue, planCtx) }

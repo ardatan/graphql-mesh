@@ -104,6 +104,15 @@ export function stampReuseSelections(root: PlanDraftNode, _planCtx?: PlanCtx): P
     const stamped: PlanDraftNode = {
       ...root,
       reuseSelection: compileReuseSelection(root.selectionSet),
+      ...(root.contextParts && {
+        contextParts: {
+          ...root.contextParts,
+          parts: root.contextParts.parts.map(part => ({
+            ...part,
+            reuseSelection: compileReuseSelection(part.selectionSet),
+          })),
+        },
+      }),
       nullEntityLeafNames: leafNames(root.selectionSet),
       continue: root.continue ? stampReuseSelections(root.continue) : undefined,
     };

@@ -26,8 +26,9 @@ import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
+  type BatchedMergeEntry,
 } from './mergeEntry.js';
-import { assignEntityLists } from './plan/optimize/entityLists.js';
+import { assignEntityLists } from './plan/optimize/entityLists/assign.js';
 import { getReusedResponseNames } from './plan/optimize/reusedResponseNames.js';
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
@@ -1145,17 +1146,28 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
-    const listOf = canBatchDoc
+    // Members with different merge fields can still share one request as
+    // separate entity lists.
+    const canList =
+      canBatchDoc || entries.every(e => e != null && inferMergeArgName(e.argsFromKeys) != null);
+    const listOf = canList
       ? assignEntityLists(
           schema,
           stitchingInfo,
           root.subschema,
           filteredAliases,
+          entries as BatchedMergeEntry[],
           options.reusedResponseNames(),
         )
       : undefined;
     if (listOf != null) {
-      const joined = buildEntityListDocument(schema, first!, filteredAliases, listOf, operation);
+      const joined = buildEntityListDocument(
+        schema,
+        entries as BatchedMergeEntry[],
+        filteredAliases,
+        listOf,
+        operation,
+      );
       if (joined != null) {
         return { ...root, ...joined };
       }
