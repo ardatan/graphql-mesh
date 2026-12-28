@@ -4,7 +4,7 @@ import { GraphQLSchema, parse, print } from 'graphql';
 import { createYoga } from 'graphql-yoga';
 import _ from 'lodash';
 import { buildSubgraphSchema } from '@apollo/subgraph';
-import { normalizedExecutor } from '@graphql-tools/executor';
+import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { buildHTTPExecutor } from '@graphql-tools/executor-http';
 import { asArray, mergeDeep } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
@@ -609,6 +609,46 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
         ],
       },
     });
+  });
+
+  it.each([
+    ['{ menuItems { id ... @defer { name } } }', 2],
+    ['{ menuItems { id ... @defer { prepSequence { id } } } }', 2],
+    ['{ menuItems { id ... @defer { prepSequence { id } name } } }', 3],
+    ['{ menuItems { id ... @defer { name ... @defer { prepSequence { id } } } } }', 3],
+  ])('requests each field of %s once', async (query, count) => {
+    const requests: string[] = [];
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        const execute = executorFromSchema(
+          subschemaConfig.name.toLowerCase() === 'kitchen' ? kitchenSubgraph : menusSubgraph,
+        );
+        subschemaConfig.executor = request => {
+          requests.push(print(request.document) + inspect(request.variables));
+          return execute(request);
+        };
+      },
+    });
+    const result = await normalizedExecutor({ schema, document: parse(query) });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: {
+        menuItems: menuItems.map(({ id, name, prepSequenceMultiLocationId }) => ({
+          id,
+          ...(query.includes('name') && { name }),
+          ...(query.includes('prepSequence') && {
+            prepSequence: { id: `seq-${prepSequenceMultiLocationId}` },
+          }),
+        })),
+      },
+    });
+    expect(new Set(requests).size).toBe(requests.length);
+    expect(requests).toHaveLength(count);
   });
 
   it('entity-level @defer stays gateway-owned even when the owning subgraph has defer: true', async () => {
