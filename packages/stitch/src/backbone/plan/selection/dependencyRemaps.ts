@@ -7,6 +7,7 @@ import {
 } from 'graphql';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { selectionCovers } from '../optimize/annotateCore.js';
+import { RESOLVE_TO_RSS_ALIAS_PREFIX } from '../resolveTo/config.js';
 import {
   planFieldNodesByField,
   type FieldNodesByFieldTable,
@@ -126,8 +127,20 @@ function supplies(field: FieldNode, dep: FieldNode, planCtx: PlanCtx): boolean {
 }
 
 /**
+ * One response name that holds the same requirement. The name the callback expects wins,
+ * then an alias the planner allocated for the requirement, then any other equivalent alias.
+ */
+function chosenName(names: ReadonlySet<string>, expected: string): string {
+  if (names.has(expected)) {
+    return expected;
+  }
+  const isolated = [...names].filter(name => name.startsWith(RESOLVE_TO_RSS_ALIAS_PREFIX)).sort();
+  return isolated[0] ?? [...names].sort()[0]!;
+}
+
+/**
  * Response names under which producers of `path` fetch `dep`, for the types this fetch
- * can return. A name of undefined means no producer selection was found.
+ * can return. Equivalent aliases of the same requirement do not cancel the mapping.
  */
 function suppliedAs(
   producers: Producer[],
@@ -135,9 +148,9 @@ function suppliedAs(
   dep: FieldNode,
   planCtx: PlanCtx,
   typeName: string,
+  expected: string,
 ): { shared?: string; byType?: Record<string, string> } {
-  const names = new Map<string | undefined, string>();
-  let conflict = false;
+  const names = new Map<string | undefined, Set<string>>();
   for (const producer of producers) {
     for (const producerPath of producer.paths) {
       if (!isPrefix(producerPath, path)) {
@@ -159,25 +172,29 @@ function suppliedAs(
         if (!supplies(field, dep, planCtx)) {
           continue;
         }
-        const name = responseNameOf(field);
-        const previous = names.get(condition);
-        if (previous != null && previous !== name) {
-          conflict = true;
+        let set = names.get(condition);
+        if (!set) {
+          set = new Set();
+          names.set(condition, set);
         }
-        names.set(condition, name);
+        set.add(responseNameOf(field));
       }
     }
   }
-  if (conflict || names.size === 0) {
+  if (names.size === 0) {
     return {};
   }
-  const unique = new Set(names.values());
+  const chosen = new Map<string | undefined, string>();
+  for (const [condition, set] of names) {
+    chosen.set(condition, chosenName(set, expected));
+  }
+  const unique = new Set(chosen.values());
   if (unique.size === 1) {
     return { shared: [...unique][0] };
   }
   const byType: Record<string, string> = Object.create(null);
-  const open = names.get(undefined);
-  for (const [condition, name] of names) {
+  const open = chosen.get(undefined);
+  for (const [condition, name] of chosen) {
     if (condition != null) {
       byType[condition] = name;
     }
@@ -247,7 +264,7 @@ function remapsOnPath(
     const table = planCtx.resolveToRssRemaps.get(`${typeName}.${fieldName}`);
     for (const dep of depsOf(planCtx, typeName, fieldName)) {
       const expected = expectedName(dep, table);
-      const supplied = suppliedAs(producers, path, dep, planCtx, typeName);
+      const supplied = suppliedAs(producers, path, dep, planCtx, typeName, expected);
       if (supplied.byType) {
         for (const [condition, name] of Object.entries(supplied.byType)) {
           byType[condition] ??= Object.create(null);

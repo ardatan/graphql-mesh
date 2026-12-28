@@ -128,6 +128,21 @@ describe('requirements of interface fields that share response names', () => {
   });
 
   it.each([false, true])(
+    'still reads the requirement when the client also selected that variant (batched: %s)',
+    async batched => {
+      const run = gateway({
+        targets: [{ field: 'title', needs: 'price(currency: 1)', reads: 'price', batched }],
+      });
+      const { result } = await run(
+        '{ me { item { ... on Book { price(currency: 3) copy: price(currency: 1) } title } } }',
+      );
+      expect(result).toEqual({
+        data: { me: { item: { price: 3, copy: 1, title: 'title b1 1' } } },
+      });
+    },
+  );
+
+  it.each([false, true])(
     'reads the requirement alias of the path that produced it (batched: %s)',
     async batched => {
       const run = gateway({

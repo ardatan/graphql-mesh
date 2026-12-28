@@ -23,4 +23,5 @@ A requirement also gets its own alias when another concrete type selects a diffe
 the same response name. `{ me { item { ... on Book { needed: id } title } } }` failed validation
 when `title` needs `needed: rank`, because GraphQL requires those response shapes to agree. Each
 merge callback reads the alias of the path that fetched its requirement, so two paths can isolate
-the same requirement under different aliases.
+the same requirement under different aliases. A client alias of the same variant does not hide
+that requirement from the callback.
