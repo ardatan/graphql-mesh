@@ -3,6 +3,7 @@ import {
   GraphQLObjectType,
   parse,
   print,
+  validate,
   type FieldNode,
   type SelectionNode,
   type SelectionSetNode,
@@ -125,6 +126,7 @@ describe('coverage of selections that are planned in more than one step', () => 
     interface Named {
       name: String
       part: Part
+      nick: String
     }
     interface Priced {
       name: String
@@ -133,10 +135,12 @@ describe('coverage of selections that are planned in more than one step', () => 
     type Book implements Named {
       name: String
       part: Part
+      nick: String
     }
     type Kit implements Named & Priced {
       name: String
       part: Part
+      nick: String
     }
     type Toy implements Priced {
       name: String
@@ -171,6 +175,30 @@ describe('coverage of selections that are planned in more than one step', () => 
     expect(printed(uncoveredSelections(selectionsOf(wanted), planned, 'Item', ctx))).toBe(
       uncovered,
     );
+  });
+
+  it('keeps a fragment that the fields inside it need to be valid', () => {
+    const wanted = '... on Named { ... on Priced { ... on Named { nick } name } }';
+    const uncovered = printed(
+      uncoveredSelections(selectionsOf(wanted), selectionsOf('__typename'), 'Item', ctx),
+    );
+    expect(uncovered).toBe(
+      '... on Named { ... on Priced { ... on Named { nick } } } ... on Named { ... on Priced { name } }',
+    );
+    expect(validate(schema, parse(`{ item { ${uncovered} } }`))).toEqual([]);
+  });
+
+  it.each([
+    ['... on Named { part { size } }', '... on Named { part { size id } }'],
+    [
+      '... on Named { ... on Priced { part { size } } }',
+      '... on Named { ... on Priced { part { size id } } }',
+    ],
+    ['... on Priced { part { size } }', '... on Priced { part { size } }'],
+    ['... on Kit { part { size } }', '... on Kit { part { size id } }'],
+  ])('completes a field inside type conditions: %s', (planned, completed) => {
+    const wanted = selectionsOf('... on Named { part { id size } }');
+    expect(printed(completeSelections(selectionsOf(planned), wanted, 'Item', ctx))).toBe(completed);
   });
 
   it('does not add what only some of the objects select', () => {

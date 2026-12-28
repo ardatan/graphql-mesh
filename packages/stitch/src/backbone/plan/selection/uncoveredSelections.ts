@@ -21,7 +21,7 @@ interface ScopedField {
   field: FieldNode;
   /** Outermost first. */
   scopes: readonly InlineFragmentNode[];
-  /** Narrowest type the field is selected on. */
+  /** Type that declares the field. */
   typeName: string | undefined;
   /** Every type an object must match, outermost first. Interfaces can overlap. */
   typeConditions: readonly string[];
@@ -51,6 +51,14 @@ function typeSatisfies(
   );
 }
 
+function anySatisfies(
+  schema: GraphQLSchema,
+  typeNames: readonly string[],
+  condition: string,
+): boolean {
+  return typeNames.some(typeName => typeSatisfies(schema, typeName, condition));
+}
+
 function scopedFields(
   selections: readonly SelectionNode[],
   typeName: string | undefined,
@@ -77,8 +85,9 @@ function scopedFields(
       continue;
     }
     const condition = fragment.typeCondition?.name.value;
-    const narrows =
-      condition != null && !typeConditions.some(t => typeSatisfies(ctx.schema, t, condition));
+    // An outer condition can already imply this one. The fragment still has to stay when
+    // the type right around it does not declare the fields inside.
+    const narrows = condition != null && !typeSatisfies(ctx.schema, typeName, condition);
     const directives =
       fragment === sel
         ? gatesOf(sel.directives)
@@ -99,7 +108,9 @@ function scopedFields(
           ]
         : scopes,
       directives.length ? [...gates, ...directives.map(skipIncludeGateKey)] : gates,
-      narrows ? [...typeConditions, condition] : typeConditions,
+      narrows && !anySatisfies(ctx.schema, typeConditions, condition)
+        ? [...typeConditions, condition]
+        : typeConditions,
       out,
     );
   }
@@ -121,21 +132,20 @@ function byFieldKey(fields: readonly ScopedField[]): Map<string, ScopedField[]> 
   return byKey;
 }
 
-/** True when every object of type `typeName` gets the field. */
+/** True when every object that matches all of `matched` gets the field. */
 function selectedOnEvery(
   { typeConditions }: ScopedField,
-  typeName: string | undefined,
+  matched: readonly string[],
   schema: GraphQLSchema,
 ): boolean {
-  return typeConditions.every(condition => typeSatisfies(schema, typeName, condition));
+  return typeConditions.every(condition => anySatisfies(schema, matched, condition));
 }
 
 /** True when `have` is selected whenever `want` is. */
 function appliesTo(have: ScopedField, want: ScopedField, schema: GraphQLSchema): boolean {
   return (
-    have.typeConditions.every(condition =>
-      want.typeConditions.some(t => typeSatisfies(schema, t, condition)),
-    ) && have.gates.every(gate => want.gates.includes(gate))
+    selectedOnEvery(have, want.typeConditions, schema) &&
+    have.gates.every(gate => want.gates.includes(gate))
   );
 }
 
@@ -229,6 +239,7 @@ export function completeSelections(
   const complete = (
     selections: readonly SelectionNode[],
     parentTypeName: string | undefined,
+    typeConditions: readonly string[],
   ): readonly SelectionNode[] => {
     let changed = false;
     // A field can be listed more than once. Its occurrences are judged together,
@@ -236,15 +247,17 @@ export function completeSelections(
     const occurrencesByKey = byFieldKey(
       scopedFields(selections, parentTypeName, ctx).filter(
         o =>
-          o.field.selectionSet && !o.gates.length && selectedOnEvery(o, parentTypeName, ctx.schema),
+          o.field.selectionSet && !o.gates.length && selectedOnEvery(o, typeConditions, ctx.schema),
       ),
     );
     const completedKeys = new Set<string>();
     const next = selections.map(sel => {
       if (sel.kind === Kind.INLINE_FRAGMENT) {
+        const condition = sel.typeCondition?.name.value;
         const inner = complete(
           sel.selectionSet.selections,
-          sel.typeCondition?.name.value ?? parentTypeName,
+          condition ?? parentTypeName,
+          condition == null ? typeConditions : [...typeConditions, condition],
         );
         changed ||= inner !== sel.selectionSet.selections;
         return inner === sel.selectionSet.selections
@@ -261,7 +274,7 @@ export function completeSelections(
       completedKeys.add(key);
       const missing = uncoveredSelections(
         (candidatesByKey.get(key) ?? []).flatMap(w =>
-          selectedOnEvery(w, parentTypeName, ctx.schema) ? underGates(w) : [],
+          selectedOnEvery(w, typeConditions, ctx.schema) ? underGates(w) : [],
         ),
         [
           ...sel.selectionSet.selections,
@@ -283,7 +296,7 @@ export function completeSelections(
     });
     return changed ? next : selections;
   };
-  return complete(planned, typeName);
+  return complete(planned, typeName, typeName == null ? [] : [typeName]);
 }
 
 /** Sub-selections of a field, under every gate that applies to the field itself. */

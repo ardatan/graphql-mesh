@@ -30,4 +30,6 @@ Fields under a type condition could come back as `null` when the same nested fie
 }
 ```
 
+Fields in an inline fragment without a type condition, such as `... @include(if: $on) { stock }`, are now fetched too when the nested field returns an interface or a union that has its own entry point. They were always `null` before.
+
 Entity fetches that are merged also keep all of their paths. A path could be lost when the merged fetches listed the same path twice.
