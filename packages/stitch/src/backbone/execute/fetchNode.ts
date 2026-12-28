@@ -23,6 +23,7 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
+import { toClientPath } from '../clientResponseKeys.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../plan/resolveTo/arg/index.js';
 import {
   applyResolveToJsonSelection,
@@ -479,7 +480,7 @@ export function executeFetchNode(
       // Stamp leaf typename so `{info.path.typename}` resolves to the gateway
       // parent (e.g. Target), not undefined / Query.
       const infoPath = responsePathFromSegments(
-        [...primaryPath, responseKey],
+        toClientPath([...primaryPath, responseKey], ctx.clientResponseKeys),
         gatewayParentType.name,
       );
       const infoBase = {

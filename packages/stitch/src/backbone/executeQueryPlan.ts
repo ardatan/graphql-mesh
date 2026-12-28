@@ -288,6 +288,7 @@ export function executeQueryPlan(
             preserveLocalRootLeaves: !wireFinalResult,
           }
         : undefined,
+    clientResponseKeys: plan.clientResponseKeys,
     publishRootFields: plan.publishRootFields,
     finalizeRootFields: plan.finalizeRootFields,
   };

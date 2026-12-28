@@ -3082,8 +3082,8 @@ describe('CodeRabbit stitch regressions', () => {
             name
           }
           node {
-            __typename: id
             ... on Product {
+              __typename
               name
             }
           }

@@ -5,6 +5,7 @@ import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
+import { toClientPath } from '../clientResponseKeys.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
 import { getOriginalRootResolve } from '../rootProxyingResolvers.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
@@ -185,7 +186,10 @@ export function executeIslandNode(
         fragments: ctx.fragments,
         operation: ctx.operation,
         variableValues: ctx.variableValues,
-        path: responsePathFromSegments(pathSegments, node.parentTypeName),
+        path: responsePathFromSegments(
+          toClientPath(pathSegments, ctx.clientResponseKeys),
+          node.parentTypeName,
+        ),
       } as any;
       // Call via `{ [fieldName]: resolve }[fieldName](...)` so V8 stacks keep
       // `at Object.throwMe` (classic graphql-js / getMesh stack-trace parity).

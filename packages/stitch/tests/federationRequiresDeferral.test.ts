@@ -294,6 +294,20 @@ describe('federation @requires deferral across shared _entities', () => {
     );
   });
 
+  it.each([
+    ['the key', 'upc'],
+    ['a @requires input', 'unitsInStock'],
+  ])('returns a field of another subgraph that takes the name of %s', async (_, alias) => {
+    const result = await execute({
+      schema,
+      document: parse(`{ review(id: "1") { product { ${alias}: name acceptsNewReviews } } }`),
+    });
+
+    expect(result).toEqual({
+      data: { review: { product: { [alias]: 'iPhone', acceptsNewReviews: true } } },
+    });
+  });
+
   it('does not treat a client __stitch_key_* alias as the injected Product key', async () => {
     reviewsSeenParents.length = 0;
     const result = await execute({

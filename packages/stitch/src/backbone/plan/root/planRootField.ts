@@ -33,6 +33,7 @@ import { planMergedTypeFollowUps } from '../entity/followUps.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
 import {
   injectSelectionsIntoRootFetches,
+  objectKeysOnClientField,
   planParentEntityNestedNode,
 } from '../filterInjectMore.js';
 import { planContinueAfterSubscription } from '../local/continue.js';
@@ -229,7 +230,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
                 const aliasKey = toMerge.alias?.value ?? toMerge.name.value;
                 indexByKey.set(aliasKey, merged.length);
                 merged.push(toMerge);
-              } else {
+              } else if (
+                toMerge.selectionSet ||
+                !toMerge.directives?.length ||
+                existing.directives?.length
+              ) {
+                // A gated leaf from a fragment stays in that fragment. Merged
+                // here, its gate would also cover the plain field.
                 merged[idx] = mergeFieldNodes(existing, toMerge);
               }
             } else if (idx == null) {
@@ -705,6 +712,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   const partialUnavailableFollowUps: PlanDraftNode[] = [];
   /** Nested merge-key bridges (e.g. `major { id }`) for union/abstract nodes. */
   const nestedMergeKeyBridges: SelectionNode[] = [];
+  /** Object keys of the root type that share a field with the client selection. */
+  const enclosingKeyBridges: SelectionNode[] = [];
   if (returnType && fieldNode.selectionSet) {
     for (const p of usedPartitions) {
       const availNames = new Set(
@@ -1109,6 +1118,16 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
             );
             if (enclosingNode) {
               partialUnavailableFollowUps.push(enclosingNode);
+              if (enclosingNode.kind === 'Fetch') {
+                enclosingKeyBridges.push(
+                  ...objectKeysOnClientField(
+                    stitchingInfo,
+                    returnTypeName,
+                    enclosingNode.subschema,
+                    sel.name.value,
+                  ),
+                );
+              }
               continue;
             }
           }
@@ -1312,6 +1331,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
     let withKeys = rooted;
     if (nestedMergeKeyBridges.length) {
       withKeys = injectSelectionsIntoRootFetches(rooted, nestedMergeKeyBridges);
+    }
+    if (enclosingKeyBridges.length && returnTypeName) {
+      withKeys = injectSelectionsIntoRootFetches(withKeys, enclosingKeyBridges, {
+        stitchingInfo,
+        gatewaySchema: schema,
+        parentTypeName: returnTypeName,
+      });
     }
     const parts: PlanDraftNode[] = [withKeys];
     const prereq = nestedPrereqNode();

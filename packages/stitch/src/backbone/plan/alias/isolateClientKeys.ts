@@ -1,0 +1,241 @@
+import {
+  getNamedType,
+  isInterfaceType,
+  isObjectType,
+  Kind,
+  print,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLNamedType,
+  type GraphQLSchema,
+  type OperationDefinitionNode,
+  type SelectionSetNode,
+} from 'graphql';
+import type { StitchingInfo } from '@graphql-tools/delegate';
+import { getDefinedRootType } from '@graphql-tools/utils';
+import type { ClientResponseKeys } from '../../clientResponseKeys.js';
+import { getDependencyFieldIndex } from './dependencyFields.js';
+
+export const CLIENT_KEY_ALIAS_PREFIX = '__stitch_alias_';
+
+type Fragments = Record<string, FragmentDefinitionNode>;
+
+/** Client response names that hold another field than the dependency of that name. */
+export interface ClientKeyClashes {
+  /**
+   * Response name -> clashing field -> the name Mesh uses instead. Two fields get
+   * two names, because the same entity can be selected in several places.
+   */
+  internalKeys: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** Fragments spread at the operation root. Their own fields keep their names. */
+  rootFragments: ReadonlySet<string>;
+  /** Internal name -> client name, for the projection and error paths. */
+  clientResponseKeys: ClientResponseKeys;
+}
+
+export function responseKeyOf(node: FieldNode): string {
+  return node.alias?.value ?? node.name.value;
+}
+
+/** `id: id`. The planner reads any alias as another field, so it must see `id`. */
+function hasOwnNameAsAlias(node: FieldNode): boolean {
+  return node.alias != null && node.alias.value === node.name.value;
+}
+
+/** Selected field and its arguments, without the response name. */
+function fieldSignature(node: FieldNode): string {
+  const args = node.arguments;
+  if (!args?.length) {
+    return node.name.value;
+  }
+  return `${node.name.value}(${args.map(print).sort().join(',')})`;
+}
+
+function collectRootFragments(selectionSet: SelectionSetNode, fragments: Fragments): Set<string> {
+  const names = new Set<string>();
+  const walk = (current: SelectionSetNode): void => {
+    for (const selection of current.selections) {
+      if (selection.kind === Kind.INLINE_FRAGMENT) {
+        walk(selection.selectionSet);
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments[selection.name.value];
+        if (fragment != null && !names.has(selection.name.value)) {
+          names.add(selection.name.value);
+          walk(fragment.selectionSet);
+        }
+      }
+    }
+  };
+  walk(selectionSet);
+  return names;
+}
+
+/**
+ * Find client response names that Mesh also needs for itself on the same type,
+ * as in `{ book { id: title } }` where `id` is the key of `Book`. Two fields
+ * cannot share a response name, so one of them has to move.
+ *
+ * Returns undefined when nothing has to change, which leaves the operation as it is.
+ */
+export function findClientKeyClashes(
+  schema: GraphQLSchema,
+  stitchingInfo: StitchingInfo,
+  operation: OperationDefinitionNode,
+  fragments: Fragments,
+): ClientKeyClashes | undefined {
+  const dependencies = getDependencyFieldIndex(schema, stitchingInfo);
+  const signaturesByKey = new Map<string, Set<string>>();
+  const usedKeys = new Set<string>();
+  let hasOwnNameAlias = false;
+
+  const takesDependencyName = (
+    node: FieldNode,
+    responseKey: string,
+    parentType: GraphQLNamedType | undefined,
+  ): boolean => {
+    if (responseKey !== node.name.value) {
+      // The type does not matter: one request can load several types, and their
+      // selections share response names there.
+      return responseKey === '__typename' || dependencies.names.has(responseKey);
+    }
+    if (parentType == null || !(node.arguments?.length || dependencies.hasArguments)) {
+      return false;
+    }
+    const signature = fieldSignature(node);
+    return (
+      dependencies
+        .forType(parentType)
+        .get(responseKey)
+        ?.some(dependency => fieldSignature(dependency) !== signature) ?? false
+    );
+  };
+
+  const walk = (
+    selectionSet: SelectionSetNode,
+    parentType: GraphQLNamedType | undefined,
+    atRoot: boolean,
+  ): void => {
+    for (const selection of selectionSet.selections) {
+      if (selection.kind === Kind.INLINE_FRAGMENT) {
+        const condition = selection.typeCondition?.name.value;
+        walk(
+          selection.selectionSet,
+          condition == null ? parentType : schema.getType(condition),
+          atRoot,
+        );
+        continue;
+      }
+      if (selection.kind !== Kind.FIELD) {
+        continue;
+      }
+      const responseKey = responseKeyOf(selection);
+      usedKeys.add(responseKey);
+      hasOwnNameAlias ||= !atRoot && hasOwnNameAsAlias(selection);
+      if (!atRoot && takesDependencyName(selection, responseKey, parentType)) {
+        let signatures = signaturesByKey.get(responseKey);
+        if (signatures == null) {
+          signatures = new Set();
+          signaturesByKey.set(responseKey, signatures);
+        }
+        signatures.add(fieldSignature(selection));
+      }
+      if (selection.selectionSet) {
+        const field =
+          isObjectType(parentType) || isInterfaceType(parentType)
+            ? parentType.getFields()[selection.name.value]
+            : undefined;
+        walk(selection.selectionSet, field ? getNamedType(field.type) : undefined, false);
+      }
+    }
+  };
+
+  const rootFragments = collectRootFragments(operation.selectionSet, fragments);
+  walk(operation.selectionSet, getDefinedRootType(schema, operation.operation), true);
+  for (const name in fragments) {
+    const fragment = fragments[name]!;
+    walk(
+      fragment.selectionSet,
+      schema.getType(fragment.typeCondition.name.value),
+      rootFragments.has(name),
+    );
+  }
+  if (signaturesByKey.size === 0 && !hasOwnNameAlias) {
+    return undefined;
+  }
+
+  const internalKeys = new Map<string, ReadonlyMap<string, string>>();
+  const clientResponseKeys = new Map<string, string>();
+  for (const [responseKey, signatures] of signaturesByKey) {
+    const base = `${CLIENT_KEY_ALIAS_PREFIX}${responseKey}`;
+    const bySignature = new Map<string, string>();
+    let internalKey = base;
+    let n = 0;
+    for (const signature of signatures) {
+      while (usedKeys.has(internalKey) || clientResponseKeys.has(internalKey)) {
+        internalKey = `${base}_${++n}`;
+      }
+      bySignature.set(signature, internalKey);
+      clientResponseKeys.set(internalKey, responseKey);
+    }
+    internalKeys.set(responseKey, bySignature);
+  }
+  return { internalKeys, rootFragments, clientResponseKeys };
+}
+
+/**
+ * Give every clashing client field its internal response name. Mesh then plans,
+ * fetches and reads keys as if the client had picked a name of its own, and the
+ * projection writes the client's name.
+ */
+export function isolateClientKeys(
+  clashes: ClientKeyClashes,
+  operation: OperationDefinitionNode,
+  fragments: Fragments,
+): { operation: OperationDefinitionNode; fragments: Fragments } {
+  const renameField = (node: FieldNode, atRoot: boolean): FieldNode => {
+    const selectionSet = node.selectionSet && renameSelectionSet(node.selectionSet, false);
+    const internalKey = atRoot
+      ? undefined
+      : clashes.internalKeys.get(responseKeyOf(node))?.get(fieldSignature(node));
+    let alias = node.alias;
+    if (internalKey != null) {
+      alias = { kind: Kind.NAME, value: internalKey };
+    } else if (!atRoot && hasOwnNameAsAlias(node)) {
+      alias = undefined;
+    }
+    return alias === node.alias && selectionSet === node.selectionSet
+      ? node
+      : { ...node, alias, selectionSet };
+  };
+  const renameSelectionSet = (
+    selectionSet: SelectionSetNode,
+    atRoot: boolean,
+  ): SelectionSetNode => {
+    let changed = false;
+    const selections = selectionSet.selections.map(selection => {
+      let renamed = selection;
+      if (selection.kind === Kind.FIELD) {
+        renamed = renameField(selection, atRoot);
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        const nested = renameSelectionSet(selection.selectionSet, atRoot);
+        renamed =
+          nested === selection.selectionSet ? selection : { ...selection, selectionSet: nested };
+      }
+      changed ||= renamed !== selection;
+      return renamed;
+    });
+    return changed ? { ...selectionSet, selections } : selectionSet;
+  };
+
+  const renamedFragments: Fragments = Object.create(null);
+  for (const name in fragments) {
+    const fragment = fragments[name]!;
+    const selectionSet = renameSelectionSet(fragment.selectionSet, clashes.rootFragments.has(name));
+    renamedFragments[name] =
+      selectionSet === fragment.selectionSet ? fragment : { ...fragment, selectionSet };
+  }
+  return {
+    operation: { ...operation, selectionSet: renameSelectionSet(operation.selectionSet, true) },
+    fragments: renamedFragments,
+  };
+}

@@ -1,6 +1,7 @@
-import { type DocumentNode, type GraphQLError, type GraphQLSchema } from 'graphql';
+import { Kind, type DocumentNode, type GraphQLError, type GraphQLSchema } from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import type { ClientResponseKeys } from '../../clientResponseKeys.js';
 import { evaluateRunIf } from '../../runIf.js';
 import type { BackboneExecutionContext, QueryPlan, QueryPlanPublish } from '../../types.js';
 import { stripInjectedPubSubKeys } from '../strip/injectedKeys.js';
@@ -22,8 +23,10 @@ const pendingStitchPublishByEpoch = new WeakMap<object, PendingStitchPublish>();
 /** Context -> epoch for the execution that staged the pending publish. */
 const stitchPublishEpochByContext = new WeakMap<object, object>();
 
+/** Plain copy of the raw result, with the response names the client used. */
 function clonePlainPublishData(
   value: unknown,
+  clientResponseKeys: ClientResponseKeys | undefined,
   seen: WeakMap<object, unknown> = new WeakMap(),
 ): unknown {
   if (value == null || typeof value !== 'object') {
@@ -37,7 +40,7 @@ function clonePlainPublishData(
     const out: unknown[] = new Array(value.length);
     seen.set(value, out);
     for (let i = 0; i < value.length; i++) {
-      out[i] = clonePlainPublishData(value[i], seen);
+      out[i] = clonePlainPublishData(value[i], clientResponseKeys, seen);
     }
     return out;
   }
@@ -48,13 +51,24 @@ function clonePlainPublishData(
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = Object.create(null);
   seen.set(value, out);
-  for (const key of Object.keys(record)) {
-    Object.defineProperty(out, key, {
-      value: clonePlainPublishData(record[key], seen),
+  const write = (key: string, clientKey: string) =>
+    Object.defineProperty(out, clientKey, {
+      value: clonePlainPublishData(record[key], clientResponseKeys, seen),
       enumerable: true,
       configurable: true,
       writable: true,
     });
+  const renamed: string[] = [];
+  for (const key of Object.keys(record)) {
+    if (clientResponseKeys?.has(key)) {
+      renamed.push(key);
+    } else {
+      write(key, key);
+    }
+  }
+  // After the plain keys: a client field wins over the key Mesh added.
+  for (const key of renamed) {
+    write(key, clientResponseKeys!.get(key)!);
   }
   return out;
 }
@@ -107,6 +121,17 @@ export function mutationRootWouldNullWhole(ctx: BackboneExecutionContext): boole
   return false;
 }
 
+/** Client document, with the response names `ctx.data` uses. */
+function executedDocument(ctx: BackboneExecutionContext, request: ExecutionRequest): DocumentNode {
+  if (ctx.clientResponseKeys == null) {
+    return request.document;
+  }
+  return {
+    kind: Kind.DOCUMENT,
+    definitions: [ctx.operation, ...Object.values(ctx.fragments)],
+  };
+}
+
 function stripAndFilterInjectErrors(
   plan: QueryPlan,
   ctx: BackboneExecutionContext,
@@ -121,7 +146,7 @@ function stripAndFilterInjectErrors(
     keyAliasPrefix: publish.keyAliasPrefix,
     typenameAlias: publish.typenameAlias,
     schema: ctx.schema,
-    document: request.document,
+    document: executedDocument(ctx, request),
     operationName: request.operationName,
   }) as Record<string, any>;
   // Publish-only enrichment errors must not leak under injected aliases.
@@ -163,7 +188,7 @@ export function runQueryPlanPublish(
     stitchPublishEpochByContext.set(contextObj, epoch);
     pendingStitchPublishByEpoch.set(epoch, {
       publish,
-      rawData: clonePlainPublishData(ctx.data) as Record<string, unknown>,
+      rawData: clonePlainPublishData(ctx.data, ctx.clientResponseKeys) as Record<string, unknown>,
       schema: ctx.schema,
       requestDocument: request.document,
       operationName: request.operationName,

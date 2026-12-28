@@ -15,6 +15,7 @@ import {
   hasOwnAnnotation as hasOwnAnnotationImport,
 } from './annotations.js';
 import { pushNonNullMissError, pushProjectionError } from './errors.js';
+import { canReadByFieldName, markClientOwnedTypename } from './fieldName.js';
 import {
   childResponsePath as childResponsePathImport,
   noteMissedNonNullField as noteMissedNonNullFieldImport,
@@ -75,13 +76,17 @@ export function projectAbstractObject(
   const parentTypeName = runtimeName ?? plan.typeName ?? abstractType?.name ?? 'Unknown';
 
   for (const nested of fields) {
-    const hasResponseKey = Object.hasOwn(value, nested.responseKey);
-    const hasFieldName = Object.hasOwn(value, nested.fieldName);
+    const hasSourceKey = Object.hasOwn(value, nested.sourceKey);
+    const hasFieldName = canReadByFieldName(
+      nested,
+      value,
+      hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL),
+    );
     if (nested.fieldName === '__typename') {
       projected[nested.responseKey] = readRuntimeTypename(value) ?? plan.typeName;
       continue;
     }
-    if (!hasResponseKey && !hasFieldName) {
+    if (!hasSourceKey && !hasFieldName) {
       if (nested.meta.isNonNull && ctx.enforceNonNullMisses) {
         const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
         pushNonNullMissError(ctx, parentTypeName, nested.fieldName, nested.fieldNodes, nestedPath);
@@ -89,11 +94,11 @@ export function projectAbstractObject(
       }
       continue;
     }
-    let raw = hasResponseKey ? value[nested.responseKey] : value[nested.fieldName];
+    let raw = hasSourceKey ? value[nested.sourceKey] : value[nested.fieldName];
     if (
-      nested.responseKey === '__typename' &&
+      nested.sourceKey === '__typename' &&
       nested.fieldName !== '__typename' &&
-      getHydratedSlotSource(value, nested.responseKey) == null &&
+      getHydratedSlotSource(value, nested.sourceKey) == null &&
       typeof raw === 'string' &&
       (value as Record<PropertyKey, unknown>)[RUNTIME_TYPENAME] === raw &&
       hasFieldName
@@ -107,7 +112,7 @@ export function projectAbstractObject(
     }
     const fromSubgraph =
       hasOwnAnnotation(value, OBJECT_SUBSCHEMA_SYMBOL) &&
-      !isPlanResolvedField(value, nested.responseKey);
+      !isPlanResolvedField(value, nested.sourceKey);
     const nestedPath = childResponsePath(ctx, responsePath, nested.responseKey);
     let projectedValue: any;
     try {
@@ -138,7 +143,10 @@ export function projectAbstractObject(
     projected[nested.responseKey] = projectedValue;
   }
   if (!ctx.wireMode) {
-    copyExternalObjectAnnotations(value, projected);
+    if (ctx.projection.clientResponseKeys != null) {
+      markClientOwnedTypename(fields, projected);
+    }
+    copyExternalObjectAnnotations(value, projected, ctx.projection.clientResponseKeys);
   }
   if (!ctx.wireMode && runtimeName != null) {
     Object.defineProperty(projected, RUNTIME_TYPENAME, {
