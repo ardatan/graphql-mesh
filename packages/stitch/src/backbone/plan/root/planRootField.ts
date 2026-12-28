@@ -8,6 +8,7 @@ import {
   Kind,
 } from 'graphql';
 import type {
+  DirectiveNode,
   FieldNode,
   FragmentDefinitionNode,
   GraphQLObjectType,
@@ -22,6 +23,7 @@ import { getDefinedRootType } from '@graphql-tools/utils';
 import { injectContextBridgesIntoSelections } from '../../contextArguments.js';
 import { isLocalField } from '../../localFields.js';
 import { decodePubSubPublishKeyAlias } from '../../pubsub/publish/keys.js';
+import { stampRunIf } from '../../runIf.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import type { PlanDraftNode } from '../../types.js';
 import { expandAbstractSelectionsForSubschema } from '../abstract/expand.js';
@@ -42,6 +44,7 @@ import {
   planLocalFieldIslandsFromSelections,
   planNestedRootTypeIslands,
 } from '../local/islands.js';
+import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
 import {
   fieldAvailableOnSubschema,
   findConcreteImplementerSubschema,
@@ -65,6 +68,14 @@ import {
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { readPubSubTopicConfig } from '../resolveTo/pubsubTopic.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
+import { separateGatedOccurrences } from '../selection/gatedOccurrences.js';
+import {
+  joinGatedFollowUps,
+  joinGatedOccurrences,
+  joinGatedRemainders,
+  limitedRemainders,
+  withoutSeparated,
+} from '../selection/joinGatedOccurrences.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
 import { stripCoveredRemnantField } from '../selection/mergeKeyInject.js';
 import { availableSelectionsForConcrete, selectionsUnderFieldName } from '../selection/remnant.js';
@@ -194,6 +205,9 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
       ? expandFieldDependencies(planCtx, returnTypeName, requested)
       : requested;
 
+  const separated = separateGatedOccurrences(withDeps, fragments);
+  const joinCtx = { schema, fragments, typeName: returnTypeName ?? '' };
+
   // Preserve inline-fragment @skip/@include wrappers for subgraph evaluation.
   // Flattening into field nodes would drop those directives (provides-scope).
   // Merge deps into same-name fields so shallow client selections (data {
@@ -201,7 +215,12 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   const selectionSetForPartition: SelectionSetNode | undefined =
     fieldNode.selectionSet && returnTypeName
       ? (() => {
-          const merged: SelectionNode[] = [...fieldNode.selectionSet.selections];
+          // Keys are added to the first occurrence of a field, so the one with
+          // the fewest conditions has to come first.
+          const merged: SelectionNode[] = [
+            ...[...separated.values()].flatMap(occ => joinGatedOccurrences(occ, joinCtx)),
+            ...withoutSeparated(fieldNode.selectionSet.selections, separated),
+          ];
           const indexByKey = new Map<string, number>();
           for (let i = 0; i < merged.length; i++) {
             const s = merged[i]!;
@@ -213,6 +232,10 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
             let toMerge = dep;
             const key = toMerge.alias?.value ?? toMerge.name.value;
             const idx = indexByKey.get(key);
+            const occurrences = separated.get(key);
+            if (occurrences && fieldNodeKey(occurrences[0]!) === fieldNodeKey(toMerge)) {
+              continue;
+            }
             if (idx != null && merged[idx]?.kind === Kind.FIELD) {
               const existing = merged[idx] as FieldNode;
               if (fieldNodeKey(existing) !== fieldNodeKey(toMerge)) {
@@ -721,7 +744,30 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
           }
         }
       }
-      for (const sel of p.unavailable ?? []) {
+      let gated: { from: number; gates: readonly DirectiveNode[] } | undefined;
+      const gateFollowUps = () => {
+        if (!gated) {
+          return;
+        }
+        const gate = skipIncludeGateFromDirectives(gated.gates);
+        if ('clauses' in gate) {
+          for (let i = gated.from; i < partialUnavailableFollowUps.length; i++) {
+            partialUnavailableFollowUps[i] = stampRunIf(
+              partialUnavailableFollowUps[i]!,
+              gate.clauses,
+            );
+          }
+        }
+        gated = undefined;
+      };
+      for (const sel of joinGatedRemainders(p.unavailable, separated, joinCtx)) {
+        if (separated.size) {
+          gateFollowUps();
+          const gates = limitedRemainders.get(sel)?.gates;
+          if (gates?.length) {
+            gated = { from: partialUnavailableFollowUps.length, gates };
+          }
+        }
         // Concrete-expanded remainders: `... on Book { animals { ... on Cat { age } } }`
         // Skip fields another root partition already covered (B @provides title
         // must not spawn a punished C node from A's unavailable Book.title).
@@ -1099,15 +1145,19 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
             stitchingInfo.mergedTypes[returnTypeName] &&
             sel.kind === Kind.FIELD
           ) {
+            const unlimited = separated.size ? limitedRemainders.get(sel)?.original : undefined;
             const enclosingNode = planParentEntityNestedNode(
               stitchingInfo,
               returnTypeName,
               p.owner,
-              sel,
+              unlimited ?? sel,
               [rootKey],
               fragments,
             );
             if (enclosingNode) {
+              if (unlimited) {
+                gated = undefined;
+              }
               partialUnavailableFollowUps.push(enclosingNode);
               continue;
             }
@@ -1170,6 +1220,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
           }
         }
       }
+
+      gateFollowUps();
 
       // @provides leaves kept in `available` but absent from the subgraph SDL
       // (Book.price under samePriceProduct @provides): still plan the unique
@@ -1663,7 +1715,11 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
     return sequenceRootFollowUps(rooted, null);
   }
 
-  const followUpFieldNodes = requested.filter(fn => !isFieldCovered(fn.name.value, returnTypeName));
+  const followUpFieldNodes = joinGatedFollowUps(
+    requested.filter(fn => !isFieldCovered(fn.name.value, returnTypeName)),
+    separated,
+    joinCtx,
+  );
 
   if (returnTypeName && stitchingInfo.mergedTypes[returnTypeName] && followUpFieldNodes.length) {
     // Inject @requires / merge-key bridges onto the root Fetch even when the
