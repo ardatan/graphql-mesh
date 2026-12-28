@@ -7,7 +7,7 @@ import type {
   GraphQLOutputType,
   GraphQLSchema,
 } from 'graphql';
-import type { ClientResponseKeys } from '../../clientResponseKeys.js';
+import type { ClientResponseKeys } from '@graphql-tools/delegate';
 import type { StitchRunIf } from '../../types.js';
 
 /** Named-type classification stamped at plan time (avoids execute `isXType`). */

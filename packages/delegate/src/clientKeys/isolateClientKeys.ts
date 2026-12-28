@@ -12,9 +12,9 @@ import {
   type SelectionSetNode,
   type ValueNode,
 } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
-import type { ClientResponseKeys } from '../../clientResponseKeys.js';
+import type { StitchingInfo } from '../types.js';
+import type { ClientResponseKeys } from './clientResponseKeys.js';
 import { getDependencyFieldIndex } from './dependencyFields.js';
 
 export const CLIENT_KEY_ALIAS_PREFIX = '__stitch_alias_';
