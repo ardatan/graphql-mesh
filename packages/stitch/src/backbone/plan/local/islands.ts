@@ -30,12 +30,12 @@ import { planLocalFieldIsland } from './island.js';
 import { localFieldNodeContractKey, skipIncludeGateFromDirectives } from './nodeMetaMore.js';
 
 /**
- * Cross-schema nested Query/Mutation fields (nestedRootTypes): entity merge has
+ * Cross-schema nested Mutation fields (nestedRootTypes): entity merge has
  * no entry points for root types, so planMergedTypeFollowUps returns null.
  * Emit Islands that re-delegate each uncovered root field via the wrap proxy
  * (possiblyNestedProxyingResolver) onto the parent object at `flattenPath`.
  */
-export function planNestedRootTypeIslands(
+export function planNestedMutationIslands(
   parentTypeName: string,
   fieldNodes: readonly FieldNode[],
   flattenPath: PathSegment[],
@@ -49,9 +49,7 @@ export function planNestedRootTypeIslands(
   if (!isObjectType(parentType)) {
     return [];
   }
-  const queryType = schema.getQueryType();
-  const mutationType = schema.getMutationType();
-  if (parentType !== queryType && parentType !== mutationType) {
+  if (parentType !== schema.getMutationType()) {
     return [];
   }
   const islands: PlanDraftNode[] = [];
@@ -69,10 +67,10 @@ export function planNestedRootTypeIslands(
       const responseKey = fieldNode.alias?.value ?? fieldNode.name.value;
       const childPath = [...flattenPath, responseKey];
       const nestedFields = flattenToFieldNodes(fieldNode.selectionSet.selections, fragments);
-      if (isObjectType(returnType) && (returnType === queryType || returnType === mutationType)) {
-        // Nested root again (schema2Query { schema1Boolean }): recurse so
+      if (returnType === parentType) {
+        // Nested root again (schema2Mutation { schema1Boolean }): recurse so
         // cross-schema leaves under the nested root also get Islands.
-        const nested = planNestedRootTypeIslands(returnType.name, nestedFields, childPath, planCtx);
+        const nested = planNestedMutationIslands(parentTypeName, nestedFields, childPath, planCtx);
         if (nested.length === 1) {
           continuePlan = nested[0];
         } else if (nested.length > 1) {

@@ -12,6 +12,7 @@ import {
   type ExecutionRequest,
   type Executor,
 } from '@graphql-tools/utils';
+import { executeNestedRoots, executeSerialOperations } from './execute/nestedRoot/execute.js';
 import { executeQueryPlan } from './executeQueryPlan.js';
 import { buildQueryPlan } from './queryPlanner.js';
 import { EMPTY_FRAGMENTS, EMPTY_PARALLEL, type QueryPlan } from './types.js';
@@ -113,7 +114,7 @@ const OVERRIDE_LABELS_CONTEXT_KEY = Symbol.for('hive.gateway.overrideLabels');
 /** schema → document → Map keyed by `${operationName}::${sortedLabels}`. */
 const plansBySchema = new WeakMap<GraphQLSchema, WeakMap<DocumentNode, Map<string, QueryPlan>>>();
 
-function getCachedPlan(
+export function getCachedPlan(
   schema: GraphQLSchema,
   request: ExecutionRequest,
   operation: OperationDefinitionNode,
@@ -151,6 +152,8 @@ function getCachedPlan(
 export function executor(
   request: ExecutionRequest,
   schema: GraphQLSchema | undefined = request.info?.schema,
+  /** Root proxies load a nested `Query` when graphql-js reaches its fields. */
+  skipNestedRoots = false,
 ): ReturnType<Executor<Record<string, any>>> {
   if (schema == null) {
     throw new GraphQLError('executor requires a schema (pass schema arg or request.info.schema)', {
@@ -176,6 +179,12 @@ export function executor(
   }
 
   const plan = getCachedPlan(schema, request, operation);
+
+  if (plan.serialOperations != null) {
+    return executeSerialOperations(plan.serialOperations, request, serialRequest =>
+      executor(serialRequest, schema, skipNestedRoots),
+    );
+  }
 
   // Classic subscription path (user-supplied additionalResolvers subscriptions)
   // when the plan has no first-class Subscription node.
@@ -203,7 +212,18 @@ export function executor(
 
   // Projection + pubsub flush run inside executeQueryPlan (finalizeRootResult
   // and the same variable bag). No result-symbol handoff back to the executor.
-  return executeQueryPlan(schema, plan, request);
+  if (plan.nestedRoots == null) {
+    return executeQueryPlan(schema, plan, request);
+  }
+  if (skipNestedRoots) {
+    return executeQueryPlan(schema, plan, { ...request, document: plan.nestedRoots.document });
+  }
+  return executeNestedRoots(
+    plan.nestedRoots,
+    request,
+    mainRequest => executeQueryPlan(schema, plan, mainRequest),
+    nestedRequest => executor(nestedRequest, schema),
+  );
 }
 
 /**

@@ -8,6 +8,8 @@ import { emptyQueryPlanExecution } from './compileQueryPlan.js';
 import { buildCompleteQueryPlan } from './plan/complete/buildCompleteQueryPlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';
+import { schemaNestsQueryType } from './plan/nestedRoot/schema.js';
+import { splitNestedRoots } from './plan/nestedRoot/split.js';
 import { detectPassthroughSubschema } from './plan/passthrough.js';
 import { buildProjectionPlan } from './plan/projection/build.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
@@ -34,6 +36,20 @@ export { stampSkipIncludeOntoFields } from './plan/selection/skipIncludeStamp.js
  * present). Progressive override uses `activeLabels` only.
  */
 export function buildQueryPlan(
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+  activeLabels?: Iterable<string> | null,
+): QueryPlan {
+  const plan = buildOperationPlan(schema, operation, fragments, activeLabels);
+  return schemaNestsQueryType(schema)
+    ? splitNestedRoots(schema, operation, fragments, plan, (mainOperation, mainFragments) =>
+        buildOperationPlan(schema, mainOperation, mainFragments, activeLabels),
+      )
+    : plan;
+}
+
+function buildOperationPlan(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: Record<string, FragmentDefinitionNode>,
