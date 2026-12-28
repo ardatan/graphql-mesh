@@ -734,3 +734,121 @@ describe('Defer/Stream - scalar streaming via HTTP', () => {
     });
   });
 });
+
+describe('Defer/Stream - deferred field whose name is another field alias', () => {
+  const booksSubgraph = buildSubgraphSchema([
+    {
+      typeDefs: parse(/* GraphQL */ `
+        type Query {
+          book: Book
+        }
+
+        type Book @key(fields: "id") {
+          id: ID!
+          kind: String
+        }
+      `),
+      resolvers: {
+        Query: {
+          book: () => ({ id: 'b1' }),
+        },
+        Book: {
+          __resolveReference: () => ({ id: 'b1' }),
+          kind: () => 'KIND',
+        },
+      },
+    },
+  ]);
+  const catalogSubgraph = buildSubgraphSchema([
+    {
+      typeDefs: parse(/* GraphQL */ `
+        type Query {
+          catalogVersion: String
+        }
+
+        type Book @key(fields: "id") {
+          id: ID!
+          title: String
+        }
+      `),
+      resolvers: {
+        Query: {
+          catalogVersion: () => 'v1',
+        },
+        Book: {
+          __resolveReference: () => ({ id: 'b1' }),
+          title: () => 'TITLE',
+        },
+      },
+    },
+  ]);
+  const booksServer = createYoga({
+    logging: false,
+    schema: booksSubgraph,
+    plugins: [useDeferStream()],
+  });
+  const catalogServer = createYoga({
+    logging: false,
+    schema: catalogSubgraph,
+    plugins: [useDeferStream()],
+  });
+  const disposableStack = new AsyncDisposableStack();
+  let schema: GraphQLSchema;
+
+  beforeAll(async () => {
+    const supergraphSdl = await composeLocalSchemasWithApollo([
+      { name: 'books', schema: booksSubgraph },
+      { name: 'catalog', schema: catalogSubgraph },
+    ]);
+    schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        const subgraphName = subschemaConfig.name.toLowerCase();
+        const server = subgraphName === 'books' ? booksServer : catalogServer;
+        const origExecutor = disposableStack.use(
+          buildHTTPExecutor({
+            endpoint: `http://localhost/${subgraphName}/graphql`,
+            fetch: server.fetch,
+          }),
+        );
+        subschemaConfig.executor = execReq => origExecutor(execReq);
+      },
+    });
+  });
+
+  afterAll(() => disposableStack.disposeAsync());
+
+  async function execute(query: string) {
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(query),
+    });
+    if (!Array.isArray(result) && !(Symbol.asyncIterator in Object(result))) {
+      return result as ExecutionResult;
+    }
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      if (value.errors) {
+        throw new Error(`Unexpected error: ${inspect(value.errors, false, Infinity)}`);
+      }
+      values.push(value);
+    }
+    return mergeIncrementalResults(values);
+  }
+
+  it('returns the deferred title when a sibling alias reuses that name', async () => {
+    await expect(execute('{ book { id title: kind ... @defer { x: title } } }')).resolves.toEqual({
+      data: { book: { id: 'b1', title: 'KIND', x: 'TITLE' } },
+    });
+  });
+
+  it('returns the same title without the alias and without @defer', async () => {
+    await expect(execute('{ book { id kind ... @defer { title } } }')).resolves.toEqual({
+      data: { book: { id: 'b1', kind: 'KIND', title: 'TITLE' } },
+    });
+    await expect(execute('{ book { id title: kind x: title } }')).resolves.toEqual({
+      data: { book: { id: 'b1', title: 'KIND', x: 'TITLE' } },
+    });
+  });
+});

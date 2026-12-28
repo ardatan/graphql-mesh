@@ -19,6 +19,7 @@ import {
   type GraphQLTypeResolver,
 } from 'graphql';
 import {
+  canReadParentFieldName as canReadParentFieldNameImport,
   defaultMergedResolver as classicDefaultMergedResolverImport,
   getReceiver as getReceiverImport,
   getSubschema as getSubschemaImport,
@@ -61,6 +62,7 @@ import {
 } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const canReadParentFieldName = canReadParentFieldNameImport;
 const classicDefaultMergedResolver = classicDefaultMergedResolverImport;
 const getReceiver = getReceiverImport;
 const getSubschema = getSubschemaImport;
@@ -514,7 +516,7 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
               skipTypeMerging,
             );
           }
-          if (hasUsableKey(info.fieldName)) {
+          if (hasUsableKey(info.fieldName) && canReadParentFieldName(parent, info)) {
             return resolveExternalValue(
               parent[info.fieldName],
               getUnpathedErrors(parent),

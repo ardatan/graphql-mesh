@@ -6,6 +6,7 @@ import {
   type GraphQLResolveInfo,
 } from 'graphql';
 import {
+  canReadParentFieldName as canReadParentFieldNameImport,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
   isExternalObject as isExternalObjectImport,
@@ -20,6 +21,7 @@ import { CLIENT_OWNED_TYPENAME_VALUE } from './execute/runtimeTypename.js';
 // Capture live ESM bindings once (vitest export-getter tax).
 const getSubschema = getSubschemaImport;
 const getUnpathedErrors = getUnpathedErrorsImport;
+const canReadParentFieldName = canReadParentFieldNameImport;
 const isExternalObject = isExternalObjectImport;
 const resolveExternalValue = resolveExternalValueImport;
 
@@ -108,7 +110,10 @@ function readParentField(
     );
   }
 
-  if (Object.prototype.hasOwnProperty.call(parent, info.fieldName)) {
+  if (
+    canReadParentFieldName(parent, info) &&
+    Object.prototype.hasOwnProperty.call(parent, info.fieldName)
+  ) {
     return defaultFieldResolver(parent, args, context, info);
   }
 

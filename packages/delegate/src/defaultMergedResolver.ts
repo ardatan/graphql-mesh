@@ -13,6 +13,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { createDeferredPromise, handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+import { canReadParentFieldName } from './canReadParentFieldName.js';
 import { getCoercedVariableValues } from './getCoercedVariableValues.js';
 import { handleOverrideByDelegation } from './handleOverrideByDelegation.js';
 import { getReceiver as getReceiverImport } from './IncrementalReceiver.js';
@@ -232,7 +233,7 @@ export function defaultMergedResolver(
     // plain resolver data merged into an external object is keyed by the
     // literal field name; when the request aliases the field, resolve it the
     // way graphql-js default resolution would on a plain object
-    if (!isMissingFieldValue(parent, info.fieldName)) {
+    if (canReadParentFieldName(parent, info) && !isMissingFieldValue(parent, info.fieldName)) {
       return defaultFieldResolver(parent, args, context, info);
     }
     const stitchingInfo = info.schema?.extensions?.stitchingInfo as StitchingInfo;

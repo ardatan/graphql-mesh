@@ -6,6 +6,7 @@ export { prepareGatewayDocument } from './prepareGatewayDocument.js';
 export * from './applySchemaTransforms.js';
 export * from './createRequest.js';
 export * from './defaultMergedResolver.js';
+export { canReadParentFieldName } from './canReadParentFieldName.js';
 export * from './delegateToSchema.js';
 export * from './mergeFields.js';
 export * from './resolveExternalValue.js';
