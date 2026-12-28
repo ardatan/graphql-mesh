@@ -5,11 +5,13 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import type { StitchReuseNode, StitchReuseSelection } from '../types.js';
+import { copySharedValue as copySharedValueImport } from './sharedResults.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
 const isInterfaceType = isInterfaceTypeImport;
 const isObjectType = isObjectTypeImport;
 const isTypeSubTypeOf = isTypeSubTypeOfImport;
+const copySharedValue = copySharedValueImport;
 
 function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
   if (!keys.length) {
@@ -168,14 +170,15 @@ export function copyReuseSelection(
     }
     return;
   }
-  copyNodes(parent, cached, execution.nodes, schema);
+  copyNodes(parent, cached, execution.nodes, schema, execution.copyNested === true);
 }
 
 function copyNodes(
   parent: Record<string, any>,
   cached: Record<string, any>,
   nodes: readonly StitchReuseNode[],
-  schema?: GraphQLSchema,
+  schema: GraphQLSchema | undefined,
+  copyNested: boolean,
 ): void {
   for (const node of nodes) {
     if (node.kind === 'typename') {
@@ -190,17 +193,11 @@ function copyNodes(
       }
       if (node.children) {
         if (parent[node.key] === undefined) {
-          parent[node.key] = cached[node.key];
+          parent[node.key] = copyNested ? copySharedValue(cached[node.key]) : cached[node.key];
           continue;
         }
         const pv = parent[node.key];
         const cv = cached[node.key];
-        const childSelection: StitchReuseSelection = {
-          leafOnly: false,
-          topKeys: [],
-          hasArguments: false,
-          nodes: node.children,
-        };
         if (
           pv != null &&
           typeof pv === 'object' &&
@@ -209,7 +206,7 @@ function copyNodes(
           typeof cv === 'object' &&
           !Array.isArray(cv)
         ) {
-          copyReuseSelection(pv, cv, childSelection, schema);
+          copyNodes(pv, cv, node.children, schema, copyNested);
         } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
           for (let i = 0; i < pv.length; i++) {
             if (
@@ -218,9 +215,9 @@ function copyNodes(
               cv[i] != null &&
               typeof cv[i] === 'object'
             ) {
-              copyReuseSelection(pv[i], cv[i], childSelection, schema);
+              copyNodes(pv[i], cv[i], node.children, schema, copyNested);
             } else if (pv[i] === undefined && cv[i] !== undefined) {
-              pv[i] = cv[i];
+              pv[i] = copyNested ? copySharedValue(cv[i]) : cv[i];
             }
           }
         }
@@ -244,7 +241,7 @@ function copyNodes(
           continue;
         }
       }
-      copyNodes(parent, cached, node.children, schema);
+      copyNodes(parent, cached, node.children, schema, copyNested);
     }
   }
 }

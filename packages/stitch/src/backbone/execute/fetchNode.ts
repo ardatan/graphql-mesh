@@ -93,6 +93,10 @@ import {
   resolveToNodeReturnType,
 } from './resolveTo/write.js';
 import { stampStitchTypenamesFromInjects as stampStitchTypenamesFromInjectsImport } from './runtimeTypename.js';
+import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
@@ -116,6 +120,8 @@ const getDefinedRootType = getDefinedRootTypeImport;
 const getStitchingInfo = getStitchingInfoImport;
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 const stampStitchTypenamesFromInjects = stampStitchTypenamesFromInjectsImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
@@ -1189,6 +1195,13 @@ export function executeFetchNode(
     list.push(pp);
   }
 
+  const shared = trackSharedResults(
+    node,
+    ctx.data,
+    parentsWithPaths.length,
+    groups.size + unhashed.length,
+  );
+  let sharedIndex = 0;
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
     const keyFields = node.mergeKeyNames;
     const keyedParent = parentWithStitchKeysAsFields(primary.parent, node.dependencyRemaps);
@@ -1258,10 +1271,11 @@ export function executeFetchNode(
         }
         const entity = resolverResult as Record<string, any>;
         const mergedParents: Array<Record<string, any>> = [];
+        const index = sharedIndex++;
         for (const { parent: p } of siblings) {
           mergeEntityIntoParent(
             p,
-            entity,
+            shared === undefined ? entity : entityResultForParent(entity, shared, index, p),
             ctx.schema,
             node.subschema,
             ctx,
