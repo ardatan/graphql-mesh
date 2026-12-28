@@ -63,6 +63,7 @@
     "prebuild": "yarn clean && yarn generate-config-schema",
     "prettier": "prettier --write --list-different .",
     "prettier:check": "prettier --check .",
+    "random-query": "tsx packages/federation/tests/random-query/cli.ts",
     "release": "yarn build && yarn rewrite-workspace-protocol && yarn check-publish-manifests && node scripts/publish-changeset.mjs",
     "rewrite-workspace-protocol": "node scripts/rewrite-workspace-protocol.mjs",
     "scan-npm-workspace-leaks": "node scripts/scan-npm-workspace-leaks.mjs",

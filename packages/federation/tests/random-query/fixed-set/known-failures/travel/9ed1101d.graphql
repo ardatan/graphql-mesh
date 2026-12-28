@@ -1,0 +1,12 @@
+# wrong data from execute, data set full, me.home.hotels: expected [{"__typename":"Hotel"},{"__typename":"Hotel"}], got null
+# wrong data from backbone, data set full, me.home.hotels: expected [{"__typename":"Hotel"},{"__typename":"Hotel"}], got null
+# cause: data: several keys
+{
+  me {
+    home {
+      hotels {
+        __typename
+      }
+    }
+  }
+}

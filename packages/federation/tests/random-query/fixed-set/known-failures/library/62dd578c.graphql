@@ -1,0 +1,60 @@
+# wrong data from execute, data set sparse, me.reviews.0.thing: expected {"__typename":"Book","id":"id-Book-10363","label":"label-Book-363{\"isbn\":\"isbn-Book-363\"}","title":"title-Book-36..., got null
+# wrong data from backbone, data set sparse, me.reviews.0.thing: expected {"__typename":"Book","id":"id-Book-10363","label":"label-Book-363{\"isbn\":\"isbn-Book-363\"}","title":"title-Book-36..., got null
+# cause: data: @requires + condition
+# smaller: query($b:Boolean!){me{reviews{thing{...on Book{isbn@skip(if:$b)label}}}}}
+query ($a: Boolean!, $b: Boolean!) {
+  me {
+    reviews {
+      id
+      thing {
+        ...F0
+        ... on Thing {
+          __typename
+          ...F2
+          ... on Thing {
+            ... on Book {
+              __typename
+              id
+              isbn @skip(if: $b)
+              label
+            }
+            ...F0
+          }
+        }
+      }
+      text
+      author {
+        id
+        fav {
+          __typename
+          ...F0
+        }
+      }
+    }
+    maker {
+      open @include(if: $a)
+    }
+  }
+}
+fragment F0 on Toy {
+  id
+  maker {
+    city
+  }
+  ... on Toy {
+    id
+    title
+  }
+}
+fragment F1 on Book {
+  id
+  label
+  title(upper: true)
+}
+fragment F2 on Thing {
+  ...F1
+  ... on Toy {
+    title
+  }
+  ...F0
+}

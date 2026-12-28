@@ -1,0 +1,7 @@
+# wrong data from execute, data set sparse, makers.1.__typename: expected null, got "Maker"
+# cause: data: alias __typename
+{
+  makers {
+    __typename: brand
+  }
+}

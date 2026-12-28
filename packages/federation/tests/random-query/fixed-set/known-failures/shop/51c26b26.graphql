@@ -1,0 +1,11 @@
+# wrong errors from execute, data set sparse, errors: expected no such error, got Cannot return null for non-nullable field User.id. at reviews.0.__typename.id
+# wrong errors from backbone, data set sparse, errors: expected no such error, got Cannot return null for non-nullable field User.id. at reviews.0.__typename.id
+# cause: errors: unexpected Cannot return null for non-nullable field Type.field
+query ($a: Boolean!) {
+  reviews @include(if: $a) {
+    __typename: fav {
+      id
+      nick
+    }
+  }
+}

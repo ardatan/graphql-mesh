@@ -1,0 +1,10 @@
+# wrong data from execute, data set full, inStock.0: expected {"upc":"upc-Product-10617","name":"name-Product-617"}, got null
+# wrong data from backbone, data set full, inStock.0: expected {"upc":"upc-Product-10617","name":"name-Product-617"}, got null
+# cause: data: several keys
+# smaller: {inStock{upc}}
+{
+  inStock {
+    upc
+    name
+  }
+}

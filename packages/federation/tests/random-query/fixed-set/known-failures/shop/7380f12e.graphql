@@ -1,0 +1,11 @@
+# wrong errors from execute, data set failing, errors: expected no such error, got Object.defineProperties called on non-object at reviews.2.__typename
+# cause: errors: unexpected Type.field called on non-object
+# smaller: {reviews{__typename:box{id}}}
+{
+  reviews {
+    text
+    __typename: box {
+      id
+    }
+  }
+}

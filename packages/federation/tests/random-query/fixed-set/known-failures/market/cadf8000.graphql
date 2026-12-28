@@ -1,0 +1,14 @@
+# wrong errors from backbone, data set failing, errors: expected no such error, got User.username failed for 13 at reviews.2.author.reviews.1.author.username
+# cause: errors: unexpected Type.field failed for N
+{
+  reviews {
+    author {
+      reviews {
+        author {
+          name
+        }
+      }
+      username
+    }
+  }
+}

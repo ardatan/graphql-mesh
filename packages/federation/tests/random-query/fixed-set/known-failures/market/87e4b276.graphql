@@ -1,0 +1,63 @@
+# wrong data from backbone, data set full, inStock.0: expected {"upc":"upc-Product-10617"}, got null
+# cause: data: several keys
+# smaller: {inStock{upc}}
+query ($b: Boolean!) {
+  inStock {
+    upc
+    maker @include(if: $b) {
+      __typename: id
+      id: flagship {
+        __typename
+        reviews {
+          id
+          product {
+            __typename
+            id
+            inStock
+          }
+          body
+          product {
+            inStock
+            upc
+          }
+        }
+      }
+      flagship {
+        id
+        upc
+      }
+    }
+  }
+  products {
+    reviews {
+      author {
+        id
+        username
+      }
+      upc: product {
+        maker {
+          id
+          brand @skip(if: $b)
+          flagship {
+            upc
+            inStock
+            name
+            x: id
+          }
+          flagship {
+            price
+            id
+            inStock
+          }
+        }
+        id
+        reviews {
+          product {
+            upc
+            id
+          }
+        }
+      }
+    }
+  }
+}

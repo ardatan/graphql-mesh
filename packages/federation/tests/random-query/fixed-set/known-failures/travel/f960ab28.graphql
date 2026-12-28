@@ -1,0 +1,16 @@
+# wrong errors from backbone, data set failing, errors: expected no such error, got Hotel.name failed for 6 at me.home.hotels.1.name
+# cause: errors: unexpected Type.field failed for N
+{
+  me {
+    home {
+      id
+    }
+    guide {
+      home {
+        hotels {
+          name
+        }
+      }
+    }
+  }
+}

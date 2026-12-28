@@ -1,0 +1,10 @@
+# wrong data from backbone, data set full, me.score: expected 25859, got null
+# cause: data: condition
+query ($a: Boolean!) {
+  me {
+    score
+    ... on User @skip(if: $a) {
+      __typename
+    }
+  }
+}

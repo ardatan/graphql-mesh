@@ -1,0 +1,127 @@
+# wrong data from execute, data set full, reviews.0.author.reviews.0.plain.score: expected 84941, got null
+# wrong data from backbone, data set full, reviews.0.author.reviews.0.plain.score: expected 84941, got null
+# cause: data: alias __typename
+# smaller: {me{__typename:score}}
+query ($a: Boolean!) {
+  reviews {
+    id
+    author {
+      id
+      nick
+      reviews {
+        plain {
+          score
+          name
+          id
+        }
+        any {
+          ...F0
+          ...F1
+        }
+        bare {
+          title
+          ...F2
+        }
+      }
+    }
+    fav {
+      score
+      nick
+    }
+    actor {
+      ...F3
+      ... on User {
+        score
+        reviews {
+          id
+          fav {
+            __typename: score
+            name
+            id @skip(if: $a)
+          }
+          bare {
+            ... on Item {
+              title
+              ... on Mag {
+                __typename
+                title
+                id
+              }
+            }
+            title
+          }
+          plain {
+            nick
+          }
+        }
+        reviews {
+          id
+          bare {
+            ...F4
+            id
+          }
+          __typename: text
+          x: actor {
+            __typename
+            id
+            ... on Bot {
+              id
+            }
+            ...F5
+          }
+        }
+      }
+    }
+  }
+  toy {
+    reviews {
+      id
+      any {
+        ...F0
+        ...F6
+        ...F0
+      }
+    }
+    age
+  }
+}
+fragment F0 on Book {
+  id
+  stock
+}
+fragment F1 on Toy {
+  title
+  id
+}
+fragment F2 on Mag {
+  id
+  title
+}
+fragment F3 on User {
+  __typename: friend {
+    id
+    home {
+      city
+    }
+    ... on User {
+      nick
+      __typename: name
+    }
+  }
+  home @include(if: $a) {
+    __typename
+    city
+  }
+}
+fragment F4 on Book {
+  id
+  title
+}
+fragment F5 on Bot {
+  id
+}
+fragment F6 on Toy {
+  __typename
+  id
+  title @skip(if: $a)
+}

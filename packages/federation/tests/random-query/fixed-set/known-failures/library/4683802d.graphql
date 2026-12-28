@@ -1,0 +1,44 @@
+# wrong data from execute, data set full, things.0.reviews.0.book.related: expected {"id":"id-Book-10542","stock":2527,"label":"label-Book-542{\"isbn\":\"isbn-Book-542\"}"}, got null
+# wrong data from backbone, data set full, things.0.reviews.0.book.related: expected {"id":"id-Book-10542","stock":2527,"label":"label-Book-542{\"isbn\":\"isbn-Book-542\"}"}, got null
+# cause: data: @requires + field selected twice
+# smaller: {book{reviews{book{title}book{related{label}shelf}}}}
+query ($a: Boolean!, $b: Boolean!) {
+  things {
+    ... on Book {
+      shelf @include(if: $a)
+      reviews {
+        thing {
+          ... on Thing {
+            ... on Book {
+              isbn
+            }
+          }
+          ... on Book {
+            y: shelf
+            title(upper: true)
+            label
+          }
+          ... on Toy {
+            title(upper: false)
+            age
+            id @include(if: $b)
+          }
+        }
+        book {
+          __typename
+          title
+        }
+        book {
+          label
+          related {
+            id
+            stock
+            label
+          }
+          shelf
+        }
+      }
+      stock
+    }
+  }
+}

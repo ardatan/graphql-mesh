@@ -1,0 +1,10 @@
+# wrong data from execute, data set full, me.maker.id: expected false, got null
+# wrong data from backbone, data set full, me.maker.id: expected false, got "id-Maker-10126"
+# cause: data: alias named like a key
+{
+  me {
+    maker {
+      id: open
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# wrong request from execute, data set full, request: expected valid requests, got Wrong key: places cannot find City by {"__typename":"City","id":"country-City-10543"}
+# wrong request from backbone, data set full, request: expected valid requests, got Wrong key: places cannot find City by {"__typename":"City","id":"country-City-10543"}
+# cause: request: Wrong key
+query ($b: Boolean!) {
+  me {
+    home {
+      id: country
+      hotels @include(if: $b) {
+        id
+      }
+    }
+  }
+}

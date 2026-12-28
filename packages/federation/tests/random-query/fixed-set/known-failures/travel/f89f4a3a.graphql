@@ -1,0 +1,10 @@
+# wrong data from execute, data set full, me.trips.0.name: expected "offer-Trip-530{\"name\":\"name-Trip-530\",\"season\":\"SUMMER\"}", got "name-Trip-530"
+# wrong data from backbone, data set full, me.trips.0.name: expected "offer-Trip-530{\"name\":\"name-Trip-530\",\"season\":\"SUMMER\"}", got "name-Trip-530"
+# cause: data: @requires + alias named like a @requires input
+{
+  me {
+    trips {
+      name: offer
+    }
+  }
+}

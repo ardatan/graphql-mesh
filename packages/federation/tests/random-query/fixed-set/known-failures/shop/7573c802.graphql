@@ -1,0 +1,7 @@
+# wrong errors from execute, data set failing, errors: expected Toy.age failed for 8 at toy.__typename, got no such error
+# cause: errors: missing Type.field failed for N
+{
+  toy {
+    __typename: age
+  }
+}

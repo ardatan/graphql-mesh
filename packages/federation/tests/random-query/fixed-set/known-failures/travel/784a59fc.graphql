@@ -1,0 +1,9 @@
+# wrong errors from execute, data set sparse, errors: expected no such error, got Object.defineProperties called on non-object at me.__typename
+# cause: errors: unexpected Type.field called on non-object
+{
+  me {
+    __typename: home {
+      zip
+    }
+  }
+}

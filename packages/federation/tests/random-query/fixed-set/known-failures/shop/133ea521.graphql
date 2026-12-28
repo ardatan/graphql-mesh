@@ -1,0 +1,19 @@
+# wrong data from execute, data set full, me.reviews.0.author.reviews.0.fav.name: expected "name-User-137", got null
+# wrong data from backbone, data set full, me.reviews.0.author.reviews.0.fav.name: expected "name-User-137", got null
+# cause: data: field selected twice
+{
+  me {
+    reviews {
+      author {
+        reviews {
+          id
+        }
+        reviews {
+          fav {
+            name
+          }
+        }
+      }
+    }
+  }
+}

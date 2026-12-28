@@ -1,0 +1,79 @@
+# wrong data from execute, data set full, users.0.reviews.0.product.reviews.0.upc: expected {"id":"id-User-10655","name":"name-User-655","username":"username-User-655"}, got null
+# wrong data from backbone, data set full, users.0.reviews.0.product: expected {"upc":"upc-Product-10883","inStock":true,"reviews":[{"author":{},"id":"id-Review-10668","upc":{"id":"id-User-10655",..., got null
+# cause: data: several keys
+# smaller: {inStock{upc}}
+query ($a: Boolean!, $b: Boolean!) {
+  users {
+    reviews {
+      product {
+        upc
+        inStock
+        reviews {
+          author {
+            id @skip(if: $a)
+          }
+        }
+      }
+    }
+    reviews {
+      id
+      author {
+        name
+        reviews {
+          id
+          body
+          product {
+            __typename: price
+            name
+            upc
+          }
+        }
+        id @include(if: $b)
+      }
+      product {
+        upc
+        id
+        maker {
+          __typename
+          id
+          brand
+        }
+      }
+      y: product {
+        maker {
+          __typename: flagship {
+            upc
+            name
+          }
+          flagship {
+            upc
+            inStock
+            name
+          }
+        }
+        inStock @include(if: $b)
+      }
+    }
+    reviews {
+      product {
+        reviews {
+          id
+          author @include(if: $b) {
+            username
+          }
+          upc: author {
+            id
+            name
+            username
+          }
+          ...F0
+        }
+      }
+      id
+    }
+  }
+}
+fragment F0 on Review {
+  __typename
+  id
+}

@@ -1,0 +1,17 @@
+# wrong request from execute, data set full, request: expected valid requests, got Missing @requires input: stock needs isbn for Book.shelf
+# wrong request from backbone, data set full, request: expected valid requests, got Missing @requires input: stock needs isbn for Book.shelf
+# cause: request: Missing @requires input
+{
+  me {
+    reviews {
+      thing {
+        ... on Book {
+          shelf
+        }
+      }
+      book {
+        stock
+      }
+    }
+  }
+}

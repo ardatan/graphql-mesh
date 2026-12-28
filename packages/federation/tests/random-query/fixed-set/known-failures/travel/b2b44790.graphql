@@ -1,0 +1,63 @@
+# wrong data from execute, data set full, id.0.leader.guide.trips.0.offer: expected "offer-Trip-877{\"name\":\"name-Trip-877\",\"season\":\"SUMMER\"}", got null
+# wrong data from backbone, data set full, id.0.leader.guide.trips.0.__typename: expected "SUMMER", got null
+# cause: data: @requires + alias __typename
+# smaller: {trips{__typename:season offer}}
+query ($a: Boolean!, $b: Boolean!) {
+  id: trips {
+    id
+    name: stops {
+      __typename
+      name(lang: "one")
+      id @skip(if: $b)
+    }
+    leader {
+      guide {
+        trips {
+          id
+          guests {
+            name
+            id @include(if: $b)
+          }
+          __typename: season
+          offer
+          ... {
+            id @include(if: $b)
+            offer
+            name
+          }
+        }
+        home {
+          mayor {
+            id
+            name
+          }
+          ... {
+            zip @skip(if: $a)
+            country
+            id @skip(if: $b)
+          }
+        }
+      }
+    }
+    ...F0
+  }
+}
+fragment F0 on Trip {
+  guests {
+    home {
+      country
+    }
+  }
+  guests {
+    __typename
+    id
+    code: trips {
+      hotel {
+        name @skip(if: $b)
+        id
+      }
+      name
+      season
+    }
+  }
+}

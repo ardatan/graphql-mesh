@@ -1,0 +1,15 @@
+# wrong errors from execute, data set failing, errors: expected no such error, got Cannot return null for non-nullable field Book.label. at item.related.related.label
+# wrong errors from backbone, data set failing, errors: expected no such error, got Book.label failed for 26 at _entities.1.label
+# cause: errors: unexpected Cannot return null for non-nullable field Type.field
+{
+  item(id: "two") {
+    ... on Book {
+      related {
+        shelf
+        related {
+          label
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+# wrong data from execute, data set failing, users.0.reviews: expected [], got null
+# wrong data from backbone, data set failing, users.0.reviews: expected [], got null
+# cause: data: condition
+query ($a: Boolean!, $b: Boolean!) {
+  users @skip(if: $b) {
+    reviews @skip(if: $a) {
+      id
+    }
+  }
+}

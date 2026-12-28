@@ -1,0 +1,15 @@
+# wrong errors from execute, data set failing, errors: expected Hotel.name failed for 6 at me.x.hotels.1.name, got no such error
+# wrong errors from backbone, data set failing, errors: expected no such error, got Hotel.name failed for 6 at me.home.hotels.1.name
+# cause: errors: missing Type.field failed for N
+{
+  me {
+    home {
+      id
+    }
+    x: home {
+      hotels {
+        name
+      }
+    }
+  }
+}

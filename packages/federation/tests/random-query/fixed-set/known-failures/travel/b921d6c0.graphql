@@ -1,0 +1,13 @@
+# wrong errors from backbone, data set full, errors: expected no such error, got The following field cannot be satisfied by the subschemas: { trips { hotel { price } } } because: - from the current subschema: - cannot find field "Hotel.price". - cannot move to subschema "PRICES" using key fields { id } of "Hotel"; the key field(s) cannot be resolved from the current subschema. at trips.0.hotel.price
+# wrong errors from execute, data set failing, errors: expected no such error, got The following field cannot be satisfied by the subschemas: { trips { hotel { price } } } because: - from subschema "PLACES": - cannot find field "Hotel.price". - cannot move to subschema "PRICES" using key fields { id } of "Hotel"; the key field(s) cannot be resolved from subschema "PLACES". at trips.0.hotel.price
+# cause: errors: unexpected The following field cannot be satisfied by the subschemas
+query ($a: Boolean!, $b: Boolean!) {
+  trips {
+    hotel {
+      code2: code
+    }
+    hotel @skip(if: $a) {
+      price @skip(if: $b)
+    }
+  }
+}

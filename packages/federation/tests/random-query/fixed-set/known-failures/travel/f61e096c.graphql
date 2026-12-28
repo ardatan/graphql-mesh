@@ -1,0 +1,10 @@
+# wrong data from execute, data set full, trips.0.hotel.price: expected 88214, got null
+# wrong data from backbone, data set full, trips.0.hotel.price: expected 88214, got null
+# cause: data: no shared key
+{
+  trips {
+    hotel {
+      price
+    }
+  }
+}

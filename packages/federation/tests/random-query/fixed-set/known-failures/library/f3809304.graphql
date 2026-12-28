@@ -1,0 +1,35 @@
+# wrong data from execute, data set full, reviews.0.thing.maker.__typename: expected "id-Maker-10019", got "Maker"
+# wrong data from backbone, data set full, reviews.0.thing.maker.__typename: expected "id-Maker-10019", got "Maker"
+# cause: data: alias __typename
+# smaller: {reviews{thing{...on Book{maker{__typename:id}}}}}
+query ($a: Boolean!, $b: Boolean!) {
+  reviews {
+    __typename: author {
+      name
+    }
+    thing {
+      ... on Toy {
+        title
+        stock @skip(if: $b)
+      }
+      ... on Book {
+        maker {
+          open
+          __typename: id @include(if: $a)
+        }
+      }
+      ... on Thing {
+        __typename
+        ... on Toy {
+          id
+          maker {
+            __typename
+            id
+            city
+          }
+          age
+        }
+      }
+    }
+  }
+}

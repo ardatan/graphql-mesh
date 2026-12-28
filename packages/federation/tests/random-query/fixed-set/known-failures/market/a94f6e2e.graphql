@@ -1,0 +1,11 @@
+# wrong data from execute, data set failing, makers.1: expected {"id":"id-Maker-10001"}, got null
+# wrong data from backbone, data set failing, makers.1: expected {"id":"id-Maker-10001"}, got null
+# cause: data: condition + field selected twice
+query ($a: Boolean!) {
+  makers {
+    id
+  }
+  makers {
+    id @include(if: $a)
+  }
+}

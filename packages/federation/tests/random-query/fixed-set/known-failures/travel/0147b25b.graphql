@@ -1,0 +1,29 @@
+# wrong request from execute, data set full, request: expected valid requests, got Wrong @requires input: prices got stars {"__typename":"City","hotels":[{"__typename":"Hotel","stars":22048,"id":"id-Hotel-10181"},{"__typename":"Hotel","stars":30780,"id":"id-Hotel-10547"}],"zip":10609,"country":"country-City-10609"} instead of 494 for Hotel.deal
+# wrong request from backbone, data set full, request: expected valid requests, got Wrong @requires input: prices got stars {"__typename":"City","hotels":[{"__typename":"Hotel","stars":22048,"id":"id-Hotel-10181"},{"__typename":"Hotel","stars":30780,"id":"id-Hotel-10547"}],"zip":10609,"country":"country-City-10609"} instead of 494 for Hotel.deal
+# cause: request: Wrong @requires input
+{
+  trips {
+    code: hotel {
+      id
+      deal
+    }
+    price
+    ... on Trip {
+      hotel {
+        price
+        stars: city {
+          hotels {
+            stars
+          }
+        }
+      }
+    }
+  }
+  me {
+    trips {
+      hotel {
+        id
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+# wrong data from execute, data set full, inStock.0: expected {"upc":"upc-Product-10617","price":31364,"reviews":[{"product":{"upc":"upc-Product-10585","price":83732,"inStock":fal..., got null
+# wrong data from backbone, data set full, inStock.0: expected {"upc":"upc-Product-10617","price":31364,"reviews":[{"product":{"upc":"upc-Product-10585","price":83732,"inStock":fal..., got null
+# cause: data: several keys
+# smaller: {inStock{upc}}
+{
+  inStock {
+    upc
+    price
+    reviews {
+      product {
+        upc
+        price(currency: "one")
+        inStock
+        y: name
+      }
+      id
+    }
+  }
+}

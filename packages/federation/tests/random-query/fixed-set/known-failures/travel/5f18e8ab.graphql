@@ -1,0 +1,13 @@
+# wrong data from execute, data set full, trips.0.guests: expected [{"trips":[{"id":"Trip","name":"name-Trip-723"},{"id":"Trip","name":"name-Trip-597"}]},{"trips":[{"id":"Trip","name":..., got null
+# wrong data from backbone, data set full, trips.0.guests.0.trips.0: expected {"id":"Trip","name":"name-Trip-723"}, got null
+# cause: data: __typename with an alias
+{
+  trips {
+    guests {
+      trips {
+        id: __typename
+        name
+      }
+    }
+  }
+}

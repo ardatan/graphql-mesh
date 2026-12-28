@@ -1,0 +1,10 @@
+# wrong data from execute, data set full, reviews.0.author.id: expected "name-User-338", got "id-User-10338"
+# wrong data from backbone, data set full, reviews.0.author.id: expected "name-User-338", got "id-User-10338"
+# cause: data: alias named like a key
+{
+  reviews {
+    author {
+      id: name
+    }
+  }
+}

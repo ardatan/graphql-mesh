@@ -1,0 +1,111 @@
+{
+  "query($a:Boolean!$b:Boolean!){me{reviews{id thing{...F0 ...on Thing{__typename ...F2 ...on Thing{...on Book{__typename id isbn@skip(if:$b)label}...F0}}}text author{id fav{__typename ...F0}}}maker{open@include(if:$a)}}}fragment F0 on Toy{id maker{city}...on Toy{id title}}fragment F1 on Book{id label title(upper:true)}fragment F2 on Thing{...F1 ...on Toy{title}...F0}": [
+    null,
+    null
+  ],
+  "{users{__typename name nick maker{id}}}": [4, 4],
+  "query($a:Boolean!$b:Boolean!){book{title@skip(if:$b)maker{id brand}stock@include(if:$a)}}": [
+    6, 6
+  ],
+  "{me{id isbn:maker{city}}}": [7, 7],
+  "{item(id:\"one\"){id ...on Book{isbn:shelf label}title}}": [5, 5],
+  "query($a:Boolean!$b:Boolean!){me{fav@include(if:$a){id ...on Book{title(upper:true)reviews{author@skip(if:$b){nick}book{id shelf reviews{id text}}}}title2:title(upper:false)...F2}...F3}}fragment F0 on Book{label stock}fragment F1 on Toy{id age title(upper:false)}fragment F2 on Toy{id reviews(first:1){item{__typename ...on Toy{age}...F0 ...F1 ...@skip(if:$a){id ...F0}}thing{...F0 ...F0@include(if:$a)}book{reviews(first:3)@skip(if:$a){id text}stock}}}fragment F3 on User{id name}": [
+    10, 10
+  ],
+  "{items(first:3){__typename isbn:id}}": [4, 4],
+  "query($a:Boolean!$b:Boolean!){reviews{box{isbn:item{id ...on Item{...on Book@skip(if:$a){maker{open brand id}shelf maker{id open city@include(if:$b)}}}...on Toy{reviews@skip(if:$a){box{__typename size}author{id nick@include(if:$b)}book{isbn __typename:title(upper:true)@skip(if:$b)}}maker{id city brand ...F0}y:reviews@skip(if:$b){id __typename:box{size}...on Review{id text}}}title@include(if:$b)}item{id}}}}fragment F0 on Maker{id city brand open}": [
+    8, 8
+  ],
+  "query($a:Boolean!){me{fav@skip(if:$a){id ...F0 ...on Book{related{id stock title isbn}...@skip(if:$a){__typename isbn2:isbn shelf stock(warehouse:\"two\")}}}reviews{author{id name}id isbn:box{size}...on Review{text id}}id}}fragment F0 on Toy{id maker{id city brand}}": [
+    9,
+    null
+  ],
+  "{__typename:reviews{__typename author{__typename reviews{__typename book{reviews{id text}title related{stock(warehouse:\"one\")label title}...{__typename id isbn title stock}}id}name}}}": [
+    null,
+    13
+  ],
+  "{users2:users{id name}}": [4, 4],
+  "{things{...on Book{id related{stock(warehouse:\"two\")id}}}}": [12, 12],
+  "{book{related{shelf label}maker{id open brand2:brand}...on Book{id}}}": [19, 19],
+  "{book{id isbn}}": [4, 4],
+  "{items(first:2){...on Toy{id stock}...on Book{reviews{book{id label}author{id name}}title isbn}...F0}}fragment F0 on Toy{__typename stock}": [
+    17, 17
+  ],
+  "query($a:Boolean!){reviews{__typename id book{id maker{__typename id}reviews{box{item{__typename ...F0}review{text id}}}}text}}fragment F0 on Toy{id title age stock@skip(if:$a)}": [
+    7, 7
+  ],
+  "query($a:Boolean!$b:Boolean!){reviews{id@skip(if:$b)item{id ...on Book{id maker{brand}}}}x:book{id@include(if:$a)}}": [
+    9, 9
+  ],
+  "{me{maker{open id}}}": [8, 8],
+  "{items{...on Book{shelf}}}": [7, 7],
+  "query($a:Boolean!$b:Boolean!){item(id:\"one\")@include(if:$a){id ...on Book{stock related@skip(if:$a){__typename stock related{maker@include(if:$b){brand open city ...on Maker{brand id}}maker{id brand}}}}}}": [
+    3, 3
+  ],
+  "query($b:Boolean!){users{id maker@include(if:$b){__typename id open}}}": [4, 4],
+  "query($b:Boolean!){id:me{id __typename:fav@include(if:$b){...on Toy@include(if:$b){stock(warehouse:\"two\")}}maker{id}}}": [
+    7,
+    null
+  ],
+  "query($a:Boolean!){users@skip(if:$a){nick __typename:reviews{item{__typename ...F0}item{__typename title ...on Toy{id reviews{text id}stock}}book{y:related{stock(warehouse:\"one\")@include(if:$a)label title}}}}}fragment F0 on Toy{id age reviews{id}}": [
+    null,
+    null
+  ],
+  "{items{id}}": [4, 4],
+  "{reviews{author{__typename name id}}}": [7, 7],
+  "query($a:Boolean!){things{...on Toy{reviews(first:3){__typename author{id name}text}stock}...on Book@skip(if:$a){__typename related{reviews{text id}title(upper:true)maker{id city brand open}}maker2:maker{brand ...{open}}}...on Book{y:shelf stock@include(if:$a)id}}}": [
+    null,
+    null
+  ],
+  "query($a:Boolean!$b:Boolean!){reviews{__typename:author{name}thing{...on Toy{title stock@skip(if:$b)}...on Book{maker{open __typename:id@include(if:$a)}}...on Thing{__typename ...on Toy{id maker{__typename id city}age}}}}}": [
+    null,
+    null
+  ],
+  "{users{reviews{text book{shelf maker{id brand city open}}}}}": [9, 9],
+  "{item(id:\"two\"){__typename title ...on Item{...on Toy{id title age stock}}}}": [5, 5],
+  "query($a:Boolean!$b:Boolean!){items{__typename ...on Toy{id reviews{id author{id nick}}reviews{item{id ...on Book@skip(if:$b){isbn}...on Item{...on Item{id@include(if:$b)}...F0}}item{id title ...on Book{id shelf@include(if:$b)label}...F1}box@skip(if:$a){__typename size}}}title}}fragment F0 on Toy{id}fragment F1 on Book{isbn id}": [
+    11, 11
+  ],
+  "{reviews{__typename item{id title}}}": [6, 6],
+  "{me{__typename id maker{y:city}fav{...F0}name}}fragment F0 on Book{id isbn}": [9, 9],
+  "query($a:Boolean!$b:Boolean!){me@skip(if:$a){__typename nick isbn:name@include(if:$b)}}": [3, 3],
+  "query($a:Boolean!){users{fav{id title ...on Toy{id reviews{item@include(if:$a){typename2:__typename id ...on Book{isbn}...F0 title}book{stock label title(upper:true)}}age@include(if:$a)stock2:stock}}...{__typename id maker{brand open city}maker{id open@include(if:$a)city}}}}fragment F0 on Toy{__typename stock title age}": [
+    null,
+    null
+  ],
+  "query($a:Boolean!$b:Boolean!){me@skip(if:$a){id maker{city}reviews(first:3){id text}fav{id title(upper:false)...F0@include(if:$b)}}}fragment F0 on Toy{id}": [
+    4, 4
+  ],
+  "{book{id related{title shelf label}reviews{id}isbn}}": [16, 16],
+  "{x:items(first:3){...F0}}fragment F0 on Toy{id maker{x:city brand open}}": [10, 10],
+  "query($a:Boolean!){item(id:\"two\"){...on Toy{id reviews{id text}title@skip(if:$a)}...on Book{y:__typename maker{open city}maker{open}title}...on Book{id isbn@skip(if:$a)maker{isbn:__typename id city}}...{id ...F0 ...F1}}}fragment F0 on Book{shelf label isbn}fragment F1 on Toy{age id}": [
+    10, 10
+  ],
+  "query($b:Boolean!){book{id related@skip(if:$b){reviews{id text}}label}}": [10, 10],
+  "query($a:Boolean!$b:Boolean!){__typename:things{...on Book{__typename related{__typename shelf stock reviews(first:3){item{__typename ...on Toy{__typename id stock}...F0}}}title2:title(upper:false)isbn:isbn}...on Toy{maker{brand id@skip(if:$a)}}...F2}}fragment F0 on Book{stock}fragment F1 on Toy{stock@include(if:$a)}fragment F2 on Thing{...on Toy{maker@skip(if:$b){city id}maker{brand}}...on Thing{...F1 ...on Toy{maker{id city open brand}}}}": [
+    null,
+    null
+  ],
+  "query($b:Boolean!){__typename:users{id2:id fav{id ...on Book{maker{x:city open brand@include(if:$b)}maker{brand}x:label ...on Book{shelf isbn}}}}}": [
+    14, 14
+  ],
+  "{me{__typename id maker{__typename brand}fav{title(upper:true)id ...on Book{id isbn:stock related{__typename id isbn shelf}related{stock title}}}}}": [
+    15,
+    null
+  ],
+  "{items(first:3){title}book{title reviews(first:3){id}}}": [8, 8],
+  "query($a:Boolean!$b:Boolean!){things{...on Book{shelf@include(if:$a)reviews{thing{...on Thing{...on Book{isbn}}...on Book{y:shelf title(upper:true)label}...on Toy{title(upper:false)age id@include(if:$b)}}book{__typename title}book{label related{id stock label}shelf}}stock}}}": [
+    null,
+    null
+  ],
+  "{me{id nick x:maker{id open brand}maker{brand open}}}": [9, 9],
+  "query($b:Boolean!){me{id maker{id __typename:open@include(if:$b)brand}nick}}": [8, 8],
+  "query($a:Boolean!){book@include(if:$a){id label stock shelf}}": [4, 4],
+  "{things{...F0}}fragment F0 on Toy{stock(warehouse:\"two\")}": [5, 5],
+  "query($a:Boolean!$b:Boolean!){reviews{id box@include(if:$b){item{title(upper:true)@include(if:$a)}item{...F0 id}}}}fragment F0 on Toy{age stock}": [
+    4, 4
+  ],
+  "query($b:Boolean!){things{...on Book{title(upper:true)shelf@include(if:$b)maker{id brand2:brand city open@include(if:$b)}}...on Book{maker{id brand open}__typename:title stock(warehouse:\"one\")}}}": [
+    14, 14
+  ]
+}

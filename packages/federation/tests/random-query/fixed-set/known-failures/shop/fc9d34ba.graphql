@@ -1,0 +1,30 @@
+# wrong data from backbone, data set full, toy.reviews.0.bare.y: expected "Toy", got "Item"
+# cause: data: __typename with an alias
+# smaller: {toy{reviews{bare{y:__typename}}}}
+query ($b: Boolean!) {
+  toy {
+    reviews {
+      id
+      bare {
+        id
+        ... on Item {
+          y: __typename
+          reviews {
+            x: text
+            id
+          }
+          ...F0
+        }
+        reviews @skip(if: $b) {
+          id
+          text
+        }
+      }
+    }
+    stock
+  }
+}
+fragment F0 on Book {
+  title
+  id
+}

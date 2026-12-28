@@ -1,0 +1,47 @@
+# wrong data from execute, data set full, users.0.reviews.0.x.reviews.0.author.username: expected "username-User-673", got null
+# wrong data from backbone, data set full, users.0.reviews.0.x.reviews.0.author.username: expected "username-User-673", got null
+# cause: data: no shared key
+# smaller: {inStock{name}}
+query ($a: Boolean!) {
+  users {
+    id
+    reviews {
+      id
+      x: author {
+        reviews {
+          id
+          body
+        }
+        reviews {
+          author {
+            id
+            username
+          }
+        }
+      }
+      product {
+        inStock
+        maker2: maker {
+          brand
+          id
+          flagship {
+            name
+          }
+        }
+        reviews {
+          id
+          author {
+            username
+            name
+            id
+          }
+          __typename: author {
+            id
+            username @skip(if: $a)
+          }
+          body
+        }
+      }
+    }
+  }
+}

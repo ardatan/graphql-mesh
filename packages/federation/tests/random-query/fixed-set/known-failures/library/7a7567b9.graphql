@@ -1,0 +1,35 @@
+# wrong errors from execute, data set failing, errors: expected Book.title failed for 3 at __typename.2.author.reviews.1.book.related.title, got no such error
+# cause: errors: missing Type.field failed for N
+# smaller: {reviews{author{reviews{book{title related{label title}}}}}}
+{
+  __typename: reviews {
+    __typename
+    author {
+      __typename
+      reviews {
+        __typename
+        book {
+          reviews {
+            id
+            text
+          }
+          title
+          related {
+            stock(warehouse: "one")
+            label
+            title
+          }
+          ... {
+            __typename
+            id
+            isbn
+            title
+            stock
+          }
+        }
+        id
+      }
+      name
+    }
+  }
+}

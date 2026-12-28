@@ -1,0 +1,23 @@
+# wrong data from execute, data set overlapping, item.reviews.2.box.review.item.stock: expected 68676, got null
+# wrong data from backbone, data set overlapping, item.reviews.2.box.review.item.stock: expected 68676, got null
+# cause: data: field selected twice
+{
+  item(id: "two") {
+    ... on Book {
+      reviews {
+        box {
+          review {
+            id
+          }
+          review {
+            item {
+              ... on Toy {
+                stock
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

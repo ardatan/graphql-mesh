@@ -1,0 +1,20 @@
+# wrong data from execute, data set full, me.__typename: expected [{"id":"id-Review-10362","text":"text-Review-362"},{"id":"id-Review-10918","text":"text-Review-918"}], got null
+# wrong data from backbone, data set full, me.__typename: expected [{"id":"id-Review-10362","text":"text-Review-362"},{"id":"id-Review-10918","text":"text-Review-918"}], got null
+# cause: data: alias __typename
+# smaller: {me{__typename:reviews{id}}}
+{
+  me {
+    nick
+    ...F0
+  }
+}
+fragment F0 on User {
+  id
+  __typename: reviews {
+    id
+    text
+  }
+  home {
+    city
+  }
+}

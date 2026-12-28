@@ -1,0 +1,33 @@
+# wrong data from execute, data set full, me.reviews: expected [{"id":{"id":"id-Box-10319"},"plain":{"name":"name-User-377","id":{"name":"name-User-402","home":{"city":"city-Addres..., got null
+# wrong data from backbone, data set full, me.reviews.0.plain.id.reviews: expected [{"id":"id-Review-10916","text":"text-Review-916"},{"id":"id-Review-10499","text":"text-Review-499"}], got null
+# cause: data: alias named like a key
+# cause: data: plain fields
+# smaller: {me{reviews{id:box{id}fav{score}}}}
+# smaller: {me{reviews{plain{friend{reviews{id}}}}}}
+{
+  me {
+    reviews {
+      id: box {
+        id
+      }
+      plain {
+        name
+        id: friend {
+          name
+          home {
+            city
+          }
+          reviews {
+            id
+            text
+          }
+        }
+        score
+      }
+      fav {
+        id
+        score
+      }
+    }
+  }
+}

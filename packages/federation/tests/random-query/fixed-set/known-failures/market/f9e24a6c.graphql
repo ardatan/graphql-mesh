@@ -1,0 +1,52 @@
+# wrong data from execute, data set full, inStock.0.__typename: expected "name-Product-617", got "Product"
+# wrong data from backbone, data set full, inStock.0.__typename: expected "name-Product-617", got null
+# cause: data: no shared key
+# smaller: {reviews{product{inStock}}}
+query ($a: Boolean!) {
+  inStock {
+    __typename: name
+    inStock
+  }
+  users {
+    reviews {
+      id
+      product {
+        upc
+        reviews {
+          body
+          product {
+            name
+            x: price(currency: "one")
+            id
+          }
+        }
+        reviews {
+          product {
+            inStock
+          }
+        }
+      }
+      author {
+        reviews @include(if: $a) {
+          product {
+            upc
+            id
+            inStock
+            name
+          }
+        }
+        name @skip(if: $a)
+        reviews {
+          body
+          product {
+            inStock
+          }
+        }
+      }
+    }
+    reviews {
+      body
+    }
+    name
+  }
+}

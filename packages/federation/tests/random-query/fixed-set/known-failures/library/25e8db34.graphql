@@ -1,0 +1,16 @@
+# wrong data from backbone, data set full, id.maker: expected {"id":"id-Maker-10126"}, got null
+# cause: data: alias __typename
+# smaller: {me{__typename:fav{...on Toy{stock}}maker{id}}}
+query ($b: Boolean!) {
+  id: me {
+    id
+    __typename: fav @include(if: $b) {
+      ... on Toy @include(if: $b) {
+        stock(warehouse: "two")
+      }
+    }
+    maker {
+      id
+    }
+  }
+}
