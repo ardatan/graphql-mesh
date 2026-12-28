@@ -44,6 +44,7 @@ import { wrapFieldWithSkipIncludeGates } from '../selection/mergeKeyInject.js';
 import { ensureTypename, selectionSetOf, TYPENAME_FIELD } from '../selection/setBasics.js';
 import { expandsTypenameOnlyArms, skipIncludeDirectives } from '../selection/wrapSkipInclude.js';
 import { typePresentOnSubschema } from './availability.js';
+import { fieldNeedsEnclosingEntityKey } from './enclosingEntity.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
 import { partitionSelectionsForSubschema } from './partition.js';
 
@@ -343,7 +344,13 @@ export function expandAbstractSelectionsForSubschema(
             sel.name.value,
           ) &&
           !fieldNamesFromProvidesSelectionSet(originSS).has(sel.name.value);
-        if (onAbstract && concreteFetchable.every(Boolean) && !providedOnlyViaConcreteArms) {
+        if (
+          onAbstract &&
+          concreteFetchable.every(Boolean) &&
+          !providedOnlyViaConcreteArms &&
+          // Every possible type has its own key, so select the field per type.
+          !fieldNeedsEnclosingEntityKey(planCtx, subschema, parentTypeName, sel)
+        ) {
           available.push(sel);
           continue;
         }

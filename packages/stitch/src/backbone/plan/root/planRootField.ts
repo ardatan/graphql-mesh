@@ -24,6 +24,7 @@ import { isLocalField } from '../../localFields.js';
 import { decodePubSubPublishKeyAlias } from '../../pubsub/publish/keys.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import type { PlanDraftNode } from '../../types.js';
+import { fieldNeedsEnclosingEntityKey } from '../abstract/enclosingEntity.js';
 import { expandAbstractSelectionsForSubschema } from '../abstract/expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from '../abstract/expandHelpers.js';
 import { partitionSelectionsForSubschema } from '../abstract/partition.js';
@@ -42,6 +43,7 @@ import {
   planLocalFieldIslandsFromSelections,
   planNestedRootTypeIslands,
 } from '../local/islands.js';
+import { directivesIdentity } from '../optimize/fetchKeys.js';
 import {
   fieldAvailableOnSubschema,
   findConcreteImplementerSubschema,
@@ -66,6 +68,7 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { readPubSubTopicConfig } from '../resolveTo/pubsubTopic.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
+import { isSkipOrIncludeDirective } from '../selection/mergeFieldsOccupancy.js';
 import { stripCoveredRemnantField } from '../selection/mergeKeyInject.js';
 import { availableSelectionsForConcrete, selectionsUnderFieldName } from '../selection/remnant.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
@@ -203,10 +206,17 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
       ? (() => {
           const merged: SelectionNode[] = [...fieldNode.selectionSet.selections];
           const indexByKey = new Map<string, number>();
+          // Merging fields with other gates would put the gates of one on both.
+          const indexByGatedKey = new Map<string, number>();
+          const gatedKeyOf = (field: FieldNode) =>
+            `${field.alias?.value ?? field.name.value}:${directivesIdentity(
+              field.directives?.filter(isSkipOrIncludeDirective),
+            )}`;
           for (let i = 0; i < merged.length; i++) {
             const s = merged[i]!;
             if (s.kind === Kind.FIELD) {
               indexByKey.set(s.alias?.value ?? s.name.value, i);
+              indexByGatedKey.set(gatedKeyOf(s), i);
             }
           }
           for (const dep of withDeps) {
@@ -230,10 +240,17 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
                 indexByKey.set(aliasKey, merged.length);
                 merged.push(toMerge);
               } else {
-                merged[idx] = mergeFieldNodes(existing, toMerge);
+                const sameGates = indexByGatedKey.get(gatedKeyOf(toMerge));
+                if (sameGates == null) {
+                  indexByGatedKey.set(gatedKeyOf(toMerge), merged.length);
+                  merged.push(toMerge);
+                } else {
+                  merged[sameGates] = mergeFieldNodes(merged[sameGates] as FieldNode, toMerge);
+                }
               }
             } else if (idx == null) {
               indexByKey.set(key, merged.length);
+              indexByGatedKey.set(gatedKeyOf(toMerge), merged.length);
               merged.push(toMerge);
             }
           }
@@ -703,6 +720,11 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   // still unavailable): plan nested entity nodes for the unavailable remainder
   // without re-fetching the already-covered field.
   const partialUnavailableFollowUps: PlanDraftNode[] = [];
+  /**
+   * Rest of keyless objects the root returned in part. Planned together with the other
+   * missing fields of the entity, so one request per subgraph loads both.
+   */
+  const enclosingFollowUpFields: FieldNode[] = [];
   /** Nested merge-key bridges (e.g. `major { id }`) for union/abstract nodes. */
   const nestedMergeKeyBridges: SelectionNode[] = [];
   if (returnType && fieldNode.selectionSet) {
@@ -1078,6 +1100,29 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
           }
           if (!nestedFields.some(f => f.name.value !== '__typename')) {
             continue;
+          }
+          // The rest of a keyless object is loaded through the entity around it, from
+          // more than one subgraph when no single one has all of it.
+          if (
+            returnTypeName &&
+            fieldNeedsEnclosingEntityKey(planCtx, p.owner, returnTypeName, sel)
+          ) {
+            const rest: FieldNode = { ...sel, selectionSet: selectionSetOf(nestedFields) };
+            if (p.owner === primary && stitchingInfo.mergedTypes[returnTypeName]) {
+              enclosingFollowUpFields.push(rest);
+              continue;
+            }
+            const enclosing = planMergedTypeFollowUps(
+              returnTypeName,
+              p.owner,
+              [rest],
+              [rootKey],
+              planCtx,
+            );
+            if (enclosing) {
+              partialUnavailableFollowUps.push(enclosing);
+              continue;
+            }
           }
           const parentNode = planMergedTypeFollowUps(
             namedReturn.name,
@@ -1663,8 +1708,9 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
     return sequenceRootFollowUps(rooted, null);
   }
 
-  const followUpFieldNodes = requested.filter(fn => !isFieldCovered(fn.name.value, returnTypeName));
+  const missingFieldNodes = requested.filter(fn => !isFieldCovered(fn.name.value, returnTypeName));
 
+  const followUpFieldNodes = [...missingFieldNodes, ...enclosingFollowUpFields];
   if (returnTypeName && stitchingInfo.mergedTypes[returnTypeName] && followUpFieldNodes.length) {
     // Inject @requires / merge-key bridges onto the root Fetch even when the
     // parent field name is already covered (e.g. client asked for
@@ -1673,11 +1719,11 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
     // Nested key fields not owned by the root subgraph (Product.pid on
     // PRODUCTS) are stripped - Hive fetches them via an earlier entity node.
     let rooted = rootNode;
-    const withDeps = expandFieldDependencies(planCtx, returnTypeName, followUpFieldNodes);
+    const withDeps = expandFieldDependencies(planCtx, returnTypeName, missingFieldNodes);
     const bridges = withDeps.filter(
       fn =>
         fn.name.value !== '__typename' &&
-        !followUpFieldNodes.some(m => m.name.value === fn.name.value) &&
+        !missingFieldNodes.some(m => m.name.value === fn.name.value) &&
         fieldAvailableOnSubschema(primary, returnTypeName, fn.name.value),
     );
     if (bridges.length) {

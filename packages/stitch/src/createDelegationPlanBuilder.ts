@@ -8,6 +8,7 @@ import {
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLCompositeType,
+  type GraphQLField,
   type GraphQLFieldMap,
   type GraphQLObjectType,
   type GraphQLResolveInfo,
@@ -307,6 +308,25 @@ function calculateDelegationStage(
       continue;
     }
 
+    if (fieldNode.selectionSet && nonUniqueSubschemas.length > 1) {
+      const covering = subschemasCoveringValueFields(
+        nonUniqueSubschemas,
+        mergedTypeInfo.typeName,
+        fieldNode,
+        fragments,
+        delegationMap,
+      );
+      if (covering.length > 1) {
+        for (const subschema of covering) {
+          addToDelegationMap(delegationMap, subschema, fieldNode);
+        }
+        continue;
+      }
+      if (covering.length === 1) {
+        nonUniqueSubschemas = covering;
+      }
+    }
+
     let existingSubschema = nonUniqueSubschemas.find(s => delegationMap.has(s));
 
     let overridden = false;
@@ -371,24 +391,8 @@ function calculateDelegationStage(
             nonUniqueSubschema.transformedSchema,
             field,
             fieldNode,
-            fieldType => {
-              if (!nonUniqueSubschema.merge?.[fieldType.name]) {
-                let nonUniqueSubschemaSelections =
-                  // We have to cast it to `SelectionNode[]` because it is Readonly<SelectionNode[]> and it doesn't allow us to push new elements.
-                  delegationMap.get(nonUniqueSubschema)?.selections as SelectionNode[];
-                if (nonUniqueSubschemaSelections == null) {
-                  nonUniqueSubschemaSelections = [];
-                  delegationMap.set(nonUniqueSubschema, {
-                    kind: Kind.SELECTION_SET,
-                    selections: nonUniqueSubschemaSelections,
-                  });
-                }
-                nonUniqueSubschemaSelections.push(fieldNode);
-                // Ignore unresolvable fields
-                return false;
-              }
-              return true;
-            },
+            // Fields of objects without a key are covered above.
+            fieldType => nonUniqueSubschema.merge?.[fieldType.name] != null,
           );
           const currentScore = calculateSelectionScore(unavailableFields, fragments);
           if (currentScore < bestScore) {
@@ -427,6 +431,81 @@ function calculateDelegationStage(
     nonProxiableSubschemas,
     unproxiableFieldNodes,
   };
+}
+
+function addToDelegationMap(
+  delegationMap: Map<Subschema, SelectionSetNode>,
+  subschema: Subschema,
+  fieldNode: FieldNode,
+): void {
+  const existing = delegationMap.get(subschema);
+  if (existing != null) {
+    (existing.selections as SelectionNode[]).push(fieldNode);
+  } else {
+    delegationMap.set(subschema, { kind: Kind.SELECTION_SET, selections: [fieldNode] });
+  }
+}
+
+/**
+ * Subschemas that together have every sub-field of `fieldNode` that no other
+ * request can add later. An object without a key (`depot { zone }`) is only as
+ * complete as the subschema that returns it, and each owner of the field may
+ * have other sub-fields of it.
+ *
+ * Returns nothing when the choice does not matter for the data.
+ */
+function subschemasCoveringValueFields(
+  candidates: readonly Subschema[],
+  typeName: string,
+  fieldNode: FieldNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+  delegationMap: ReadonlyMap<Subschema, SelectionSetNode>,
+): Subschema[] {
+  const missingIn = (subschema: Subschema, node: FieldNode): SelectionNode[] => {
+    const type = subschema.transformedSchema.getType(typeName) as GraphQLObjectType;
+    const field = type.getFields()[fieldNode.name.value];
+    return field == null
+      ? [...node.selectionSet!.selections]
+      : extractUnavailableFields(
+          subschema.transformedSchema,
+          field,
+          node,
+          fieldType => !subschema.merge?.[fieldType.name],
+          fragments,
+        );
+  };
+  const missing = new Map(candidates.map(s => [s, missingIn(s, fieldNode)] as const));
+  const complete = candidates.filter(s => missing.get(s)!.length === 0);
+  if (complete.length === candidates.length) {
+    return [];
+  }
+  if (complete.length > 0) {
+    return [complete.find(s => delegationMap.has(s)) ?? complete[0]!];
+  }
+  const covering: Subschema[] = [];
+  let rest = fieldNode;
+  const ordered = [
+    ...candidates.filter(s => delegationMap.has(s)),
+    ...candidates.filter(s => !delegationMap.has(s)),
+  ];
+  for (const subschema of ordered) {
+    const stillMissing = missingIn(subschema, rest);
+    if (
+      calculateSelectionScore(stillMissing, fragments) >=
+      calculateSelectionScore(rest.selectionSet!.selections, fragments)
+    ) {
+      continue;
+    }
+    covering.push(subschema);
+    if (!stillMissing.length) {
+      break;
+    }
+    rest = {
+      ...fieldNode,
+      selectionSet: { kind: Kind.SELECTION_SET, selections: stillMissing },
+    };
+  }
+  return covering;
 }
 
 export const calculateSelectionScore = memoize2(function calculateSelectionScore(
@@ -990,6 +1069,13 @@ function selectionSetAvailableCloneLess(
       if (!nestedTypeName) {
         continue;
       }
+      if (
+        initialSourceSubschemas.some((source, i) =>
+          valueFieldHasSelection(source, initialFieldMaps[i]?.[fieldName], selection.selectionSet!),
+        )
+      ) {
+        continue;
+      }
       const childPath = joinObjectPath(objectPath, fieldName);
       const itemPaths = listItemPaths(fetchedFieldsByPath, objectPath, fieldName);
       if (itemPaths.length) {
@@ -1022,6 +1108,34 @@ function selectionSetAvailableCloneLess(
     }
   }
   return true;
+}
+
+/**
+ * True when `field` returns an object without a key and the source has all of `selectionSet`
+ * below it. Such an object always comes as a whole from the subschema that returns it, so
+ * nothing has to be fetched first.
+ */
+function valueFieldHasSelection(
+  source: Subschema,
+  field: GraphQLField<any, any> | undefined,
+  selectionSet: SelectionSetNode,
+): boolean {
+  const type = field && getNamedType(field.type);
+  if (!isObjectType(type) || source.merge?.[type.name] != null) {
+    return false;
+  }
+  return selectionSet.selections.every(selection => {
+    if (selection.kind !== Kind.FIELD) {
+      return false;
+    }
+    const subField = type.getFields()[selection.name.value];
+    return (
+      selection.name.value === '__typename' ||
+      (subField != null &&
+        (!selection.selectionSet ||
+          valueFieldHasSelection(source, subField, selection.selectionSet)))
+    );
+  });
 }
 
 function recordFetchedFields(

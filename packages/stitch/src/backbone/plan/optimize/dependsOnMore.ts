@@ -1,4 +1,4 @@
-import { Kind, type GraphQLSchema, type SelectionSetNode } from 'graphql';
+import { Kind, type FieldNode, type GraphQLSchema, type SelectionSetNode } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import {
   getContextProviders,
@@ -9,7 +9,11 @@ import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { memoFetchFlattenPaths, memoSelectedFieldNames } from '../planCaches.js';
 import { resolveToWriteNeededParentPaths } from '../resolveTo/config.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
-import { addKeyPathsFromContextPath, keySelectionSetsForSubschema } from './dependsOnHelpers.js';
+import {
+  addKeyPathsFromContextPath,
+  keySelectionSetsForSubschema,
+  selectionsShareLeaf,
+} from './dependsOnHelpers.js';
 import { entityTypeKey } from './fetchKeys.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames, findMergeFieldConfig } from './requires.js';
@@ -308,15 +312,15 @@ export function entityKeyDependsOn(
   // Only this node's entity key selection - do not widen to every uniqueFields
   // entry (that falsely edges LINK↔PRICE via `price` and creates cycles).
   // Multi-entryPoints: any key field from any entry can satisfy the node.
-  const keyFields = new Set<string>();
+  const keyFields: FieldNode[] = [];
   for (const keySel of keySelectionSetsForSubschema(merged, later.subschema)) {
     for (const sel of keySel.selections) {
       if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-        keyFields.add(sel.name.value);
+        keyFields.push(sel);
       }
     }
   }
-  if (!keyFields.size) {
+  if (!keyFields.length) {
     return false;
   }
   const provided = planCtx
@@ -327,13 +331,20 @@ export function entityKeyDependsOn(
   const laterSelects = planCtx
     ? memoSelectedFieldNames(planCtx, later, () => collectSelectedFieldNames(later.selectionSet))
     : collectSelectedFieldNames(later.selectionSet);
-  for (const k of keyFields) {
+  for (const keyField of keyFields) {
+    const k = keyField.name.value;
     if (!provided.has(k)) {
       continue;
     }
     // Parent object gains `k` from earlier; later's representations need it.
     // Skip when later already selects `k` (it can carry its own key).
     if (laterSelects.has(k)) {
+      continue;
+    }
+    if (
+      keyField.selectionSet &&
+      !selectionsShareLeaf([keyField], earlier.selectionSet.selections)
+    ) {
       continue;
     }
     return true;

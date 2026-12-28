@@ -1,5 +1,5 @@
 import { Kind, type FieldNode, type SelectionNode, type SelectionSetNode } from 'graphql';
-import { orRunIf } from '../../runIf.js';
+import { andRunIf, neverRunIf, orRunIf } from '../../runIf.js';
 import type { PlanDraftNode, StitchRunIf } from '../../types.js';
 import { stripOwnSkipIncludeDirectives } from '../complete/runIfRoot.js';
 import { skipIncludeGateFromDirectives } from '../local/nodeMetaMore.js';
@@ -139,6 +139,16 @@ export function rootOccurrenceForMerge(occ: FieldNode): FieldNode {
 export function runIfForRestampedForeignFetch(
   selectionSet: SelectionSetNode,
   originals: readonly FieldNode[],
+  /**
+   * `@skip`/`@include` gates below `field`, for a field the source has only in part. In
+   * `addr { zip town @skip(if: $a) }` the fetch for `town` is not needed when `$a` is true.
+   * Gets every occurrence of the field too, because each can select other sub-fields.
+   */
+  runIfBelow?: (
+    field: FieldNode,
+    original: FieldNode,
+    originals: readonly FieldNode[],
+  ) => StitchRunIf | undefined,
 ): StitchRunIf | undefined {
   const byKey = new Map<string, FieldNode[]>();
   for (const f of originals) {
@@ -152,6 +162,7 @@ export function runIfForRestampedForeignFetch(
   }
   let fetchDnf: StitchRunIf | undefined;
   let sawGated = false;
+  let sawOmitted = false;
   for (const sel of selectionSet.selections) {
     if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
       continue;
@@ -167,12 +178,16 @@ export function runIfForRestampedForeignFetch(
     for (const o of origs) {
       const gate = skipIncludeGateFromDirectives(o.directives);
       if ('omit' in gate) {
+        sawOmitted = true;
         continue;
       }
-      if (!gate.clauses.length) {
+      const group = andRunIf(
+        gate.clauses.length ? [gate.clauses] : undefined,
+        runIfBelow?.(sel, o, origs),
+      );
+      if (!group?.length) {
         return undefined;
       }
-      const group: StitchRunIf = [gate.clauses];
       fieldDnf = !any ? group : orRunIf(fieldDnf, group);
       any = true;
     }
@@ -182,5 +197,8 @@ export function runIfForRestampedForeignFetch(
     fetchDnf = !sawGated ? fieldDnf : orRunIf(fetchDnf, fieldDnf);
     sawGated = true;
   }
-  return sawGated ? fetchDnf : undefined;
+  if (sawGated) {
+    return fetchDnf;
+  }
+  return sawOmitted ? neverRunIf() : undefined;
 }

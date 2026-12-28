@@ -44,6 +44,7 @@ import { wrapFieldWithSkipIncludeGates } from '../selection/mergeKeyInject.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { expandsTypenameOnlyArms, skipIncludeDirectives } from '../selection/wrapSkipInclude.js';
 import { typePresentOnSubschema } from './availability.js';
+import { needsEnclosingEntityKey } from './enclosingEntity.js';
 import { expandAbstractSelectionsForSubschema } from './expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
 
@@ -514,6 +515,134 @@ export function partitionSelectionsForSubschema(
     }
   };
 
+  /**
+   * Gateway-local / foreign field: still pull key deps that *are* fetchable
+   * here (Book.author -> authorId) so nested Islands can run. Require the dep on
+   * the *raw* subgraph schema so cross-key links that only exist on the gateway
+   * view (Product.pid on PRODUCTS) are not injected into outbound queries.
+   */
+  const pushFieldDependencies = (fieldName: string): void => {
+    const deps = planFieldNodesByField(planCtx)?.[typeName]?.[fieldName];
+    if (deps?.length) {
+      const rawParent = subschema.schema.getType(typeName);
+      const rawFields =
+        rawParent && 'getFields' in rawParent
+          ? (rawParent as GraphQLObjectType).getFields()
+          : undefined;
+      for (const dep of deps) {
+        if (
+          dep.name.value === '__typename' ||
+          !fetchable(dep.name.value) ||
+          rawFields?.[dep.name.value] == null
+        ) {
+          continue;
+        }
+        // Dep FieldNodes can carry nested selections from other
+        // subgraphs (ProductList.first -> products{id,pid}). Only keep
+        // nested fields this subschema can actually query.
+        if (!dep.selectionSet) {
+          const responseKey = dep.alias?.value ?? dep.name.value;
+          const idx = availableNames.get(responseKey);
+          const prev = idx != null ? available[idx] : undefined;
+          const occupying =
+            prev?.kind === Kind.FIELD && !prev.selectionSet
+              ? prev
+              : findFieldOccupyingResponseKey(available, responseKey);
+          if (
+            stitchingInfo &&
+            occupying != null &&
+            !occupying.selectionSet &&
+            fieldNodeKey(occupying) !== fieldNodeKey(dep)
+          ) {
+            const occupied = collectOccupiedResponseKeys(available, availableNames);
+            pushAvailable(
+              isolateResolveToDepAgainstSelection(
+                planCtx,
+                typeName,
+                dep,
+                occupied,
+                refineMergedDepField,
+              ),
+              true,
+            );
+          } else {
+            pushAvailable(dep, true);
+          }
+          continue;
+        }
+        const depField = rawFields[dep.name.value];
+        if (!depField) {
+          continue;
+        }
+        const depReturn = getNamedType(depField.type);
+        if (!depReturn || (!isObjectType(depReturn) && !isAbstractType(depReturn))) {
+          pushAvailable({ ...dep, selectionSet: undefined }, true);
+          continue;
+        }
+        // Required dependency selections stay on this subschema alone:
+        // do not refinePathCandidates / multi-candidate prune (would
+        // strip exclusive OnlyA.tag to __typename while author still
+        // needs the real field).
+        const depKey = dep.alias?.value ?? dep.name.value;
+        const nestedDep = partitionSelectionsForSubschema(
+          subschema,
+          depReturn.name,
+          dep.selectionSet,
+          planCtx,
+          providedFieldNames,
+          {
+            parentTypeName: typeName,
+            parentFieldName: dep.name.value,
+          },
+          [subschema],
+          // Keep client sibling reservations through resolve-to deps so
+          // nested ensureTypename still sees e.g. `profile -> child`
+          // client-owned `__typename` keys from the parent selection.
+          reservationScope,
+          [...reservationPath, depKey],
+        );
+        if (nestedDep.available.length) {
+          const toPush: FieldNode = {
+            ...dep,
+            selectionSet: ensureTypename(
+              selectionSetOf(nestedDep.available),
+              // Full parent selection (not only already-pushed available).
+              reservedSiblingKeys(depKey),
+            ),
+          };
+          // Isolate under __mesh_rss_* when args differ, or when merging
+          // would expand a client exclusive typename stub (OnlyA { __typename }
+          // + dep OnlyA { tag }). Same-identity nests that only add ordinary
+          // children (account { num }) still merge so {root.account.num} stays.
+          const responseKey = toPush.alias?.value ?? toPush.name.value;
+          const idx = availableNames.get(responseKey);
+          const prev = idx != null ? available[idx] : undefined;
+          const occupying =
+            prev?.kind === Kind.FIELD
+              ? prev
+              : findFieldOccupyingResponseKey(available, responseKey);
+          if (
+            stitchingInfo &&
+            occupying != null &&
+            (fieldNodeKey(occupying) !== fieldNodeKey(toPush) ||
+              expandsTypenameOnlyArms(occupying, toPush))
+          ) {
+            const occupied = collectOccupiedResponseKeys(available, availableNames);
+            const returnTypeName = depReturn.name;
+            pushAvailable(
+              isolateResolveToDepAgainstSelection(planCtx, typeName, toPush, occupied, merged =>
+                refineMergedDepForReturnType(merged, returnTypeName),
+              ),
+              true,
+            );
+          } else {
+            pushAvailable(toPush, true);
+          }
+        }
+      }
+    }
+  };
+
   const visit = (selections: readonly SelectionNode[]) => {
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
@@ -565,134 +694,7 @@ export function partitionSelectionsForSubschema(
           } else {
             unavailable.push(selection);
           }
-          // Gateway-local / foreign field: still pull key deps that *are*
-          // fetchable here (Book.author -> authorId) so nested Islands can run.
-          // Require the dep on the *raw* subgraph schema so cross-key links
-          // that only exist on the gateway view (Product.pid on PRODUCTS)
-          // are not injected into outbound queries.
-          const deps = planFieldNodesByField(planCtx)?.[typeName]?.[selection.name.value];
-          if (deps?.length) {
-            const rawParent = subschema.schema.getType(typeName);
-            const rawFields =
-              rawParent && 'getFields' in rawParent
-                ? (rawParent as GraphQLObjectType).getFields()
-                : undefined;
-            for (const dep of deps) {
-              if (
-                dep.name.value === '__typename' ||
-                !fetchable(dep.name.value) ||
-                rawFields?.[dep.name.value] == null
-              ) {
-                continue;
-              }
-              // Dep FieldNodes can carry nested selections from other
-              // subgraphs (ProductList.first -> products{id,pid}). Only keep
-              // nested fields this subschema can actually query.
-              if (!dep.selectionSet) {
-                const responseKey = dep.alias?.value ?? dep.name.value;
-                const idx = availableNames.get(responseKey);
-                const prev = idx != null ? available[idx] : undefined;
-                const occupying =
-                  prev?.kind === Kind.FIELD && !prev.selectionSet
-                    ? prev
-                    : findFieldOccupyingResponseKey(available, responseKey);
-                if (
-                  stitchingInfo &&
-                  occupying != null &&
-                  !occupying.selectionSet &&
-                  fieldNodeKey(occupying) !== fieldNodeKey(dep)
-                ) {
-                  const occupied = collectOccupiedResponseKeys(available, availableNames);
-                  pushAvailable(
-                    isolateResolveToDepAgainstSelection(
-                      planCtx,
-                      typeName,
-                      dep,
-                      occupied,
-                      refineMergedDepField,
-                    ),
-                    true,
-                  );
-                } else {
-                  pushAvailable(dep, true);
-                }
-                continue;
-              }
-              const depField = rawFields[dep.name.value];
-              if (!depField) {
-                continue;
-              }
-              const depReturn = getNamedType(depField.type);
-              if (!depReturn || (!isObjectType(depReturn) && !isAbstractType(depReturn))) {
-                pushAvailable({ ...dep, selectionSet: undefined }, true);
-                continue;
-              }
-              // Required dependency selections stay on this subschema alone —
-              // do not refinePathCandidates / multi-candidate prune (would
-              // strip exclusive OnlyA.tag to __typename while author still
-              // needs the real field).
-              const depKey = dep.alias?.value ?? dep.name.value;
-              const nestedDep = partitionSelectionsForSubschema(
-                subschema,
-                depReturn.name,
-                dep.selectionSet,
-                planCtx,
-                providedFieldNames,
-                {
-                  parentTypeName: typeName,
-                  parentFieldName: dep.name.value,
-                },
-                [subschema],
-                // Keep client sibling reservations through resolve-to deps so
-                // nested ensureTypename still sees e.g. `profile → child`
-                // client-owned `__typename` keys from the parent selection.
-                reservationScope,
-                [...reservationPath, depKey],
-              );
-              if (nestedDep.available.length) {
-                const toPush: FieldNode = {
-                  ...dep,
-                  selectionSet: ensureTypename(
-                    selectionSetOf(nestedDep.available),
-                    // Full parent selection (not only already-pushed available).
-                    reservedSiblingKeys(depKey),
-                  ),
-                };
-                // Isolate under __mesh_rss_* when args differ, or when merging
-                // would expand a client exclusive typename stub (OnlyA { __typename }
-                // + dep OnlyA { tag }). Same-identity nests that only add ordinary
-                // children (account { num }) still merge so {root.account.num} stays.
-                const responseKey = toPush.alias?.value ?? toPush.name.value;
-                const idx = availableNames.get(responseKey);
-                const prev = idx != null ? available[idx] : undefined;
-                const occupying =
-                  prev?.kind === Kind.FIELD
-                    ? prev
-                    : findFieldOccupyingResponseKey(available, responseKey);
-                if (
-                  stitchingInfo &&
-                  occupying != null &&
-                  (fieldNodeKey(occupying) !== fieldNodeKey(toPush) ||
-                    expandsTypenameOnlyArms(occupying, toPush))
-                ) {
-                  const occupied = collectOccupiedResponseKeys(available, availableNames);
-                  const returnTypeName = depReturn.name;
-                  pushAvailable(
-                    isolateResolveToDepAgainstSelection(
-                      planCtx,
-                      typeName,
-                      toPush,
-                      occupied,
-                      merged => refineMergedDepForReturnType(merged, returnTypeName),
-                    ),
-                    true,
-                  );
-                } else {
-                  pushAvailable(toPush, true);
-                }
-              }
-            }
-          }
+          pushFieldDependencies(selection.name.value);
           continue;
         }
         if (!selection.selectionSet) {
@@ -781,6 +783,38 @@ export function partitionSelectionsForSubschema(
           reservationScope,
           [...reservationPath, responseKey],
         );
+        const needsKey =
+          stitchingInfo != null &&
+          nested.unavailable.length > 0 &&
+          needsEnclosingEntityKey(planCtx, subschema, nestedTypeName, nested.unavailable);
+        if (needsKey && isInterfaceType(gatewayParent)) {
+          // Every possible type has its own key, so select the field per type.
+          const concretes = concretesOnSubschema(subschema, typeName, gatewaySchema);
+          for (const concrete of concretes) {
+            const forConcrete = partitionSelectionsForSubschema(
+              subschema,
+              concrete.name,
+              selectionSetOf([selection]),
+              planCtx,
+              providedFieldNames,
+              providesOrigin,
+              candidates,
+              reservationScope,
+              reservationPath,
+            );
+            emitConcretePartitionFragments(available, unavailable, concrete.name, undefined, {
+              available: forConcrete.available,
+              unavailable: [],
+            });
+          }
+          if (concretes.length) {
+            unavailable.push({
+              ...selection,
+              selectionSet: selectionSetOf(nested.unavailable),
+            });
+            continue;
+          }
+        }
         if (nested.available.length) {
           // Nested entities need __typename so later Flatten/entity Fetches
           // can match parents (Hive: book{__typename upc}).
@@ -827,6 +861,9 @@ export function partitionSelectionsForSubschema(
             ...selection,
             selectionSet: selectionSetOf(nested.unavailable),
           });
+        }
+        if (needsKey) {
+          pushFieldDependencies(selection.name.value);
         }
       } else if (selection.kind === Kind.INLINE_FRAGMENT) {
         const typeCondition = selection.typeCondition?.name.value ?? typeName;

@@ -26,8 +26,10 @@ import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore
 import { dropRedundantSamePathKeyDeps } from '../optimize/dropRedundantKeyDeps.js';
 import { elideCoveredEntityFetches } from '../optimize/elideCoveredEntityFetches.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
+import { foldWithFewerRequests } from '../optimize/fewerRequests.js';
 import {
   attachContextArgumentsToPlan,
+  foldAfterSink,
   foldSameWaveSubgraphFetches,
   groupParallelBatchFetches,
 } from '../optimize/foldCore.js';
@@ -315,19 +317,29 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     // Same-path sibling fetches that only re-select keys already produced
     // upstream must not delay later key-only entity fetches.
     stages.push(dropRedundantSamePathKeyDeps);
-    // Same subgraph + same ready-set root fields share one HTTP call.
-    stages.push(mergeSameSubgraphRootFetches);
-    // Entity reuse is always planned for queries; mutations skip at execute.
-    stages.push(annotateEntityReuse);
-    // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
-    // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
-    stages.push(foldSameWaveSubgraphFetches);
-    // Undo a cross-wave merge when it delays a `@requires` consumer and the
-    // split lowers sequential depth.
-    stages.push(splitDelayedRequiresBatches);
-    // Drop entity Fetches already covered by an earlier BatchFetch selection
-    // along a nested path (reuse-only trailing hops such as REVIEWS@User).
-    stages.push(elideCoveredEntityFetches);
+    // Dropping an unneeded wait can split fetches that shared a request, so the plan
+    // without that wait is only kept when it needs fewer requests.
+    stages.push(
+      foldWithFewerRequests([
+        // Same subgraph + same ready-set root fields share one HTTP call.
+        mergeSameSubgraphRootFetches,
+        // Entity reuse is always planned for queries; mutations skip at execute.
+        annotateEntityReuse,
+        // Wave fold: same dependsOn wave + same subgraph → one BatchFetch
+        // (or covering Fetch). Runs after reuse so reuse edges affect wave layers.
+        (node, ctx) =>
+          // Undo a cross-wave merge when it delays a `@requires` consumer and the
+          // split lowers sequential depth.
+          foldAfterSink(
+            node,
+            splitDelayedRequiresBatches(foldSameWaveSubgraphFetches(node, ctx), ctx),
+            ctx,
+          ),
+        // Drop entity Fetches already covered by an earlier BatchFetch selection
+        // along a nested path (reuse-only trailing hops such as REVIEWS@User).
+        elideCoveredEntityFetches,
+      ]),
+    );
   }
   stages.push(
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn

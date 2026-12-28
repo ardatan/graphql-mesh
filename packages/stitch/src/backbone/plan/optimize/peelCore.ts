@@ -5,6 +5,9 @@ import { orRunIf } from '../../runIf.js';
 import type { PlanDraftNode } from '../../types.js';
 import { allKnownSubschemas } from '../ownership.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { overwritesAliasAtOtherPath } from './aliasClash.js';
+import type { awaitedFieldsIn } from './awaitedFields.js';
+import { selectionIsLeafOnly } from './batchShape.js';
 import { collectRequiresDeps, fetchDependsOn, tryUnionEntityFetches } from './dependsOnCore.js';
 import { selectionSetKey } from './fetchKeys.js';
 import {
@@ -14,6 +17,7 @@ import {
   unionCompletesIdList,
 } from './foldHelpers.js';
 import type { EntityFetchNode } from './nodeTypes.js';
+import { joinGatedFetches } from './ownGates.js';
 import { sequenceContainsFetchDependingOn } from './packCore.js';
 import { fetchFlattenPaths, pathsHaveNesting, toSeqOrSingle } from './paths.js';
 import {
@@ -431,6 +435,8 @@ export function tryCoalesceOverlappingEntityFetches(
 export function collapseSameSubschemaEntityFetches(
   stitchingInfo: StitchingInfo,
   group: EntityFetchNode[],
+  planCtx?: PlanCtx,
+  awaited?: ReturnType<typeof awaitedFieldsIn>,
 ): PlanDraftNode {
   if (group.length === 0) {
     throw new Error('collapseSameSubschemaEntityFetches: empty group');
@@ -450,8 +456,25 @@ export function collapseSameSubschemaEntityFetches(
     list.push(g);
   }
   const collapsed: EntityFetchNode[] = [];
-  for (const typeGroup of byEntityType.values()) {
-    const united = tryUnionEntityFetches(stitchingInfo, typeGroup);
+  for (const fetches of byEntityType.values()) {
+    const typeGroup = joinGatedFetches(
+      stitchingInfo,
+      fetches,
+      planCtx,
+      awaited?.keysAlwaysSelected,
+    );
+    // A fetch of fields that are already returned is skipped when it runs. Joined with a
+    // fetch at another path, it would be sent.
+    const united =
+      planCtx &&
+      (overwritesAliasAtOtherPath(typeGroup, planCtx) ||
+        (awaited &&
+          typeGroup.length > 1 &&
+          new Set(typeGroup.flatMap(fetchFlattenPaths).map(path => path.join('\0'))).size > 1 &&
+          typeGroup.every(fetch => selectionIsLeafOnly(fetch.selectionSet)) &&
+          typeGroup.some(awaited.alreadyReturned)))
+        ? null
+        : tryUnionEntityFetches(stitchingInfo, typeGroup);
     if (united) {
       collapsed.push(united as EntityFetchNode);
       continue;

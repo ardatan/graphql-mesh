@@ -1363,7 +1363,12 @@ function filterSelectionSet(
         enter: (node, _key, _parent, _path) => {
           const parentType = typeInfo.getParentType();
           const { hasTypeNameField, selections } = filterTypenameFields(node.selections);
-          if (hasTypeNameField || (parentType != null && isAbstractType(parentType))) {
+          if (
+            hasTypeNameField ||
+            (parentType != null && isAbstractType(parentType)) ||
+            // It is removed from the inline fragments below, so it has to be here.
+            hasTypenameInInlineFragment(selections)
+          ) {
             selections.unshift({
               kind: Kind.FIELD,
               name: {
@@ -1536,6 +1541,15 @@ function filterSelectionSet(
     // empty keys cannot be removed only because of typescript errors
     // will hopefully be fixed in future version of graphql-js to be optional
     filteredSelectionSetVisitorKeys as any,
+  );
+}
+
+function hasTypenameInInlineFragment(selections: readonly SelectionNode[]): boolean {
+  return selections.some(
+    selection =>
+      selection.kind === Kind.INLINE_FRAGMENT &&
+      (selection.selectionSet.selections.some(isTypeNameField) ||
+        hasTypenameInInlineFragment(selection.selectionSet.selections)),
   );
 }
 

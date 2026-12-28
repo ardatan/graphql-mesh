@@ -1,14 +1,21 @@
 import {
+  getNamedType,
+  isObjectType,
   Kind,
   OperationTypeNode,
   type DirectiveNode,
+  type GraphQLField,
+  type GraphQLNamedType,
+  type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
 import { collectExecutableNodes, planHasCondition } from '../../planDependencies.js';
+import { entityFetchRequestSelection } from '../../preparePlanDocuments.js';
 import type { PlanDraftNode, QueryPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { directivesGateKey } from '../selection/setBasics.js';
+import { possibleObjectTypes } from './dependsOnHelpers.js';
 import { subschemaObjectId } from './fetchKeys.js';
 import { anotherNodeWritesPath, nestedReaderNeedsFetch } from './pathUse.js';
 import {
@@ -26,6 +33,8 @@ type CoveredProducer = {
   /** Extra completion ids the producer satisfies. */
   completesIds?: readonly string[];
   subId: string;
+  /** Schema of the subgraph, when there is one. */
+  schema?: GraphQLSchema;
   entityTypeName: string;
   flattenPath: PathSeg[];
   selectionSet: SelectionSetNode;
@@ -106,8 +115,17 @@ function gatedFieldSelections(
   return out;
 }
 
-function selectionAtPath(selectionSet: SelectionSetNode, path: PathSeg[]): SelectionSetNode | null {
-  let current: SelectionSetNode | null = selectionSet;
+/**
+ * What `producer` returns at `path` below its entity. A planned selection can name
+ * objects its subgraph does not have, which its document leaves out, so those return
+ * nothing.
+ */
+function selectionAtPath(producer: CoveredProducer, path: PathSeg[]): SelectionSetNode | null {
+  let current: SelectionSetNode | null = producer.selectionSet;
+  let types = possibleObjectTypes(
+    producer.schema?.getType(producer.entityTypeName),
+    producer.schema,
+  );
   for (const seg of path) {
     if (typeof seg === 'number') {
       continue;
@@ -119,6 +137,17 @@ function selectionAtPath(selectionSet: SelectionSetNode, path: PathSeg[]): Selec
     for (const field of plainFieldSelections(current)) {
       const key = field.alias?.value ?? field.name.value;
       if (key === seg) {
+        if (types.length) {
+          const fieldDefs: GraphQLField<unknown, unknown>[] = types.flatMap(
+            type => type.getFields()[field.name.value] ?? [],
+          );
+          if (!fieldDefs.length) {
+            return null;
+          }
+          types = fieldDefs.flatMap(def =>
+            possibleObjectTypes(getNamedType(def.type), producer.schema),
+          );
+        }
         next = field.selectionSet ?? null;
         break;
       }
@@ -173,10 +202,57 @@ function selectionCovers(have: SelectionSetNode, needed: SelectionSetNode): bool
   return true;
 }
 
+/** True when the subgraph does not have a selected field, so the request leaves it out. */
+function selectsUnknownField(selectionSet: SelectionSetNode, type: GraphQLNamedType): boolean {
+  return selectionSet.selections.some(sel => {
+    if (sel.kind !== Kind.FIELD || sel.name.value === '__typename' || !isObjectType(type)) {
+      return false;
+    }
+    const fieldDef = type.getFields()[sel.name.value];
+    return (
+      fieldDef == null ||
+      (sel.selectionSet != null &&
+        selectsUnknownField(sel.selectionSet, getNamedType(fieldDef.type)))
+    );
+  });
+}
+
+/**
+ * True when `producer` requests everything `fetch` requests, for a fetch whose selection
+ * names fields its subgraph does not have. Another fetch loads those.
+ */
+function requestCoversFetch(
+  producer: CoveredProducer,
+  path: PathSeg[],
+  fetch: FetchNode,
+  planCtx: PlanCtx,
+): boolean {
+  const typeName = fetch.entityTypeName!;
+  const type = producer.schema?.getType(typeName);
+  if (!type || !selectsUnknownField(fetch.selectionSet, type)) {
+    return false;
+  }
+  const requested = entityFetchRequestSelection(
+    fetch.subschema,
+    producer.selectionSet,
+    producer.entityTypeName,
+    planCtx,
+  );
+  const below = selectionAtPath({ ...producer, selectionSet: requested }, path);
+  return (
+    below != null &&
+    selectionCovers(
+      below,
+      entityFetchRequestSelection(fetch.subschema, fetch.selectionSet, typeName, planCtx),
+    )
+  );
+}
+
 function coveringProducersForFetch(
   fetch: FetchNode,
   entities: readonly CoveredProducer[],
   coveringRoot?: (path: PathSeg[]) => RootProducer | undefined,
+  planCtx?: PlanCtx,
 ): Covering | null {
   if (fetch.entityTypeName == null || fetch.rootField != null || !fetch.flattenPaths?.length) {
     return null;
@@ -192,8 +268,13 @@ function coveringProducersForFetch(
       if (!pathPrefixEquals(path, p.flattenPath)) {
         continue;
       }
-      const tip = selectionAtPath(p.selectionSet, path.slice(p.flattenPath.length));
-      if (tip != null && selectionCovers(tip, fetch.selectionSet)) {
+      const below = path.slice(p.flattenPath.length);
+      const tip = selectionAtPath(p, below);
+      if (
+        tip != null &&
+        (selectionCovers(tip, fetch.selectionSet) ||
+          (planCtx != null && requestCoversFetch(p, below, fetch, planCtx)))
+      ) {
         coveredThisPath = true;
         covering.add(p);
         break;
@@ -228,13 +309,14 @@ function coveredQueryFetches(
       continue;
     }
     const uses: typeof byRoot = [];
-    const covering = coveringProducersForFetch(fetch, entities, path => {
+    const coveringRoot = (path: PathSeg[]) => {
       const root = roots.find(r => rootFieldCoversFetch(r, fetch, path, planCtx));
       if (root) {
         uses.push({ fetch, path, root });
       }
       return root;
-    });
+    };
+    const covering = coveringProducersForFetch(fetch, entities, coveringRoot, planCtx);
     if (covering != null) {
       covered.set(fetch, covering);
       byRoot.push(...uses);
@@ -267,6 +349,7 @@ function collectProducers(node: PlanDraftNode, into: CoveredProducer[]): void {
           id: node.id,
           completesIds: node.completesIds,
           subId,
+          schema: node.subschema.transformedSchema,
           entityTypeName: alias.entityTypeName,
           flattenPath: fp,
           selectionSet: alias.selectionSet,
@@ -286,6 +369,7 @@ function collectProducers(node: PlanDraftNode, into: CoveredProducer[]): void {
           id: node.id,
           completesIds: node.completesIds,
           subId,
+          schema: node.subschema.transformedSchema,
           entityTypeName: node.entityTypeName,
           flattenPath: fp,
           selectionSet: node.selectionSet,

@@ -29,6 +29,7 @@ import {
 import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
+import { withGateOnFields } from './plan/selection/gateOnFields.js';
 import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
 import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
@@ -59,7 +60,7 @@ function pushOrMergeField(next: SelectionNode[], seen: Map<string, number>, sel:
       ];
       next[idx] = {
         ...prev,
-        selectionSet: sels.length ? { kind: Kind.SELECTION_SET, selections: sels } : undefined,
+        selectionSet: { kind: Kind.SELECTION_SET, selections: sels },
       };
     }
     return;
@@ -286,6 +287,48 @@ function providedLeafFilterFor(
   };
 }
 
+function selectsMissingField(
+  selectionSet: SelectionSetNode,
+  type: GraphQLNamedType | undefined,
+  schema: GraphQLSchema,
+  fragments: Parameters<typeof filterSelectionSetForSubschema>[3],
+): boolean {
+  return selectionSet.selections.some(sel => {
+    if (sel.kind !== Kind.FIELD) {
+      const fragment = sel.kind === Kind.INLINE_FRAGMENT ? sel : fragments[sel.name.value];
+      const on = fragment?.typeCondition;
+      return (
+        fragment != null &&
+        selectsMissingField(
+          fragment.selectionSet,
+          on ? schema.getType(on.name.value) : type,
+          schema,
+          fragments,
+        )
+      );
+    }
+    if (sel.name.value === '__typename' || !(isObjectType(type) || isInterfaceType(type))) {
+      return false;
+    }
+    const field = type.getFields()[sel.name.value];
+    return (
+      !field ||
+      (sel.selectionSet != null &&
+        selectsMissingField(sel.selectionSet, getNamedType(field.type), schema, fragments))
+    );
+  });
+}
+
+/** Whether the request itself says which type an object has. */
+interface ObjectTyping {
+  /** The object is selected with `__typename`. */
+  typed: boolean;
+  /** The object is not a field of the fetched entity itself, but further below. */
+  deep: boolean;
+  /** The object is selected in a fragment spread, which planning keeps as it is. */
+  inSpread?: boolean;
+}
+
 /**
  * Hive QP strips selections to what the target subgraph can resolve - at plan
  * time. Recurse into nested selections; inject `__typename` only under abstract
@@ -313,6 +356,8 @@ export function filterSelectionSetForSubschema(
   >,
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
   provided?: ProvidedLeafFilter,
+  /** Left out where the type is known, as for the selection of an entity fetch itself. */
+  object?: ObjectTyping,
 ): SelectionSetNode {
   const type = schema.getType(typeName);
   if (!type) {
@@ -510,8 +555,28 @@ export function filterSelectionSetForSubschema(
   const fields = (type as { getFields(): Record<string, { type: any }> }).getFields();
   const next: SelectionNode[] = [];
   let hasTypename = false;
+  let addsKeys = false;
+  const typed =
+    !object ||
+    object.typed ||
+    !isObjectType(type) ||
+    selectionSet.selections.some(s => s.kind === Kind.FIELD && s.name.value === '__typename');
   const seen = new Map<string, number>();
   const pushField = (sel: FieldNode) => pushOrMergeField(next, seen, sel);
+  const pushDeps = (deps: readonly FieldNode[] | undefined) => {
+    if (!deps?.length) {
+      return;
+    }
+    for (const dep of deps) {
+      // `fields` is already the target subgraph schema's field map.
+      // Filter nested children; drop dep if a required nested is missing.
+      const filtered = filterInjectedDepField(dep, fields, schema, fragments, fieldNodesByField);
+      if (filtered) {
+        pushField(filtered);
+        addsKeys = true;
+      }
+    }
+  };
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
       const name = sel.name.value;
@@ -531,25 +596,6 @@ export function filterSelectionSetForSubschema(
         // Book.author; Book.sku → id) so nested entity nodes can resolve.
         // fieldNodesByField is keyed by concrete types; under an abstract
         // parent (Product.sku) also consult each possible concrete.
-        const pushDeps = (deps: readonly FieldNode[] | undefined) => {
-          if (!deps?.length) {
-            return;
-          }
-          for (const dep of deps) {
-            // `fields` is already the target subgraph schema's field map.
-            // Filter nested children; drop dep if a required nested is missing.
-            const filtered = filterInjectedDepField(
-              dep,
-              fields,
-              schema,
-              fragments,
-              fieldNodesByField,
-            );
-            if (filtered) {
-              pushField(filtered);
-            }
-          }
-        };
         pushDeps(fieldNodesByField?.[typeName]?.[name]);
         // Parent here always has getFields (object/interface). Unions are
         // filtered out above — only interfaces need concrete key-dep lookup
@@ -615,8 +661,17 @@ export function filterSelectionSetForSubschema(
           provided
             ? { lookup: provided.lookup, here: provided.lookup(typeName, name, childTypeName) }
             : undefined,
+          { typed: false, deep: object != null, inSpread: object?.inSpread },
         ),
       });
+      // Planning keeps a spread as it is, so the key for what is missing below an object
+      // without its own key (`depot { zone }`) is not selected yet.
+      if (
+        object?.inSpread &&
+        selectsMissingField(sel.selectionSet, schema.getType(childTypeName), schema, fragments)
+      ) {
+        pushDeps(fieldNodesByField?.[typeName]?.[name]);
+      }
       continue;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT) {
@@ -639,6 +694,7 @@ export function filterSelectionSetForSubschema(
         fragments,
         fieldNodesByField,
         provided && on === typeName ? provided : undefined,
+        object && { ...object, typed },
       );
       if (!filtered.selections.length) {
         continue;
@@ -684,6 +740,7 @@ export function filterSelectionSetForSubschema(
         fragments,
         fieldNodesByField,
         provided && on === typeName ? provided : undefined,
+        { deep: false, ...object, typed, inSpread: true },
       );
       if (!filtered.selections.length) {
         continue;
@@ -720,11 +777,26 @@ export function filterSelectionSetForSubschema(
   // arm or field return). Auto-injecting `__typename` on every nested object
   // bloats subgraph docs (~20 typenames vs Router ~3 on this fixture). Abstract
   // parents still need it for discrimination; gateway merge stamps concrete
-  // typenames when the subgraph omits them.
-  if (!hasTypename && !isObjectType(type)) {
+  // typenames when the subgraph omits them. It only does so for the fields of the
+  // entity itself and not in a spread, and a later fetch that reads the keys added
+  // here needs one.
+  const readByLaterFetch =
+    addsKeys && !typed && (object?.deep === true || object?.inSpread === true);
+  if (!hasTypename && (readByLaterFetch || !isObjectType(type))) {
     next.unshift(TYPENAME_FIELD);
   }
-  return { kind: Kind.SELECTION_SET, selections: next };
+  return {
+    kind: Kind.SELECTION_SET,
+    // Nothing below the object is in this subgraph, and an empty selection is not valid.
+    selections: next.map(sel =>
+      sel.kind === Kind.FIELD && sel.selectionSet?.selections.length === 0
+        ? {
+            ...sel,
+            selectionSet: { kind: Kind.SELECTION_SET, selections: [TYPENAME_FIELD] },
+          }
+        : sel,
+    ),
+  };
 }
 
 function targetSchema(subschema: Subschema): GraphQLSchema {
@@ -1111,9 +1183,8 @@ function preparePlanDocumentsWithOptions(
         : root;
     }
     const schema = targetSchema(root.subschema);
-    const filteredAliases = root.aliases.map(a => ({
-      ...a,
-      selectionSet: flattenSameTypeSelections(
+    const filteredAliases = root.aliases.map(a => {
+      const selectionSet = flattenSameTypeSelections(
         filterSelectionSetForSubschema(
           a.selectionSet,
           a.entityTypeName,
@@ -1123,8 +1194,16 @@ function preparePlanDocumentsWithOptions(
           providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
         ),
         a.entityTypeName,
-      ),
-    }));
+      );
+      const sharesType = root.aliases.some(
+        other => other !== a && other.entityTypeName === a.entityTypeName,
+      );
+      return {
+        ...a,
+        selectionSet:
+          sharesType && a.runIf ? withGateOnFields(selectionSet, a.runIf) : selectionSet,
+      };
+    });
     // One prebuilt doc only when every alias shares the same merge field + arg.
     const entries = filteredAliases.map(a =>
       getBatchedMergeEntry(root.subschema, a.entityTypeName),

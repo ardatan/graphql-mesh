@@ -1,10 +1,15 @@
-import { Kind, type SelectionSetNode } from 'graphql';
+import { Kind, type SelectionNode, type SelectionSetNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { collectExecutableNodes } from '../../planDependencies.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { collectRequiresDeps, contextProviderDependsOn } from './dependsOnCore.js';
-import { keySelectionSetsForSubschema, selectionProducesPathSuffix } from './dependsOnHelpers.js';
+import {
+  fieldsNamed,
+  keySelectionSetsForSubschema,
+  pathExistsInSchema,
+  selectionProducesPathSuffix,
+} from './dependsOnHelpers.js';
 import { resolveToArgsDependsOn } from './dependsOnMore.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
 import { collectSelectedFieldNames } from './requires.js';
@@ -130,6 +135,13 @@ function producerCoversLater(
           selectionSatisfiesKeys(
             selectionAtSuffix(producer.selectionSet, suffix, planCtx.fragments),
             keySets,
+          ) &&
+          pathExistsInSchema(
+            producer.subschema.transformedSchema,
+            producer.entityTypeName,
+            suffix,
+            producer.selectionSet,
+            planCtx.fragments,
           )
         ) {
           covered = true;
@@ -165,24 +177,55 @@ function earlierProvidesRequiredField(
   later: EntityFetch,
   earlier: EntityFetch,
   planCtx: PlanCtx,
-  keySets: readonly string[][],
 ): boolean {
   const required = collectRequiresDeps(stitchingInfo, later, planCtx);
-  if (!required.length) {
+  if (!required.length || !later.entityTypeName) {
     return false;
   }
-  const keys = new Set(keySets.flat());
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
-  for (const dep of required) {
-    const name = dep.name.value;
-    if (name === '__typename' || keys.has(name)) {
-      continue;
+  const keys = keySelectionSetsForSubschema(
+    stitchingInfo.mergedTypes[later.entityTypeName],
+    later.subschema,
+  );
+  return providesBeyondKeys(
+    required,
+    earlier.selectionSet.selections,
+    keys.flatMap(key => key.selections),
+  );
+}
+
+/**
+ * True when `provided` has a required field that is not part of a key. Compares objects
+ * field by field: the key `site { code }` does not cover the required `site { floor }`.
+ */
+function providesBeyondKeys(
+  required: readonly SelectionNode[],
+  provided: readonly SelectionNode[],
+  keys: readonly SelectionNode[],
+): boolean {
+  return required.some(selection => {
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      return providesBeyondKeys(selection.selectionSet.selections, provided, keys);
     }
-    if (provided.has(name)) {
+    if (selection.kind !== Kind.FIELD || selection.name.value === '__typename') {
+      return false;
+    }
+    const providedFields = fieldsNamed(provided, selection.name.value);
+    if (!providedFields.length) {
+      return false;
+    }
+    const keyFields = fieldsNamed(keys, selection.name.value);
+    if (!keyFields.length) {
       return true;
     }
-  }
-  return false;
+    return (
+      selection.selectionSet != null &&
+      providesBeyondKeys(
+        selection.selectionSet.selections,
+        providedFields.flatMap(field => field.selectionSet?.selections ?? []),
+        keyFields.flatMap(field => field.selectionSet?.selections ?? []),
+      )
+    );
+  });
 }
 
 function fetchDepths(fetches: EntityFetch[], byId: Map<string, EntityFetch>): Map<string, number> {
@@ -253,7 +296,7 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
         kept.push(depId);
         continue;
       }
-      if (earlierProvidesRequiredField(stitchingInfo, later, earlier, planCtx, keySets)) {
+      if (earlierProvidesRequiredField(stitchingInfo, later, earlier, planCtx)) {
         kept.push(depId);
         continue;
       }

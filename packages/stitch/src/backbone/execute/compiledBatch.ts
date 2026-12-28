@@ -16,6 +16,7 @@ import {
   bindMergeNodeVariables,
   collectAliasParents,
   executeBatchFetchNode,
+  parentsWithMergeKeys,
   projectRepresentations,
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
@@ -146,6 +147,7 @@ export function executeCompiledBatchFetch(
           ),
       );
     }
+    parents = parentsWithMergeKeys(ctx, parents, nodeSubschema, a);
     if (!parents.length) {
       prepared.push({
         aliasIndex: i,
