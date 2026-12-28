@@ -52,6 +52,7 @@ import {
   executeBatchFetchNode as executeBatchFetchNodeImport,
   matchEntityParent as matchEntityParentImport,
 } from './batchFetchNode.js';
+import { groupNodesToStart, runGroupOrNodes } from './combine/groupRun.js';
 import { runOneNode as runOneNodeImport } from './dataflow.js';
 import {
   collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
@@ -1292,6 +1293,7 @@ export function executeLeanScheduleSelection(
   let running = 0;
   let deferred: { resolve: () => void; reject: (e: unknown) => void } | undefined;
   let syncError: unknown;
+  const afterPrefetch = new Map<number, () => void>();
 
   const fail = (e: unknown) => {
     if (syncError === undefined) syncError = e;
@@ -1313,7 +1315,8 @@ export function executeLeanScheduleSelection(
     if (prefetchDone[index] !== 0 || nodeDone[index] !== 0) return;
     if (prefetchWaits[index]! > 0) return;
     const node = nodes[index]!;
-    if (node.kind !== 'Fetch') {
+    // A grouped fetch sends its request with the rest of the group, or on its own later.
+    if (node.kind !== 'Fetch' || node.combineGroup != null) {
       prefetchDone[index] = 1;
       return;
     }
@@ -1327,6 +1330,8 @@ export function executeLeanScheduleSelection(
     }
     if (!isPromise(result)) {
       prefetchDone[index] = 1;
+      afterPrefetch.get(index)?.();
+      afterPrefetch.delete(index);
       if (waits[index] === 0) start(index);
       return;
     }
@@ -1335,6 +1340,8 @@ export function executeLeanScheduleSelection(
       () => {
         prefetchDone[index] = 1;
         running--;
+        afterPrefetch.get(index)?.();
+        afterPrefetch.delete(index);
         if (waits[index] === 0) start(index);
         settleIfIdle();
       },
@@ -1345,6 +1352,7 @@ export function executeLeanScheduleSelection(
   };
 
   const release = (index: number) => {
+    if (nodeDone[index] === 1) return;
     nodeDone[index] = 1;
     for (const dep of dependents[index]!) {
       if (--waits[dep]! === 0) start(dep);
@@ -1357,47 +1365,61 @@ export function executeLeanScheduleSelection(
   };
 
   const start = (index: number) => {
-    if (nodeDone[index] !== 0) return;
-    // Prefer finishing an in-flight prefetch before the real node so the
-    // reuse cache is warm (and we never double-fetch the same entities).
-    if (prefetchDone && prefetchDone[index] === 2) return;
-    // Real node supersedes an idle prefetch for this index.
-    if (prefetchDone && prefetchDone[index] === 0) {
-      prefetchDone[index] = 1;
-    }
-    nodeDone[index] = 2;
-    let result: MaybePromise<void>;
-    try {
-      const node = nodes[index]!;
-      // After a completed prefetch, run classic Fetch so hash tryReuse (seeded
-      // by prefetch) can skip the second inventory HTTP - thin runner path was
-      // still re-fetching nested Product parents over Hive GW HTTP.
-      result =
-        prefetchDone?.[index] === 1 &&
-        node.kind === 'Fetch' &&
-        node.prefetchDependsOn != null &&
-        node.prefetchDependsOn.length > 0
-          ? executeFetchNode(node, ctx)
-          : runNode(ctx, node, thin[index]!, producerIdsNeeded);
-    } catch (e) {
-      fail(e);
-      return;
-    }
-    if (!isPromise(result)) {
-      release(index);
-      return;
-    }
-    running++;
-    result.then(
-      () => {
-        running--;
-        release(index);
-        settleIfIdle();
+    if (nodeDone[index] !== 0 || waits[index] !== 0) return;
+    const group = groupNodesToStart(
+      execution,
+      ctx,
+      index,
+      i => nodeDone[i] === 0 && waits[i] === 0,
+      i => nodeDone[i] !== 0,
+    );
+    // Keep waiting. The fetch that becomes ready later starts this one with the rest of the group.
+    if (group == null) return;
+    const starting = group.filter(i => nodeDone[i] === 0 && waits[i] === 0);
+    if (!starting.length) return;
+    for (const i of starting) nodeDone[i] = 2;
+    runGroupOrNodes(
+      execution,
+      starting,
+      ctx,
+      i => {
+        // Prefer finishing an in-flight prefetch before the real node so the reuse cache is warm
+        // (and we never double-fetch the same entities).
+        if (prefetchDone?.[i] === 2) {
+          return new Promise<void>(resolve => afterPrefetch.set(i, resolve)).then(() => runReal(i));
+        }
+        // Real node supersedes an idle prefetch for this index.
+        if (prefetchDone && prefetchDone[i] === 0) {
+          prefetchDone[i] = 1;
+        }
+        return runReal(i);
       },
-      e => {
-        fail(e);
+      (i, nodeResult) => {
+        if (!isPromise(nodeResult)) {
+          release(i);
+          return;
+        }
+        running++;
+        nodeResult.then(() => {
+          running--;
+          release(i);
+          settleIfIdle();
+        }, fail);
       },
     );
+  };
+
+  const runReal = (index: number): MaybePromise<void> => {
+    const node = nodes[index]!;
+    // After a completed prefetch, run classic Fetch so hash tryReuse (seeded
+    // by prefetch) can skip the second inventory HTTP - thin runner path was
+    // still re-fetching nested Product parents over Hive GW HTTP.
+    return prefetchDone?.[index] === 1 &&
+      node.kind === 'Fetch' &&
+      node.prefetchDependsOn != null &&
+      node.prefetchDependsOn.length > 0
+      ? executeFetchNode(node, ctx)
+      : runNode(ctx, node, thin[index]!, producerIdsNeeded);
   };
 
   const ready: number[] = [];

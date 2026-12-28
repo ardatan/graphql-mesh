@@ -4,11 +4,7 @@ import { collectExecutableNodes } from '../../planDependencies.js';
 import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { isLeafOnlySelection } from '../stampExecuteFacts.js';
-import {
-  expandFoldableToEntityFetches,
-  foldEntityNodesByKey,
-  groupCanTrueBatchHttp,
-} from './foldCore.js';
+import { expandFoldableToEntityFetches, groupCanTrueBatchHttp } from './foldCore.js';
 import { isFoldableEntityNode, nodeCompletesIdList } from './foldHelpers.js';
 import type { ExecutableNode, FoldableEntityNode } from './nodeTypes.js';
 import { collapseSameSubschemaEntityFetches } from './peelCore.js';
@@ -27,11 +23,13 @@ interface PlannedRequest {
 }
 
 /**
- * Combine entity fetches to one subgraph that wait for different fetches.
+ * Mark entity fetches to one subgraph that wait for different fetches as one group.
  *
- * A combined request starts when the last of its dependencies is done. Two requests are combined
- * only if no fetch that needs one of them has to start later because of that, so the plan never
- * gets more steps. Requests in the same step are tried first.
+ * The fetches stay separate in the plan. Execute sends the fetches of a group in one request when
+ * they are ready at the same time, and decides at run time whether a ready fetch waits for the
+ * others (see `execute/combine/`). Two requests join a group only if no fetch that needs one of
+ * them has to start later because of that, so the plan never gets more steps. Requests in the
+ * same step are tried first.
  */
 export function combineIndependentFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const nodes: ExecutableNode[] = [];
@@ -49,9 +47,16 @@ export function combineIndependentFetches(root: PlanDraftNode, planCtx: PlanCtx)
   if (requests.length === before) {
     return root;
   }
-  const requestOf = new Map<ExecutableNode, number>();
-  requests.forEach((request, i) => request.nodes.forEach(node => requestOf.set(node, i)));
-  return foldEntityNodesByKey(root, planCtx, node => String(requestOf.get(node)));
+  let group = 0;
+  for (const request of requests) {
+    if (request.nodes.length > 1) {
+      for (const node of request.nodes) {
+        (node as FoldableEntityNode).combineGroup = group;
+      }
+      group++;
+    }
+  }
+  return root;
 }
 
 function toRequests(nodes: ExecutableNode[], planCtx: PlanCtx): PlannedRequest[] {

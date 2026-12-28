@@ -11,6 +11,7 @@ import { evaluateRunIf } from '../runIf.js';
 import { isMarkedPlannerStitchKeyInject } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode, QueryPlanNodes } from '../types.js';
 import { executeBatchFetchNode } from './batchFetchNode.js';
+import { nodesReadyToStart, runGroupOrNodes } from './combine/groupRun.js';
 import { createEntityReuseStore, registerReuseProducer } from './entityReuse.js';
 import { allMaybePromises } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
@@ -544,6 +545,9 @@ export function executeDataflowPlan(
   let sawAsync = false;
   let failed = false;
   let pumping = false;
+  // Ready fetches of a combine group that are waiting for the other fetches of the group.
+  const held: number[] = [];
+  const started = new Set<number>();
   // Sync-only plans (local subgraphs / bench) never allocate a completion
   // promise — that was a fixed per-request tax on the interpretation path.
   let allDone: Promise<void> | undefined;
@@ -625,12 +629,39 @@ export function executeDataflowPlan(
       // Drain ready repeatedly so sync completions (via track -> release)
       // that push while we are pumping are picked up without recursion.
       for (;;) {
-        if (!ready.length) {
+        if (!ready.length && !held.length) {
           break;
         }
         // Snapshot current ready set as one flush so same-key root merges
         // and overlapping entity writes can be batched / serialized.
         const flush = ready.splice(0, ready.length);
+        flush.push(...held);
+        held.length = 0;
+        const starting = new Set(
+          nodesReadyToStart(
+            execution,
+            ctx,
+            flush,
+            i => flush.includes(i) && !started.has(i),
+            i => started.has(i),
+          ),
+        );
+        for (const index of flush) {
+          if (!starting.has(index)) {
+            held.push(index);
+          }
+        }
+        if (!starting.size) {
+          break;
+        }
+        for (let i = flush.length - 1; i >= 0; i--) {
+          if (!starting.has(flush[i]!)) {
+            flush.splice(i, 1);
+          }
+        }
+        for (const index of flush) {
+          started.add(index);
+        }
 
         // After a non-null mutation root failure, skip remaining nodes without
         // running them (no further side effects; data will be null anyway).
@@ -689,7 +720,10 @@ export function executeDataflowPlan(
         >();
         const nonEntity: Array<{ index: number; node: ExecutableNode }> = [];
         for (const item of rest) {
-          if (item.node.kind === 'Fetch') {
+          const groupedFetch =
+            (item.node.kind === 'Fetch' || item.node.kind === 'BatchFetch') &&
+            item.node.combineGroup != null;
+          if (!groupedFetch && item.node.kind === 'Fetch') {
             const pk = entityPathKey(item.node);
             if (pk != null) {
               let list = entityByPath.get(pk);
@@ -743,12 +777,34 @@ export function executeDataflowPlan(
           }
         }
 
+        const singles: Array<{ index: number; node: ExecutableNode }> = [];
         for (const item of nonEntity) {
+          const group =
+            item.node.kind === 'Fetch' || item.node.kind === 'BatchFetch'
+              ? item.node.combineGroup
+              : undefined;
+          if (group == null) {
+            singles.push(item);
+          }
+        }
+        for (const item of singles) {
           track([item.index], () => runOneNode(item.node, ctx));
+        }
+        const grouped = nonEntity.filter(item => !singles.includes(item)).map(item => item.index);
+        if (grouped.length) {
+          runGroupOrNodes(
+            execution,
+            grouped,
+            ctx,
+            index => runOneNode(nodes[index]!, ctx),
+            (index, nodeResult) => {
+              track([index], () => nodeResult);
+            },
+          );
         }
       }
 
-      if (remaining > 0 && inFlight === 0 && !ready.length) {
+      if (remaining > 0 && inFlight === 0 && !ready.length && !held.length) {
         // Incomplete dependsOn / dependencies bug - do not hang.
         fail(
           new Error(

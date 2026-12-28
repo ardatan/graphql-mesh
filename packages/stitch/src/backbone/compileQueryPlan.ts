@@ -1,3 +1,5 @@
+import { buildCombinedRequests } from './plan/optimize/combineRequests.js';
+import type { PlanCtx } from './plan/resolveTo/deps.js';
 import {
   buildQueryPlanDependencies,
   collectExecutableNodes,
@@ -28,10 +30,13 @@ export function compileQueryPlanNodes(
   root: PlanDraftNode,
   dependencies?: QueryPlanDependencies,
   variableValues: Record<string, unknown> = {},
+  planCtx?: PlanCtx,
 ): QueryPlanNodes {
   const nodes: ScheduledNode[] = [];
   collectExecutableNodes(root, nodes, variableValues);
-  return queryPlanFromNodes(nodes, dependencies);
+  const execution = queryPlanFromNodes(nodes, dependencies);
+  const combinedRequests = planCtx && buildCombinedRequests(nodes, planCtx);
+  return combinedRequests ? { ...execution, combinedRequests } : execution;
 }
 
 function queryPlanFromNodes(
@@ -192,22 +197,25 @@ function collectContinueFlattenPaths(node: PlanDraftNode, out: PathSegment[][]):
  * Compile the build-time node tree into the execute plan.
  * The tree is not stored on the result.
  */
-export function compileQueryPlanExecution(root: PlanDraftNode): QueryPlanExecution {
+export function compileQueryPlanExecution(
+  root: PlanDraftNode,
+  planCtx?: PlanCtx,
+): QueryPlanExecution {
   const subscription = findSubscription(root) ?? undefined;
   const continueFlattenPaths: PathSegment[][] = [];
   if (subscription?.continue) {
     collectContinueFlattenPaths(subscription.continue, continueFlattenPaths);
   }
   const continuePlan = subscription?.continue
-    ? compileQueryPlanNodes(subscription.continue)
+    ? compileQueryPlanNodes(subscription.continue, undefined, {}, planCtx)
     : subscription
       ? compileQueryPlanNodes({ kind: 'Parallel', nodes: [] })
       : undefined;
 
   if (planHasCondition(root)) {
     const condition = firstConditionName(root) ?? '';
-    const ifPlan = compileQueryPlanNodes(root, undefined, { [condition]: true });
-    const elsePlan = compileQueryPlanNodes(root, undefined, { [condition]: false });
+    const ifPlan = compileQueryPlanNodes(root, undefined, { [condition]: true }, planCtx);
+    const elsePlan = compileQueryPlanNodes(root, undefined, { [condition]: false }, planCtx);
     return {
       ...elsePlan,
       subscription,
@@ -218,7 +226,7 @@ export function compileQueryPlanExecution(root: PlanDraftNode): QueryPlanExecuti
   }
 
   return {
-    ...compileQueryPlanNodes(root),
+    ...compileQueryPlanNodes(root, undefined, {}, planCtx),
     subscription,
     continuePlan,
     continueFlattenPaths,

@@ -367,7 +367,7 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
   );
 
   const root = stages.reduce<PlanDraftNode>((node, stage) => stage(node, planCtx), rootRaw);
-  const plan = compileQueryPlanExecution(root);
+  const plan = compileQueryPlanExecution(root, planCtx);
   const operation = stampOperation(planCtx);
   const hasClientVariables = (operation.variableDefinitions?.length ?? 0) > 0;
   return {
