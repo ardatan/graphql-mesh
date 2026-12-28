@@ -4,6 +4,7 @@ import { normalizedExecutor } from '@graphql-tools/executor';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
+import { assertAsyncIterable } from './helpers';
 
 describe('@provides only fetches client-requested fields', () => {
   // Reproduces the exact scenario reported by users: when a subgraph declares
@@ -1869,6 +1870,44 @@ describe('@provides fields below fragments', () => {
       })),
     });
     expect(subgraphs).toEqual(['catalog', 'social']);
+  });
+
+  it('does not send @defer of a provided field to a subgraph that did not opt in', async () => {
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+        expect(validate(localSchemas[subgraph as keyof typeof localSchemas], document)).toEqual([]);
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          toys {
+            reviews {
+              author {
+                id
+                ... @defer {
+                  nick
+                }
+              }
+              author {
+                id
+              }
+            }
+          }
+        }
+      `),
+    });
+    assertAsyncIterable(result);
+    const payloads: ExecutionResult[] = [];
+    for await (const payload of result) {
+      payloads.push(payload);
+    }
+    const nicks = payloads.flatMap(({ incremental }) => incremental ?? []);
+    expect(nicks.map(({ data }) => data)).toEqual(
+      itemIds.map(id => ({ nick: `nick of t-${id}-user` })),
+    );
   });
 
   it('requests a nested provided field below a fragment', async () => {

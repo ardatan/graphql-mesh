@@ -26,6 +26,9 @@ All selections of the field are now checked, and each keeps its own `@skip` and 
 
 A provided field that an `override` routes to another subgraph is no longer requested.
 
+`@defer` and `@stream` on a provided field are no longer sent to a subgraph that did not opt in with
+`defer: true`. Such a subgraph rejected the whole request.
+
 The provided fields that are added to a request also no longer contain fragments that can never
 match, such as `... on Toy` inside `... on Book`. A subgraph that validates requests rejected the
 whole request because of them.

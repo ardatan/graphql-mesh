@@ -573,6 +573,46 @@ describe('finalizeGatewayRequest', () => {
       expect(print(document)).toBe(print(parse('{ entity { id } entity { description id } }')));
     });
 
+    test.each([
+      {
+        case: 'on an earlier selection of the parent',
+        query: '{ entity { id ... @defer { name } } entity { id } }',
+        expected: '{ entity { ... { name } id } entity { id } }',
+      },
+      {
+        case: 'on a named fragment',
+        query: '{ entity { id ...Name @defer } } fragment Name on Entity { name }',
+        expected: '{ entity { ... on Entity { name } id } }',
+      },
+      {
+        case: 'that is turned off',
+        query: '{ entity { id ... @defer(if: false) { name } } }',
+        expected: '{ entity { ... { name } id } }',
+      },
+      {
+        case: '(@stream) on a nested list',
+        query: '{ entity { id subCategories @stream { name } } }',
+        expected: '{ entity { subCategories { name } id } }',
+        provides: '{ subCategories { name } }',
+      },
+    ])(
+      'keeps @defer at the gateway for a provided field $case',
+      ({ query, expected, provides }) => {
+        expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
+      },
+    );
+
+    test('forwards @defer of a provided field to a subgraph that opted in', () => {
+      const document = finalizeForEntitySubgraph(
+        '{ entity { id ... @defer { name } } }',
+        undefined,
+        {
+          subschemaConfig: { defer: true } as any,
+        },
+      );
+      expect(print(document)).toBe(print(parse('{ entity { ... @defer { name } id } }')));
+    });
+
     // When two concrete implementations of an interface declare the same
     // field with different nullabilities, the gateway rewrites one of the
     // two with a synthetic `_nullable_` / `_nonNullable_` alias so the
