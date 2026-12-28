@@ -69,3 +69,45 @@ it.each([
     expect(document.match(/\b(nick|name|email)\b/g)).toEqual(requested);
   },
 );
+
+it('reads the provided fields of a type once', () => {
+  const schema = buildSchema(/* GraphQL */ `
+    type Query {
+      item: Item
+    }
+    type Item {
+      owner: User
+    }
+    type User {
+      id: ID!
+    }
+  `);
+  const subschema = { schema } as Subschema;
+  const names = Array.from({ length: 100 }, (_, i) => `field${i}`);
+  const provided = selectionSetOf(`{ ${names.join(' ')} }`);
+  let reads = 0;
+  const counted = {
+    ...provided,
+    get selections() {
+      reads++;
+      return provided.selections;
+    },
+  };
+  const parents = names.map((_, i) => `owner${i}: owner { ${names.join(' ')} }`);
+  const requested = entityFetchRequestSelection(
+    subschema,
+    selectionSetOf(`{ ${parents.join(' ')} }`),
+    'Item',
+    {
+      schema,
+      fragments: {},
+      stitchingInfo: {
+        mergedTypes: {
+          Item: { providedSelectionsByField: new Map([[subschema, { owner: counted }]]) },
+        },
+      },
+    } as unknown as PlanCtx,
+  );
+  expect(print(requested).match(/\bfield\d+/g)).toHaveLength(names.length ** 2);
+  expect(reads).toBeLessThan(10);
+});
