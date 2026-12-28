@@ -54,6 +54,7 @@ export function applyValuesFromResultsOnce(
     return { entities: mapped, rawToKeyIndices: null };
   }
   const rawToKeyIndices = new Map<number, number[]>();
+  let hasUnknownRow = false;
   for (let keyIdx = 0; keyIdx < mapped.length; keyIdx++) {
     const item = mapped[keyIdx];
     if (item == null || typeof item !== 'object') {
@@ -61,6 +62,7 @@ export function applyValuesFromResultsOnce(
     }
     const rawIdx = rawByObj.get(item);
     if (rawIdx == null || rawIdx === REPEATED_RAW) {
+      hasUnknownRow = true;
       continue;
     }
     let list = rawToKeyIndices.get(rawIdx);
@@ -70,11 +72,14 @@ export function applyValuesFromResultsOnce(
     }
     list.push(keyIdx);
   }
-  // A moved null row still has a known owner when there is only one.
-  const rawNull = onlyNullIndex(raw);
-  const mappedNull = onlyNullIndex(mapped);
-  if (rawNull != null && mappedNull != null) {
-    rawToKeyIndices.set(rawNull, [mappedNull]);
+  // A moved null row has a known owner only when it is the one row left over.
+  // Otherwise the null can also stand for a row that the mapper dropped.
+  if (!hasUnknownRow && rawToKeyIndices.size === rawLen - 1) {
+    const rawNull = onlyNullIndex(raw);
+    const mappedNull = onlyNullIndex(mapped);
+    if (rawNull != null && mappedNull != null) {
+      rawToKeyIndices.set(rawNull, [mappedNull]);
+    }
   }
   return { entities: mapped, rawToKeyIndices };
 }

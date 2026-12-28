@@ -14,5 +14,14 @@ client's query. Queries that silently returned `null` can now also return `error
 requests to the subgraphs do not change.
 
 `getBackboneExecutorBySchema` also no longer returns internal paths such as `_entities.0.score` or
-`_e0` for these errors. An error that cannot be matched to one field has no path. A failed merged
-request keeps its original error and no longer gets the `DOWNSTREAM_SERVICE_ERROR` code.
+`_e0` for these errors. An error that cannot be matched to one field or entity has no path. This also
+covers a custom `valuesFromResults` that reorders the results, which could put an error on the wrong
+entity.
+
+**Changed error code:** `getBackboneExecutorBySchema` no longer sets `extensions.code` to
+`DOWNSTREAM_SERVICE_ERROR`, or `extensions.serviceName`, when a request for entities of two or more
+types fails as a whole. It only did so when the executor of the subgraph threw an error that is not a
+`GraphQLError`, for example a network error, and only for some queries, such as those with `@include`
+or `@skip`. Such a failure is now reported once per affected field, with the original `message` and
+the `path` of the field. Use those to detect it. If you need a code, throw a `GraphQLError` with
+`extensions.code` from the executor. That code is kept.

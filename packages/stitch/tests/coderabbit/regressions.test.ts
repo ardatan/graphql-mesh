@@ -3582,6 +3582,89 @@ describe('CodeRabbit stitch regressions', () => {
         ]);
       });
 
+      describe('in a request for one type', () => {
+        const reverse = (rows: any[]) => [...rows].reverse();
+        const field = ['score'];
+
+        it.each([
+          { name: 'reordered rows', rows: [3, 2, 1], at: 0, field, path: ['touch', 2, 'score'] },
+          { name: 'one null row', rows: [null, 2, 1], at: 0, path: ['touch', 2, 'score'] },
+          { name: 'several null rows', rows: [null, null, 1], at: 0, path: undefined },
+          {
+            name: 'a null that can stand for a dropped row',
+            rows: [1, null, 3],
+            at: 1,
+            valuesFromResults: ([first]: any[]) => [first, first, null],
+            path: undefined,
+          },
+        ])(
+          'names an entity only when the row owner is known ($name)',
+          async ({ rows, at, field = [], valuesFromResults = reverse, path }) => {
+            const users = makeExecutableSchema({
+              typeDefs: /* GraphQL */ `
+                type User {
+                  id: ID!
+                }
+                type Query {
+                  ping: String
+                }
+                type Mutation {
+                  touch: [User]
+                }
+              `,
+              resolvers: { Mutation: { touch: () => [{ id: '1' }, { id: '2' }, { id: '3' }] } },
+            });
+            const scores = buildSchema(/* GraphQL */ `
+              type User {
+                id: ID!
+                score: Int
+              }
+              type Query {
+                usersByIds(ids: [ID!]!): [User]
+              }
+            `);
+            const schema = stitchSchemas({
+              subschemas: [
+                { schema: users },
+                {
+                  schema: scores,
+                  executor: async () =>
+                    ({
+                      data: {
+                        usersByIds: rows.map(
+                          (id, i) =>
+                            id && {
+                              __typename: 'User',
+                              id: String(id),
+                              score: i === at ? null : id * 10,
+                            },
+                        ),
+                      },
+                      errors: [new GraphQLError('failed', { path: ['usersByIds', at, ...field] })],
+                    }) as any,
+                  merge: {
+                    User: {
+                      selectionSet: '{ id }',
+                      fieldName: 'usersByIds',
+                      key: ({ id }: any) => id,
+                      argsFromKeys: (ids: readonly string[]) => ({ ids }),
+                      valuesFromResults,
+                    },
+                  },
+                },
+              ],
+            });
+            const { errors } = (await getBackboneExecutorBySchema(schema)({
+              document: parse('mutation { touch { score } }'),
+              context: {},
+            })) as { errors?: GraphQLError[] };
+            expect(errors?.map(({ message, path }) => ({ message, path }))).toEqual([
+              { message: 'failed', path },
+            ]);
+          },
+        );
+      });
+
       it('does not spread an error across keys that share one row object', () => {
         const [row, other] = [{ id: 'a' }, { id: 'b' }];
         expect(remappedPaths([row, row], sameRows, [1])).toEqual([['users', 1, 'note']]);
