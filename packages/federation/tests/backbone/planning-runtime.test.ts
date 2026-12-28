@@ -7,6 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'graphql';
+import { buildSubgraphSchema } from '@apollo/subgraph';
+import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { execute } from '@graphql-tools/executor';
 import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
 import {
@@ -21,11 +23,12 @@ import { planWithRouterQp, qpPlanQuality } from '../fixtures/planning-large/qpPl
 import { QUERIES } from '../fixtures/planning-large/queries.js';
 import { SMALL_QUERIES } from '../fixtures/planning-small/queries.js';
 import { createSmallPlanningSchema, traceSmallFetches } from '../fixtures/planning-small/schema.js';
+import { composeLocalSchemasWithApollo } from '../helpers/composeLocalSchemasWithApollo';
 
 const LARGE_RUNTIME_STICKY = {
   product_page: { fetches: 51, steps: 7 },
   search: { fetches: 34, steps: 7 },
-  checkout: { fetches: 55, steps: 7 },
+  checkout: { fetches: 54, steps: 7 },
   order_history: { fetches: 58, steps: 8 },
 } as const;
 
@@ -135,4 +138,121 @@ describe('planning runtime gates', () => {
       expect(traced.fetches).toBeLessThanOrEqual(SMALL_RUNTIME_STICKY[name].fetches);
     }
   }, 60_000);
+
+  describe('nested keys that a root field already returned', () => {
+    const skus: Record<string, string> = { v1: 'S1', v2: 'S2' };
+    const items = [
+      { id: 'i1', variant: { id: 'v1' }, related: [{ id: 'v2' }, null] },
+      null,
+      { id: 'i2', variant: null, related: null },
+    ];
+    const typeDefs = {
+      carts: /* GraphQL */ `
+        type Query {
+          cart: Cart
+        }
+        type Cart @key(fields: "id") {
+          id: ID!
+          items: [CartItem]
+        }
+        type CartItem @key(fields: "id") {
+          id: ID!
+          variant: Variant
+          related: [Variant]
+        }
+        type Variant @key(fields: "id") {
+          id: ID!
+        }
+      `,
+      catalog: /* GraphQL */ `
+        type Query {
+          variants: [Variant]
+        }
+        type Variant @key(fields: "id") @key(fields: "sku") {
+          id: ID!
+          sku: String
+        }
+      `,
+      shipping: /* GraphQL */ `
+        type Query {
+          carriers: [String]
+        }
+        type CartItem @key(fields: "id") {
+          id: ID!
+          variant: Variant @external
+          shipping: String @requires(fields: "variant { id }")
+        }
+        type Variant @key(fields: "id") {
+          id: ID!
+        }
+      `,
+    };
+    const resolvers = {
+      carts: {
+        Query: { cart: () => ({ id: 'c1', items }) },
+        CartItem: {
+          __resolveReference: ({ id }: { id: string }) => items.find(item => item?.id === id),
+        },
+      },
+      catalog: {
+        Variant: { __resolveReference: ({ id }: { id: string }) => ({ id, sku: skus[id] }) },
+      },
+      shipping: {
+        CartItem: {
+          shipping: ({ variant }: { variant?: { id: string } }) => `ships ${variant?.id ?? 'none'}`,
+        },
+      },
+    };
+    const requests: string[] = [];
+    let schema: Parameters<typeof execute>[0]['schema'];
+
+    beforeAll(async () => {
+      const link =
+        'extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@external", "@requires"])';
+      const names = Object.keys(typeDefs) as Array<keyof typeof typeDefs>;
+      const subgraphs = names.map(name => ({
+        name,
+        schema: buildSubgraphSchema([
+          { typeDefs: parse(link + typeDefs[name]), resolvers: resolvers[name] },
+        ]),
+      }));
+      schema = getStitchedSchemaFromSupergraphSdl({
+        supergraphSdl: await composeLocalSchemasWithApollo(subgraphs),
+        onSubschemaConfig(config) {
+          const subgraph = subgraphs.find(({ name }) => name === config.name.toLowerCase())!;
+          const executor = createDefaultExecutor(subgraph.schema);
+          config.executor = request => {
+            requests.push(subgraph.name);
+            return executor(request);
+          };
+        },
+      });
+    });
+
+    it.each([
+      [
+        'for another subgraph to extend',
+        '{ cart { items { id variant { sku } } } }',
+        [{ id: 'i1', variant: { sku: 'S1' } }, null, { id: 'i2', variant: null }],
+        ['carts', 'catalog'],
+      ],
+      [
+        'for a field that requires them',
+        '{ cart { items { shipping } } }',
+        [{ shipping: 'ships v1' }, null, { shipping: 'ships none' }],
+        ['carts', 'shipping'],
+      ],
+      [
+        'in a list with nulls',
+        '{ cart { items { related { sku } } } }',
+        [{ related: [{ sku: 'S2' }, null] }, null, { related: null }],
+        ['carts', 'catalog'],
+      ],
+    ])('are not requested again %s', async (_, query, expected, expectedRequests) => {
+      requests.length = 0;
+      const result = await execute({ schema, document: parse(query) });
+      expect(result).toEqual({ data: { cart: { items: expected } } });
+      expect(requests).toEqual(expectedRequests);
+    });
+  });
 });

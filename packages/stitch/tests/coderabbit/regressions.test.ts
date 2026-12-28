@@ -1910,6 +1910,291 @@ describe('CodeRabbit stitch regressions', () => {
       expect(g.dependsOn).not.toContain('F');
     });
 
+    describe('entity fetches covered by a root field', () => {
+      const carts = {
+        name: 'CARTS',
+        schema: buildSchema(/* GraphQL */ `
+          type Query {
+            cart: Cart
+            other: Cart
+          }
+          type Mutation {
+            cart: Cart
+          }
+          type Cart {
+            id: ID!
+            items: [Item]
+            node: Node
+          }
+          interface Node {
+            id: ID!
+          }
+          type Item implements Node {
+            id: ID!
+            label(size: Int): String
+            quantity: Int
+            product: Product
+            variant: Variant
+          }
+          type Bundle implements Node {
+            id: ID!
+          }
+          interface Product {
+            id: ID!
+          }
+          type Book implements Product {
+            id: ID!
+          }
+          type Toy implements Product {
+            id: ID!
+          }
+          type Variant {
+            id: ID!
+          }
+        `),
+      } as any;
+      const other = { ...carts, name: 'OTHER' };
+      const stitchingInfo = {
+        mergedTypes: {
+          Variant: { selectionSets: new Map([[other, parseSelectionSet('{ sku }')]]) },
+        },
+      };
+
+      const rootFetch = (selection: string, extra: object = {}) => {
+        const rootField = parseSelectionSet(`{ ${selection} }`).selections[0] as FieldNode;
+        return {
+          kind: 'Fetch',
+          id: 'root',
+          subschema: carts,
+          rootField,
+          selectionSet: rootField.selectionSet,
+          ...extra,
+        };
+      };
+      const entityFetch = (selection: string, extra: object = {}) => ({
+        kind: 'Fetch',
+        id: 'entity',
+        subschema: carts,
+        entityTypeName: 'Item',
+        flattenPaths: [['cart', 'items']],
+        dependsOn: ['root'],
+        selectionSet: parseSelectionSet(selection),
+        ...extra,
+      });
+      const elide = async (nodes: any[], operation = 'query') => {
+        const { elideCoveredEntityFetches } =
+          await import('../../src/backbone/plan/optimize/elideCoveredEntityFetches.js');
+        const out: any = elideCoveredEntityFetches(
+          { kind: 'Parallel', nodes } as any,
+          { operation: { operation }, fragments: {}, stitchingInfo } as any,
+        );
+        return out.kind === 'Parallel' ? out.nodes : [out];
+      };
+      const idsOf = (nodes: any[]) => nodes.map(node => node.id);
+
+      it('drops the fetch and lets its dependents wait on the root fetch', async () => {
+        const nodes = await elide([
+          rootFetch(
+            'cart { items { __typename id variant { __typename id } product { __typename id } } }',
+          ),
+          // CARTS has no `sku`, so the request never asks for it.
+          entityFetch(`{
+            variant { __typename id sku }
+            product { __typename ... on Book { id } ... on Toy { id } }
+          }`),
+          entityFetch('{ sku stock }', {
+            id: 'dependent',
+            subschema: { ...other },
+            entityTypeName: 'Variant',
+            flattenPaths: [['cart', 'items', 'variant']],
+            dependsOn: ['entity'],
+          }),
+        ]);
+        expect(idsOf(nodes)).toEqual(['root', 'dependent']);
+        expect(nodes[1].dependsOn).toEqual(['root']);
+      });
+
+      it.each([
+        [
+          'the same alias and arguments',
+          'cart { items { a: label(size: 1) } }',
+          '{ a: label(size: 1) }',
+        ],
+        [
+          'the same gate',
+          'cart { items { quantity @include(if: $a) } }',
+          '{ quantity @include(if: $a) }',
+        ],
+        ['a gated need', 'cart { items { quantity } }', '{ quantity @skip(if: $a) }'],
+      ])('drops the fetch when the root has %s', async (_, root, needed) => {
+        expect(idsOf(await elide([rootFetch(root), entityFetch(needed)]))).toEqual(['root']);
+      });
+
+      it.each([
+        ['misses a field', 'cart { items { id } }', '{ id quantity }'],
+        [
+          'misses a nested field',
+          'cart { items { variant { __typename } } }',
+          '{ variant { id } }',
+        ],
+        ['misses __typename', 'cart { items { id } }', '{ __typename id }'],
+        ['uses another alias', 'cart { items { a: quantity } }', '{ quantity }'],
+        ['aliases another field', 'cart { items { quantity: id } }', '{ quantity }'],
+        ['uses other arguments', 'cart { items { label(size: 1) } }', '{ label(size: 2) }'],
+        [
+          'covers only some possible types',
+          'cart { items { product { ... on Book { id } } } }',
+          '{ product { ... on Book { id } ... on Toy { id } } }',
+        ],
+        ['skips the field', 'cart { items { id @skip(if: $a) } }', '{ id }'],
+        [
+          'includes the field under another variable',
+          'cart { items { id @include(if: $a) } }',
+          '{ id @include(if: $b) }',
+        ],
+        ['gates the path', 'cart { items @include(if: $a) { id } }', '{ id }'],
+        ['gates a fragment', 'cart { ... @include(if: $a) { items { id } } }', '{ id }'],
+        ['has another response key', 'renamed: cart { items { id } }', '{ id }'],
+      ])('keeps the fetch when the root %s', async (_, root, needed) => {
+        expect(idsOf(await elide([rootFetch(root), entityFetch(needed)]))).toEqual([
+          'root',
+          'entity',
+        ]);
+      });
+
+      const root = () => rootFetch('cart { items { __typename id quantity variant { id } } }');
+
+      it('keeps the fetch when the root reaches other types at the path', async () => {
+        const fetch = entityFetch('{ id quantity }', { flattenPaths: [['cart', 'node']] });
+        const partial = rootFetch('cart { node { id ... on Bundle { __typename } } }');
+        const full = rootFetch('cart { node { id ... on Item { quantity } } }');
+        expect(idsOf(await elide([partial, fetch]))).toEqual(['root', 'entity']);
+        expect(idsOf(await elide([full, fetch]))).toEqual(['root']);
+      });
+
+      it.each([
+        ['from another subgraph', { subschema: other }],
+        ['with context arguments', { contextArguments: [] }],
+        ['that writes a resolveTo field', { resolveToWrite: { responseKey: 'x' } }],
+        [
+          'with an uncovered second path',
+          {
+            flattenPaths: [
+              ['cart', 'items'],
+              ['other', 'items'],
+            ],
+          },
+        ],
+      ])('keeps a fetch %s', async (_, extra) => {
+        expect(idsOf(await elide([root(), entityFetch('{ quantity }', extra)]))).toEqual([
+          'root',
+          'entity',
+        ]);
+      });
+
+      it('keeps a fetch for a field computed from its keys', async () => {
+        const computed = {
+          ...carts,
+          merge: { Item: { fields: { quantity: { computed: true } } } },
+        };
+        expect(
+          idsOf(
+            await elide([
+              rootFetch('cart { items { quantity } }', { subschema: computed }),
+              entityFetch('{ quantity }', { subschema: computed }),
+            ]),
+          ),
+        ).toEqual(['root', 'entity']);
+      });
+
+      it.each(['mutation', 'subscription'])('keeps the fetch in a %s', async operation => {
+        expect(idsOf(await elide([root(), entityFetch('{ quantity }')], operation))).toEqual([
+          'root',
+          'entity',
+        ]);
+      });
+
+      it.each([
+        [
+          'an overlapping root field',
+          rootFetch('cart { items { id } }', { id: 'writer', subschema: other }),
+        ],
+        [
+          'a parent entity fetch',
+          entityFetch('{ items { id } }', {
+            id: 'writer',
+            subschema: other,
+            entityTypeName: 'Cart',
+            flattenPaths: [['cart']],
+          }),
+        ],
+        [
+          'a resolveTo write',
+          entityFetch('{ id }', {
+            id: 'writer',
+            flattenPaths: [['cart']],
+            resolveToWrite: { responseKey: 'items' },
+          }),
+        ],
+      ])('keeps the fetch when %s can add objects at the path', async (_, writer) => {
+        expect(idsOf(await elide([root(), writer, entityFetch('{ quantity }')]))).toEqual([
+          'root',
+          'writer',
+          'entity',
+        ]);
+      });
+
+      it('keeps the fetch while a nested reader has no other source for its keys', async () => {
+        const reader = (dependsOn: string[]) =>
+          entityFetch('{ stock }', {
+            id: 'reader',
+            subschema: other,
+            entityTypeName: 'Variant',
+            flattenPaths: [['cart', 'items', 'variant']],
+            dependsOn,
+          });
+        const fetch = entityFetch('{ variant { id } }');
+        expect(idsOf(await elide([root(), fetch, reader(['entity'])]))).toEqual([
+          'root',
+          'entity',
+          'reader',
+        ]);
+
+        const catalog = {
+          name: 'CATALOG',
+          schema: buildSchema('type Query { v: Variant } type Variant { id: ID! sku: ID }'),
+        };
+        const keySource = entityFetch('{ sku }', {
+          id: 'keys',
+          subschema: catalog,
+          entityTypeName: 'Variant',
+          flattenPaths: [['cart', 'items', 'variant']],
+        });
+        const nodes = await elide([root(), fetch, keySource, reader(['entity', 'keys'])]);
+        expect(idsOf(nodes)).toEqual(['root', 'keys', 'reader']);
+        expect(nodes[2].dependsOn).toEqual(['root', 'keys']);
+      });
+
+      it('drops a chain of covered fetches together', async () => {
+        const nodes = await elide([
+          root(),
+          entityFetch('{ items { variant { id } } }', {
+            id: 'parent',
+            entityTypeName: 'Cart',
+            flattenPaths: [['cart']],
+          }),
+          entityFetch('{ variant { id } }', { dependsOn: ['root', 'parent'] }),
+          entityFetch('{ id }', {
+            id: 'dependent',
+            subschema: { ...other, name: 'LATER' },
+            dependsOn: ['parent', 'entity'],
+          }),
+        ]);
+        expect(idsOf(nodes)).toEqual(['root', 'dependent']);
+        expect(nodes[1].dependsOn).toEqual(['root']);
+      });
+    });
+
     it('lean wire keeps first-writer on conflicting shareable-list typenames', async () => {
       const { leanMergeEntityIntoParent } = await import('../../src/backbone/execute/leanWire.js');
       const parent = {
