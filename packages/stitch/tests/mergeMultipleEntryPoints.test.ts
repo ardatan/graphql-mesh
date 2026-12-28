@@ -195,3 +195,85 @@ describe('merge on multiple keys', () => {
     expect(vendorKeysSeen.some(keys => keys.some(k => k.id === '101'))).toBe(true);
   });
 });
+
+describe('entry points with different cache key functions', () => {
+  it.each([
+    { fields: 'one field', upcField: 'byKeys' },
+    { fields: 'two fields', upcField: 'byUpc' },
+  ])('keeps keys without own fields apart when fetched from $fields', async ({ upcField }) => {
+    const resolveKeys = (
+      _root: unknown,
+      { keys }: { keys: Array<{ id?: string; upc?: string }> },
+    ) => keys.map(({ id, upc }) => ({ id, upc, name: id ? `id ${id}` : `upc ${upc}` }));
+    const lists = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID
+          upc: ID
+        }
+        type Query {
+          products: [Product!]!
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => [{ id: '1' }, { id: '2' }, { upc: '1' }, { upc: '2' }, { id: '2' }],
+        },
+      },
+    });
+    const names = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        input ProductKey {
+          id: ID
+          upc: ID
+        }
+        type Product {
+          id: ID
+          upc: ID
+          name: String
+        }
+        type Query {
+          byKeys(keys: [ProductKey!]!): [Product]!
+          byUpc(keys: [ProductKey!]!): [Product]!
+        }
+      `,
+      resolvers: { Query: { byKeys: resolveKeys, byUpc: resolveKeys } },
+    });
+    const entryPoint = (field: 'id' | 'upc', fieldName: string) => ({
+      selectionSet: `{ ${field} }`,
+      fieldName,
+      key: (parent: Record<string, any>) =>
+        parent[field] == null ? undefined : new Map([[field, parent[field]]]),
+      argsFromKeys: (keys: readonly any[]) => ({ keys: keys.map(key => Object.fromEntries(key)) }),
+      dataLoaderOptions: { cacheKeyFn: (key: Map<string, any>) => key.get(field) },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: lists,
+          merge: {
+            Product: { entryPoints: [{ selectionSet: '{ id }' }, { selectionSet: '{ upc }' }] },
+          },
+        },
+        {
+          schema: names,
+          merge: {
+            Product: { entryPoints: [entryPoint('id', 'byKeys'), entryPoint('upc', upcField)] },
+          },
+        },
+      ],
+    });
+    const result = await graphql({ schema, source: '{ products { name } }' });
+    expect(result).toEqual({
+      data: {
+        products: [
+          { name: 'id 1' },
+          { name: 'id 2' },
+          { name: 'upc 1' },
+          { name: 'upc 2' },
+          { name: 'id 2' },
+        ],
+      },
+    });
+  });
+});

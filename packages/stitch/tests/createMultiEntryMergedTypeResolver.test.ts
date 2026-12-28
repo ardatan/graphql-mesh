@@ -254,4 +254,84 @@ describe('createMultiEntryMergedTypeResolver', () => {
     ]);
     expect(batches).toEqual([[{ upc: 'a' }, { id: '1' }, { id: '2' }]]);
   });
+
+  it.each([
+    { loader: 'its own loader', upcField: 'byUpc' },
+    { loader: 'a shared loader', upcField: 'byKeys' },
+  ])('uses the cache key function of each entry point with $loader', async ({ upcField }) => {
+    const batches: any[] = [];
+    const resolveKeys = (
+      _root: unknown,
+      { keys }: { keys: Array<{ id?: string; upc?: string }> },
+    ) => {
+      batches.push(keys);
+      return keys.map(({ id, upc }) => ({ name: id ? `id ${id}` : `upc ${upc}` }));
+    };
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        input ProductKey {
+          id: ID
+          upc: ID
+        }
+        type Product {
+          name: String
+        }
+        type Query {
+          byKeys(keys: [ProductKey!]!): [Product]!
+          byUpc(keys: [ProductKey!]!): [Product]!
+        }
+      `,
+      resolvers: { Query: { byKeys: resolveKeys, byUpc: resolveKeys } },
+    });
+    // A `Map` has no fields to compare, so only the configured function can tell two keys apart.
+    const entryPoint = (field: 'id' | 'upc', fieldName: string) => ({
+      selectionSet: `{ ${field} }`,
+      fieldName,
+      key: (parent: Record<string, any>) => new Map([[field, parent[field]]]),
+      argsFromKeys: (keys: readonly any[]) => ({ keys: keys.map(key => Object.fromEntries(key)) }),
+      dataLoaderOptions: { cacheKeyFn: (key: Map<string, any>) => key.get(field) },
+    });
+    const resolver = createMultiEntryMergedTypeResolver({
+      entryPoints: [entryPoint('id', 'byKeys'), entryPoint('upc', upcField)],
+    })!;
+    const context = {};
+    const info = {
+      returnType: schema.getType('Product'),
+      schema,
+      operation: parse('query { __typename }').definitions[0],
+      fieldNodes: [],
+      fragments: {},
+      variableValues: {},
+      parentType: schema.getQueryType()!,
+      path: { key: 'product', typename: 'Query', prev: undefined },
+      rootValue: undefined,
+      fieldName: 'product',
+    } as any;
+    const subschema = new Subschema({ schema });
+    const results = await Promise.all(
+      [{ id: '1' }, { id: '2' }, { upc: '1' }, { upc: '2' }, { id: '2' }, { upc: '1' }].map(
+        parent =>
+          resolver(
+            parent,
+            context,
+            info,
+            subschema,
+            selectionSet,
+            undefined,
+            schema.getType('Product') as any,
+            true,
+          ),
+      ),
+    );
+    expect(results.map(result => result.name)).toEqual([
+      'id 1',
+      'id 2',
+      'upc 1',
+      'upc 2',
+      'id 2',
+      'upc 1',
+    ]);
+    expect(batches.flat()).toEqual([{ id: '1' }, { id: '2' }, { upc: '1' }, { upc: '2' }]);
+    expect(batches).toHaveLength(upcField === 'byKeys' ? 1 : 2);
+  });
 });

@@ -25,4 +25,5 @@ Three related cases are fixed too:
 
 Entities with several keys that are fetched from one field, as Federation does with `_entities`, no
 longer get the data of another entity when some of them have only one of the keys. All of them shared
-one batch, which told them apart by the first key alone.
+one batch, which told them apart by the first key alone. When each key has its own
+`cacheKeyFn`, that function is now used for its own keys, so keys such as a `Map` stay apart too.
