@@ -952,7 +952,10 @@ function filterSelectionSet(
             for (const memberType of parentType.getTypes()) {
               const memberFields = memberType.getFields();
               const possibleField = memberFields[fieldName];
-              if (possibleField != null) {
+              if (
+                possibleField != null &&
+                !isOverridden(delegationContext, memberType.name, fieldName)
+              ) {
                 const namedType = getNamedType(possibleField.type);
                 // If the field is a leaf type, it cannot have a selection set
                 if (node.selectionSet?.selections?.length && isLeafType(namedType)) {
