@@ -1,7 +1,15 @@
 import {
+  getNamedType,
+  isAbstractType,
+  isObjectType,
   Kind,
+  type FieldNode,
   type FragmentDefinitionNode,
+  type GraphQLField,
+  type GraphQLNamedType,
+  type GraphQLObjectType,
   type GraphQLSchema,
+  type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
@@ -57,8 +65,12 @@ export function selectionProducesPathSuffix(
     if (suffix.length === 1) {
       return true;
     }
-    if (sel.selectionSet) {
-      return selectionProducesPathSuffix(sel.selectionSet, suffix.slice(1), fragments);
+    // The field can be there more than once (`twin { qty } twin { twin { kind } }`).
+    if (
+      sel.selectionSet &&
+      selectionProducesPathSuffix(sel.selectionSet, suffix.slice(1), fragments)
+    ) {
+      return true;
     }
   }
   return false;
@@ -167,4 +179,98 @@ export function keySelectionSetsForSubschema(
   }
   const single = merged.selectionSets.get(subschema);
   return single != null ? [single] : [];
+}
+
+/** Every selection of the field `name`, also those in inline fragments. */
+export function fieldsNamed(selections: readonly SelectionNode[], name: string): FieldNode[] {
+  return selections.flatMap(selection => {
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      return fieldsNamed(selection.selectionSet.selections, name);
+    }
+    return selection.kind === Kind.FIELD && selection.name.value === name ? [selection] : [];
+  });
+}
+
+/**
+ * True when both sides select a common leaf. Compares objects field by field:
+ * `depot { dock }` has nothing of the key `depot { code }`.
+ */
+export function selectionsShareLeaf(
+  a: readonly SelectionNode[],
+  b: readonly SelectionNode[],
+): boolean {
+  return a.some(selection => {
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      return selectionsShareLeaf(selection.selectionSet.selections, b);
+    }
+    if (selection.kind !== Kind.FIELD || selection.name.value === '__typename') {
+      return false;
+    }
+    return fieldsNamed(b, selection.name.value).some(
+      field =>
+        !selection.selectionSet ||
+        !field.selectionSet ||
+        selectionsShareLeaf(selection.selectionSet.selections, field.selectionSet.selections),
+    );
+  });
+}
+
+/** The object types a value of `type` can have. */
+export function possibleObjectTypes(
+  type: GraphQLNamedType | undefined,
+  schema: GraphQLSchema | undefined,
+): GraphQLObjectType[] {
+  if (isObjectType(type)) {
+    return [type];
+  }
+  return schema && isAbstractType(type) ? [...schema.getPossibleTypes(type)] : [];
+}
+
+/**
+ * False when `path` below `typeName` names a field the subgraph does not have. A planned
+ * selection can name such a field, but its document leaves it out.
+ */
+export function pathExistsInSchema(
+  schema: GraphQLSchema | undefined,
+  typeName: string | undefined,
+  path: readonly PathSegment[],
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+): boolean {
+  let current: readonly SelectionNode[] = selectionSet.selections;
+  let types = possibleObjectTypes(typeName ? schema?.getType(typeName) : undefined, schema);
+  for (const segment of path) {
+    if (typeof segment !== 'string') {
+      continue;
+    }
+    if (!types.length) {
+      return true;
+    }
+    const selected = fieldsWithResponseKey(current, segment, fragments);
+    const fieldName = selected[0]?.name.value;
+    const fields: GraphQLField<unknown, unknown>[] = fieldName
+      ? types.flatMap(type => type.getFields()[fieldName] ?? [])
+      : [];
+    if (!fields.length) {
+      return false;
+    }
+    types = fields.flatMap(field => possibleObjectTypes(getNamedType(field.type), schema));
+    current = selected.flatMap(({ selectionSet: nested }) => nested?.selections ?? []);
+  }
+  return true;
+}
+
+export function fieldsWithResponseKey(
+  selections: readonly SelectionNode[],
+  key: string,
+  fragments?: Record<string, FragmentDefinitionNode>,
+): FieldNode[] {
+  return selections.flatMap(selection => {
+    if (selection.kind === Kind.FIELD) {
+      return (selection.alias?.value ?? selection.name.value) === key ? [selection] : [];
+    }
+    const nested =
+      selection.kind === Kind.INLINE_FRAGMENT ? selection : fragments?.[selection.name.value];
+    return nested ? fieldsWithResponseKey(nested.selectionSet.selections, key, fragments) : [];
+  });
 }

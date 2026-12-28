@@ -5,19 +5,22 @@ import type {
   GraphQLObjectType,
   GraphQLSchema,
   SelectionNode,
+  SelectionSetNode,
 } from 'graphql';
 import { leftOverByDelegationPlan } from '@graphql-tools/delegate';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { isLocalField } from '../../localFields.js';
-import type { PlanDraftNode } from '../../types.js';
+import { neverRunIf } from '../../runIf.js';
+import type { PlanDraftNode, StitchRunIf } from '../../types.js';
 import { shallowMergedNestedSelections } from '../entityBoundary.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
 import { nestedPlanners } from '../nestedPlanners.js';
+import { fieldAvailableOnSubschema } from '../ownership.js';
 import { fieldFetchableOnSubschema, getProvidedFieldNames } from '../providesAndAvailability.js';
 import { planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
-import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
+import { mergeFieldNodes, mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
 import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
@@ -113,6 +116,20 @@ export function planMergedTypeFollowUps(
     planCtx.context,
     overrideInfo,
   );
+  // A later stage may need fields of an earlier one, so gate below a field only when there is
+  // a single stage.
+  const singleStage =
+    delegationMaps.length === 1 &&
+    !leftOverByDelegationPlan.get(delegationMaps)?.unproxiableFieldNodes?.length;
+  // A field another one requires is needed under the gates of both.
+  const gateOriginals =
+    singleStage || !fieldNodes.some(field => field.directives?.length)
+      ? fieldNodes
+      : [...fieldNodes, ...requiredFieldsWithGates(typeName, fieldNodes, delegationMaps, planCtx)];
+  const runIfBelow = singleStage
+    ? (field: FieldNode, original: FieldNode, originals: readonly FieldNode[]) =>
+        runIfForPartOfField(typeName, field, original, originals, sourceSubschema, planCtx)
+    : undefined;
   const stages: PlanDraftNode[] = [];
   for (const delegationMap of delegationMaps) {
     const parallel: PlanDraftNode[] = [];
@@ -130,7 +147,14 @@ export function planMergedTypeFollowUps(
       // collectSubFields may evaluate @include/@skip and return fields without
       // those directives — re-stamp from the originals so `$a` vs `$b` absorb
       // keys stay distinct after DPB.
-      const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
+      const restamped = restampSkipIncludeFromOriginals(
+        shallowed,
+        gateOriginals,
+        singleStage
+          ? (field, original) =>
+              restampPartOfField(typeName, field, original, sourceSubschema, planCtx)
+          : undefined,
+      );
       const entitySelectionSet = withEntityTypename(restamped);
       parallel.push({
         kind: 'Fetch',
@@ -140,7 +164,7 @@ export function planMergedTypeFollowUps(
         flattenPaths: [flattenPath],
         // Multi-gate restamp leaves fields ungated — OR originals onto runIf
         // so both-false skips the foreign resolver (not only projection).
-        runIf: runIfForRestampedForeignFetch(entitySelectionSet, fieldNodes),
+        runIf: runIfForRestampedForeignFetch(entitySelectionSet, gateOriginals, runIfBelow),
       });
     }
     if (parallel.length === 1) {
@@ -251,12 +275,14 @@ export function planMergedTypeFollowUps(
       return;
     }
     const uniqueOwner = mergedTypeInfo.uniqueFields;
-    for (const fieldNode of fields) {
+    const isLocal = (field: FieldNode) =>
+      isLocalField(stitchingInfo.localFields, typeName, field.name.value);
+    for (const fieldNode of joinObjectOccurrences(fields, isLocal)) {
       if (fieldNode.name.value === '__typename') {
         continue;
       }
       // Gateway-local (@resolveTo / additionalResolvers) before entity nodes.
-      if (isLocalField(stitchingInfo.localFields, typeName, fieldNode.name.value)) {
+      if (isLocal(fieldNode)) {
         if (!opts?.omitLocalFields) {
           stages.push(
             nestedPlanners.planLocalFieldIsland(typeName, fieldNode, flattenPath, planCtx),
@@ -509,8 +535,22 @@ export function planMergedTypeFollowUps(
   // after Post fetches `_comments: comments { authorId }`) - must run before the
   // leftover client-field node that depends on those keys.
   for (const delegationMap of delegationMaps) {
-    for (const [target, selectionSet] of delegationMap) {
-      appendNestedForFields(flattenToFieldNodes(selectionSet.selections, fragments), target);
+    const requested = [...delegationMap].map(
+      ([target, selectionSet]) =>
+        [target, flattenToFieldNodes(selectionSet.selections, fragments)] as const,
+    );
+    for (const [target, fields] of requested) {
+      const shared = new Set(
+        requested
+          .filter(([other]) => other !== target)
+          .flatMap(([, others]) => others.map(field => field.name.value)),
+      );
+      appendNestedForFields(
+        fields.map(field =>
+          shared.has(field.name.value) ? partOfField(typeName, field, target, planCtx) : field,
+        ),
+        target,
+      );
     }
   }
 
@@ -669,4 +709,186 @@ export function planMergedTypeFollowUps(
     return stages[0]!;
   }
   return { kind: 'Sequence', nodes: stages };
+}
+
+/**
+ * One node per object field. `twin @include(if: $a) { depot { zone } } twin { depot { dock } }`
+ * selects one object, so what is missing below it has to be planned for both together.
+ */
+function joinObjectOccurrences(
+  fields: readonly FieldNode[],
+  isLocal: (field: FieldNode) => boolean,
+): readonly FieldNode[] {
+  if (fields.length < 2) {
+    return fields;
+  }
+  const byKey = new Map<string, FieldNode>();
+  let repeated = false;
+  for (const field of fields) {
+    const key = field.alias?.value ?? field.name.value;
+    const existing = byKey.get(key);
+    if (!field.selectionSet || isLocal(field)) {
+      continue;
+    }
+    repeated ||= existing != null;
+    byKey.set(key, existing ? { ...mergeFieldNodes(existing, field), directives: [] } : field);
+  }
+  if (!repeated) {
+    return fields;
+  }
+  const seen = new Set<string>();
+  return fields.flatMap(field => {
+    if (!field.selectionSet || isLocal(field)) {
+      return field;
+    }
+    const key = field.alias?.value ?? field.name.value;
+    if (seen.has(key)) {
+      return [];
+    }
+    seen.add(key);
+    return byKey.get(key)!;
+  });
+}
+
+/**
+ * Selected fields that a later stage reads from an earlier one, each with the
+ * `@skip`/`@include` of the field that requires it. A required field the client does not
+ * select has no gate of its own.
+ */
+function requiredFieldsWithGates(
+  typeName: string,
+  fieldNodes: readonly FieldNode[],
+  delegationMaps: readonly Map<Subschema, SelectionSetNode>[],
+  planCtx: PlanCtx,
+): FieldNode[] {
+  const later = new Set(
+    leftOverByDelegationPlan
+      .get(delegationMaps as Map<Subschema, SelectionSetNode>[])
+      ?.unproxiableFieldNodes?.map(field => field.name.value),
+  );
+  for (const delegationMap of delegationMaps.slice(1)) {
+    for (const selectionSet of delegationMap.values()) {
+      for (const field of flattenToFieldNodes(selectionSet.selections, planCtx.fragments)) {
+        later.add(field.name.value);
+      }
+    }
+  }
+  const selected = new Set(fieldNodes.map(field => field.alias?.value ?? field.name.value));
+  return fieldNodes
+    .filter(field => later.has(field.name.value))
+    .flatMap(field =>
+      (planFieldNodesByField(planCtx)?.[typeName]?.[field.name.value] ?? [])
+        .filter(required => selected.has(required.name.value))
+        .map(required => ({ ...required, directives: field.directives })),
+    );
+}
+
+/**
+ * The object type of `field` when `sourceSubschema` returns the field itself, so a fetch
+ * from another subschema only adds sub-fields to it.
+ */
+function typeOfFieldInSource(
+  parentTypeName: string,
+  field: FieldNode,
+  sourceSubschema: Subschema,
+  planCtx: PlanCtx,
+): GraphQLObjectType | undefined {
+  const parentType = planCtx.schema.getType(parentTypeName);
+  if (
+    !field.selectionSet ||
+    !isObjectType(parentType) ||
+    !fieldAvailableOnSubschema(sourceSubschema, parentTypeName, field.name.value)
+  ) {
+    return undefined;
+  }
+  const fieldDef = parentType.getFields()[field.name.value];
+  const type = fieldDef && getNamedType(fieldDef.type);
+  return isObjectType(type) ? type : undefined;
+}
+
+/**
+ * The sub-fields of `field` that `subschema` returns. In `depot { dock boss { name } }`,
+ * two subschemas can each return a part of `depot`, and only the one with `boss` leads to
+ * its `name`.
+ */
+function partOfField(
+  parentTypeName: string,
+  field: FieldNode,
+  subschema: Subschema,
+  planCtx: PlanCtx,
+): FieldNode {
+  const type = typeOfFieldInSource(parentTypeName, field, subschema, planCtx);
+  if (!type || subschema.merge?.[type.name]) {
+    return field;
+  }
+  const selections = flattenToFieldNodes(field.selectionSet!.selections, planCtx.fragments)
+    .filter(
+      sub =>
+        sub.name.value === '__typename' ||
+        fieldAvailableOnSubschema(subschema, type.name, sub.name.value) ||
+        isLocalField(planCtx.stitchingInfo.localFields, type.name, sub.name.value),
+    )
+    .map(sub => partOfField(type.name, sub, subschema, planCtx));
+  return { ...field, selectionSet: selectionSetOf(selections) };
+}
+
+/**
+ * When a fetch adds only sub-fields to an object the source already returns, the gates of
+ * those sub-fields decide whether it has to run.
+ */
+function runIfForPartOfField(
+  parentTypeName: string,
+  field: FieldNode,
+  original: FieldNode,
+  /** Every occurrence of the field, `original` included. */
+  originals: readonly FieldNode[],
+  sourceSubschema: Subschema,
+  planCtx: PlanCtx,
+): StitchRunIf | undefined {
+  const type = typeOfFieldInSource(parentTypeName, field, sourceSubschema, planCtx);
+  if (!type || !original.selectionSet) {
+    return undefined;
+  }
+  const added = flattenToFieldNodes(field.selectionSet!.selections, planCtx.fragments).filter(
+    sub =>
+      sub.selectionSet || !fieldAvailableOnSubschema(sourceSubschema, type.name, sub.name.value),
+  );
+  const subFieldsOf = (node: FieldNode) =>
+    flattenToFieldNodes(node.selectionSet?.selections ?? [], planCtx.fragments);
+  const own = subFieldsOf(original);
+  const selects = (fields: readonly FieldNode[], sub: FieldNode) =>
+    fields.some(f => (f.alias?.value ?? f.name.value) === (sub.alias?.value ?? sub.name.value));
+  // A sub-field only another occurrence selects is loaded under the gates of that one.
+  const others = originals.filter(o => o !== original).flatMap(subFieldsOf);
+  const ownAdded = added.filter(sub => selects(own, sub) || !selects(others, sub));
+  if (added.length && !ownAdded.length) {
+    return neverRunIf();
+  }
+  return runIfForRestampedForeignFetch(selectionSetOf(ownAdded), own, (sub, originalSub, subs) =>
+    runIfForPartOfField(type.name, sub, originalSub, subs, sourceSubschema, planCtx),
+  );
+}
+
+/**
+ * Puts the gates back on the sub-fields such a fetch adds. A sub-field the source has too
+ * stays without one, because it can be part of a key.
+ */
+function restampPartOfField(
+  parentTypeName: string,
+  field: FieldNode,
+  original: FieldNode,
+  sourceSubschema: Subschema,
+  planCtx: PlanCtx,
+): FieldNode {
+  const type = typeOfFieldInSource(parentTypeName, field, sourceSubschema, planCtx);
+  if (!type || !original.selectionSet) {
+    return field;
+  }
+  const selectionSet = restampSkipIncludeFromOriginals(
+    field.selectionSet!,
+    flattenToFieldNodes(original.selectionSet.selections, planCtx.fragments).filter(
+      sub => !fieldAvailableOnSubschema(sourceSubschema, type.name, sub.name.value),
+    ),
+  );
+  return selectionSet === field.selectionSet ? field : { ...field, selectionSet };
 }

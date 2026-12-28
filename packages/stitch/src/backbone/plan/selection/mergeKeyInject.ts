@@ -186,6 +186,8 @@ export function wrapSelectionsWithGateDirectives(
 export function restampSkipIncludeFromOriginals(
   selectionSet: SelectionSetNode,
   originals: FieldNode[],
+  /** Puts gates back below a field that has a single original. */
+  restampBelow?: (field: FieldNode, original: FieldNode) => FieldNode,
 ): SelectionSetNode {
   // Multiple originals per response key (badge @include($a) + badge @include($b)):
   // GraphQL AND of directives on one field cannot express OR across occurrences.
@@ -201,14 +203,16 @@ export function restampSkipIncludeFromOriginals(
     }
   }
   let changed = false;
-  const selections = selectionSet.selections.map(sel => {
-    if (sel.kind !== Kind.FIELD) {
-      return sel;
+  const selections = selectionSet.selections.map(selection => {
+    if (selection.kind !== Kind.FIELD) {
+      return selection;
     }
-    const origs = byKey.get(sel.alias?.value ?? sel.name.value);
+    const origs = byKey.get(selection.alias?.value ?? selection.name.value);
     if (!origs?.length) {
-      return sel;
+      return selection;
     }
+    const sel = restampBelow && origs.length === 1 ? restampBelow(selection, origs[0]!) : selection;
+    changed ||= sel !== selection;
     const gateIds = new Set(
       origs.map(o =>
         directivesIdentity(

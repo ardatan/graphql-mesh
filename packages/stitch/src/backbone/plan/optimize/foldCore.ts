@@ -6,9 +6,12 @@ import {
 } from '../../contextArguments.js';
 import { getBatchedMergeEntry, inferMergeArgName } from '../../mergeEntry.js';
 import { collectExecutableNodes } from '../../planDependencies.js';
+import { runIfKey } from '../../runIf.js';
 import type { PlanDraftNode } from '../../types.js';
 import { AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS } from '../constants.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { collapsedOverwritesAlias, overwritesAliasAtOtherPath } from './aliasClash.js';
+import { awaitedFieldsIn } from './awaitedFields.js';
 import {
   entityTypeIsSelfRecursive,
   selectionHasSkipInclude,
@@ -386,7 +389,7 @@ export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx)
       continue;
     }
     const group = bySub.get(subKey(child.subschema));
-    if (!group || group.length < 2) {
+    if (!group || group.length < 2 || overwritesAliasAtOtherPath(group, planCtx, true)) {
       next.push(child);
       continue;
     }
@@ -430,9 +433,9 @@ export function groupCanTrueBatchHttp(group: FoldableEntityNode[]): boolean {
  */
 export function foldEntityNodesByKey(
   root: PlanDraftNode,
-  stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
   groupKey: (node: FoldableEntityNode) => string,
-  opts: { requireTrueBatchHttp?: boolean } = {},
+  opts: { requireTrueBatchHttp?: boolean; beforeSink?: boolean; onlyFewerRequests?: boolean } = {},
 ): PlanDraftNode {
   const allNodes: Array<
     | Extract<PlanDraftNode, { kind: 'Fetch' }>
@@ -441,7 +444,7 @@ export function foldEntityNodesByKey(
   > = [];
   collectExecutableNodes(root, allNodes, {});
   const foldable = allNodes.filter(isFoldableEntityNode);
-  if (foldable.length < 2) {
+  if (foldable.length < 2 && (opts.beforeSink || !foldable.some(hasSplitAliasesOfOneType))) {
     return root;
   }
 
@@ -465,10 +468,13 @@ export function foldEntityNodesByKey(
     }
   }
 
+  // Only nodes that wait for the same nodes get joined across paths with different gates.
+  const awaited = awaitedFieldsIn(root, planCtx);
   const replacement = new Map<PlanDraftNode, PlanDraftNode>();
   const skip = new Set<PlanDraftNode>();
   for (const group of groups.values()) {
-    if (group.length < 2) {
+    const alone = group.length < 2;
+    if (alone && (opts.beforeSink || !hasSplitAliasesOfOneType(group[0]!))) {
       continue;
     }
     if (opts.requireTrueBatchHttp && !groupCanTrueBatchHttp(group)) {
@@ -481,11 +487,33 @@ export function foldEntityNodesByKey(
       continue;
     }
     const expanded = group.flatMap(expandFoldableToEntityFetches);
+    // `foldAfterSink` looks at such groups again and only counts the same type.
+    if (opts.beforeSink && overwritesAliasAtOtherPath(expanded, planCtx, true)) {
+      continue;
+    }
     const collapsed = withFoldDependencyMeta(
-      collapseSameSubschemaEntityFetches(stitchingInfo, expanded),
+      collapseSameSubschemaEntityFetches(
+        planCtx.stitchingInfo,
+        expanded,
+        opts.beforeSink ? undefined : planCtx,
+        opts.beforeSink ? undefined : awaited,
+      ),
       group,
     );
+    if (!opts.beforeSink && collapsedOverwritesAlias(collapsed, planCtx)) {
+      continue;
+    }
+    if (
+      opts.onlyFewerRequests &&
+      !alone &&
+      requestCount(collapsed) >= group.reduce((sum, node) => sum + requestCount(node), 0)
+    ) {
+      continue;
+    }
     if (collapsed === group[0] && group.length === 1) {
+      continue;
+    }
+    if (alone && collapsed.kind === 'BatchFetch' && collapsed.aliases.length >= expanded.length) {
       continue;
     }
     replacement.set(group[0]!, collapsed);
@@ -554,6 +582,23 @@ export function foldEntityNodesByKey(
   return rewrite(root) ?? root;
 }
 
+/** A BatchFetch planned before its waits were known can still have such aliases apart. */
+function hasSplitAliasesOfOneType(node: FoldableEntityNode): boolean {
+  if (node.kind !== 'BatchFetch' || node.resolveToBatch || node.continue) {
+    return false;
+  }
+  return node.aliases.some((alias, i) =>
+    node.aliases.some(
+      (other, j) =>
+        j > i &&
+        other.entityTypeName === alias.entityTypeName &&
+        (runIfKey(other.runIf) !== runIfKey(alias.runIf) ||
+          selectionHasSkipInclude(alias.selectionSet) ||
+          selectionHasSkipInclude(other.selectionSet)),
+    ),
+  );
+}
+
 /**
  * True when every expanded entity Fetch in `node` is safe for cross-wave
  * same-subgraph densify (Pass 3). Self-recursive key-bearing types
@@ -591,9 +636,57 @@ function nodeEligibleForCrossWaveSubgraphSink(node: FoldableEntityNode, planCtx:
 }
 
 /**
+ * Key for what a node really waits for. Two ids of one node are the same wait, and a node
+ * that another awaited node waits for itself adds nothing.
+ */
+function makeWaitKeyFn(root: PlanDraftNode): (node: FoldableEntityNode) => string {
+  const nodes: ExecutableNode[] = [];
+  collectExecutableNodes(root, nodes, {});
+  const byId = new Map<string, ExecutableNode>();
+  const index = new Map<ExecutableNode, number>();
+  nodes.forEach((node, i) => {
+    index.set(node, i);
+    for (const id of nodeCompletesIdList(node)) {
+      byId.set(id, node);
+    }
+  });
+  const waitsOf = new Map<ExecutableNode, ExecutableNode[]>();
+  const awaited = (node: ExecutableNode) => {
+    let waits = waitsOf.get(node);
+    if (!waits) {
+      waits = [...new Set(node.dependsOn?.flatMap(id => byId.get(id) ?? []))];
+      waitsOf.set(node, waits);
+    }
+    return waits;
+  };
+  const awaitedBefore = (node: ExecutableNode, seen: Set<ExecutableNode>) => {
+    for (const dep of awaited(node)) {
+      if (!seen.has(dep)) {
+        seen.add(dep);
+        awaitedBefore(dep, seen);
+      }
+    }
+    return seen;
+  };
+  return node => {
+    const waits = awaited(node);
+    const earlier = new Set<ExecutableNode>();
+    for (const wait of waits) {
+      awaitedBefore(wait, earlier);
+    }
+    return waits
+      .filter(wait => !earlier.has(wait))
+      .map(wait => index.get(wait))
+      .sort()
+      .join(',');
+  };
+}
+
+/**
  * After dependsOn + entity-reuse annotation:
  * 1. Always fold nodes that share the **exact same dependsOn** + subgraph
  *    (safe ready-set; no continuous-dispatch delay).
+ *    On small plans also when the ids differ but both really wait for the same nodes.
  * 2. When many entity nodes remain (planning-large), also fold by earliest
  *    ready **wave** + subgraph. Gated so small plans like federation-example
  *    keep exact-deps-only scheduling. Wave groups must be able to share one
@@ -620,10 +713,13 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
   };
 
   // Pass 1: exact ready-set (never delays independent chains).
+  // On large plans, the joins that need the waits of each fetch run in `foldAfterSink`.
+  const large = countFoldableEntityNodes(root) >= AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS;
   const next = foldEntityNodesByKey(
     root,
-    stitchingInfo,
+    planCtx,
     node => `${depsKey(node)}::${subKey(node.subschema)}`,
+    { beforeSink: large },
   );
 
   // Pass 2: aggressive wave fold on large plans. Skip when dependsOn is already
@@ -631,7 +727,11 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
   // stripDependsOnCycles then cuts path edges (many-plans nulls). planning-large
   // stays non-cyclic so it still gets earliest-wave coalesce.
   if (countFoldableEntityNodes(next) < AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS) {
-    return next;
+    const waitKey = makeWaitKeyFn(next);
+    return joinAliasesInBatches(
+      foldEntityNodesByKey(next, planCtx, node => `${waitKey(node)}::${subKey(node.subschema)}`),
+      planCtx,
+    );
   }
   const { waves: waveById, cyclic } = buildCompletesWaveMap(next);
   if (cyclic) {
@@ -639,9 +739,9 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
   }
   const waved = foldEntityNodesByKey(
     next,
-    stitchingInfo,
+    planCtx,
     node => `${earliestNodeWave(node, waveById)}::${subKey(node.subschema)}`,
-    { requireTrueBatchHttp: true },
+    { requireTrueBatchHttp: true, beforeSink: true },
   );
 
   // Pass 3: cross-wave sink for Fetch and BatchFetch.
@@ -652,7 +752,7 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
   // through an outside node (foldGroupWouldCreateDependsOnCycle).
   return foldEntityNodesByKey(
     waved,
-    stitchingInfo,
+    planCtx,
     node => {
       if (nodeEligibleForCrossWaveSubgraphSink(node, planCtx)) {
         return `sinksub:${subKey(node.subschema)}`;
@@ -680,6 +780,68 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
       }
       return `keep:${depsKey(node)}::${subKey(node.subschema)}::${node.id ?? ''}`;
     },
-    { requireTrueBatchHttp: true },
+    { requireTrueBatchHttp: true, beforeSink: true },
   );
+}
+
+/**
+ * On large plans, joins fetches that wait for the same nodes after the folds that can delay
+ * a fetch. Doing it earlier would let those folds delay more fetches.
+ */
+export function foldAfterSink(
+  before: PlanDraftNode,
+  root: PlanDraftNode,
+  planCtx: PlanCtx,
+): PlanDraftNode {
+  if (countFoldableEntityNodes(before) < AGGRESSIVE_WAVE_FOLD_MIN_ENTITY_HOPS) {
+    return root;
+  }
+  const subKey = makeSubschemaKeyFn();
+  const waitKey = makeWaitKeyFn(root);
+  const nodes: ExecutableNode[] = [];
+  collectExecutableNodes(root, nodes, {});
+  const perSubschema = new Map<string, number>();
+  for (const node of nodes) {
+    if (isFoldableEntityNode(node)) {
+      const key = subKey(node.subschema);
+      perSubschema.set(key, (perSubschema.get(key) ?? 0) + 1);
+    }
+  }
+  return joinAliasesInBatches(
+    foldEntityNodesByKey(
+      root,
+      planCtx,
+      node => {
+        const sub = subKey(node.subschema);
+        return perSubschema.get(sub)! > 1 ? `${waitKey(node)}::${sub}` : sub;
+      },
+      { onlyFewerRequests: true },
+    ),
+    planCtx,
+  );
+}
+
+function requestCount(node: PlanDraftNode): number {
+  if (node.kind === 'BatchFetch') {
+    const { aliases } = node;
+    const oneRequest =
+      aliases.some(alias => alias.entityTypeName !== aliases[0]!.entityTypeName) ||
+      aliases.every(alias => selectionIsLeafOnly(alias.selectionSet));
+    return oneRequest ? 1 : aliases.length;
+  }
+  if (node.kind === 'Parallel') {
+    return node.nodes.reduce((sum, child) => sum + requestCount(child), 0);
+  }
+  return 1;
+}
+
+/** Joins aliases of one type inside each BatchFetch. Their waits are already shared. */
+function joinAliasesInBatches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
+  const nodes: ExecutableNode[] = [];
+  collectExecutableNodes(root, nodes, {});
+  if (!nodes.some(node => isFoldableEntityNode(node) && hasSplitAliasesOfOneType(node))) {
+    return root;
+  }
+  let seq = 0;
+  return foldEntityNodesByKey(root, planCtx, () => `${seq++}`);
 }

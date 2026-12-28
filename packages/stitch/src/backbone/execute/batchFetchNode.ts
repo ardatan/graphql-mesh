@@ -17,9 +17,17 @@ import {
 } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { evaluateRunIf } from '../runIf.js';
-import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
-import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
-import { collectEntitiesAtPath as collectEntitiesAtPathImport } from './entitiesAtPath.js';
+import { parentHasStitchedMergeKeyField, parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
+import type {
+  BackboneExecutionContext,
+  PathSegment,
+  QueryPlanNode,
+  StitchBatchAlias,
+} from '../types.js';
+import {
+  collectEntitiesAtPath as collectEntitiesAtPathImport,
+  collectEntitiesAtPathWithPaths,
+} from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
   batchedKeyIdentity,
@@ -30,10 +38,11 @@ import {
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseNode,
 } from './entityReuse.js';
-import { errorFromFetchThrow } from './errors.js';
+import { emitSatisfiabilityIfUnresolvable, errorFromFetchThrow } from './errors.js';
 import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { compileFlattenCollector } from './flattenProgram.js';
+import { inactiveAliasesSelectNothing } from './inactiveAliases.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { readRuntimeTypename } from './runtimeTypename.js';
@@ -209,6 +218,50 @@ export function collectAliasParents(
     }
   }
   return parents;
+}
+
+/**
+ * Parents with at least one key field. One without any (`twin { name } twin @skip(if: $b)
+ * { label }`) cannot be looked up, and a subgraph that rejects it fails the whole request.
+ * Reports it like a single Fetch does, and the error is dropped when the field is skipped.
+ */
+export function parentsWithMergeKeys(
+  ctx: BackboneExecutionContext,
+  parents: Array<Record<string, any>>,
+  nodeSubschema: Subschema,
+  alias: StitchBatchAlias,
+): Array<Record<string, any>> {
+  const keyFields = alias.allMergeKeyNames ?? alias.mergeKeyNames;
+  if (!keyFields?.length) {
+    return parents;
+  }
+  const hasKey = (parent: Record<string, any>) =>
+    keyFields.some(key => parentHasStitchedMergeKeyField(parent, key));
+  if (parents.every(hasKey)) {
+    return parents;
+  }
+  const mergedTypeInfo = getStitchingInfo(ctx.schema)?.mergedTypes[alias.entityTypeName];
+  if (mergedTypeInfo) {
+    const keyless = new Set(parents.filter(parent => !hasKey(parent)));
+    for (const path of alias.flattenPaths) {
+      for (const located of collectEntitiesAtPathWithPaths(ctx.data, path, [], false)) {
+        if (keyless.delete(located.entity)) {
+          emitSatisfiabilityIfUnresolvable(
+            ctx,
+            located.entity,
+            nodeSubschema,
+            alias.entityTypeName,
+            alias.selectionSet,
+            located.gatewayPath,
+            mergedTypeInfo,
+            alias.leafKeySelection,
+            keyFields,
+          );
+        }
+      }
+    }
+  }
+  return parents.filter(hasKey);
 }
 
 export function projectRepresentations(
@@ -390,11 +443,11 @@ export function executeBatchFetchNode(
     a => a.entityTypeName !== activeAliases[0]!.entityTypeName,
   );
   // Raw document unions every alias's selection; runIf only filters which
-  // aliases contribute keys. Partial activity must use parallel Fetch so an
-  // inactive same-type alias is not selected (and cannot append errors).
+  // aliases contribute keys. With an inactive alias of the same type this must
+  // use parallel Fetch so that alias is not selected (and cannot append errors).
   if (
     node.document &&
-    activeAliases.length === node.aliases.length &&
+    inactiveAliasesSelectNothing(node.aliases, activeAliases, ctx) &&
     (allLeafOnly || mixedEntityTypes)
   ) {
     const prepared: BatchAliasPrep[] = [];
@@ -443,6 +496,7 @@ export function executeBatchFetchNode(
         );
       }
       const aliasIndex = node.aliases.findIndex(alias => alias.alias === a.alias);
+      parents = parentsWithMergeKeys(ctx, parents, node.subschema, a);
       if (!parents.length) {
         prepared.push({
           alias: a.alias,

@@ -91,6 +91,8 @@ const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 function keySelectionIncludesAllFields(
   keyFieldSet: string,
   fieldDefinitionNodesOfSubgraph: ReadonlyArray<FieldDefinitionNode>,
+  graphName: string,
+  typeNodes: ReadonlyMap<string, DefinitionNode>,
 ): boolean {
   let selectionSet: SelectionSetNode;
   try {
@@ -101,16 +103,76 @@ function keySelectionIncludesAllFields(
     // If the key cannot be parsed, conservatively report that not all fields are included.
     return false;
   }
+  return selectionIncludesAllFields(
+    selectionSet,
+    fieldDefinitionNodesOfSubgraph,
+    graphName,
+    typeNodes,
+  );
+}
 
-  const topLevelFieldNames = new Set<string>();
-  for (const selection of selectionSet.selections) {
-    if (selection.kind === Kind.FIELD) {
-      topLevelFieldNames.add(selection.name.value);
+function selectionIncludesAllFields(
+  selectionSet: SelectionSetNode,
+  fieldNodes: ReadonlyArray<FieldDefinitionNode>,
+  graphName: string,
+  typeNodes: ReadonlyMap<string, DefinitionNode>,
+): boolean {
+  return fieldNodes.every(fieldNode => {
+    const selected = selectionSet.selections.filter(
+      (selection): selection is FieldNode =>
+        selection.kind === Kind.FIELD && selection.name.value === fieldNode.name.value,
+    );
+    if (!selected.length) {
+      return false;
     }
-  }
+    // With the key `depot { code }`, other fields of `Depot` in this subgraph can only be
+    // loaded through this type, unless `Depot` has a key of its own there.
+    const typeNode = typeNodes.get(getNamedTypeNode(fieldNode.type).name.value);
+    if (
+      typeNode?.kind !== Kind.OBJECT_TYPE_DEFINITION ||
+      isResolvableEntityInGraph(typeNode, graphName)
+    ) {
+      return true;
+    }
+    return selectionIncludesAllFields(
+      {
+        kind: Kind.SELECTION_SET,
+        selections: selected.flatMap(field => field.selectionSet?.selections ?? []),
+      },
+      typeNode.fields?.filter(field => isFieldResolvedByGraph(field, graphName)) ?? [],
+      graphName,
+      typeNodes,
+    );
+  });
+}
 
-  return fieldDefinitionNodesOfSubgraph.every(fieldDefNode =>
-    topLevelFieldNames.has(fieldDefNode.name.value),
+function getDirectiveArgument(directiveNode: DirectiveNode, name: string) {
+  const value = directiveNode.arguments?.find(arg => arg.name.value === name)?.value;
+  return value != null && 'value' in value ? value.value : undefined;
+}
+
+function isResolvableEntityInGraph(typeNode: ObjectTypeDefinitionNode, graphName: string) {
+  return typeNode.directives?.some(
+    directiveNode =>
+      directiveNode.name.value === 'join__type' &&
+      getDirectiveArgument(directiveNode, 'graph') === graphName &&
+      getDirectiveArgument(directiveNode, 'key') != null &&
+      getDirectiveArgument(directiveNode, 'resolvable') !== false,
+  );
+}
+
+function isFieldResolvedByGraph(fieldNode: FieldDefinitionNode, graphName: string) {
+  const joinFields = fieldNode.directives?.filter(
+    directiveNode => directiveNode.name.value === 'join__field',
+  );
+  return (
+    !joinFields?.length ||
+    joinFields.some(
+      directiveNode =>
+        getDirectiveArgument(directiveNode, 'graph') === graphName &&
+        getDirectiveArgument(directiveNode, 'external') !== true &&
+        getDirectiveArgument(directiveNode, 'usedOverridden') !== true,
+    )
   );
 }
 
@@ -217,6 +279,12 @@ export function getStitchingOptionsFromSupergraphSdl(
   const overrideLabels = new Set<string>();
   const subgraphSchemaDefinitionDirectives = new Map<string, ConstDirectiveNode[]>();
 
+  const typeNodes = new Map<string, DefinitionNode>();
+  for (const definition of supergraphAst.definitions) {
+    if ('name' in definition && definition.name) {
+      typeNodes.set(definition.name.value, definition);
+    }
+  }
   for (const definition of supergraphAst.definitions) {
     if ('fields' in definition) {
       const fieldMap = new Map<string, FieldDefinitionNode | InputValueDefinitionNode>();
@@ -694,7 +762,12 @@ export function getStitchingOptionsFromSupergraphSdl(
               if (isResolvable) {
                 if (
                   typeNode.kind !== Kind.OBJECT_TYPE_DEFINITION ||
-                  !keySelectionIncludesAllFields(keyArgVal, fieldDefinitionNodesOfSubgraph)
+                  !keySelectionIncludesAllFields(
+                    keyArgVal,
+                    fieldDefinitionNodesOfSubgraph,
+                    graphName,
+                    typeNodes,
+                  )
                 ) {
                   let typeNameKeysMap = typeNameKeysBySubgraphMap.get(graphName);
                   if (!typeNameKeysMap) {

@@ -12,6 +12,7 @@ import {
   memoSelectionSetKey,
 } from '../planCaches.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { overwritesAliasAtOtherPath } from './aliasClash.js';
 import { selectionSafeForNestedPathMerge } from './batchShape.js';
 import { contextProviderPathPrefix, selectionProducesPathSuffix } from './dependsOnHelpers.js';
 import {
@@ -144,6 +145,9 @@ export function tryUnionEntityFetches(
     return null;
   }
   if (pathKeys.size > 1 && fetchesWithRequires > 0) {
+    return null;
+  }
+  if (pathKeys.size > 1 && planCtx && overwritesAliasAtOtherPath(fetches, planCtx)) {
     return null;
   }
   for (let i = 0; i < fetches.length; i++) {

@@ -11,11 +11,14 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { fieldNeedsEnclosingEntityKey } from './abstract/enclosingEntity.js';
+import { concretesOnSubschema } from './abstract/expandHelpers.js';
 import { entityTypeIsSelfRecursive } from './optimize/batchShape.js';
 import { fieldAvailableOnSubschema, isEntityBoundaryType } from './ownership.js';
 import { fieldNamesFromProvidesSelectionSet } from './provides.js';
 import { planFieldNodesByField } from './resolveTo/deps.js';
 import type { PlanCtx } from './resolveTo/deps.js';
+import { fieldNodeKey } from './selection/fieldNodeKey.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
 import { mergeKeyFieldForInjection } from './selection/mergeKeyInject.js';
 import { selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
@@ -173,6 +176,44 @@ function shallowEntityReentrySelections(
 }
 
 /**
+ * `depot { zone }` on an interface, where `zone` is loaded through the possible types: each
+ * of them needs its key.
+ */
+function addPossibleTypeKeys(
+  kept: SelectionNode[],
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  typeName: string,
+  planCtx: PlanCtx,
+): void {
+  const needsKeys = selectionSet.selections.some(
+    s =>
+      s.kind === Kind.FIELD &&
+      fieldAvailableOnSubschema(subschema, typeName, s.name.value) &&
+      fieldNeedsEnclosingEntityKey(planCtx, subschema, typeName, s),
+  );
+  if (!needsKeys) {
+    return;
+  }
+  const { schema, stitchingInfo } = planCtx;
+  for (const pt of concretesOnSubschema(subschema, typeName, schema)) {
+    const ptKeyNodes = mergeKeyFieldNodesForType(pt.name, schema, stitchingInfo).filter(key =>
+      fieldAvailableOnSubschema(subschema, pt.name, key.name.value),
+    );
+    if (
+      ptKeyNodes.length &&
+      !kept.some(s => s.kind === Kind.INLINE_FRAGMENT && s.typeCondition?.name.value === pt.name)
+    ) {
+      kept.push({
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: pt.name } },
+        selectionSet: selectionSetOf(ptKeyNodes),
+      });
+    }
+  }
+}
+
+/**
  * Under an entity-boundary nested selection, keep only `__typename`, merge
  * keys, and non-computed fields local to `subschema`. External fields and
  * nested computed fields are planned as separate nodes by appendNestedForFields.
@@ -221,10 +262,26 @@ export function shallowEntityBoundarySelections(
       kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
     );
     for (const dep of deps) {
-      if (dep.name.value === '__typename' || keptNames.has(dep.name.value)) {
+      if (dep.name.value === '__typename') {
         continue;
       }
       if (!fieldAvailableOnSubschema(subschema, ownerTypeName, dep.name.value)) {
+        continue;
+      }
+      if (keptNames.has(dep.name.value)) {
+        // The key `site { code }` and the required `site { floor }` are both needed.
+        const idx = dep.selectionSet
+          ? kept.findIndex(
+              s =>
+                s.kind === Kind.FIELD &&
+                s.selectionSet != null &&
+                !s.directives?.length &&
+                fieldNodeKey(s) === fieldNodeKey(dep),
+            )
+          : -1;
+        if (idx >= 0) {
+          kept[idx] = mergeFieldNodes(kept[idx] as FieldNode, dep);
+        }
         continue;
       }
       // Keep composite key subtrees (e.g. warehouse { code }) when injecting deps.
@@ -236,7 +293,7 @@ export function shallowEntityBoundarySelections(
   const keepField = (fieldSel: FieldNode, ownerTypeName: string): void => {
     const nestedName = fieldSel.name.value;
     if (nestedName === '__typename') {
-      hasTypename = true;
+      hasTypename ||= fieldSel.alias == null;
       kept.push(fieldSel);
       return;
     }
@@ -492,6 +549,7 @@ export function shallowEntityBoundarySelections(
       }
       kept[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
     }
+    addPossibleTypeKeys(kept, selectionSet, subschema, typeName, planCtx);
     if (!hasTypename) {
       kept.unshift(TYPENAME_FIELD);
     }
@@ -824,6 +882,7 @@ export function shallowMergedNestedSelections(
         }
         next[fragIdx] = { ...frag, selectionSet: selectionSetOf(inner) };
       }
+      addPossibleTypeKeys(next, selectionSet, subschema, parentTypeName, planCtx);
     }
     if (
       !selectionSetHasUnaliasedField(
