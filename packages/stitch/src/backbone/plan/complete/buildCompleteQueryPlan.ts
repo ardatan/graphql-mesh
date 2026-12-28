@@ -26,6 +26,7 @@ import { annotateEntityReuse, annotateFetchDeps } from '../optimize/annotateCore
 import { combineIndependentFetches } from '../optimize/combineFetches.js';
 import { dropRedundantSamePathKeyDeps } from '../optimize/dropRedundantKeyDeps.js';
 import { elideCoveredEntityFetches } from '../optimize/elideCoveredEntityFetches.js';
+import { skipExcludedFetches } from '../optimize/excluded/skipExcludedFetches.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import {
   attachContextArgumentsToPlan,
@@ -336,6 +337,8 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     stages.push(combineIndependentFetches);
   }
   stages.push(
+    // Fetches have their final shape, and no wait has been dropped to break a cycle yet.
+    skipExcludedFetches,
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn
     // after fold; drop back-edges so the dependencies stays a DAG.
     stripDependsOnCycles,

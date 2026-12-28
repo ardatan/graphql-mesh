@@ -280,6 +280,19 @@ export function evaluateRunIf(
   return false;
 }
 
+/** False when `@skip` / `@include` exclude everything that is loaded (see `neededIf`). */
+export function isNodeNeeded(
+  node: { kind?: string; neededIf?: StitchRunIf },
+  ctx: {
+    variableValues?: Record<string, any>;
+    variableCoercers?: QueryPlanVariableCoercers;
+  },
+): boolean {
+  return (
+    node.neededIf == null || evaluateRunIf(node.neededIf, ctx.variableValues, ctx.variableCoercers)
+  );
+}
+
 /**
  * Stamp additional `runIf` clauses (AND) onto every executable node under `node`.
  * BatchFetch aliases inherit the same clauses (per-alias gates for batching).
