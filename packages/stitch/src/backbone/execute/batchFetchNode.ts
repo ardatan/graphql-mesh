@@ -527,11 +527,16 @@ export function executeBatchFetchNode(
             mergeEntry,
             allKeys,
           );
-          for (const { errors, aliasIndices, rawToKeyIndices } of errorGroups) {
+          for (const {
+            errors,
+            fieldName: pathStart,
+            aliasIndices,
+            rawToKeyIndices,
+          } of errorGroups) {
             remapBatchAliasErrors(
               ctx,
               errors,
-              fieldName,
+              pathStart,
               aliasIndices?.map(i => prepared[i]!) ?? prepared,
               node.aliases,
               rawToKeyIndices,

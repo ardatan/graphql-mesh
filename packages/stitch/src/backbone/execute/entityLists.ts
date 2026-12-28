@@ -81,8 +81,13 @@ export function prepareBatchRequest(
 }
 
 export type BatchErrorGroup = {
-  /** Errors with paths that start at the merge field, not at a list alias. */
   errors: readonly GraphQLError[];
+  /**
+   * What the paths of {@link errors} start with: the merge field, or the list
+   * alias when the row has no known key. The index in such a path counts within
+   * the list, so it must not be read as a position in the batch.
+   */
+  fieldName: string;
   /** Members the errors can belong to; absent when they can belong to any. */
   aliasIndices?: readonly number[];
   rawToKeyIndices: Map<number, number[]> | null;
@@ -117,7 +122,7 @@ export function readBatchResponse(
       allKeys,
       hasErrors,
     );
-    return { entities, errorGroups: hasErrors ? [{ errors, rawToKeyIndices }] : [] };
+    return { entities, errorGroups: hasErrors ? [{ errors, fieldName, rawToKeyIndices }] : [] };
   }
 
   const entities: any[] = new Array(allKeys.length);
@@ -160,15 +165,32 @@ export function readBatchResponse(
         );
       }
     }
-    errorGroups.push({
-      errors: listErrors.map(error => relocatedError(error, [fieldName, ...error.path!.slice(1)])),
-      aliasIndices: list.aliasIndices,
-      rawToKeyIndices,
-    });
+    const owned: GraphQLError[] = [];
+    const unowned: GraphQLError[] = [];
+    for (const error of listErrors) {
+      const [, ...suffix] = error.path!;
+      if (typeof suffix[0] === 'number' && !rawToKeyIndices.has(suffix[0])) {
+        unowned.push(error);
+      } else {
+        owned.push(relocatedError(error, [fieldName, ...suffix]));
+      }
+    }
+    const { aliasIndices } = list;
+    if (owned.length) {
+      errorGroups.push({ errors: owned, fieldName, aliasIndices, rawToKeyIndices });
+    }
+    if (unowned.length) {
+      errorGroups.push({
+        errors: unowned,
+        fieldName: list.responseKey,
+        aliasIndices,
+        rawToKeyIndices: new Map(),
+      });
+    }
   }
   const rest = errors.filter(error => !located.has(error));
   if (rest.length) {
-    errorGroups.push({ errors: rest, rawToKeyIndices: null });
+    errorGroups.push({ errors: rest, fieldName, rawToKeyIndices: null });
   }
   const answered = unanswered.size < listedAliasCount(request.listKeys);
   return { entities: answered ? entities : undefined, errorGroups, unanswered };

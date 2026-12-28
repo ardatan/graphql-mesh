@@ -940,6 +940,7 @@ export interface PreparePlanDocumentsOptions {
   /** Keeps `@provides` external leaves under providing fields (Review.author). */
   stitchingInfo?: StitchingInfo;
   gatewaySchema?: GraphQLSchema;
+  reusedResponseNames: () => ReadonlySet<string>;
 }
 
 function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
@@ -949,6 +950,7 @@ function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
     fieldNodesByField: planFieldNodesByField(planCtx),
     stitchingInfo: planCtx.stitchingInfo,
     gatewaySchema: planCtx.schema,
+    reusedResponseNames: () => getReusedResponseNames(planCtx),
   };
 }
 
@@ -1143,16 +1145,15 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
-    const listOf =
-      canBatchDoc && gatewaySchema != null
-        ? assignEntityLists(
-            schema,
-            stitchingInfo,
-            root.subschema,
-            filteredAliases,
-            getReusedResponseNames(operation, fragments, gatewaySchema),
-          )
-        : undefined;
+    const listOf = canBatchDoc
+      ? assignEntityLists(
+          schema,
+          stitchingInfo,
+          root.subschema,
+          filteredAliases,
+          options.reusedResponseNames(),
+        )
+      : undefined;
     if (listOf != null) {
       const joined = buildEntityListDocument(schema, first!, filteredAliases, listOf, operation);
       if (joined != null) {
