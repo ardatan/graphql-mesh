@@ -541,7 +541,9 @@ export function tryAbsorbFetches(
   }
   const commonKeys = new Set(common.map(p => p.join('\0')));
   const aFullyInCommon = common.length === aPaths.length;
-  const bFullyInCommon = common.length === bPaths.length;
+  // A path can be listed more than once, so equal lengths do not mean equal paths.
+  const bFullyInCommon =
+    common.length === bPaths.length && bPaths.every(p => commonKeys.has(p.join('\0')));
   if (!aFullyInCommon && !bFullyInCommon) {
     return null;
   }
