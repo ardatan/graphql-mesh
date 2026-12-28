@@ -147,9 +147,7 @@ export function tryUnionEntityFetches(
   // The union writes every field to every path. A response name that another
   // path uses for a different field must stay out of that path.
   const reusedNames =
-    pathKeys.size > 1 && planCtx != null
-      ? getReusedResponseNames(planCtx.operation, planCtx.fragments, planCtx.schema)
-      : undefined;
+    pathKeys.size > 1 && planCtx != null ? getReusedResponseNames(planCtx) : undefined;
   if (reusedNames?.size) {
     const usesByFetch = fetches.map(f => {
       const uses = new Set<string>();

@@ -1063,11 +1063,11 @@ function runBatchFetch(
         mergeEntry!,
         allKeys,
       );
-      for (const { errors, aliasIndices, rawToKeyIndices } of errorGroups) {
+      for (const { errors, fieldName: pathStart, aliasIndices, rawToKeyIndices } of errorGroups) {
         remapThinBatchErrors(
           ctx,
           errors,
-          fieldName,
+          pathStart,
           (aliasIndices?.map(i => prepared[i]!) ?? prepared).map(prep => ({
             parents: prep.parents,
             pathMap: prep.pathMap,

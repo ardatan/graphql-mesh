@@ -15,10 +15,12 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import { memoReusedResponseNames } from '../planCaches.js';
+import type { PlanCtx } from '../resolveTo/deps.js';
 import { fieldResponseKey } from './fetchKeys.js';
 
 /** Field and arguments, which decide the value a response name stands for. */
-function fieldValueKey(field: FieldNode): string {
+export function fieldValueKey(field: FieldNode): string {
   const args = field.arguments?.map(arg => `${arg.name.value}:${print(arg.value)}`).sort();
   return `${field.name.value}(${args?.join() ?? ''})`;
 }
@@ -129,26 +131,9 @@ export function collectReusedNameUses(
   }
 }
 
-const reusedNames = new WeakMap<
-  GraphQLSchema,
-  WeakMap<OperationDefinitionNode, ReadonlySet<string>>
->();
-
-/** {@link findReusedResponseNames}, computed once per operation. */
-export function getReusedResponseNames(
-  operation: OperationDefinitionNode,
-  fragments: Record<string, FragmentDefinitionNode>,
-  schema: GraphQLSchema,
-): ReadonlySet<string> {
-  let byOperation = reusedNames.get(schema);
-  if (byOperation == null) {
-    byOperation = new WeakMap();
-    reusedNames.set(schema, byOperation);
-  }
-  let reused = byOperation.get(operation);
-  if (reused == null) {
-    reused = findReusedResponseNames(operation, fragments, schema);
-    byOperation.set(operation, reused);
-  }
-  return reused;
+/** {@link findReusedResponseNames} of the planned operation, computed once per plan. */
+export function getReusedResponseNames(planCtx: PlanCtx): ReadonlySet<string> {
+  return memoReusedResponseNames(planCtx, () =>
+    findReusedResponseNames(planCtx.operation, planCtx.fragments, planCtx.schema),
+  );
 }

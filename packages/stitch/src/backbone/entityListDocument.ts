@@ -106,6 +106,9 @@ export function buildEntityListDocument(
   };
 }
 
+/** A document per set of answered lists would be up to 2^n documents for n lists. */
+const MAX_PARTIAL_DOCUMENTS = 32;
+
 const partialDocuments = new WeakMap<DocumentNode, Map<string, ListDocument>>();
 
 /**
@@ -158,6 +161,9 @@ export function pickEntityListDocument(
       },
       variableNames: [...used].filter(name => !listVariables.has(name)),
     };
+    if (byLists.size >= MAX_PARTIAL_DOCUMENTS) {
+      byLists.delete(byLists.keys().next().value!);
+    }
     byLists.set(cacheKey, picked);
   }
   return picked;
