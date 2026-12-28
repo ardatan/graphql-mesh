@@ -42,10 +42,23 @@ export interface StitchScopedDependencyRemaps {
 }
 
 /**
+ * One entity list of a BatchFetch that needs more than one. Each list is its
+ * own aliased merge field in the same request.
+ */
+export interface StitchEntityList {
+  /** Response alias of the merge field for this list. */
+  responseKey: string;
+  /** Variable that carries the entities of this list. */
+  variableName: string;
+  /** Members of `aliases` whose entities go into this list. */
+  aliasIndices: number[];
+}
+
+/**
  * One node inside a multi-type BatchFetch. The batched document uses a single
  * merge field (from MergedTypeConfig.fieldName) with inline fragments when
- * needed; `alias` is only a stable id for plan dumps / debugging (results are
- * sliced by key ranges).
+ * needed, or one per {@link StitchEntityList}; `alias` is only a stable id for
+ * plan dumps / debugging (results are sliced by key ranges).
  */
 export interface StitchBatchAlias {
   /** Stable id for this node (`_e0`, ...) - not a response field alias. */
@@ -54,7 +67,7 @@ export interface StitchBatchAlias {
   /** Subgraph-local selection (foreign fields stripped at plan time). */
   selectionSet: SelectionSetNode;
   flattenPaths: PathSegment[][];
-  /** Shared merge-arg variable name from argsFromKeys (e.g. `reps`). */
+  /** Merge-arg variable that carries this alias's entities (e.g. `reps`). */
   representationsVariable?: string;
   /**
    * Restore map when this alias's merge selection aliased conflicting fields.
@@ -531,8 +544,13 @@ export type PlanDraftNode =
       subschema: Subschema;
       /** Multi-type / multi-selection nodes -> one subgraph HTTP call. */
       aliases: StitchBatchAlias[];
-      /** Prebuilt single merge-field document for one HTTP round-trip. */
+      /** Prebuilt merge document for one HTTP round-trip. */
       document?: DocumentNode;
+      /**
+       * Set when the members need separate entity lists, because their entities
+       * were loaded with different `@requires` inputs.
+       */
+      entityLists?: StitchEntityList[];
       /**
        * Client variable names used by {@link document} (not the merge arg).
        * Execute binds these from `variableValues` with `argsFromKeys`.

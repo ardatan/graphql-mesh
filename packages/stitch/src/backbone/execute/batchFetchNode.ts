@@ -10,17 +10,14 @@ import {
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
-import {
-  getBatchedMergeEntry,
-  mergeArgsFromKeys,
-  restoreMergeFieldAliases,
-} from '../mergeEntry.js';
+import { getBatchedMergeEntry, restoreMergeFieldAliases } from '../mergeEntry.js';
 import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
 import { collectEntitiesAtPath as collectEntitiesAtPathImport } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
+import { prepareBatchRequest, readBatchResponse } from './entityLists.js';
 import {
   batchedKeyIdentity,
   beginEntityReuseNode,
@@ -37,7 +34,7 @@ import { compileFlattenCollector } from './flattenProgram.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { readRuntimeTypename } from './runtimeTypename.js';
-import { applyValuesFromResultsOnce, remapBatchAliasErrors } from './valuesFromResults.js';
+import { remapBatchAliasErrors } from './valuesFromResults.js';
 import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
@@ -502,17 +499,18 @@ export function executeBatchFetchNode(
         return;
       }
       const fieldName = mergeEntry.fieldName;
+      const batch = prepareBatchRequest(node, mergeEntry, allKeys, prepared);
       const variables = bindMergeNodeVariables(
-        mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
-        node.variableNames,
+        batch.mergeArgs,
+        batch.variableNames,
         ctx,
-        node.mergeVariableName,
+        batch.mergeVariableName,
       );
       const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
       return handleMaybePromise(
         () =>
           executor({
-            document: node.document!,
+            document: batch.document,
             variables,
             context: ctx.contextValue,
             rootValue: node.subschema.rootValue ?? ctx.rootValue,
@@ -520,30 +518,27 @@ export function executeBatchFetchNode(
             signal: ctx.signal,
             subgraphName: node.subschema.name,
             // Entity-merge hop: skip upload scan when no client vars are bound.
-            noFiles: !node.variableNames?.length,
+            noFiles: !batch.variableNames?.length,
           } as ExecutionRequest) as MaybePromise<ExecutionResult>,
         (result: ExecutionResult) => {
-          let entities = result.data?.[fieldName];
-          const hasErrors = !!result.errors?.length;
-          const applied = applyValuesFromResultsOnce(
-            mergeEntry.valuesFromResults,
-            entities,
+          const { entities, errorGroups, unanswered } = readBatchResponse(
+            batch,
+            result,
+            mergeEntry,
             allKeys,
-            hasErrors,
           );
-          entities = applied.entities;
-          if (hasErrors) {
+          for (const { errors, aliasIndices, rawToKeyIndices } of errorGroups) {
             remapBatchAliasErrors(
               ctx,
-              result.errors!,
+              errors,
               fieldName,
-              prepared,
+              aliasIndices?.map(i => prepared[i]!) ?? prepared,
               node.aliases,
-              applied.rawToKeyIndices,
+              rawToKeyIndices,
             );
           }
           for (const prep of prepared) {
-            if (!prep.keyCount) {
+            if (!prep.keyCount || unanswered?.has(prep.aliasIndex)) {
               continue;
             }
             const aliasMeta = node.aliases[prep.aliasIndex];
