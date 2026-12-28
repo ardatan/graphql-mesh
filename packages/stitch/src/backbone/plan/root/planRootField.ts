@@ -65,6 +65,7 @@ import {
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { readPubSubTopicConfig } from '../resolveTo/pubsubTopic.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
+import { existenceSelectionForGatewayOnlyFields } from '../selection/gatewayOnly.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
 import { stripCoveredRemnantField } from '../selection/mergeKeyInject.js';
 import { availableSelectionsForConcrete, selectionsUnderFieldName } from '../selection/remnant.js';
@@ -533,6 +534,16 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   // Shared-root: several subgraphs each contribute distinct selections for the
   // same root field -> Parallel root Fetches (results deep-merged at execute).
   const contributing = partitions.filter(p => p.leafField || p.available.length > 0);
+  if (!contributing.length && partitions.length) {
+    const existenceSelection = existenceSelectionForGatewayOnlyFields(
+      stitchingInfo.localFields,
+      withDeps.map(field => ({ field, typeName: returnTypeName })),
+    );
+    if (existenceSelection) {
+      // One owner is enough to know whether the object exists.
+      contributing.push({ ...partitions[0]!, available: [...existenceSelection.selections] });
+    }
+  }
 
   const meaningful = contributing.filter(
     p => p.leafField || p.available.some(isClientMeaningfulSelection),

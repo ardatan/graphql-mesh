@@ -31,6 +31,7 @@ import {
   foldSameWaveSubgraphFetches,
   groupParallelBatchFetches,
 } from '../optimize/foldCore.js';
+import { loadGatewayOnlyObjects } from '../optimize/loadGatewayOnlyObjects.js';
 import { mergeSameSubgraphRootFetches } from '../optimize/mergeRootFetches.js';
 import { optimizeQueryPlanNode } from '../optimize/optimizeCore.js';
 import { coalesceSamePathEntityFields, packIndependentWaves } from '../optimize/packCore.js';
@@ -333,6 +334,8 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     // Deep recursive entity graphs (many-plans) can leave mutual dependsOn
     // after fold; drop back-edges so the dependencies stays a DAG.
     stripDependsOnCycles,
+    // Needs the merged requests: an object that any of them loads stays as it is.
+    loadGatewayOnlyObjects,
     // After fold: leaf entity nodes with mixed root+nested paths may prefetch
     // HTTP once root producers complete (reuse seeds nested wiring later).
     annotateEntityPrefetch,

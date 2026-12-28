@@ -122,6 +122,8 @@ export function buildQueryPlan(
         plan.plan,
         operation,
         plan.projection,
+        fragments,
+        stitchingInfo.localFields,
       );
       if (passthroughSubschema != null) {
         plan.passthrough = { subschema: passthroughSubschema };

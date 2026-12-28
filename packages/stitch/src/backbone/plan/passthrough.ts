@@ -1,15 +1,22 @@
 import {
   getNamedType,
+  isInterfaceType,
+  isObjectType,
   isScalarType,
   isSpecifiedScalarType,
   Kind,
   typeFromAST,
   visit,
   type DocumentNode,
+  type FragmentDefinitionNode,
+  type GraphQLNamedType,
   type GraphQLSchema,
   type OperationDefinitionNode,
+  type SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import { getDefinedRootType } from '@graphql-tools/utils';
+import { isLocalField } from '../localFields.js';
 import type { QueryPlanExecution, QueryPlanNode } from '../types.js';
 import type { ProjectionObjectPlan, ProjectionPlan, ProjectionSel } from './projection/types.js';
 
@@ -121,6 +128,54 @@ function fetchAllowsPassthrough(node: QueryPlanNode): Subschema | undefined {
 }
 
 /**
+ * True when the client selects a gateway field that `schema` does not have. The
+ * plan has no node for it when a literal `@skip(if: true)` or
+ * `@include(if: false)` removes it, but the forwarded document would still name
+ * it and the subschema would reject the request.
+ */
+function selectsGatewayField(
+  selectionSet: SelectionSetNode,
+  type: GraphQLNamedType | undefined,
+  schema: GraphQLSchema,
+  fragments: Record<string, FragmentDefinitionNode>,
+  localFields: Map<string, Set<string>>,
+): boolean {
+  return selectionSet.selections.some(sel => {
+    if (sel.kind === Kind.FIELD) {
+      if (!isObjectType(type) && !isInterfaceType(type)) {
+        return false;
+      }
+      const field = type.getFields()[sel.name.value];
+      if (field == null) {
+        return isLocalField(localFields, type.name, sel.name.value);
+      }
+      return (
+        sel.selectionSet != null &&
+        selectsGatewayField(
+          sel.selectionSet,
+          getNamedType(field.type),
+          schema,
+          fragments,
+          localFields,
+        )
+      );
+    }
+    const fragment = sel.kind === Kind.INLINE_FRAGMENT ? sel : fragments[sel.name.value];
+    if (fragment == null) {
+      return false;
+    }
+    const condition = fragment.typeCondition?.name.value;
+    return selectsGatewayField(
+      fragment.selectionSet,
+      condition == null ? type : schema.getType(condition),
+      schema,
+      fragments,
+      localFields,
+    );
+  });
+}
+
+/**
  * Plan-time: entire operation is root Fetch(es) to one transform-free
  * subschema, query-only, and gateway projection would be an identity copy.
  */
@@ -129,6 +184,8 @@ export function detectPassthroughSubschema(
   execution: QueryPlanExecution,
   operation: OperationDefinitionNode,
   projection: ProjectionPlan | undefined,
+  fragments: Record<string, FragmentDefinitionNode>,
+  localFields: Map<string, Set<string>> | undefined,
 ): Subschema | undefined {
   if (operation.operation !== 'query') {
     return undefined;
@@ -165,6 +222,19 @@ export function detectPassthroughSubschema(
     } else if (subschema !== hop) {
       return undefined;
     }
+  }
+  if (
+    subschema != null &&
+    localFields?.size &&
+    selectsGatewayField(
+      operation.selectionSet,
+      getDefinedRootType(subschema.schema, operation.operation),
+      subschema.schema,
+      fragments,
+      localFields,
+    )
+  ) {
+    return undefined;
   }
   return subschema;
 }
