@@ -158,7 +158,13 @@ export function executeCompiledBatchFetch(
       });
       continue;
     }
-    const projected = projectRepresentations(parents, nodeSubschema, a.entityTypeName, entry);
+    const projected = projectRepresentations(
+      parents,
+      nodeSubschema,
+      a.entityTypeName,
+      entry,
+      a.dependencyRemaps,
+    );
     if (!projected) {
       for (const typeName of begunTypes) {
         undoEntityReuseNode(ctx, nodeSubschema, typeName);

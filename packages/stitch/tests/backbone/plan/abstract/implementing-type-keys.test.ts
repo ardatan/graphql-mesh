@@ -1,169 +1,5 @@
-import { parse, print, validate, type ExecutionResult, type GraphQLSchema } from 'graphql';
-import type { Transform } from '@graphql-tools/delegate';
-import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
-import { makeExecutableSchema } from '@graphql-tools/schema';
 import { RenameInterfaceFields, RenameObjectFields, RenameTypes } from '@graphql-tools/wrap';
-import { stitchSchemas } from '../../../../src/stitchSchemas.js';
-
-type Target = { field: string; needs?: string; reads?: string };
-
-/** `social` returns the items. Each target has one interface field that needs `needs`. */
-function gateway({
-  key = 'id',
-  prefix = '',
-  transforms = [],
-  targets = [{ field: 'title' }],
-}: {
-  key?: string;
-  prefix?: string;
-  transforms?: Transform<any>[];
-  targets?: Target[];
-} = {}) {
-  const requests: string[] = [];
-  const executorOf = (
-    name: string,
-    schema: GraphQLSchema,
-  ): ReturnType<typeof executorFromSchema> => {
-    const execute = executorFromSchema(schema);
-    return request => {
-      const document = print(request.document);
-      requests.push(`${name} ${document.replace(/\s+/g, ' ')}`);
-      const [invalid] = validate(schema, parse(document));
-      if (invalid) {
-        throw invalid;
-      }
-      return execute(request);
-    };
-  };
-
-  const item = (type: string, id: string) => ({
-    __typename: prefix + type,
-    [key]: id,
-    kind: type.toLowerCase(),
-  });
-  const itemType = (type: string) => /* GraphQL */ `
-    type ${prefix}${type} implements ${prefix}Item {
-      ${key}: ID!
-      kind: String
-      price(currency: Int): Int
-    }
-  `;
-  const price = { price: (parent: unknown, { currency }: { currency: number }) => currency };
-  const social = makeExecutableSchema({
-    typeDefs: /* GraphQL */ `
-      type Query {
-        reviews: [Review]
-        user(id: ID!): User
-      }
-      type Review {
-        item: ${prefix}Item
-      }
-      type User {
-        id: ID!
-        item: ${prefix}Item
-      }
-      interface ${prefix}Item {
-        ${key}: ID!
-        kind: String
-      }
-      ${itemType('Book')}
-      ${itemType('Toy')}
-    `,
-    resolvers: {
-      Query: {
-        reviews: () => [{ item: item('Book', 'b1') }, { item: item('Toy', 't1') }],
-        user: () => ({ id: 'u1', item: item('Book', 'b1') }),
-      },
-      [prefix + 'Book']: price,
-      [prefix + 'Toy']: price,
-    },
-  });
-  const accounts = makeExecutableSchema({
-    typeDefs: /* GraphQL */ `
-      type Query {
-        me: User
-      }
-      type User {
-        id: ID!
-      }
-    `,
-    resolvers: { Query: { me: () => ({ id: 'u1' }) } },
-  });
-
-  const targetOf = ({ field, needs, reads = 'price' }: Target) => {
-    const schema = makeExecutableSchema({
-      typeDefs: /* GraphQL */ `
-        type Query {
-          book(id: ID!, value: Int): Book
-          toy(id: ID!, value: Int): Toy
-        }
-        interface Item {
-          id: ID!
-          ${field}: String
-        }
-        type Book implements Item {
-          id: ID!
-          ${field}: String
-        }
-        type Toy implements Item {
-          id: ID!
-          ${field}: String
-        }
-      `,
-      resolvers: {
-        Query: Object.fromEntries(
-          ['book', 'toy'].map(name => [
-            name,
-            (root: unknown, { id, value }: { id: string; value?: number }) => ({
-              id,
-              [field]: needs ? `${field} ${id} ${value}` : `${field} ${id}`,
-            }),
-          ]),
-        ),
-      },
-    });
-    const merge = (fieldName: string) => ({
-      fieldName,
-      selectionSet: '{ id }',
-      args: (parent: Record<string, any>) => ({ id: parent.id, value: parent[reads] }),
-      fields: needs ? { [field]: { selectionSet: `{ ${needs} }`, computed: true } } : undefined,
-    });
-    return {
-      schema,
-      executor: executorOf(field, schema),
-      merge: { Book: merge('book'), Toy: merge('toy') },
-    };
-  };
-
-  const schema = stitchSchemas({
-    subschemas: [
-      { schema: accounts },
-      {
-        schema: social,
-        executor: executorOf('social', social),
-        transforms,
-        merge: {
-          User: {
-            fieldName: 'user',
-            selectionSet: '{ id }',
-            args: ({ id }: { id: string }) => ({ id }),
-          },
-        },
-      },
-      ...targets.map(targetOf),
-    ],
-  });
-
-  return async (query: string, variableValues?: Record<string, unknown>) => {
-    requests.length = 0;
-    const result = (await normalizedExecutor({
-      schema,
-      document: parse(query),
-      variableValues,
-    })) as ExecutionResult;
-    return { result, requests: [...requests] };
-  };
-}
+import { gateway, type Target } from './gateway.js';
 
 describe('keys and requirements of interface fields that another subschema has', () => {
   const renameKey = (typeName: string, fieldName: string) =>
@@ -210,7 +46,7 @@ describe('keys and requirements of interface fields that another subschema has',
       const item = (id: string, kind: string) => ({
         kind,
         ...(a ? { title: `title ${id} 1` } : {}),
-        ...(b ? { label: expect.stringMatching(`label ${id}`) } : {}),
+        ...(b ? { label: `label ${id} 2` } : {}),
       });
       const selection = 'kind title @include(if: $a) label @include(if: $b)';
       const below = await run(
@@ -241,7 +77,9 @@ describe('keys and requirements of interface fields that another subschema has',
     const { result, requests } = await run(`query ($a: Boolean = true, $b: Boolean = true) {
       me { item { title label @include(if: $a) note @include(if: $b) } }
     }`);
-    expect(result.errors).toBeUndefined();
+    expect(result).toEqual({
+      data: { me: { item: { title: 'title b1 1', label: 'label b1 2', note: 'note b1 2' } } },
+    });
     expect(requests[0]!.match(/__mesh_rss_price: price\(currency: 2\)/g)).toHaveLength(4);
     expect(requests[0]).not.toContain('__mesh_rss_price_');
   });

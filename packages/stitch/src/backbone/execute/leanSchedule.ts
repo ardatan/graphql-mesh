@@ -780,7 +780,7 @@ function runEntityFetch(
     // Prefer planner-stamped merge keys over a same-named client alias on the
     // parent — even when this leaf node has no stitchKeyInjects of its own
     // (classic entityBatch / batchFetch always read stamped keys).
-    const key = entry.key(parentWithStitchKeysAsFields(parent));
+    const key = entry.key(parentWithStitchKeysAsFields(parent, node.dependencyRemaps));
     if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
       parentKeyIndex[i] = -1;
       continue;
@@ -993,7 +993,7 @@ function runBatchFetch(
         continue;
       }
       // Same as thin Fetch: stamped keys win over client aliases on the parent.
-      const key = entry.key(parentWithStitchKeysAsFields(parent));
+      const key = entry.key(parentWithStitchKeysAsFields(parent, a.dependencyRemaps));
       if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
         parentKeyIndex[i] = -1;
         continue;

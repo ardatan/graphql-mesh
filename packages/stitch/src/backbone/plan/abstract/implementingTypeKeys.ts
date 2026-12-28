@@ -10,12 +10,15 @@ import type { Subschema } from '@graphql-tools/delegate';
 import { filterSelectionTreeForSubschema } from '../depsExpandMore.js';
 import { selectionCovers } from '../optimize/annotateCore.js';
 import { fieldAvailableOnSubschema } from '../ownership.js';
-import {
-  fieldNodeKeyIgnoringAlias,
-  isolateResolveToDepAgainstSelection,
-  planFieldNodesByField,
-} from '../resolveTo/deps.js';
+import { isolateResolveToDepAgainstSelection, planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import {
+  compatibleKey,
+  fieldsConflict,
+  fieldsOnType,
+  hasArgumentsDeep,
+  responseNameOf,
+} from '../selection/conflicts.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
 import { isSkipOrIncludeDirective } from '../selection/mergeFieldsOccupancy.js';
@@ -23,10 +26,7 @@ import {
   mergeKeyFieldForInjection,
   wrapFieldWithSkipIncludeGates,
 } from '../selection/mergeKeyInject.js';
-import {
-  collectObjectResponseKeys,
-  fragmentConditionCoversType,
-} from '../selection/responseKeys.js';
+import { collectObjectResponseKeys } from '../selection/responseKeys.js';
 import { selectionSetHasUnaliasedField } from '../selection/selectionSetHas.js';
 import { selectionSetOf } from '../selection/setBasics.js';
 import { skipIncludeGatesOf } from '../selection/skipIncludeDeep.js';
@@ -57,54 +57,12 @@ function withoutGates(field: FieldNode): FieldNode {
   return { ...field, directives: field.directives?.filter(d => !isSkipOrIncludeDirective(d)) };
 }
 
-function responseNameOf(field: FieldNode): string {
-  return field.alias?.value ?? field.name.value;
-}
-
-/** Fields that can land on one object of `typeName`, by response name. */
-function fieldsOnType(
-  selections: readonly SelectionNode[],
-  typeName: string,
-  { schema, fragments }: PlanCtx,
-): Map<string, FieldNode[]> {
-  const byName = new Map<string, FieldNode[]>();
-  const seenSpreads = new Set<string>();
-  const visit = (list: readonly SelectionNode[]) => {
-    for (const sel of list) {
-      if (sel.kind === Kind.FIELD) {
-        const name = responseNameOf(sel);
-        const fields = byName.get(name);
-        if (fields) {
-          fields.push(sel);
-        } else {
-          byName.set(name, [sel]);
-        }
-        continue;
-      }
-      if (sel.kind === Kind.FRAGMENT_SPREAD) {
-        if (seenSpreads.has(sel.name.value)) {
-          continue;
-        }
-        seenSpreads.add(sel.name.value);
-      }
-      const fragment = sel.kind === Kind.FRAGMENT_SPREAD ? fragments[sel.name.value] : sel;
-      const condition = fragment?.typeCondition?.name.value;
-      if (
-        fragment &&
-        (condition == null || fragmentConditionCoversType(condition, typeName, schema))
-      ) {
-        visit(fragment.selectionSet.selections);
-      }
-    }
-  };
-  visit(selections);
-  return byName;
-}
-
-function dependencyCovers(have: FieldNode, needed: FieldNode): boolean {
+function dependencyCovers(have: FieldNode, needed: FieldNode, planCtx: PlanCtx): boolean {
   return (
     !needed.selectionSet ||
-    (!!have.selectionSet && selectionCovers(have.selectionSet, needed.selectionSet))
+    (!!have.selectionSet &&
+      selectionCovers(have.selectionSet, needed.selectionSet) &&
+      !fieldsConflict(have, needed, planCtx.schema, planCtx.fragments))
   );
 }
 
@@ -176,22 +134,26 @@ export function implementingTypeKeySelections(
         const unconditional = missing.get(plainKey);
         if (
           depName === '__typename' ||
-          (unconditional && dependencyCovers(unconditional, dep)) ||
+          (unconditional && dependencyCovers(unconditional, dep, planCtx)) ||
           !fieldAvailableOnSubschema(subschema, typeName, depName) ||
           (!dep.selectionSet &&
+            !dep.alias &&
             !dep.arguments?.length &&
             selectionSetHasUnaliasedField(present, depName, typeName, schema, fragments))
         ) {
           continue;
         }
-        const added = missing.get(depKey);
+        const variantKey = compatibleKey(missing, depKey, dep, schema, fragments);
+        const added = missing.get(variantKey);
         if (added) {
           // `maker { name }` for one field and `maker { code }` for another.
-          missing.set(depKey, mergeFieldNodes(added, dep));
+          if (dep.selectionSet) {
+            missing.set(variantKey, mergeFieldNodes(added, dep));
+          }
           continue;
         }
-        missing.set(depKey, gates.length ? withGates(dep, gates) : dep);
-        typesPerDep.set(depKey, (typesPerDep.get(depKey) ?? 0) + 1);
+        missing.set(variantKey, gates.length ? withGates(dep, gates) : dep);
+        typesPerDep.set(variantKey, (typesPerDep.get(variantKey) ?? 0) + 1);
       }
     }
     if (missing.size) {
@@ -206,42 +168,61 @@ export function implementingTypeKeySelections(
   const interfaceFields = isInterfaceType(subInterface) ? subInterface.getFields() : undefined;
   const isSharedKey = (depKey: string, dep: FieldNode) =>
     !dep.selectionSet &&
+    !dep.alias &&
     !dep.arguments?.length &&
     interfaceFields?.[dep.name.value] != null &&
     typesPerDep.get(depKey) === implementingTypes.length;
 
+  const fieldsByType = new Map<string, Map<string, FieldNode[]>>();
+  const fieldsOf = (typeName: string) => {
+    let fields = fieldsByType.get(typeName);
+    if (!fields) {
+      fields = fieldsOnType(occupied.selections, typeName, schema, fragments);
+      fieldsByType.set(typeName, fields);
+    }
+    return fields;
+  };
+  const conflictsOn = (typeName: string, dep: FieldNode) =>
+    fieldsOf(typeName)
+      .get(responseNameOf(dep))
+      ?.some(other => fieldsConflict(other, dep, schema, fragments)) ?? false;
+  const typeNames = [...missingByType.keys()];
   const onInterface = new Map<string, FieldNode>();
-  for (const missing of missingByType.values()) {
-    for (const [depKey, dep] of missing) {
-      if (isSharedKey(depKey, dep) && !onInterface.has(depKey)) {
-        onInterface.set(depKey, mergeKeyFieldForInjection(dep, occupied, fragments));
-      }
+  for (const [depKey, dep] of missingByType.get(typeNames[0]!)!) {
+    if (!isSharedKey(depKey, dep)) {
+      continue;
+    }
+    const shared = mergeKeyFieldForInjection(dep, occupied, fragments);
+    if (shared === dep && typeNames.some(typeName => conflictsOn(typeName, dep))) {
+      continue;
+    }
+    onInterface.set(depKey, shared);
+    const name = responseNameOf(shared);
+    for (const typeName of typeNames) {
+      const fields = fieldsOf(typeName);
+      fields.set(name, [...(fields.get(name) ?? []), shared]);
     }
   }
 
   const perType: SelectionNode[] = [];
   for (const [typeName, missing] of missingByType) {
     const selections: SelectionNode[] = [];
-    let byName: Map<string, FieldNode[]> | undefined;
     let takenNames: Set<string> | undefined;
     const isolatedByDep = new Map<string, FieldNode>();
     for (const [depKey, dep] of missing) {
       if (onInterface.has(depKey)) {
         continue;
       }
-      byName ??= fieldsOnType([...occupied.selections, ...onInterface.values()], typeName, planCtx);
-      const key = fieldNodeKey(dep);
-      const identity = fieldNodeKeyIgnoringAlias(dep);
-      const conflict = byName
-        .get(responseNameOf(dep))
-        ?.some(other => fieldNodeKeyIgnoringAlias(other) !== identity);
+      const byName = fieldsOf(typeName);
+      const conflict = conflictsOn(typeName, dep);
       let injected = dep;
-      if (conflict && !dep.alias && !dep.arguments?.length) {
+      if (conflict && !dep.alias && !hasArgumentsDeep(dep)) {
         injected = mergeKeyFieldForInjection(dep, occupied, fragments);
       }
       if (conflict && injected === dep) {
         const gates = (dep.directives ?? []).filter(isSkipOrIncludeDirective);
-        let isolated = isolatedByDep.get(key);
+        const isolatedKey = compatibleKey(isolatedByDep, fieldNodeKey(dep), dep, schema, fragments);
+        let isolated = isolatedByDep.get(isolatedKey);
         if (!isolated) {
           takenNames ??= new Set([
             ...collectObjectResponseKeys(occupied, fragments),
@@ -268,7 +249,7 @@ export function implementingTypeKeySelections(
               return kept?.kind === Kind.FIELD ? kept : merged;
             },
           );
-          isolatedByDep.set(key, isolated);
+          isolatedByDep.set(isolatedKey, isolated);
         }
         injected = gates.length ? withGates(isolated, gates) : isolated;
       }
