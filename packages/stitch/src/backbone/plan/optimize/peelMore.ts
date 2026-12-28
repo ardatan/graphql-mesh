@@ -5,12 +5,12 @@ import { allKnownSubschemas } from '../ownership.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { forEachExecutableFetchOccurrence } from './fetchWalk.js';
 import { mergeNodeDependencyMeta } from './foldHelpers.js';
-import { fetchFlattenPaths, toSeqOrSingle } from './paths.js';
+import { toSeqOrSingle, uniqueFlattenPaths } from './paths.js';
 
 export function mergeMultiPathFetches(
   fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
 ): Extract<PlanDraftNode, { kind: 'Fetch' }> {
-  const paths = fetches.flatMap(fetchFlattenPaths);
+  const paths = uniqueFlattenPaths(fetches);
   const template = fetches[0]!;
   let runIf = template.runIf;
   for (let i = 1; i < fetches.length; i++) {
