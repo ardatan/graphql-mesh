@@ -13,7 +13,7 @@
     "start-users": "ts-node-dev src/services/users/index.ts"
   },
   "dependencies": {
-    "@apollo/subgraph": "^2.17.1",
+    "@apollo/subgraph": "^2.17.2",
     "@graphql-tools/executor-http": "workspace:*",
     "@graphql-tools/stitch": "workspace:*",
     "@graphql-tools/stitching-directives": "workspace:*",
