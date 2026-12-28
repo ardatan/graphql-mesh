@@ -1006,6 +1006,20 @@ function collectMatchingOriginalSelections(
   }
 }
 
+/**
+ * True when a fragment that always applies to `typeName` selects `__typename`. Fragments lose
+ * their own `__typename`, so the selection set around them has to ask for it.
+ */
+function fragmentsSelectTypename(selections: readonly SelectionNode[], typeName: string): boolean {
+  return selections.some(
+    selection =>
+      selection.kind === Kind.INLINE_FRAGMENT &&
+      (selection.typeCondition == null || selection.typeCondition.name.value === typeName) &&
+      (filterTypenameFields(selection.selectionSet.selections).hasTypeNameField ||
+        fragmentsSelectTypename(selection.selectionSet.selections, typeName)),
+  );
+}
+
 function filterTypenameFields(selections: readonly SelectionNode[]): {
   hasTypeNameField: boolean;
   selections: SelectionNode[];
@@ -1441,7 +1455,11 @@ function filterSelectionSet(
         enter: (node, _key, _parent, _path) => {
           const parentType = typeInfo.getParentType();
           const { hasTypeNameField, selections } = filterTypenameFields(node.selections);
-          if (hasTypeNameField || (parentType != null && isAbstractType(parentType))) {
+          if (
+            hasTypeNameField ||
+            (parentType != null &&
+              (isAbstractType(parentType) || fragmentsSelectTypename(selections, parentType.name)))
+          ) {
             selections.unshift({
               kind: Kind.FIELD,
               name: {
@@ -1595,7 +1613,7 @@ function filterSelectionSet(
               }
             }
           }
-          // No need __typename in inline fragment
+          // The parent selection set has `__typename` when a fragment needs it
           const { selections } = filterTypenameFields(selection.selectionSet.selections);
           if (selections.length === 0) {
             return null;
