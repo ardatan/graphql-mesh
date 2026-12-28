@@ -12,6 +12,7 @@ import {
 } from 'graphql';
 import { collectFields, collectSubFields, getDefinedRootType } from '@graphql-tools/utils';
 import { getVariableValues } from './getCoercedVariableValues.js';
+import { fieldArgumentsEqual } from './prepareGatewayDocument.js';
 
 type FieldMap = Map<string, Array<FieldNode>>;
 type Patch = { fields: FieldMap; patches?: Patch[] };
@@ -21,37 +22,33 @@ type Patch = { fields: FieldMap; patches?: Patch[] };
  *
  * Delegated payloads are keyed by client response keys. A sibling such as
  * `title: kind` stores `kind` under `title`. A deferred `x: title` must not
- * treat that value as `Book.title`. Plain resolver data keyed by field name
- * is still readable when no sibling claimed `info.fieldName` as its response key.
+ * treat that value as `Book.title`. The same holds for the same field with
+ * other arguments, as in `label(n: 1)` beside a deferred `other: label(n: 2)`.
+ * Plain resolver data keyed by field name is still readable when no sibling
+ * claimed `info.fieldName` for a different field or for other arguments.
  */
 export function canReadParentFieldName(
   parent: { __typename?: unknown } | null | undefined,
   info: GraphQLResolveInfo,
 ): boolean {
-  const responseKey = info.fieldNodes[0]?.alias?.value ?? info.fieldName;
+  const fieldNode = info.fieldNodes[0];
+  const responseKey = fieldNode?.alias?.value ?? info.fieldName;
   if (responseKey === info.fieldName) {
     return true;
   }
-  return !parentFieldNameOwnedByOtherSelection(parent, info);
-}
-
-function parentFieldNameOwnedByOtherSelection(
-  parent: { __typename?: unknown } | null | undefined,
-  info: GraphQLResolveInfo,
-): boolean {
   // Partial resolve info, such as a direct defaultMergedResolver call, cannot
   // name the sibling selections. Keep the field-name fallback in that case.
   if (info.schema == null || info.operation == null) {
-    return false;
+    return true;
   }
   const collected = collectParentFields(parent, info);
   if (collected == null) {
-    return false;
-  }
-  if (responseKeyOwnedByOtherField(collected.fields, info.fieldName)) {
     return true;
   }
-  return patchesOwnFieldName(collected.patches, info.fieldName);
+  const current =
+    (collected.fields.get(responseKey) ?? findPatchedField(collected.patches, responseKey))?.[0] ??
+    fieldNode;
+  return !claimedByOtherSelection(collected, info.fieldName, current);
 }
 
 function collectParentFields(
@@ -165,22 +162,12 @@ function findPatchedField(patches: Patch[], responseKey: string): FieldNode[] | 
   return null;
 }
 
-function responseKeyOwnedByOtherField(fields: FieldMap, fieldName: string): boolean {
-  const nodes = fields.get(fieldName);
-  if (nodes == null) {
-    return false;
+function claimedByOtherSelection(patch: Patch, fieldName: string, current: FieldNode): boolean {
+  const nodes = patch.fields.get(fieldName);
+  if (nodes?.some(node => node.name.value !== fieldName || !fieldArgumentsEqual(node, current))) {
+    return true;
   }
-  return nodes.some(node => node.name.value !== fieldName);
-}
-
-function patchesOwnFieldName(patches: Patch[], fieldName: string): boolean {
-  for (const patch of patches) {
-    if (responseKeyOwnedByOtherField(patch.fields, fieldName)) {
-      return true;
-    }
-    if (patch.patches && patchesOwnFieldName(patch.patches, fieldName)) {
-      return true;
-    }
-  }
-  return false;
+  return (
+    patch.patches?.some(nested => claimedByOtherSelection(nested, fieldName, current)) ?? false
+  );
 }
