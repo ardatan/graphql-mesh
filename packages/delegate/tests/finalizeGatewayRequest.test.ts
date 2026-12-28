@@ -1,4 +1,4 @@
-import { buildSchema, parse, print } from 'graphql';
+import { buildSchema, Kind, parse, print, visit } from 'graphql';
 import { type DelegationContext } from '@graphql-tools/delegate';
 import { bookingSchema, propertySchema } from '@internal/testing/fixtures/schemas';
 import { finalizeGatewayRequest } from '../src/finalizeGatewayRequest.js';
@@ -156,6 +156,40 @@ describe('finalizeGatewayRequest', () => {
     expect(print(document)).toBe(
       print(parse(`{ customerById(id: "c1") { __typename ${withoutTypename} } }`)),
     );
+  });
+
+  test('should not read nested fragments more often when they are deeper', () => {
+    const readsAtDepth = (depth: number) => {
+      const document = parse(
+        `{ customerById(id: "c1") { ${'... { '.repeat(depth)}id${' }'.repeat(depth)} } }`,
+      );
+      let reads = 0;
+      visit(document, {
+        SelectionSet: {
+          leave(node) {
+            const { selections } = node;
+            if (selections[0]!.kind === Kind.FIELD && selections[0]!.name.value === 'id') {
+              Object.defineProperty(node, 'selections', {
+                enumerable: true,
+                get() {
+                  reads++;
+                  return selections;
+                },
+              });
+            }
+          },
+        },
+      });
+      finalizeGatewayRequest(
+        { document },
+        { targetSchema: bookingSchema } as DelegationContext,
+        () => {},
+      );
+      return reads;
+    };
+    const reads = readsAtDepth(5);
+    expect(reads).toBeGreaterThan(0);
+    expect(readsAtDepth(50)).toBe(reads);
   });
 
   describe('Spreading on unions', () => {

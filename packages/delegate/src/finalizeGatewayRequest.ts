@@ -932,14 +932,34 @@ function collectMatchingOriginalSelections(
  * True when a fragment that always applies to `typeName` selects `__typename`. Fragments lose
  * their own `__typename`, so the selection set around them has to ask for it.
  */
-function fragmentsSelectTypename(selections: readonly SelectionNode[], typeName: string): boolean {
-  return selections.some(
-    selection =>
-      selection.kind === Kind.INLINE_FRAGMENT &&
-      (selection.typeCondition == null || selection.typeCondition.name.value === typeName) &&
-      (filterTypenameFields(selection.selectionSet.selections).hasTypeNameField ||
-        fragmentsSelectTypename(selection.selectionSet.selections, typeName)),
-  );
+function fragmentsSelectTypename(
+  selections: readonly SelectionNode[],
+  typeName: string,
+  /** Results by type and fragment, so that each level does not read all levels below it again. */
+  known: Map<string, Map<SelectionSetNode, boolean>>,
+): boolean {
+  return selections.some(selection => {
+    if (
+      selection.kind !== Kind.INLINE_FRAGMENT ||
+      (selection.typeCondition != null && selection.typeCondition.name.value !== typeName)
+    ) {
+      return false;
+    }
+    let knownForType = known.get(typeName);
+    if (knownForType == null) {
+      knownForType = new Map();
+      known.set(typeName, knownForType);
+    }
+    const { selectionSet } = selection;
+    let selectsTypename = knownForType.get(selectionSet);
+    if (selectsTypename == null) {
+      selectsTypename =
+        selectionSet.selections.some(isTypeNameField) ||
+        fragmentsSelectTypename(selectionSet.selections, typeName, known);
+      knownForType.set(selectionSet, selectsTypename);
+    }
+    return selectsTypename;
+  });
 }
 
 function filterTypenameFields(selections: readonly SelectionNode[]): {
@@ -1112,6 +1132,7 @@ function filterSelectionSet(
   delegationContext: DelegationContext<any>,
   fragmentDefinitions?: ReadonlyArray<FragmentDefinitionNode>,
 ) {
+  const typenameInFragments = new Map<string, Map<SelectionSetNode, boolean>>();
   // Deferred inline fragments are rewritten on leave. Their child fields that
   // are absent from this subschema are stripped during the field enter visit,
   // so we snapshot @requires / key dependencies on enter (from the original
@@ -1380,7 +1401,8 @@ function filterSelectionSet(
           if (
             hasTypeNameField ||
             (parentType != null &&
-              (isAbstractType(parentType) || fragmentsSelectTypename(selections, parentType.name)))
+              (isAbstractType(parentType) ||
+                fragmentsSelectTypename(selections, parentType.name, typenameInFragments)))
           ) {
             selections.unshift({
               kind: Kind.FIELD,
