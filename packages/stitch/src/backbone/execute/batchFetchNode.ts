@@ -32,6 +32,7 @@ import { awaitMaybePromises, getSubschemaExecutor } from './executors.js';
 import { executeFetchNode } from './fetchNode.js';
 import { compileFlattenCollector } from './flattenProgram.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
+import { parentsWithKeys } from './parentsWithKeys.js';
 import { executeResolveToBatchFetch } from './resolveTo/batch/index.js';
 import { readRuntimeTypename } from './runtimeTypename.js';
 import {
@@ -446,6 +447,7 @@ export function executeBatchFetchNode(
             ),
         );
       }
+      parents = parentsWithKeys(ctx, node.subschema, a, parents);
       const aliasIndex = node.aliases.findIndex(alias => alias.alias === a.alias);
       if (!parents.length) {
         prepared.push({
@@ -499,10 +501,10 @@ export function executeBatchFetchNode(
       });
     }
 
+    if (canRawBatch && !allKeys.length) {
+      return;
+    }
     if (canRawBatch && mergeEntry) {
-      if (!allKeys.length) {
-        return;
-      }
       const fieldName = mergeEntry.fieldName;
       const batch = prepareBatchRequest(node, mergeEntry, allKeys, prepared);
       const variables = bindMergeNodeVariables(

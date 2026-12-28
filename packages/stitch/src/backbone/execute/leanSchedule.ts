@@ -83,6 +83,7 @@ import {
 } from './fetchNode.js';
 import { executeIslandNode as executeIslandNodeImport } from './islandNode.js';
 import { leanStampRootValue as leanStampRootValueImport } from './leanWire.js';
+import { parentsWithKeys } from './parentsWithKeys.js';
 import { prefetchPlanFor as prefetchPlanForImport } from './prefetchSchedule.js';
 import {
   copyRuntimeTypenameMeta as copyRuntimeTypenameMetaImport,
@@ -762,7 +763,7 @@ function runEntityFetch(
   // Fuse collect + reuseFrom filter (one pass).
   const collected = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
   const emptySelection = node.selectionSet as SelectionSetNode;
-  const parents: Array<Record<string, any>> = [];
+  let parents: Array<Record<string, any>> = [];
   for (const p of collected) {
     if (
       !tryReuseEntityIntoParent(
@@ -779,6 +780,7 @@ function runEntityFetch(
       parents.push(p);
     }
   }
+  parents = parentsWithKeys(ctx, node.subschema, node, parents);
   if (!parents.length) return;
 
   const entry = getBatchedMergeEntry(node.subschema, node.entityTypeName);
@@ -980,6 +982,7 @@ function runBatchFetch(
     alias: (typeof node.aliases)[number];
   }> = [];
   let mergeEntry: ReturnType<typeof getBatchedMergeEntry> = null;
+  let missingEntry = false;
 
   for (const a of node.aliases) {
     let parents = collectAtPaths(ctx.data, a.flattenPaths, a.entityTypeName, ctx);
@@ -996,8 +999,10 @@ function runBatchFetch(
           node.reuseFrom,
         ),
     );
+    parents = parentsWithKeys(ctx, node.subschema, a, parents);
     const entry = getBatchedMergeEntry(node.subschema, a.entityTypeName);
     if (!entry || !parents.length) {
+      missingEntry ||= !entry && parents.length > 0;
       prepared.push({
         parents: [],
         pathMap: null,
@@ -1049,7 +1054,7 @@ function runBatchFetch(
   }
 
   if (!mergeEntry || !allKeys.length) {
-    if (!mergeEntry) {
+    if (!mergeEntry && missingEntry) {
       return executeBatchFetchNode(node, ctx);
     }
     return;

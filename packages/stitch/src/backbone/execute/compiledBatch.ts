@@ -30,6 +30,7 @@ import {
 import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
+import { parentsWithKeys } from './parentsWithKeys.js';
 import {
   entityResultForParent as entityResultForParentImport,
   trackSharedResults as trackSharedResultsImport,
@@ -152,6 +153,7 @@ export function executeCompiledBatchFetch(
           ),
       );
     }
+    parents = parentsWithKeys(ctx, nodeSubschema, a, parents);
     if (!parents.length) {
       prepared.push({
         aliasIndex: i,

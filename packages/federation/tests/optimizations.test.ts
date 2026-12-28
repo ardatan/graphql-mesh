@@ -3,7 +3,7 @@ import { kebabCase } from 'lodash';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import { buildQueryPlan } from '@graphql-tools/stitch';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '@graphql-tools/stitch';
 import type { ExecutionRequest, Executor } from '@graphql-tools/utils';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { getServiceInputs, getSupergraph } from './fixtures/gateway/supergraph';
@@ -2313,12 +2313,13 @@ describe('entity fetches to one subgraph that wait for different fetches', () =>
         type User @key(fields: "id") {
           id: ID!
           employer: Company
+          formerEmployer: Company
         }
         type Company @key(fields: "id") {
           id: ID!
         }
       `,
-      { User: { employer: () => ({ id: 'c1' }) } },
+      { User: { employer: () => ({ id: 'c1' }), formerEmployer: () => null } },
     ),
     catalog: subgraph(
       /* GraphQL */ `
@@ -2356,6 +2357,12 @@ describe('entity fetches to one subgraph that wait for different fetches', () =>
       `,
       {
         Book: {
+          __resolveReference(book: { id?: string }) {
+            if (!book.id) {
+              throw new Error('Book without an id');
+            }
+            return book;
+          },
           stock: ({ id }: { id: string }) => Number(id.slice(1)) * 10,
           shelf: ({ isbn }: { isbn: string }) => `shelf of ${isbn}`,
         },
@@ -2364,13 +2371,21 @@ describe('entity fetches to one subgraph that wait for different fetches', () =>
     ),
   };
 
-  async function run(query: string, variableValues?: Record<string, any>) {
+  const executeWith = (schema: GraphQLSchema) =>
+    (({ document, variables: variableValues }) =>
+      normalizedExecutor({ schema, document, variableValues })) as Executor;
+
+  async function run(
+    query: string,
+    variables?: Record<string, any>,
+    executorFor: (schema: GraphQLSchema) => Executor = executeWith,
+  ) {
     const requests: string[] = [];
     const schema = await getStitchedSchemaFromLocalSchemas({
       localSchemas,
       onSubgraphExecute: name => requests.push(name),
     });
-    const result = await normalizedExecutor({ schema, document: parse(query), variableValues });
+    const result = await executorFor(schema)({ document: parse(query), variables });
     return { result, requests };
   }
 
@@ -2460,4 +2475,72 @@ describe('entity fetches to one subgraph that wait for different fetches', () =>
       expect(requests).toHaveLength(requestCount);
     },
   );
+
+  it.each([
+    ['execute', executeWith],
+    ['getBackboneExecutorBySchema', getBackboneExecutorBySchema],
+  ])('leaves out an entity without a key (%s)', async (_name, executorFor) => {
+    const query = /* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        me {
+          employer {
+            warehouse
+          }
+          reviews {
+            book {
+              __typename
+              ... on Book @include(if: $a) {
+                id
+                stock @include(if: $b)
+              }
+            }
+          }
+        }
+      }
+    `;
+    const { result, requests } = await run(query, { a: false, b: true }, executorFor);
+    expect(result).toEqual({
+      data: {
+        me: {
+          employer: { warehouse: 'warehouse of c1' },
+          reviews: [{ book: { __typename: 'Book' } }, { book: { __typename: 'Book' } }],
+        },
+      },
+    });
+    expect(requests).toEqual(['social', 'accounts', 'stock']);
+  });
+
+  it.each([
+    ['execute', executeWith],
+    ['getBackboneExecutorBySchema', getBackboneExecutorBySchema],
+  ])('sends nothing when no entity has a key (%s)', async (_name, executorFor) => {
+    const query = /* GraphQL */ `
+      query ($a: Boolean!, $b: Boolean!) {
+        me {
+          formerEmployer {
+            warehouse
+          }
+          reviews {
+            book {
+              __typename
+              ... on Book @include(if: $a) {
+                id
+                stock @include(if: $b)
+              }
+            }
+          }
+        }
+      }
+    `;
+    const { result, requests } = await run(query, { a: false, b: true }, executorFor);
+    expect(result).toEqual({
+      data: {
+        me: {
+          formerEmployer: null,
+          reviews: [{ book: { __typename: 'Book' } }, { book: { __typename: 'Book' } }],
+        },
+      },
+    });
+    expect(requests).toEqual(['social', 'accounts']);
+  });
 });
