@@ -89,6 +89,12 @@ export function getBatchedMergeEntry(
   return entry;
 }
 
+/** True when the entry points of a type use different merge fields. */
+export function hasSeveralMergeFields(subschema: Subschema, typeName: string): boolean {
+  const entryPoints = subschema.merge?.[typeName]?.entryPoints;
+  return entryPoints?.some(entry => entry.fieldName !== entryPoints[0]!.fieldName) === true;
+}
+
 function resolveBatchedMergeEntry(
   subschema: Subschema,
   typeName: string,

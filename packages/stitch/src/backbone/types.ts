@@ -83,6 +83,15 @@ export interface StitchBatchAlias {
    * node-level `completesIds` by alias index).
    */
   completesIds?: string[];
+  /**
+   * Request for this alias alone. Set when the aliases do not share one merge
+   * field and argument, so the BatchFetch has no combined document.
+   */
+  document?: DocumentNode;
+  /** Client variable names used by {@link document}. */
+  variableNames?: readonly string[];
+  /** Variable name for the merge field argument in {@link document}. */
+  mergeVariableName?: string;
 }
 
 /**
@@ -528,6 +537,12 @@ export type PlanDraftNode =
        * May differ from the GraphQL argument name on collision.
        */
       mergeVariableName?: string;
+      /**
+       * Without a combined {@link document}, the documents of the aliases can
+       * still go out as one operation. False when a merge field is non-null,
+       * because its failure would clear the data of the other aliases.
+       */
+      joinAliasDocuments?: boolean;
       /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];
