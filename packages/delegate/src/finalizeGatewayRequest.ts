@@ -187,17 +187,17 @@ function finalizeGatewayDocument<TContext>(
     // restrict the `@provides` injection below to only the fields the client
     // actually requested. Without this, every field listed in `@provides` would
     // be sent to the providing subgraph even when the client never asked for it.
-    const {
-      selectionSetsByPath: originalFieldSelectionSetsByPath,
-      fragments: originalFragmentsByName,
-    } = collectFieldSelectionSetsByPath(originalDocument);
+    const { selectionsByPath: originalFieldSelectionsByPath, fragments: originalFragmentsByName } =
+      collectFieldSelectionsByPath(originalDocument);
     const typeInfo = getTypeInfo(targetSchema);
     const pathStack: string[] = [];
     // Per-selection-set sibling counters used to disambiguate untyped or
     // repeated inline fragments (e.g. `... { ... }` siblings) so that path
     // keys built during the visit match the keys produced by
-    // `collectFieldSelectionSetsByPath` exactly.
+    // `collectFieldSelectionsByPath` exactly.
     const inlineFragmentCounterStack: Array<Map<string, number>> = [];
+    const conditionsStack: Conditions[] = [NO_CONDITIONS];
+    const injectOnce = createProvidedSelectionsPicker(newDocument);
     newDocument = visit(
       newDocument,
       visitWithTypeInfo(typeInfo, {
@@ -236,14 +236,19 @@ function finalizeGatewayDocument<TContext>(
                 inlineFragmentCounterStack[inlineFragmentCounterStack.length - 1],
               ),
             );
+            conditionsStack.push(addConditions(conditionsStack[conditionsStack.length - 1]!, node));
           },
           leave() {
             pathStack.pop();
+            conditionsStack.pop();
           },
         },
         [Kind.FIELD]: {
           enter(fieldNode) {
             pathStack.push(fieldNode.alias?.value ?? fieldNode.name.value);
+            conditionsStack.push(
+              addConditions(conditionsStack[conditionsStack.length - 1]!, fieldNode),
+            );
           },
           leave(fieldNode) {
             try {
@@ -260,14 +265,19 @@ function finalizeGatewayDocument<TContext>(
               if (!providedSelection) {
                 return undefined;
               }
-              const originalSelectionSet = lookupOriginalSelectionSet(
+              const originalSelections = lookupOriginalSelections(
                 pathStack,
                 fieldNode,
-                originalFieldSelectionSetsByPath,
+                originalFieldSelectionsByPath,
               );
               const requestedProvidedSelections = intersectProvidedSelections(
                 providedSelection.selections,
-                originalSelectionSet,
+                originalSelections &&
+                  injectOnce(
+                    pathStack.join('>'),
+                    conditionsStack[conditionsStack.length - 1]!,
+                    originalSelections,
+                  ),
                 originalFragmentsByName,
               );
               if (!requestedProvidedSelections.length) {
@@ -292,6 +302,7 @@ function finalizeGatewayDocument<TContext>(
               };
             } finally {
               pathStack.pop();
+              conditionsStack.pop();
             }
           },
         },
@@ -547,12 +558,12 @@ function isTypeNameField(selection: SelectionNode): boolean {
   return selection.kind === Kind.FIELD && !selection.alias && selection.name.value === '__typename';
 }
 
-function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
-  selectionSetsByPath: Map<string, SelectionSetNode>;
+function collectFieldSelectionsByPathImpl(document: DocumentNode): {
+  selectionsByPath: Map<string, FieldSelections>;
   fragments: Map<string, FragmentDefinitionNode>;
 } {
-  const selectionSetsByPath = new Map<string, SelectionSetNode>();
-  const selectionSetsByNamePath = new Map<string, SelectionSetNode>();
+  const selectionsByPath = new Map<string, FieldSelections>();
+  const selectionsByNamePath = new Map<string, FieldSelections>();
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const def of document.definitions) {
     if (def.kind === Kind.FRAGMENT_DEFINITION) {
@@ -560,9 +571,7 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
     }
   }
   const pathStack: string[] = [];
-  const occurrencesByPath = new Map<string, FieldOccurrence[]>();
-  // `@skip` / `@include` in force at each field and inline fragment being visited.
-  const conditionsStack: (readonly DirectiveNode[])[] = [[]];
+  const conditionsStack: Conditions[] = [NO_CONDITIONS];
   // Per-selection-set sibling counters used to disambiguate untyped or repeated
   // inline fragments (e.g. `... { a } ... { b }`) so each sibling produces a
   // unique path key.
@@ -613,15 +622,21 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
         conditionsStack.push(addConditions(conditionsStack[conditionsStack.length - 1]!, node));
         if (node.selectionSet) {
           const path = pathStack.join('>');
-          const occurrence = {
-            selectionSet: node.selectionSet,
-            conditions: conditionsStack[conditionsStack.length - 1]!,
-          };
-          const occurrences = occurrencesByPath.get(path);
-          if (occurrences) {
-            occurrences.push(occurrence);
+          const conditions = conditionsStack[conditionsStack.length - 1]!;
+          let fieldSelections = selectionsByPath.get(path);
+          if (!fieldSelections) {
+            fieldSelections = new Map();
+            selectionsByPath.set(path, fieldSelections);
+          }
+          const key = conditionsKey(conditions);
+          const sameConditions = fieldSelections.get(key);
+          if (sameConditions) {
+            sameConditions.selections.push(...node.selectionSet.selections);
           } else {
-            occurrencesByPath.set(path, [occurrence]);
+            fieldSelections.set(key, {
+              conditions,
+              selections: [...node.selectionSet.selections],
+            });
           }
           if (node.alias) {
             // Also index the selection set by the response key built from the
@@ -629,8 +644,11 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
             // nullable alias handling) inject synthetic aliases that the
             // visit-time path stack would fail to find otherwise.
             const namePath = [...pathStack.slice(0, -1), node.name.value].join('>');
-            if (!selectionSetsByNamePath.has(namePath)) {
-              selectionSetsByNamePath.set(namePath, node.selectionSet);
+            if (!selectionsByNamePath.has(namePath)) {
+              selectionsByNamePath.set(
+                namePath,
+                new Map([[key, { conditions, selections: node.selectionSet.selections.slice() }]]),
+              );
             }
           }
         }
@@ -641,64 +659,112 @@ function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
       },
     },
   });
-  for (const [path, occurrences] of occurrencesByPath) {
-    selectionSetsByPath.set(path, mergeFieldOccurrences(occurrences));
-  }
-  for (const [namePath, selectionSet] of selectionSetsByNamePath) {
-    if (!selectionSetsByPath.has(namePath)) {
-      selectionSetsByPath.set(namePath, selectionSet);
+  for (const [namePath, fieldSelections] of selectionsByNamePath) {
+    if (!selectionsByPath.has(namePath)) {
+      selectionsByPath.set(namePath, fieldSelections);
     }
   }
-  return { selectionSetsByPath, fragments };
-}
-
-interface FieldOccurrence {
-  selectionSet: SelectionSetNode;
-  /** `@skip` / `@include` on the field and everything around it. */
-  conditions: readonly DirectiveNode[];
-}
-
-function addConditions(
-  outer: readonly DirectiveNode[],
-  node: { readonly directives?: readonly DirectiveNode[] | undefined },
-): readonly DirectiveNode[] {
-  const own = node.directives?.filter(
-    ({ name }) => name.value === 'skip' || name.value === 'include',
-  );
-  return own?.length ? [...outer, ...own] : outer;
+  return { selectionsByPath, fragments };
 }
 
 /**
- * GraphQL merges a field that is selected more than once, so keep the selections
- * of every occurrence, each under the conditions that only it has.
+ * The `@skip`, `@include` and `@defer` in force at a selection, by their printed
+ * form, because equal directives of two selections are different nodes.
  */
-function mergeFieldOccurrences(occurrences: readonly FieldOccurrence[]): SelectionSetNode {
-  if (occurrences.length === 1) {
-    return occurrences[0]!.selectionSet;
+type Conditions = ReadonlyMap<string, DirectiveNode>;
+
+const NO_CONDITIONS: Conditions = new Map();
+
+/**
+ * The selections of one field. GraphQL merges a field that is selected more than
+ * once, so there is one entry for each different set of conditions.
+ */
+type FieldSelections = Map<string, { conditions: Conditions; selections: SelectionNode[] }>;
+
+function addConditions(
+  outer: Conditions,
+  node: { readonly directives?: readonly DirectiveNode[] | undefined },
+): Conditions {
+  let conditions: Map<string, DirectiveNode> | undefined;
+  for (const directive of node.directives ?? []) {
+    const name = directive.name.value;
+    if (name === 'skip' || name === 'include' || name === 'defer') {
+      conditions ??= new Map(outer);
+      conditions.set(print(directive), directive);
+    }
   }
-  return {
-    kind: Kind.SELECTION_SET,
-    selections: occurrences.flatMap(
-      ({ selectionSet, conditions }) =>
-        conditions
-          .filter(condition => !occurrences.every(other => other.conditions.includes(condition)))
-          // One fragment for each, because a directive cannot be repeated on the same one.
-          .reduceRight<SelectionSetNode>(
-            (inner, condition) => ({
-              kind: Kind.SELECTION_SET,
-              selections: [
-                { kind: Kind.INLINE_FRAGMENT, directives: [condition], selectionSet: inner },
-              ],
-            }),
-            selectionSet,
-          ).selections,
-    ),
+  return conditions ?? outer;
+}
+
+function conditionsKey(conditions: Conditions): string {
+  return conditions.size ? [...conditions.keys()].sort().join(' ') : '';
+}
+
+/**
+ * Picks which of the original selections of a field go into one of its nodes in
+ * `document`. Copying all of them into every node would make the request grow
+ * with the square of how often the field is selected.
+ */
+function createProvidedSelectionsPicker(document: DocumentNode) {
+  const seen = new Set<string>();
+  let remaining: Map<string, FieldSelections> | undefined;
+  return (
+    path: string,
+    conditions: Conditions,
+    original: FieldSelections,
+  ): SelectionSetNode | undefined => {
+    const key = conditionsKey(conditions);
+    const seenKey = `${path} ${key}`;
+    if (seen.has(seenKey)) {
+      return undefined;
+    }
+    seen.add(seenKey);
+    const selections: SelectionNode[] = [...(original.get(key)?.selections ?? [])];
+    if (original.size > 1 || !original.has(key)) {
+      remaining ??= collectFieldSelectionsByPathImpl(document).selectionsByPath;
+      const nodes = remaining.get(path);
+      // Included whenever this node is, so it can take what has no node of its own.
+      const hasWiderNode = [...(nodes?.values() ?? [])].some(
+        other =>
+          other.conditions.size < conditions.size &&
+          [...other.conditions.keys()].every(condition => conditions.has(condition)),
+      );
+      if (!hasWiderNode) {
+        for (const [otherKey, other] of original) {
+          if (otherKey !== key && !nodes?.has(otherKey)) {
+            selections.push(...withConditions(other.selections, other.conditions, conditions));
+          }
+        }
+      }
+    }
+    return { kind: Kind.SELECTION_SET, selections };
   };
+}
+
+/** Put `selections` under the `@skip` and `@include` that `outer` does not have. */
+function withConditions(
+  selections: readonly SelectionNode[],
+  conditions: Conditions,
+  outer: Conditions,
+): readonly SelectionNode[] {
+  // One fragment for each, because a directive cannot be repeated on the same one.
+  return [...conditions]
+    .filter(([key, directive]) => directive.name.value !== 'defer' && !outer.has(key))
+    .reduceRight<readonly SelectionNode[]>(
+      (inner, [, directive]) => [
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          directives: [directive],
+          selectionSet: { kind: Kind.SELECTION_SET, selections: inner },
+        },
+      ],
+      selections,
+    );
 }
 
 // Memoized so the original document is only walked once across the lifetime of
 // a request even if multiple subschemas ask for the same lookup map.
-const collectFieldSelectionSetsByPath = memoize1(collectFieldSelectionSetsByPathImpl);
+const collectFieldSelectionsByPath = memoize1(collectFieldSelectionsByPathImpl);
 
 function nextInlineFragmentPathSegment(
   node: { typeCondition?: { name: { value: string } } | undefined | null },
@@ -767,13 +833,13 @@ function normalizeProvidesPath(path: string): string {
   return path.replace(/inline:([^:>]+):\d+/g, 'inline:$1');
 }
 
-function lookupOriginalSelectionSet(
+function lookupOriginalSelections(
   pathStack: string[],
   fieldNode: { name: { value: string }; alias?: { value: string } | undefined },
-  selectionSetsByPath: Map<string, SelectionSetNode>,
-): SelectionSetNode | undefined {
+  selectionsByPath: Map<string, FieldSelections>,
+): FieldSelections | undefined {
   const key = pathStack.join('>');
-  const exact = selectionSetsByPath.get(key);
+  const exact = selectionsByPath.get(key);
   if (exact) {
     return exact;
   }
@@ -783,7 +849,7 @@ function lookupOriginalSelectionSet(
   // the field's name so we can recover them here.
   if (fieldNode.alias) {
     const fallback = [...pathStack.slice(0, -1), fieldNode.name.value].join('>');
-    const byName = selectionSetsByPath.get(fallback);
+    const byName = selectionsByPath.get(fallback);
     if (byName) {
       return byName;
     }
@@ -795,15 +861,15 @@ function lookupOriginalSelectionSet(
   // match so we do not inject fields from an excluded fragment.
   const normalized = normalizeProvidesPath(key);
   if (normalized !== key) {
-    let match: SelectionSetNode | undefined;
-    for (const [path, ss] of selectionSetsByPath) {
+    let match: FieldSelections | undefined;
+    for (const [path, selections] of selectionsByPath) {
       if (normalizeProvidesPath(path) !== normalized) {
         continue;
       }
-      if (match !== undefined && match !== ss) {
+      if (match !== undefined && match !== selections) {
         return undefined;
       }
-      match = ss;
+      match = selections;
     }
     return match;
   }
