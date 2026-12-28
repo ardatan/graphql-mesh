@@ -6,10 +6,19 @@ import {
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
-import { fieldResponseKey } from '../optimize/fetchKeys.js';
-import { isSkipOrIncludeDirective } from './mergeFieldsOccupancy.js';
-import { wrapFieldWithSkipIncludeGates } from './mergeKeyInject.js';
-import { skipIncludeGateKey, stampSkipIncludeOntoFields } from './skipIncludeStamp.js';
+import { fieldResponseKey } from '../../optimize/fetchKeys.js';
+import { anyGate } from '../dependencyRemaps/gates.js';
+import { isSkipOrIncludeDirective } from '../mergeFieldsOccupancy.js';
+import { wrapFieldWithSkipIncludeGates } from '../mergeKeyInject.js';
+import { skipIncludeGateKey, stampSkipIncludeOntoFields } from '../skipIncludeStamp.js';
+import {
+  childInputNeeds,
+  gateOf,
+  inputNeedOf,
+  leavesOutInput,
+  type InputNeeds,
+  type InputReader,
+} from './inputs.js';
 
 type Fragments = Record<string, FragmentDefinitionNode>;
 
@@ -45,7 +54,10 @@ function collectOccurrences(
   typeCondition?: string,
 ) {
   for (const selection of selections) {
-    const gates = [...parentGates, ...gatesOf(selection.directives)];
+    const gates = gatesOf([...parentGates, ...(selection.directives ?? [])]).filter(
+      (gate, i, all) =>
+        all.findIndex(other => skipIncludeGateKey(other) === skipIncludeGateKey(gate)) === i,
+    );
     if (selection.kind === Kind.FIELD) {
       const key = fieldResponseKey(selection);
       const list = occurrences.get(key) ?? [];
@@ -71,12 +83,16 @@ function restoreSelectionSet(
   selectionSet: SelectionSetNode,
   originals: readonly SelectionNode[],
   fragments: Fragments,
+  reader: InputReader,
+  typeName: string | undefined,
+  inherited?: InputNeeds,
 ): SelectionSetNode {
   if (!hasGates(originals, fragments)) {
     return selectionSet;
   }
   const occurrences = new Map<string, Occurrence[]>();
   collectOccurrences(originals, fragments, occurrences);
+  let needs: InputNeeds | undefined;
   const restore = (set: SelectionSetNode, typeCondition?: string): SelectionSetNode => {
     const selections: SelectionNode[] = [];
     for (const selection of set.selections) {
@@ -100,8 +116,22 @@ function restoreSelectionSet(
         selections.push(selection);
         continue;
       }
-      const sameType = typeCondition ? found.filter(o => o.typeCondition === typeCondition) : [];
-      const matching = sameType.length ? sameType : found;
+      const applicable = typeCondition
+        ? found.filter(
+            o => o.typeCondition == null || reader.overlaps(o.typeCondition, typeCondition),
+          )
+        : [];
+      const matching = applicable.length ? applicable : found;
+      needs ??= reader.needsOf(
+        typeName,
+        [...occurrences.values()].flat().map(o => ({
+          field: o.field,
+          gate: gateOf(o.gates),
+          typeCondition: o.typeCondition,
+        })),
+        inherited,
+      );
+      const need = inputNeedOf(needs, selection);
       const field: FieldNode = selection.selectionSet
         ? {
             ...selection,
@@ -109,11 +139,21 @@ function restoreSelectionSet(
               selection.selectionSet,
               matching.flatMap(o => o.field.selectionSet?.selections ?? []),
               fragments,
+              reader,
+              reader.childTypeOf(
+                typeCondition ?? matching[0]!.typeCondition ?? typeName,
+                selection.name.value,
+              ),
+              childInputNeeds(need),
             ),
           }
         : selection;
       const distinct = new Map(matching.map(o => [gateKey(o.gates), o.gates]));
-      if (distinct.has('')) {
+      if (
+        distinct.has('') ||
+        (need != null &&
+          leavesOutInput(need, anyGate([...distinct.values()].map(gates => gateOf(gates)))))
+      ) {
         selections.push(field);
       } else if (distinct.size === 1) {
         selections.push(stampSkipIncludeOntoFields([field], matching[0]!.gates)[0]!);
@@ -132,16 +172,18 @@ function restoreSelectionSet(
 
 /**
  * Put back the `@skip` and `@include` conditions of the client selection below
- * fields that were planned without them.
+ * fields that were planned without them. A field that another field reads as its
+ * `@requires` input under other conditions stays without one.
  */
 export function restoreNestedSkipInclude(
   fields: FieldNode[],
   originals: readonly FieldNode[],
   fragments: Fragments,
-  inputsOf?: (fieldName: string) => readonly FieldNode[] | undefined,
+  reader: InputReader,
+  typeName: string,
 ): FieldNode[] {
   let restored: FieldNode[] | undefined;
-  let inputs: Set<string> | undefined;
+  let needs: InputNeeds | undefined;
   fields.forEach((field, i) => {
     if (!field.selectionSet) {
       return;
@@ -150,15 +192,22 @@ export function restoreNestedSkipInclude(
     const nested = originals
       .filter(o => fieldResponseKey(o) === key && o.name.value === field.name.value)
       .flatMap(o => o.selectionSet?.selections ?? []);
-    const selectionSet = restoreSelectionSet(field.selectionSet, nested, fragments);
+    if (!hasGates(nested, fragments)) {
+      return;
+    }
+    needs ??= reader.needsOf(
+      typeName,
+      originals.map(o => ({ field: o, gate: gateOf(o.directives) })),
+    );
+    const selectionSet = restoreSelectionSet(
+      field.selectionSet,
+      nested,
+      fragments,
+      reader,
+      reader.childTypeOf(typeName, field.name.value),
+      childInputNeeds(inputNeedOf(needs, field)),
+    );
     if (selectionSet !== field.selectionSet) {
-      inputs ??= new Set(
-        originals.flatMap(o => inputsOf?.(o.name.value)?.map(input => input.name.value) ?? []),
-      );
-      // Another field reads this one as its `@requires` input.
-      if (inputs.has(field.name.value)) {
-        return;
-      }
       restored ??= [...fields];
       restored[i] = { ...field, selectionSet };
     }

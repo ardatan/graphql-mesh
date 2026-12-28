@@ -23,13 +23,14 @@ import { nestedPlanners } from '../nestedPlanners.js';
 import { fieldFetchableOnSubschema, getProvidedFieldNames } from '../providesAndAvailability.js';
 import { planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
-import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
-import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
-import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
+import { inputReader, withoutGatesOnInputs } from '../selection/fieldGates/inputs.js';
 import {
   restampAlternativeSkipInclude,
   restoreNestedSkipInclude,
-} from '../selection/nestedGates.js';
+} from '../selection/fieldGates/nested.js';
+import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
+import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
+import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { stripSkipIncludeDeep } from '../selection/skipIncludeDeep.js';
@@ -125,6 +126,8 @@ export function planMergedTypeFollowUps(
     overrideInfo,
   );
   const stages: PlanDraftNode[] = [];
+  const inputs = inputReader(planCtx);
+  const gatedFields = withoutGatesOnInputs(inputs, typeName, fieldNodes);
   for (const delegationMap of delegationMaps) {
     const parallel: PlanDraftNode[] = [];
     for (const [targetSubschema, selectionSet] of delegationMap) {
@@ -141,7 +144,7 @@ export function planMergedTypeFollowUps(
       // collectSubFields may evaluate @include/@skip and return fields without
       // those directives — re-stamp from the originals so `$a` vs `$b` absorb
       // keys stay distinct after DPB.
-      const restamped = restampSkipIncludeFromOriginals(shallowed, fieldNodes);
+      const restamped = restampSkipIncludeFromOriginals(shallowed, gatedFields);
       const entitySelectionSet = withEntityTypename(restamped);
       const mergeFields = targetSubschema.merge?.[typeName]?.fields;
       const entityType = schema.getType(typeName);
@@ -151,7 +154,7 @@ export function planMergedTypeFollowUps(
         entityTypeName: typeName,
         selectionSet:
           mergeFields && isObjectType(entityType)
-            ? restampAlternativeSkipInclude(entitySelectionSet, fieldNodes, fieldName => {
+            ? restampAlternativeSkipInclude(entitySelectionSet, gatedFields, fieldName => {
                 const mergeField = mergeFields[fieldName];
                 return (
                   (mergeField?.computed === true || mergeField?.selectionSet != null) &&
@@ -162,7 +165,7 @@ export function planMergedTypeFollowUps(
         flattenPaths: [flattenPath],
         // Multi-gate restamp leaves fields ungated — OR originals onto runIf
         // so both-false skips the foreign resolver (not only projection).
-        runIf: runIfForRestampedForeignFetch(entitySelectionSet, fieldNodes),
+        runIf: runIfForRestampedForeignFetch(entitySelectionSet, gatedFields),
       });
     }
     if (parallel.length === 1) {
@@ -537,7 +540,8 @@ export function planMergedTypeFollowUps(
           flattenToFieldNodes(selectionSet.selections, fragments),
           fieldNodes,
           fragments,
-          fieldName => planFieldNodesByField(planCtx)?.[typeName]?.[fieldName],
+          inputs,
+          typeName,
         ),
         target,
       );
@@ -586,7 +590,7 @@ export function planMergedTypeFollowUps(
       list.push(fieldNode);
     }
     const leftoverSelectionSet = (fields: FieldNode[]) =>
-      withEntityTypename(restampSkipIncludeFromOriginals(selectionSetOf(fields), fieldNodes));
+      withEntityTypename(restampSkipIncludeFromOriginals(selectionSetOf(fields), gatedFields));
     // Order leftovers by @requires edges among themselves (byNovice before
     // byExpert in requires-circular). Independent leftovers stay Parallel.
     const leftoverEntries = [...leftoverByTarget.entries()];

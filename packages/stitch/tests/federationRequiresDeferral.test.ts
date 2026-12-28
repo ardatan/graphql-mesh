@@ -700,6 +700,78 @@ describe('entity lists of merged fetches', () => {
     });
   });
 
+  it.each([
+    { input: 'isbn @include(if: $a)', field: 'strict', condition: '@include(if: $b)' },
+    { input: 'isbn @include(if: $a)', field: 'loose', condition: '' },
+    { input: '... @include(if: $a) { isbn }', field: 'strict', condition: '@include(if: $b)' },
+    { input: 'isbn @include(if: $a) isbn @skip(if: $b)', field: 'loose', condition: '' },
+  ])('loads the input of $field despite `$input`', async ({ input, field, condition }) => {
+    const document = parse(
+      `query ($a: Boolean!, $b: Boolean!) {
+        book { related { id @include(if: $b) ${input} ${field} ${condition} } }
+      }`,
+    );
+    for (const schema of Object.values(schemas)) {
+      const executor = getBackboneExecutorBySchema(schema);
+      expect(await executor({ document, variables: { a: false, b: true }, context: {} })).toEqual({
+        data: { book: { related: { id: '1', [field]: 'isbn-i1' } } },
+      });
+      expect(await executor({ document, variables: { a: true, b: true }, context: {} })).toEqual({
+        data: { book: { related: { id: '1', isbn: 'i1', [field]: 'isbn-i1' } } },
+      });
+    }
+    expect(subgraphErrors).toEqual([]);
+  });
+
+  it('loads the input of a @requires field behind nested conditions', async () => {
+    const schema = stitchSchemas({
+      subschemaConfigTransforms: [stitchingDirectivesTransformer],
+      subschemas: [
+        createCatalog(load),
+        social,
+        createStock(stockResolvers),
+        federationSubschema(
+          `type Book @key(fields: "id") {
+            id: ID! loose: String @external copy: String @requires(fields: "loose")
+          } type Query { copy: String }`,
+          { Book: { copy: (book: Ref) => requireInput(book, 'loose') } },
+        ),
+      ],
+    });
+    for (const fields of [
+      '... @include(if: $on) { copy @include(if: $also) }',
+      '... @include(if: $on) { loose @include(if: $also) copy @include(if: $also) }',
+      'loose @skip(if: $on) copy @include(if: $also)',
+    ]) {
+      const result: any = await getBackboneExecutorBySchema(schema)({
+        document: parse(`query ($on: Boolean!, $also: Boolean!) {
+          root: book { ${fields} } book { related { ${fields} } }
+        }`),
+        variables: { on: true, also: true },
+        context: {},
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data.root.copy).toBe('loose-isbn-i0');
+      expect(result.data.book.related.copy).toBe('loose-isbn-i1');
+    }
+  });
+
+  it('loads a field that a fragment with a condition adds to an object', async () => {
+    const result = await getBackboneExecutorBySchema(schemas._entities)({
+      document: parse(`query ($on: Boolean!) {
+        book { related {
+          sequel { prequel { stock } }
+          ... on Book @include(if: $on) { sequel { prequel { title } } }
+        } }
+      }`),
+      variables: { on: true },
+      context: {},
+    });
+    expect(result).toEqual({
+      data: { book: { related: { sequel: { prequel: { stock: 30, title: 't3' } } } } },
+    });
+  });
+
   it('shares a list between fields behind the same condition', async () => {
     const result = await getBackboneExecutorBySchema(schemas._entities)({
       document: parse(`query ($on: Boolean!) {

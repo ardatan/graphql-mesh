@@ -57,16 +57,13 @@ export function collectRequiresDeps(
       return [];
     }
     const deps: FieldNode[] = [];
-    for (const sel of fetch.selectionSet.selections) {
-      if (sel.kind !== Kind.FIELD) {
-        continue;
-      }
+    for (const name of collectSelectedFieldNames(fetch.selectionSet)) {
       deps.push(
         ...requiresDepsForField(
           stitchingInfo,
           fetch.subschema,
           fetch.entityTypeName,
-          sel.name.value,
+          name,
           planCtx,
         ),
       );
