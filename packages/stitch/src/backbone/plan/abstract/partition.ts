@@ -1,6 +1,8 @@
 import {
+  doTypesOverlap,
   getNamedType,
   isAbstractType,
+  isCompositeType,
   isInterfaceType,
   isObjectType,
   isUnionType,
@@ -8,6 +10,7 @@ import {
   type DirectiveNode,
   type FieldNode,
   type FragmentDefinitionNode,
+  type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLSchema,
   type InlineFragmentNode,
@@ -19,7 +22,7 @@ import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import { directivesIdentity } from '../optimize/fetchKeys.js';
 import { fieldAvailableOnSubschema } from '../ownership.js';
-import { fieldNamesFromProvidesSelectionSet } from '../provides.js';
+import { fieldNamesFromProvidesSelectionSet, fieldsProvidedDifferently } from '../provides.js';
 import {
   fieldFetchableOnSubschema,
   getNestedProvidesSelectionSet,
@@ -47,6 +50,7 @@ import { typePresentOnSubschema } from './availability.js';
 import { expandAbstractSelectionsForSubschema } from './expand.js';
 import { canSpreadOnSubschema, concretesOnSubschema } from './expandHelpers.js';
 import { implementingTypeKeySelections } from './implementingTypeKeys.js';
+import { providesSplitMatters } from './providesSplit.js';
 
 /**
  * Nested response keys under sibling occurrences along a response-key path.
@@ -173,6 +177,22 @@ function emitConcretePartitionFragments(
       selectionSet: selectionSetOf(nested.unavailable),
     });
   }
+}
+
+/** Whether this subgraph has both types but cannot spread `condition` under `parent`. */
+function cannotSpreadHere(
+  subschema: Subschema,
+  parent: GraphQLNamedType | null | undefined,
+  condition: GraphQLNamedType | null | undefined,
+): boolean {
+  return (
+    isAbstractType(condition) &&
+    isCompositeType(parent) &&
+    parent !== condition &&
+    subschema.transformedSchema.getType(parent.name) === parent &&
+    subschema.transformedSchema.getType(condition.name) === condition &&
+    !doTypesOverlap(subschema.transformedSchema, parent, condition)
+  );
 }
 
 export function partitionSelectionsForSubschema(
@@ -515,10 +535,114 @@ export function partitionSelectionsForSubschema(
     }
   };
 
+  // A field that only some types of an interface provide is planned for each
+  // type, so that the other types load it from its owner.
+  const implementingTypes =
+    originSelectionSet &&
+    gatewaySchema &&
+    isInterfaceType(subschema.transformedSchema.getType(typeName))
+      ? concretesOnSubschema(subschema, typeName, gatewaySchema).map(({ name }) => name)
+      : [];
+  const splitFields =
+    originSelectionSet && gatewaySchema && implementingTypes.length > 1
+      ? fieldsProvidedDifferently(originSelectionSet, implementingTypes, gatewaySchema)
+      : undefined;
+  // Callers can pass the fields of every type at once, and each of these types
+  // reads its own from `providesOrigin`.
+  const inheritedProvided =
+    splitFields?.size && providedFieldNames
+      ? new Set([...providedFieldNames].filter(name => !splitFields.has(name)))
+      : providedFieldNames;
+
   const interfaceFieldsOwnedElsewhere: FieldNode[] = [];
+  /**
+   * Plans a fragment on a type that this subgraph cannot use here, such as an
+   * interface that only another subgraph has, on the object types that it
+   * covers. Returns false when there are none.
+   */
+  const partitionOnLocalTypes = (
+    condition: string,
+    fragmentSelections: SelectionSetNode,
+    directives: readonly DirectiveNode[] | undefined,
+  ): boolean => {
+    const conditionType = gatewaySchema?.getType(condition);
+    const parent =
+      subschema.transformedSchema.getType(typeName) ?? subschema.schema.getType(typeName);
+    if (!gatewaySchema || !isAbstractType(conditionType) || !parent) {
+      return false;
+    }
+    const local = isObjectType(parent)
+      ? [parent]
+      : isAbstractType(parent)
+        ? concretesOnSubschema(subschema, typeName, gatewaySchema)
+        : [];
+    const covered = new Set(gatewaySchema.getPossibleTypes(conditionType).map(({ name }) => name));
+    const types = local.filter(({ name }) => covered.has(name));
+    for (const { name } of types) {
+      const nested = partitionSelectionsForSubschema(
+        subschema,
+        name,
+        fragmentSelections,
+        planCtx,
+        name === typeName ? providedFieldNames : inheritedProvided,
+        providesOrigin,
+        candidates,
+        reservationScope,
+        reservationPath,
+      );
+      if (name === typeName && !directives?.length) {
+        for (const selection of nested.available) {
+          pushAvailable(selection);
+        }
+        unavailable.push(...nested.unavailable);
+      } else {
+        emitConcretePartitionFragments(available, unavailable, name, directives, nested);
+      }
+    }
+    return types.length > 0;
+  };
+
+  let splitSelections: Set<SelectionNode> | undefined;
+  if (splitFields?.size && originSelectionSet) {
+    for (const selection of selectionSet.selections) {
+      if (
+        selection.kind === Kind.FIELD &&
+        splitFields.has(selection.name.value) &&
+        providesSplitMatters(subschema, implementingTypes, selection, originSelectionSet, planCtx)
+      ) {
+        (splitSelections ??= new Set()).add(selection);
+      }
+    }
+  }
+  const isSplitField = (selection: SelectionNode) => splitSelections?.has(selection) === true;
   const visit = (selections: readonly SelectionNode[]) => {
+    if (splitSelections) {
+      const fields = selectionSetOf([...splitSelections]);
+      for (const name of implementingTypes) {
+        emitConcretePartitionFragments(
+          available,
+          unavailable,
+          name,
+          undefined,
+          partitionSelectionsForSubschema(
+            subschema,
+            name,
+            fields,
+            planCtx,
+            inheritedProvided,
+            providesOrigin,
+            candidates,
+            reservationScope,
+            reservationPath,
+          ),
+        );
+      }
+    }
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
+        if (isSplitField(selection)) {
+          continue;
+        }
         if (!fetchable(selection.name.value)) {
           // Interface/union field missing on the abstract type but present on a
           // concrete (ProductOffering.name on storefronts lives only on
@@ -1076,6 +1200,14 @@ export function partitionSelectionsForSubschema(
           ifaceCond == null &&
           unionCond == null &&
           !memberPresentOnAllCandidates(typeName, typeCondition, candidates);
+        if (
+          typeOnSubschema &&
+          !exclusiveUnionMember &&
+          cannotSpreadHere(subschema, parentType, condType) &&
+          partitionOnLocalTypes(typeCondition, selection.selectionSet, selection.directives)
+        ) {
+          continue;
+        }
         if (typeOnSubschema) {
           if (exclusiveUnionMember) {
             if (memberPresentUnderParentOnSubschema(subschema, typeName, typeCondition)) {
@@ -1113,7 +1245,9 @@ export function partitionSelectionsForSubschema(
         } else if (exclusiveUnionMember) {
           // Other candidates may own this member; do not dependencies remnant nodes.
           continue;
-        } else {
+        } else if (
+          !partitionOnLocalTypes(typeCondition, selection.selectionSet, selection.directives)
+        ) {
           unavailable.push(selection);
         }
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
@@ -1368,6 +1502,19 @@ export function partitionSelectionsForSubschema(
           continue;
         }
         if (exclusiveUnionMemberSpread) {
+          continue;
+        }
+        if (condType == null && typeCondition !== typeName) {
+          // As for inline fragments: this subgraph does not have the type.
+          if (!partitionOnLocalTypes(typeCondition, fragment.selectionSet, spreadDirs)) {
+            unavailable.push(selection);
+          }
+          continue;
+        }
+        if (
+          cannotSpreadHere(subschema, parentType, condType) &&
+          partitionOnLocalTypes(typeCondition, fragment.selectionSet, spreadDirs)
+        ) {
           continue;
         }
         const nested = partitionSelectionsForSubschema(

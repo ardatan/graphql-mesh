@@ -223,6 +223,47 @@ describe('finalizeGatewayRequest', () => {
   }
 }`);
     });
+    it.each([
+      {
+        case: 'one member',
+        overridden: ['A'],
+        expected: '{ thing { __typename ... on B { name } ... on B { owner { id } } } }',
+      },
+      { case: 'every member', overridden: ['A', 'B'], expected: '{ thing { __typename } }' },
+    ])('should not request a field that is overridden on $case', ({ overridden, expected }) => {
+      const override = () => false;
+      const fields = { name: { override }, owner: { override } };
+      const filteredQuery = finalizeGatewayRequest(
+        { document: parse('{ thing { name owner { id } } }') },
+        {
+          targetSchema: buildSchema(/* GraphQL */ `
+            type Query {
+              thing: Thing
+            }
+            union Thing = A | B
+            type A {
+              name: String
+              owner: User
+            }
+            type B {
+              name: String
+              owner: User
+            }
+            type User {
+              id: ID!
+            }
+          `),
+          context: {},
+          info: {},
+          subschemaConfig: {
+            merge: Object.fromEntries(overridden.map(name => [name, { fields }])),
+          },
+        } as unknown as DelegationContext,
+        () => {},
+      );
+      expect(print(filteredQuery.document)).toBe(print(parse(expected)));
+    });
+
     it('should remove fields that dont exist in schema', () => {
       const query = parse(/* GraphQL */ `
         query foo {
@@ -318,7 +359,7 @@ describe('finalizeGatewayRequest', () => {
     // Mirrors the @provides scenario in Federation: the gateway should
     // only forward the @provides fields the client actually requested, never
     // the full @provides selection set.
-    function buildEntityScenario() {
+    function buildEntityScenario(provides = '{ name description }') {
       // The provided fields (`name`, `description`) are listed on `Entity`
       // here so that the finalized subgraph document remains valid against
       // `targetSchema`; in a real federation setup the providing subgraph
@@ -358,14 +399,7 @@ describe('finalizeGatewayRequest', () => {
                         [
                           subschema,
                           {
-                            entity: (
-                              parse(/* GraphQL */ `
-                                {
-                                  name
-                                  description
-                                }
-                              `).definitions[0] as any
-                            ).selectionSet,
+                            entity: (parse(provides).definitions[0] as any).selectionSet,
                           },
                         ],
                       ]),
@@ -466,6 +500,193 @@ describe('finalizeGatewayRequest', () => {
           }
         }"
       `);
+    });
+
+    // The schema of the subgraph below has no `name` or `description`, so only
+    // the injected copies of them reach the request.
+    function finalizeForEntitySubgraph(
+      query: string,
+      provides?: string,
+      extraContext?: Partial<DelegationContext>,
+    ) {
+      const { makeContext } = buildEntityScenario(provides);
+      const context = {
+        ...makeContext(),
+        targetSchema: buildSchema('type Query { entity: Entity } type Entity { id: ID! }'),
+        ...extraContext,
+      } as DelegationContext;
+      return finalizeGatewayRequest({ document: parse(query) }, context, () => {}).document;
+    }
+
+    test.each([
+      {
+        case: 'keeps the later one when the earlier one can be skipped',
+        query: '{ entity { id name @skip(if: true) } entity { id name } }',
+        expected: '{ entity { name @skip(if: true) id } entity { name id } }',
+      },
+      {
+        case: 'keeps the condition of the parent field',
+        query: '{ entity @skip(if: true) { id name } entity { id description } }',
+        expected: '{ entity @skip(if: true) { name id } entity { description id } }',
+      },
+      {
+        case: 'keeps the condition of a fragment around the parent field',
+        query: '{ ... @include(if: false) { entity { id name } } entity { id description } }',
+        expected: '{ ... @include(if: false) { entity { name id } } entity { description id } }',
+      },
+      {
+        case: 'keeps every condition of the parent field',
+        query: '{ entity @skip(if: true) @include(if: true) { id name } entity { id name } }',
+        expected: '{ entity @skip(if: true) @include(if: true) { name id } entity { name id } }',
+      },
+      {
+        case: 'keeps a parent that has only provided fields',
+        query: '{ entity @skip(if: true) @include(if: true) { name } entity { id description } }',
+        expected:
+          '{ entity @skip(if: true) @include(if: true) { name } entity { description id } }',
+      },
+      {
+        case: 'keeps an unconditional parent beside a conditional one',
+        query:
+          '{ entity { name } entity @skip(if: true) { id description } entity @skip(if: true) @include(if: true) { id } }',
+        expected:
+          '{ entity { name } entity @skip(if: true) { description id } entity @skip(if: true) @include(if: true) { id } }',
+      },
+      {
+        case: 'keeps both when only their sub-selections differ',
+        query: '{ entity { id owner { name } } entity { owner { nick } } }',
+        expected: '{ entity { owner { name } id } entity { owner { nick } } }',
+        provides: '{ owner { name nick } }',
+      },
+      {
+        case: 'keeps each field in its fragment when an earlier fragment is removed',
+        query:
+          '{ ... on Query { other } ... on Query { entity { id name } } ... on Query { entity { id description } } }',
+        expected:
+          '{ ... on Query { entity { name id } } ... on Query { entity { description id } } }',
+      },
+    ])('when the parent field is selected twice, $case', ({ query, expected, provides }) => {
+      expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
+    });
+
+    test.each([
+      { case: 'without conditions', entity: (i: number) => `entity { id n${i}: name }` },
+      {
+        case: 'under the same condition',
+        entity: (i: number) => `entity @include(if: true) { id n${i}: name }`,
+      },
+      {
+        case: 'under the same condition, and once without it',
+        entity: (i: number) => `entity ${i ? '@include(if: true)' : ''} { id n${i}: name }`,
+      },
+      {
+        case: 'under different conditions',
+        entity: (i: number) => `entity @include(if: $v${i}) { id n${i}: name }`,
+      },
+      {
+        case: 'under different conditions, and only one parent is left',
+        entity: (i: number) => `entity ${i ? `@include(if: $v${i}) {` : '{ id'} n${i}: name }`,
+      },
+      {
+        case: 'under different conditions, and every second parent has only provided fields',
+        entity: (i: number) => `entity @include(if: $v${i}) { ${i % 2 ? 'id' : ''} n${i}: name }`,
+      },
+    ])('sends each provided field once when its parent is selected often, $case', ({ entity }) => {
+      const indexes = Array.from({ length: 50 }, (_, i) => i);
+      const variables = indexes.map(i => `$v${i}: Boolean = true`);
+      const document = finalizeForEntitySubgraph(
+        `query (${variables}) { ${indexes.map(entity).join(' ')} }`,
+      );
+      expect(print(document).match(/\bname\b/g)).toHaveLength(indexes.length);
+    });
+
+    test('does not send a provided field that an override routes to another subgraph', () => {
+      const document = finalizeForEntitySubgraph(
+        '{ entity { id name } entity { id description } }',
+        undefined,
+        {
+          context: {},
+          subschemaConfig: {
+            merge: { Entity: { fields: { name: { override: () => false } } } },
+          } as any,
+        },
+      );
+      expect(print(document)).toBe(print(parse('{ entity { id } entity { description id } }')));
+    });
+
+    test.each([
+      {
+        case: 'on an earlier selection of the parent',
+        query: '{ entity { id ... @defer { name } } entity { id } }',
+        expected: '{ entity { ... { name } id } entity { id } }',
+      },
+      {
+        case: 'on a named fragment',
+        query: '{ entity { id ...Name @defer } } fragment Name on Entity { name }',
+        expected: '{ entity { ... on Entity { name } id } }',
+      },
+      {
+        case: 'that is turned off',
+        query: '{ entity { id ... @defer(if: false) { name } } }',
+        expected: '{ entity { ... { name } id } }',
+      },
+      {
+        case: '(@stream) on a nested list',
+        query: '{ entity { id subCategories @stream { name } } }',
+        expected: '{ entity { subCategories { name } id } }',
+        provides: '{ subCategories { name } }',
+      },
+    ])(
+      'keeps @defer at the gateway for a provided field $case',
+      ({ query, expected, provides }) => {
+        expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
+      },
+    );
+
+    test.each([
+      {
+        case: 'a named fragment',
+        query: '{ entity { id ...Named } } fragment Named on Named { name }',
+        expected: '{ entity { id } }',
+      },
+      {
+        case: 'a named fragment on an earlier selection of the parent',
+        query:
+          '{ entity { id ...Named } entity { id description } } fragment Named on Named { name }',
+        expected: '{ entity { id } entity { description id } }',
+      },
+      {
+        case: 'a conditional named fragment',
+        query: '{ entity { id ...Named @include(if: true) } } fragment Named on Named { name }',
+        expected: '{ entity { id } }',
+      },
+      {
+        case: 'an inline fragment',
+        query: '{ entity { id description ... on Named { name } } }',
+        expected: '{ entity { description id } }',
+      },
+      {
+        case: 'a nested fragment',
+        query: '{ entity { id owner { nick ... on Named { name } } } }',
+        expected: '{ entity { owner { nick } id } }',
+        provides: '{ owner { name nick } }',
+      },
+    ])(
+      'drops provided fields in $case on a type the subgraph does not have',
+      ({ query, expected, provides }) => {
+        expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
+      },
+    );
+
+    test('forwards @defer of a provided field to a subgraph that opted in', () => {
+      const document = finalizeForEntitySubgraph(
+        '{ entity { id ... @defer { name } } }',
+        undefined,
+        {
+          subschemaConfig: { defer: true } as any,
+        },
+      );
+      expect(print(document)).toBe(print(parse('{ entity { ... @defer { name } id } }')));
     });
 
     // When two concrete implementations of an interface declare the same
