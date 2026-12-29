@@ -3,12 +3,14 @@ import {
   visit,
   type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLSchema,
   type OperationDefinitionNode,
   type OperationTypeNode,
   type VariableDefinitionNode,
 } from 'graphql';
 import { buildBatchedMergeDocument, type BatchedMergeEntry } from './mergeEntry.js';
+import { fragmentsUsedBy } from './referencedFragments.js';
 import type { StitchBatchAlias, StitchEntityList } from './types.js';
 
 type ListDocument = {
@@ -32,6 +34,7 @@ export function buildEntityListDocument(
   members: readonly StitchBatchAlias[],
   listOf: readonly number[],
   clientOperation: OperationDefinitionNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
 ): (ListDocument & { aliases: StitchBatchAlias[]; entityLists: StitchEntityList[] }) | null {
   const reserved = new Set(
     (clientOperation.variableDefinitions ?? []).map(def => def.variable.name.value),
@@ -49,6 +52,7 @@ export function buildEntityListDocument(
       aliasIndices.map(i => members[i]!),
       clientOperation.name,
       clientOperation,
+      fragments,
     );
     if (built == null) {
       return null;
@@ -146,6 +150,10 @@ export function pickEntityListDocument(
         used.add(variable.name.value);
       },
     });
+    const kept = document.definitions.length > 1 ? fragmentsUsedBy(document, selectionSet) : null;
+    for (const name of kept?.variables ?? []) {
+      used.add(name);
+    }
     picked = {
       document: {
         kind: Kind.DOCUMENT,
@@ -157,6 +165,7 @@ export function pickEntityListDocument(
             ),
             selectionSet,
           },
+          ...(kept?.fragments ?? []),
         ],
       },
       variableNames: [...used].filter(name => !listVariables.has(name)),

@@ -14,6 +14,7 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { compileVariableCoercers } from './plan/variableCoercers.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
+import { shareFragmentsLike } from './referencedFragments.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';
@@ -63,6 +64,7 @@ export function buildQueryPlan(
   const preparedPublish = prepareMutationPubSubPublishPlan(schema, operation, fragments);
   const planningOperation = preparedPublish.planningOperation;
   const planningFragments = preparedPublish.planningFragments;
+  shareFragmentsLike(planningFragments, fragments);
 
   // Subscription `@resolveTo(pubsubTopic:)` is planned as Subscription;
   // other subscription roots still fall back to schema execute in the executor.
@@ -107,7 +109,10 @@ export function buildQueryPlan(
     // Node Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = operation;
-    plan.fragments = fragments;
+    // Planning may add filtered fragment definitions. Execute and projection
+    // must still find a spread that points at one of those definitions.
+    plan.fragments =
+      planCtx.fragments === fragments ? fragments : { ...fragments, ...planCtx.fragments };
     // Client operation is the source of truth for the dual-bag fast path.
     plan.hasClientVariables = hasClientVariables;
     if (!hasClientVariables) {

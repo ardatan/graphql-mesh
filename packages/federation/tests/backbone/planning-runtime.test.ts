@@ -1,7 +1,8 @@
 /**
  * Runtime gates for planning-large and the 4-subgraph suite queries.
- * A regression fails when a query returns GraphQL errors, or when traced
- * sequential steps or subgraph fetches are worse than the in-repo query planner.
+ * A regression fails when a query returns GraphQL errors or wrong data, or when
+ * traced sequential steps or subgraph fetches are worse than the in-repo query
+ * planner. The 4-subgraph data must equal what Hive Router QP returns.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,6 +37,18 @@ const SMALL_RUNTIME_STICKY = {
   federated: { fetches: 4, steps: 2 },
   complex: { fetches: 5, steps: 3 },
 } as const;
+
+function missingValuePaths(value: unknown, path = 'data'): string[] {
+  if (value == null) {
+    return [path];
+  }
+  if (typeof value !== 'object') {
+    return [];
+  }
+  return Object.entries(value).flatMap(([key, child]) =>
+    missingValuePaths(child, `${path}.${key}`),
+  );
+}
 
 async function traceQuery(
   schema: Parameters<typeof execute>[0]['schema'],
@@ -80,6 +93,8 @@ describe('planning runtime gates', () => {
         const result: any = await execute({ schema, document: parse(query) });
         expect(result.errors ?? []).toEqual([]);
         expect(result.data).toBeTruthy();
+        // The mock subgraphs answer every field, so a null is a field Mesh never fetched.
+        expect(missingValuePaths(result.data)).toEqual([]);
         const traced = await traceQuery(
           schema,
           query,
@@ -102,9 +117,13 @@ describe('planning runtime gates', () => {
     const fixture = await createSmallPlanningSchema();
     for (const name of Object.keys(SMALL_QUERIES) as Array<keyof typeof SMALL_QUERIES>) {
       const query = SMALL_QUERIES[name].replaceAll('__ID__', '1');
-      const result: any = await execute({ schema: fixture.schema, document: parse(query) });
+      const document = parse(query);
+      const result: any = await execute({ schema: fixture.schema, document });
       expect(result.errors ?? []).toEqual([]);
-      expect(result.data).toBeTruthy();
+      const routerResult: any = await fixture.routerExecutor({ document });
+      expect(routerResult.errors ?? []).toEqual([]);
+      expect(routerResult.data).toBeTruthy();
+      expect(result.data).toEqual(routerResult.data);
       const traced = await traceQuery(
         fixture.schema,
         query,

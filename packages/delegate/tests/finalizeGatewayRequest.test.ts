@@ -1,4 +1,4 @@
-import { buildSchema, parse, print } from 'graphql';
+import { buildSchema, Kind, parse, print, visit, type SelectionSetNode } from 'graphql';
 import { type DelegationContext } from '@graphql-tools/delegate';
 import { bookingSchema, propertySchema } from '@internal/testing/fixtures/schemas';
 import { finalizeGatewayRequest } from '../src/finalizeGatewayRequest.js';
@@ -140,6 +140,99 @@ describe('finalizeGatewayRequest', () => {
       }
     `);
     expect(print(filteredQuery.document)).toBe(print(expected));
+  });
+
+  test.each([
+    ['without a type', '... { __typename id } ... { name }'],
+    ['on the parent type', '... on Customer { __typename id } ... on Customer { name }'],
+    ['nested in each other', '... { ... { __typename id } name }'],
+  ])('should move `__typename` out of fragments %s', (_, selections) => {
+    const { document } = finalizeGatewayRequest(
+      { document: parse(`{ customerById(id: "c1") { ${selections} } }`) },
+      { targetSchema: bookingSchema } as DelegationContext,
+      () => {},
+    );
+    const withoutTypename = selections.replace('__typename ', '');
+    expect(print(document)).toBe(
+      print(parse(`{ customerById(id: "c1") { __typename ${withoutTypename} } }`)),
+    );
+  });
+
+  test('should not read nested fragments more often when they are deeper', () => {
+    const readsAtDepth = (depth: number) => {
+      const document = parse(
+        `{ customerById(id: "c1") { ${'... { '.repeat(depth)}id${' }'.repeat(depth)} } }`,
+      );
+      let reads = 0;
+      visit(document, {
+        SelectionSet: {
+          leave(node) {
+            const { selections } = node;
+            if (selections[0]!.kind === Kind.FIELD && selections[0]!.name.value === 'id') {
+              Object.defineProperty(node, 'selections', {
+                enumerable: true,
+                get() {
+                  reads++;
+                  return selections;
+                },
+              });
+            }
+          },
+        },
+      });
+      finalizeGatewayRequest(
+        { document },
+        { targetSchema: bookingSchema } as DelegationContext,
+        () => {},
+      );
+      return reads;
+    };
+    const reads = readsAtDepth(5);
+    expect(reads).toBeGreaterThan(0);
+    expect(readsAtDepth(50)).toBe(reads);
+  });
+
+  test('should read a named fragment once when several paths reach it', () => {
+    const chain = Array.from(
+      { length: 40 },
+      (_, i) => `fragment F${i + 2} on Customer { ...F${i + 1} ...F${i} }`,
+    ).join('\n');
+    const { document } = finalizeGatewayRequest(
+      {
+        document: parse(`{ customerById(id: "c1") { ...F41 } }
+        fragment F0 on Customer { id }
+        fragment F1 on Customer { name ...F0 }
+        ${chain}`),
+      },
+      { targetSchema: bookingSchema } as DelegationContext,
+      () => {},
+    );
+    expect(document.definitions).toHaveLength(43);
+  });
+
+  test('should accept fragments nested deeper than the call stack allows', () => {
+    let selectionSet: SelectionSetNode = {
+      kind: Kind.SELECTION_SET,
+      selections: [{ kind: Kind.FIELD, name: { kind: Kind.NAME, value: 'id' } }],
+    };
+    for (let i = 0; i < 20_000; i++) {
+      selectionSet = {
+        kind: Kind.SELECTION_SET,
+        selections: [{ kind: Kind.INLINE_FRAGMENT, selectionSet }],
+      };
+    }
+    // The parser cannot read a query this deep, so the fragments are added after parsing.
+    const document = visit(parse('{ customerById(id: "c1") { id } }'), {
+      Field: {
+        leave: node => (node.name.value === 'customerById' ? { ...node, selectionSet } : undefined),
+      },
+    });
+    const request = finalizeGatewayRequest(
+      { document },
+      { targetSchema: bookingSchema } as DelegationContext,
+      () => {},
+    );
+    expect(request.document.definitions).toHaveLength(1);
   });
 
   describe('Spreading on unions', () => {
@@ -677,6 +770,81 @@ describe('finalizeGatewayRequest', () => {
         expect(print(finalizeForEntitySubgraph(query, provides))).toBe(print(parse(expected)));
       },
     );
+
+    test.each(['...AFields ...BFields', '...BFields ...AFields'])(
+      'keeps a provided field of a shared fragment on each type: %s',
+      spreads => {
+        const document = finalizeForEntitySubgraph(
+          `{ entity { id ${spreads} } }
+          fragment AFields on A { ...Common }
+          fragment BFields on B { ...Common }
+          fragment Common on Entity { name }`,
+          '{ name }',
+          {
+            targetSchema: buildSchema(/* GraphQL */ `
+              type Query {
+                entity: Entity
+              }
+              interface Entity {
+                id: ID!
+              }
+              type A implements Entity {
+                id: ID!
+              }
+              type B implements Entity {
+                id: ID!
+              }
+            `),
+          },
+        );
+        const printed = print(document);
+        expect(printed).toMatch(/on A \{\s+name/);
+        expect(printed).toMatch(/on B \{\s+name/);
+      },
+    );
+
+    test('keeps a diamond of fragments on two types small for provided fields', () => {
+      const chain = Array.from(
+        { length: 16 },
+        (_, i) => `fragment F${i} on Entity { ...L${i} ...R${i} }
+        fragment L${i} on A { ...F${i + 1} }
+        fragment R${i} on A { ...F${i + 1} }`,
+      ).join('\n');
+      const document = finalizeForEntitySubgraph(
+        `{ entity { id ...F0 } }\n${chain}\nfragment F16 on Entity { name }`,
+        '{ name }',
+        {
+          targetSchema: buildSchema(/* GraphQL */ `
+            type Query {
+              entity: Entity
+            }
+            interface Entity {
+              id: ID!
+            }
+            type A implements Entity {
+              id: ID!
+            }
+            type B implements Entity {
+              id: ID!
+            }
+          `),
+        },
+      );
+      expect(print(document.definitions[0]!).match(/\bname\b/g)?.length).toBe(1);
+    });
+
+    test('reads a shared fragment chain once for provided fields', () => {
+      const chain = Array.from(
+        { length: 40 },
+        (_, i) => `fragment F${i} on Entity { ...F${i + 1} ...F${i + 1} }`,
+      ).join('\n');
+      const document = finalizeForEntitySubgraph(
+        `{ entity { id ...F0 } }\n${chain}\nfragment F40 on Entity { name }`,
+      );
+      expect(print(document.definitions[0]!)).toBe(
+        print(parse('{ entity { ... on Entity { name } id ...F0 } }')),
+      );
+    });
 
     test('forwards @defer of a provided field to a subgraph that opted in', () => {
       const document = finalizeForEntitySubgraph(

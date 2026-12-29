@@ -207,4 +207,27 @@ describe('@include conditions of fields and their @requires inputs', () => {
       expect(at(input.result)).toEqual({ byNovice: false });
     },
   );
+
+  it('declares a variable that only a named fragment uses', async () => {
+    const { result } = await run(
+      `query ($a: Boolean!) { post { author { ...F } } }
+      fragment F on Author { ... @include(if: $a) { name } }`,
+      { a: true },
+    );
+    expect(result).toEqual({ data: { post: { author: { name: 'n' } } } });
+  });
+
+  it('declares a variable that only a shared fragment chain uses', async () => {
+    const chain = Array.from(
+      { length: 10 },
+      (_, i) => `fragment F${i} on Author { id ...F${i + 1} ...F${i + 1} }`,
+    ).join('\n');
+    const { result } = await run(
+      `query ($a: Boolean!) { post { author { ...F0 } } }
+      ${chain}
+      fragment F10 on Author { ... @include(if: $a) { name } }`,
+      { a: true },
+    );
+    expect(result).toEqual({ data: { post: { author: { id: 'a1', name: 'n' } } } });
+  });
 });

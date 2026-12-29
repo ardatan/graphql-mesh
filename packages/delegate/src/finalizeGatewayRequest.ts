@@ -426,7 +426,12 @@ function createProvidedSelectionsGetter(
         ? parentType.getFields()[fieldNode.name.value]
         : undefined;
     return removeUnusableSelections(
-      intersectProvidedSelections(provided.selections, fieldNode.selectionSet, fragments),
+      intersectProvidedSelections(
+        provided.selections,
+        fieldNode.selectionSet,
+        fragments,
+        targetSchema,
+      ),
       field && getNamedType(field.type).name,
       delegationContext,
     );
@@ -449,6 +454,7 @@ function intersectProvidedSelections(
   providedSelections: readonly SelectionNode[],
   originalSelectionSet: SelectionSetNode | undefined,
   fragments: Map<string, FragmentDefinitionNode>,
+  schema: GraphQLSchema,
 ): SelectionNode[] {
   if (!originalSelectionSet) {
     return [];
@@ -472,6 +478,7 @@ function intersectProvidedSelections(
     new Set<string>(),
     new Set<string>(),
     result,
+    { schema, types: undefined, typeName: undefined, branches: new Map() },
   );
   return [...result, ...otherProvided];
 }
@@ -562,6 +569,63 @@ function isOverridden(
   );
 }
 
+/** The type branch that provided fields are being collected for. */
+type ProvidedFragmentScope = {
+  schema: GraphQLSchema;
+  /** The object types this branch applies to, when a fragment condition limits them. */
+  types: ReadonlySet<string> | undefined;
+  /** The type condition of the wrapper around this branch. */
+  typeName: string | undefined;
+  /** The branch for each type condition of the named fragments selected here. */
+  branches: Map<
+    string,
+    {
+      scope: ProvidedFragmentScope;
+      fields: Set<string>;
+      seen: Set<string>;
+      selections: SelectionNode[];
+    }
+  >;
+};
+
+function objectTypesOf(schema: GraphQLSchema, typeName: string): Set<string> {
+  const type = schema.getType(typeName);
+  return new Set(
+    isAbstractType(type) ? schema.getPossibleTypes(type).map(({ name }) => name) : [typeName],
+  );
+}
+
+function narrowScope(
+  scope: ProvidedFragmentScope,
+  typeName: string | undefined,
+): ProvidedFragmentScope {
+  let types = scope.types;
+  if (typeName != null) {
+    const own = objectTypesOf(scope.schema, typeName);
+    types = types == null ? own : new Set([...own].filter(name => types!.has(name)));
+  }
+  return {
+    schema: scope.schema,
+    types,
+    typeName: typeName ?? scope.typeName,
+    branches: new Map(),
+  };
+}
+
+/** Whether the fields of a fragment on `typeName` can be selected inside a wrapper on `outer`. */
+function fitsInside(schema: GraphQLSchema, typeName: string, outer: string | undefined): boolean {
+  if (typeName === outer) {
+    return true;
+  }
+  const type = schema.getType(typeName);
+  const outerType = outer == null ? undefined : schema.getType(outer);
+  return (
+    isAbstractType(type) &&
+    (isObjectType(outerType) || isInterfaceType(outerType)) &&
+    schema.isSubType(type, outerType)
+  );
+}
+
 function collectMatchingOriginalSelections(
   selectionSet: SelectionSetNode,
   providedFieldsByName: Map<string, Extract<SelectionNode, { kind: 'Field' }>>,
@@ -569,6 +633,7 @@ function collectMatchingOriginalSelections(
   seenFieldNames: Set<string>,
   seenFragmentNames: Set<string>,
   result: SelectionNode[],
+  scope: ProvidedFragmentScope,
 ): void {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
@@ -593,6 +658,7 @@ function collectMatchingOriginalSelections(
           provided.selectionSet.selections,
           sel.selectionSet,
           fragments,
+          scope.schema,
         );
         if (!nested.length) {
           continue;
@@ -624,6 +690,7 @@ function collectMatchingOriginalSelections(
           new Set<string>(),
           new Set<string>(),
           inner,
+          narrowScope(scope, sel.typeCondition?.name.value),
         );
         if (inner.length === 0) {
           continue;
@@ -647,6 +714,7 @@ function collectMatchingOriginalSelections(
           seenFieldNames,
           seenFragmentNames,
           result,
+          scope,
         );
       }
     } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
@@ -668,6 +736,7 @@ function collectMatchingOriginalSelections(
           new Set<string>(),
           new Set<string>(),
           inner,
+          narrowScope(scope, fragmentDef.typeCondition.name.value),
         );
         if (inner.length === 0) {
           continue;
@@ -686,33 +755,128 @@ function collectMatchingOriginalSelections(
         // Always retain the fragment's type condition as an inline fragment so
         // provided fields are requested only on the applicable concrete type,
         // even when the spread carries no directives.
-        if (seenFragmentNames.has(sel.name.value)) {
+        const name = sel.name.value;
+        if (seenFragmentNames.has(name)) {
           continue;
         }
-        seenFragmentNames.add(sel.name.value);
-        const inner: SelectionNode[] = [];
+        seenFragmentNames.add(name);
+        const typeName = fragmentDef.typeCondition.name.value;
+        const branch = narrowScope(scope, typeName);
+        const types = branch.types!;
+        if (!types.size && scope.types?.size) {
+          continue;
+        }
+        if (
+          scope.types != null &&
+          types.size === scope.types.size &&
+          fitsInside(scope.schema, typeName, scope.typeName)
+        ) {
+          // The fragment does not narrow the types around it, so its fields join those.
+          collectMatchingOriginalSelections(
+            fragmentDef.selectionSet,
+            providedFieldsByName,
+            fragments,
+            seenFieldNames,
+            seenFragmentNames,
+            result,
+            scope,
+          );
+          continue;
+        }
+        // Fragments on the same type share one branch.
+        const key = typeName;
+        let shared = scope.branches.get(key);
+        if (shared == null) {
+          shared = { scope: branch, fields: new Set(), seen: new Set(), selections: [] };
+          scope.branches.set(key, shared);
+        }
+        if (shared.seen.has(name)) {
+          continue;
+        }
+        shared.seen.add(name);
+        const wasEmpty = !shared.selections.length;
         collectMatchingOriginalSelections(
           fragmentDef.selectionSet,
           providedFieldsByName,
           fragments,
-          new Set<string>(),
-          new Set<string>(),
-          inner,
+          shared.fields,
+          shared.seen,
+          shared.selections,
+          shared.scope,
         );
-        if (inner.length === 0) {
-          continue;
+        if (wasEmpty && shared.selections.length) {
+          result.push({
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: fragmentDef.typeCondition,
+            selectionSet: { kind: Kind.SELECTION_SET, selections: shared.selections },
+          });
         }
-        result.push({
-          kind: Kind.INLINE_FRAGMENT,
-          typeCondition: fragmentDef.typeCondition,
-          selectionSet: {
-            kind: Kind.SELECTION_SET,
-            selections: inner,
-          },
-        });
       }
     }
   }
+}
+
+/**
+ * True when a fragment that always applies to `typeName` selects `__typename`. Fragments lose
+ * their own `__typename`, so the selection set around them has to ask for it.
+ */
+function fragmentsSelectTypename(
+  selections: readonly SelectionNode[],
+  typeName: string,
+  /** Results by type and fragment, so that each level does not read all levels below it again. */
+  known: Map<string, Map<SelectionSetNode, boolean>>,
+): boolean {
+  const fragments = alwaysAppliedFragments(selections, typeName);
+  if (fragments == null) {
+    return false;
+  }
+  let knownForType = known.get(typeName);
+  if (knownForType == null) {
+    knownForType = new Map();
+    known.set(typeName, knownForType);
+  }
+  // A list instead of recursion, because deep nesting would overflow the call stack.
+  const pending = [...fragments];
+  while (pending.length) {
+    const fragment = pending[pending.length - 1]!;
+    if (knownForType.has(fragment)) {
+      pending.pop();
+      continue;
+    }
+    if (fragment.selections.some(isTypeNameField)) {
+      knownForType.set(fragment, true);
+      continue;
+    }
+    const nested = alwaysAppliedFragments(fragment.selections, typeName) ?? [];
+    const unknown = nested.filter(selectionSet => !knownForType.has(selectionSet));
+    if (unknown.length) {
+      for (const selectionSet of unknown) {
+        pending.push(selectionSet);
+      }
+    } else {
+      knownForType.set(
+        fragment,
+        nested.some(selectionSet => knownForType.get(selectionSet)),
+      );
+    }
+  }
+  return fragments.some(selectionSet => knownForType.get(selectionSet));
+}
+
+function alwaysAppliedFragments(
+  selections: readonly SelectionNode[],
+  typeName: string,
+): SelectionSetNode[] | undefined {
+  let fragments: SelectionSetNode[] | undefined;
+  for (const selection of selections) {
+    if (
+      selection.kind === Kind.INLINE_FRAGMENT &&
+      (selection.typeCondition == null || selection.typeCondition.name.value === typeName)
+    ) {
+      (fragments ??= []).push(selection.selectionSet);
+    }
+  }
+  return fragments;
 }
 
 function filterTypenameFields(selections: readonly SelectionNode[]): {
@@ -748,8 +912,14 @@ function collectFragmentVariables(
   let usedVariables: Array<string> = [];
   const newFragments: Array<FragmentDefinitionNode> = [];
 
+  let expandedFragments: Set<string> | undefined;
   while (remainingFragments.length !== 0) {
-    const nextFragmentName = remainingFragments.pop();
+    const nextFragmentName = remainingFragments.pop()!;
+    expandedFragments ??= new Set<string>();
+    if (expandedFragments.has(nextFragmentName)) {
+      continue;
+    }
+    expandedFragments.add(nextFragmentName);
     const fragment = validFragments.find(fr => fr.name.value === nextFragmentName);
     if (fragment != null) {
       const name = nextFragmentName;
@@ -890,6 +1060,7 @@ function filterSelectionSet(
   fragmentDefinitions?: ReadonlyArray<FragmentDefinitionNode>,
   getProvidedSelections?: GetProvidedSelections,
 ) {
+  const typenameInFragments = new Map<string, Map<SelectionSetNode, boolean>>();
   // Deferred inline fragments are rewritten on leave. Their child fields that
   // are absent from this subschema are stripped during the field enter visit,
   // so we snapshot @requires / key dependencies on enter (from the original
@@ -1169,7 +1340,12 @@ function filterSelectionSet(
         enter: (node, _key, _parent, _path) => {
           const parentType = typeInfo.getParentType();
           const { hasTypeNameField, selections } = filterTypenameFields(node.selections);
-          if (hasTypeNameField || (parentType != null && isAbstractType(parentType))) {
+          if (
+            hasTypeNameField ||
+            (parentType != null &&
+              (isAbstractType(parentType) ||
+                fragmentsSelectTypename(selections, parentType.name, typenameInFragments)))
+          ) {
             selections.unshift({
               kind: Kind.FIELD,
               name: {
@@ -1326,7 +1502,7 @@ function filterSelectionSet(
               }
             }
           }
-          // No need __typename in inline fragment
+          // The parent selection set has `__typename` when a fragment needs it
           const { selections } = filterTypenameFields(selection.selectionSet.selections);
           if (selections.length === 0) {
             return null;

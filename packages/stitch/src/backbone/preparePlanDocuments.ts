@@ -12,6 +12,7 @@ import {
   type DirectiveNode,
   type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLSchema,
@@ -35,6 +36,12 @@ import { getNestedProvidesSelectionSet } from './plan/providesAndAvailability.js
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
+import {
+  fragmentFilterCache,
+  nextFilteredFragmentName,
+  sharesFragments,
+  withReferencedFragments,
+} from './referencedFragments.js';
 import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
@@ -800,6 +807,42 @@ export function filterSelectionSetForSubschema(
       if (!schema.getType(on)) {
         continue;
       }
+      // Only a fragment graph that would grow too large when expanded stays shared.
+      if (on === typeName && sharesFragments(fragments)) {
+        const fragmentMemo = fragmentFilterCache(fragments, schema, provided);
+        const memoKey = `${sel.name.value}\0${typeName}`;
+        let filteredName = fragmentMemo.get(memoKey);
+        if (filteredName === undefined) {
+          filteredName = nextFilteredFragmentName(fragments);
+          fragmentMemo.set(memoKey, filteredName);
+          const filtered = filterSelectionSetForSubschema(
+            frag.selectionSet,
+            on,
+            schema,
+            fragments,
+            fieldNodesByField,
+            provided,
+          );
+          if (!filtered.selections.length) {
+            fragmentMemo.set(memoKey, null);
+            continue;
+          }
+          (fragments as Record<string, FragmentDefinitionNode>)[filteredName] = {
+            kind: Kind.FRAGMENT_DEFINITION,
+            name: { kind: Kind.NAME, value: filteredName },
+            typeCondition: {
+              kind: Kind.NAMED_TYPE,
+              name: { kind: Kind.NAME, value: on },
+            },
+            directives: frag.directives,
+            selectionSet: filtered,
+          };
+        }
+        if (filteredName != null) {
+          next.push({ ...sel, name: { kind: Kind.NAME, value: filteredName } });
+        }
+        continue;
+      }
       const filtered = filterSelectionSetForSubschema(
         frag.selectionSet,
         on,
@@ -1174,8 +1217,12 @@ function preparePlanDocumentsWithOptions(
             );
       return {
         ...root,
-        document: prepared.document,
-        variableNames: prepared.variableNames,
+        ...withReferencedFragments(
+          prepared.document,
+          prepared.variableNames,
+          fragments,
+          operation.variableDefinitions,
+        ),
         continue: preparedContinue,
       };
     }
@@ -1218,8 +1265,14 @@ function preparePlanDocumentsWithOptions(
         : null;
     return {
       ...root,
-      document: built?.document,
-      variableNames: built?.clientVariableNames,
+      ...(built
+        ? withReferencedFragments(
+            built.document,
+            built.clientVariableNames,
+            fragments,
+            operation.variableDefinitions,
+          )
+        : { document: undefined, variableNames: undefined }),
       mergeVariableName: built?.mergeVariableName,
       continue: preparedContinue,
     };
@@ -1265,6 +1318,7 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
+    const shared = sharesFragments(fragments) ? fragments : undefined;
     const listOf = canBatchDoc
       ? assignEntityLists(
           schema,
@@ -1272,12 +1326,31 @@ function preparePlanDocumentsWithOptions(
           root.subschema,
           filteredAliases,
           options.reusedResponseNames(),
+          shared,
         )
       : undefined;
     if (listOf != null) {
-      const joined = buildEntityListDocument(schema, first!, filteredAliases, listOf, operation);
+      const joined = buildEntityListDocument(
+        schema,
+        first!,
+        filteredAliases,
+        listOf,
+        operation,
+        shared,
+      );
       if (joined != null) {
-        return { ...root, ...joined };
+        const attached = withReferencedFragments(
+          joined.document,
+          joined.variableNames,
+          fragments,
+          operation.variableDefinitions,
+        );
+        return {
+          ...root,
+          ...joined,
+          document: attached.document,
+          variableNames: attached.variableNames ?? joined.variableNames,
+        };
       }
     }
     const built = canBatchDoc
@@ -1291,6 +1364,7 @@ function preparePlanDocumentsWithOptions(
           })),
           operation.name,
           operation,
+          shared,
         )
       : null;
     const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);
@@ -1302,8 +1376,14 @@ function preparePlanDocumentsWithOptions(
     return {
       ...root,
       aliases,
-      document: built?.document,
-      variableNames: built?.clientVariableNames,
+      ...(built
+        ? withReferencedFragments(
+            built.document,
+            built.clientVariableNames,
+            fragments,
+            operation.variableDefinitions,
+          )
+        : { document: undefined, variableNames: undefined }),
       mergeVariableName: built?.mergeVariableName,
     };
   }

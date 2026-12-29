@@ -575,3 +575,105 @@ describe('interface fields that only another subgraph has', () => {
     },
   );
 });
+
+describe('a composite key of a nested entity inside a fragment', () => {
+  const keys = '@key(fields: "warehouse { code country }") @key(fields: "id")';
+  const warehouse = /* GraphQL */ `
+    type Warehouse {
+      code: ID!
+      country: ID!
+    }
+  `;
+  const subgraphs: Subgraphs = {
+    catalog: {
+      typeDefs: /* GraphQL */ `
+        type Query {
+          product: Product
+        }
+        type Product @key(fields: "id") {
+          id: ID!
+        }
+      `,
+      resolvers: { Query: { product: () => ({ id: 'p1' }) } },
+    },
+    stock: {
+      typeDefs: /* GraphQL */ `
+        type Product @key(fields: "id") {
+          id: ID!
+          store: Store
+        }
+        type Store @key(fields: "id") {
+          id: ID!
+          shelf: Shelf
+        }
+        type Shelf ${keys} {
+          id: ID!
+          warehouse: Warehouse!
+        }
+        ${warehouse}
+      `,
+      resolvers: {
+        Product: {
+          store: () => ({
+            id: 'st1',
+            shelf: { id: 's1', warehouse: { code: 'w1', country: 'tr' } },
+          }),
+        },
+      },
+    },
+    shelves: {
+      typeDefs: /* GraphQL */ `
+        type Store @key(fields: "id") {
+          id: ID!
+        }
+        type Shelf ${keys} {
+          id: ID!
+          warehouse: Warehouse!
+          name: String
+        }
+        ${warehouse}
+      `,
+      resolvers: {
+        Shelf: {
+          name: ({ warehouse: { code, country } }: any) => `${code} in ${country}`,
+        },
+      },
+    },
+  };
+
+  it.each([
+    ['an inline fragment', '... on Shelf { warehouse { code } }', ''],
+    ['a named fragment', '...Code', 'fragment Code on Shelf { warehouse { code } }'],
+  ])('gets the rest of the key when the field is inside %s', async (_, spread, defs) => {
+    const { result } = await run(
+      subgraphs,
+      `{ product { store { shelf { name ${spread} } } } } ${defs}`,
+    );
+    expect(result).toEqual({
+      data: { product: { store: { shelf: { name: 'w1 in tr', warehouse: { code: 'w1' } } } } },
+    });
+  });
+
+  it.each([
+    ['the field itself', 'warehouse { code country: code }', ''],
+    ['an inline fragment', '... on Shelf { warehouse { code country: code } }', ''],
+    ['a named fragment', '...Code', 'fragment Code on Shelf { warehouse { code country: code } }'],
+    [
+      'a gated fragment',
+      '... on Shelf { warehouse { code } } ... on Shelf @include(if: true) { warehouse { country: code } }',
+      '',
+    ],
+  ])('keeps a client alias that takes a key name inside %s', async (_, spread, defs) => {
+    const { result } = await run(
+      subgraphs,
+      `{ product { store { shelf { name ${spread} } } } } ${defs}`,
+    );
+    expect(result).toEqual({
+      data: {
+        product: {
+          store: { shelf: { name: 'w1 in tr', warehouse: { code: 'w1', country: 'w1' } } },
+        },
+      },
+    });
+  });
+});

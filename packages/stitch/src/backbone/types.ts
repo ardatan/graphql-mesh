@@ -87,6 +87,11 @@ export interface StitchBatchAlias {
   /** Leaf response keys compiled from {@link selectionSet}. */
   leafKeySelection?: StitchLeafKeyNode[];
   reuseSelection?: StitchReuseSelection;
+  /**
+   * One group per {@link flattenPaths} entry. Parents in different groups get separate copies of
+   * a shared entity result. An empty list copies it for every parent.
+   */
+  sharedResultGroups?: readonly number[];
   /** Requirement names that merge callbacks read from an isolated alias. */
   dependencyRemaps?: Record<string, string>;
   /** Remaps that apply on one flatten path and for certain types along it. */
@@ -277,6 +282,10 @@ export interface StitchReuseSelection {
   topKeys: string[];
   hasArguments: boolean;
   nodes: StitchReuseNode[];
+  /** True when reused nested objects must be copied, because other nodes write below them. */
+  copyNested?: boolean;
+  /** True when no response key of the selection is a property that objects inherit. */
+  plainKeys?: boolean;
 }
 
 export interface StitchKeyInject {
@@ -429,6 +438,11 @@ export type PlanDraftNode =
       /** Client selection the concrete node must cover before abstract suppression. */
       neededCoverage?: StitchCoverageNode[];
       reuseSelection?: StitchReuseSelection;
+      /**
+       * One group per {@link flattenPaths} entry. Parents in different groups get separate copies
+       * of a shared entity result. An empty list copies it for every parent.
+       */
+      sharedResultGroups?: readonly number[];
       /** Requirement names that merge callbacks read from an isolated alias. */
       dependencyRemaps?: Record<string, string>;
       /** Remaps that apply on one flatten path and for certain types along it. */

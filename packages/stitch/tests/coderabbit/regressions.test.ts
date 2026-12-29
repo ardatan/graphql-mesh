@@ -875,7 +875,7 @@ describe('CodeRabbit stitch regressions', () => {
       expect(siblingVars?.[siblingBind!.name]).toBe('C');
     });
 
-    it('emits union reentry merge keys under member inline fragments', async () => {
+    it('emits union merge keys under member inline fragments', async () => {
       const { shallowEntityBoundarySelections } =
         await import('../../src/backbone/plan/entityBoundary.js');
       const schema = buildSchema(/* GraphQL */ `
@@ -946,15 +946,14 @@ describe('CodeRabbit stitch regressions', () => {
         planCtx,
         undefined,
         ['Author'],
-        { backEdgeParentType: 'Author', allowProvidesSideExpand: false },
       );
       const printed = print(shaped);
       expect(printed).toContain('... on Book');
       expect(printed).toContain('... on Magazine');
       // Keys survive under member fragments, not as bare union fields.
       expect(printed).toMatch(/works\s*\{\s*__typename/);
-      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+id/);
-      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+id/);
+      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+title\s+id/);
+      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+issue\s+id/);
       const works = shaped.selections.find(
         s => s.kind === Kind.FIELD && s.name.value === 'works',
       ) as FieldNode | undefined;

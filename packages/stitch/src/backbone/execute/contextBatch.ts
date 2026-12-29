@@ -41,6 +41,10 @@ import { leafKeysFromSelection } from './leafKeys.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
+import {
   nodeWireValue,
   remapMergeArgsToVariables,
   shouldForwardRawNodeVariable,
@@ -48,6 +52,8 @@ import {
 
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 const forkEntityAtGatewayPath = forkEntityAtGatewayPathImport;
 
@@ -443,6 +449,10 @@ export function tryExecuteEntitiesBatchWithContext(
         return;
       }
     }
+    const shared =
+      node.sharedResultGroups == null
+        ? undefined
+        : trackSharedResults(node, ctx.data, prep.items.length, prep.keys.length);
     for (let i = 0; i < prep.items.length; i++) {
       const ki = prep.parentKeyIndex[i]!;
       if (ki < 0) {
@@ -467,7 +477,9 @@ export function tryExecuteEntitiesBatchWithContext(
       // fields reach registered forks.
       mergeEntityIntoParent(
         prep.items[i]!.entity,
-        entityResult as Record<string, any>,
+        shared === undefined
+          ? (entityResult as Record<string, any>)
+          : entityResultForParent(entityResult, shared, ki, prep.items[i]!.entity),
         ctx.schema,
         node.subschema,
         undefined,

@@ -4,6 +4,7 @@ import {
   isObjectType,
   Kind,
   type DirectiveNode,
+  type FragmentDefinitionNode,
   type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
@@ -15,6 +16,12 @@ import { requiresDepsForField } from './requiresMore.js';
 import { collectReusedNameUses, fieldValueKey } from './reusedResponseNames.js';
 
 type EntitySelection = { entityTypeName: string; selectionSet: SelectionSetNode };
+
+/**
+ * `gates` identifies the non-null fields with `@requires` inputs of a fragment and the conditions
+ * inside it, or is undefined when it has none.
+ */
+type FragmentNeeds = { needs: ReadonlySet<string>; gates: number | undefined };
 
 function possibleTypeNames(schema: GraphQLSchema, typeName: string): string[] {
   const type = schema.getType(typeName);
@@ -50,6 +57,7 @@ export function assignEntityLists(
   subschema: Subschema,
   members: readonly EntitySelection[],
   reusedResponseNames: ReadonlySet<string>,
+  fragments?: Record<string, FragmentDefinitionNode>,
 ): number[] | undefined {
   if (stitchingInfo == null || members.length < 2) {
     return undefined;
@@ -68,11 +76,64 @@ export function assignEntityLists(
     return inputs;
   };
 
+  /** What each shared fragment needs, read once and without the conditions around it. */
+  const summaries = new Map<string, Map<string, FragmentNeeds>>();
+  const gateIds = new Map<string, number>();
+  const addGated = (
+    gated: Map<string, Set<string>> | undefined,
+    name: string,
+    needs: Set<string>,
+    need: string,
+  ) => {
+    if (gated == null) {
+      needs.add(need);
+      return;
+    }
+    let own = gated.get(name);
+    if (own == null) {
+      own = new Set();
+      gated.set(name, own);
+    }
+    own.add(need);
+  };
+  const summaryOf = (fragment: FragmentDefinitionNode): Map<string, FragmentNeeds> => {
+    let summary = summaries.get(fragment.name.value);
+    if (summary == null) {
+      summary = new Map();
+      summaries.set(fragment.name.value, summary);
+      const typeName = fragment.typeCondition.name.value;
+      const needsByType = new Map<string, Set<string>>();
+      for (const name of possibleTypeNames(schema, typeName)) {
+        needsByType.set(name, new Set());
+      }
+      const gated = new Map<string, Set<string>>();
+      collectNeeds(fragment.selectionSet.selections, typeName, needsByType, [], gated);
+      for (const [name, needs] of needsByType) {
+        if (!needs.size) {
+          continue;
+        }
+        const own = gated.get(name);
+        let gates: number | undefined;
+        if (own) {
+          const key = [...own].sort().join('\0');
+          gates = gateIds.get(key);
+          if (gates == null) {
+            gates = gateIds.size;
+            gateIds.set(key, gates);
+          }
+        }
+        summary.set(name, { needs, gates });
+      }
+    }
+    return summary;
+  };
+
   const collectNeeds = (
     selections: readonly SelectionNode[],
     typeName: string,
     needsByType: Map<string, Set<string>>,
     parentGates: readonly string[] = [],
+    gated?: Map<string, Set<string>>,
   ) => {
     const possible = possibleTypeNames(schema, typeName);
     for (const selection of selections) {
@@ -80,7 +141,15 @@ export function assignEntityLists(
         const own = inputsOf(typeName, selection.name.value);
         const reusedNameUses = new Set<string>();
         if (reusedResponseNames.size) {
-          collectReusedNameUses(schema, typeName, [selection], reusedResponseNames, reusedNameUses);
+          collectReusedNameUses(
+            schema,
+            typeName,
+            [selection],
+            reusedResponseNames,
+            reusedNameUses,
+            '',
+            fragments && { fragments, seen: new Set() },
+          );
         }
         for (const name of possible) {
           const needs = needsByType.get(name);
@@ -94,7 +163,7 @@ export function assignEntityLists(
           }
           if (inputs.length && isNonNullField(schema, name, selection.name.value)) {
             const gates = [...parentGates, ...gateKeys(selection.directives)].sort();
-            needs.add(`!${fieldValueKey(selection)}${gates.join('')}`);
+            addGated(gated, name, needs, `!${fieldValueKey(selection)}${gates.join('')}`);
           }
           for (const use of reusedNameUses) {
             needs.add(use);
@@ -108,7 +177,27 @@ export function assignEntityLists(
           selection.directives?.length
             ? [...parentGates, ...gateKeys(selection.directives)]
             : parentGates,
+          gated,
         );
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD && fragments) {
+        const fragment = fragments[selection.name.value];
+        if (fragment == null) {
+          continue;
+        }
+        for (const [name, inner] of summaryOf(fragment)) {
+          const needs = needsByType.get(name);
+          if (needs == null) {
+            continue;
+          }
+          for (const need of inner.needs) {
+            needs.add(need);
+          }
+          if (inner.gates != null) {
+            // Name the conditions of the fragment and of the spread instead of every combination.
+            const gates = [...parentGates, ...gateKeys(selection.directives)].sort();
+            addGated(gated, name, needs, `!...${inner.gates}${gates.join('')}`);
+          }
+        }
       }
     }
   };

@@ -3,14 +3,18 @@ import {
   parse,
   print,
   type FieldNode,
+  type FragmentDefinitionNode,
+  type FragmentSpreadNode,
   type OperationDefinitionNode,
   type SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { partitionSelectionsForSubschema } from '../../../../src/backbone/plan/abstract/partition';
+import { ownedFragmentSpread } from '../../../../src/backbone/plan/ownedFragments';
 import { fieldNamesFromProvidesSelectionSet } from '../../../../src/backbone/plan/provides';
 import { getNestedProvidesSelectionSet } from '../../../../src/backbone/plan/providesAndAvailability';
 import type { PlanCtx } from '../../../../src/backbone/plan/resolveTo/deps';
+import { collectNestedKeys } from '../../../../src/backbone/plan/sharedResults/writers';
 import { entityFetchRequestSelection } from '../../../../src/backbone/preparePlanDocuments';
 import { getStitchingInfo } from '../../../../src/getStitchingInfo';
 import { stitchSchemas } from '../../../../src/stitchSchemas';
@@ -247,5 +251,51 @@ describe('partitioning provided fields below a recursive interface', () => {
     const deep = readsOfDeepestLevel(8, level);
     expect(shallow).toBeGreaterThan(0);
     expect(deep).toBeLessThanOrEqual(shallow);
+  });
+});
+
+describe('shared fragments', () => {
+  const fragmentsOf = (source: string) =>
+    Object.fromEntries(
+      parse(source).definitions.map(def => {
+        const fragment = def as FragmentDefinitionNode;
+        return [fragment.name.value, fragment];
+      }),
+    );
+
+  it('filters a fragment again for another @provides selection', () => {
+    const planCtx = {
+      schema: buildSchema('type Query { id: ID }'),
+      fragments: fragmentsOf('fragment F on Query { id }'),
+    } as unknown as PlanCtx;
+    const subschema = {} as Subschema;
+    const spread = selectionSetOf('{ ...F }').selections[0] as FragmentSpreadNode;
+    const nameFor = (provides: string) => {
+      const provided = selectionSetOf(provides);
+      return ownedFragmentSpread(
+        spread,
+        subschema,
+        'Query',
+        planCtx,
+        ['Query'],
+        provided,
+        () => provided,
+      )!.name.value;
+    };
+    const nick = nameFor('{ nick }');
+    const age = nameFor('{ age }');
+    expect(age).not.toBe(nick);
+    expect(nameFor('{ nick }')).toBe(nick);
+    expect(print(planCtx.fragments[age]!.selectionSet)).toContain('age');
+  });
+
+  it('reads each fragment once to find nested fields', () => {
+    const chain = Array.from(
+      { length: 40 },
+      (_, i) => `fragment F${i} on Query { ...F${i + 1} ...F${i + 1} }`,
+    ).join('\n');
+    const fragments = fragmentsOf(`${chain}\nfragment F40 on Query { next { id } }`);
+    const keys = collectNestedKeys(selectionSetOf('{ ...F0 }'), fragments, new Set());
+    expect([...keys]).toEqual(['next']);
   });
 });
