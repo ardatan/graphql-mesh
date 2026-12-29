@@ -225,7 +225,7 @@ function copyNodes(
           }
         }
       } else if (parent[node.key] === undefined) {
-        parent[node.key] = cached[node.key];
+        parent[node.key] = copyNested ? copySharedValue(cached[node.key]) : cached[node.key];
       }
       continue;
     }

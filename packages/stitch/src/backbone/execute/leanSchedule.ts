@@ -55,6 +55,7 @@ import {
 import { runOneNode as runOneNodeImport } from './dataflow.js';
 import {
   collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
+  ownSegment as ownSegmentImport,
   type ParentWithGatewayPath,
 } from './entitiesAtPath.js';
 import {
@@ -122,6 +123,7 @@ const batchedKeyIdentity = batchedKeyIdentityImport;
 const entityMergeKeyFieldNames = entityMergeKeyFieldNamesImport;
 const registerReuseProducer = registerReuseProducerImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const ownSegment = ownSegmentImport;
 const entityResultForParent = entityResultForParentImport;
 const trackSharedResults = trackSharedResultsImport;
 const errorFromFetchThrow = errorFromFetchThrowImport;
@@ -249,7 +251,10 @@ export function traverseFlattenPath(
     return;
   }
   if (typeof current === 'object') {
-    const next = (current as Record<string, any>)[segment];
+    const next =
+      segment === '__proto__'
+        ? ownSegment(current, segment)
+        : (current as Record<string, any>)[segment];
     if (Array.isArray(next)) {
       for (const item of next) {
         traverseFlattenPath(item, path, index + 1, out);

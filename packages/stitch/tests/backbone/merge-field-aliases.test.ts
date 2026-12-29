@@ -232,6 +232,59 @@ describe('BatchFetch field aliases for conflicting selections', () => {
     expect(validate(schema, document)).toEqual([]);
   });
 
+  it('merges the restores of branching shared fragments once', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      scalar _Any
+      type User {
+        value: Int
+        left: User
+        right: User
+      }
+      type Other {
+        value: Int!
+        left: Other
+        right: Other
+      }
+      union _Entity = User | Other
+      type Query {
+        _entities(representations: [_Any!]!): [_Entity]!
+      }
+    `);
+    const depth = 20;
+    const chain = (type: string) =>
+      [
+        ...Array.from(
+          { length: depth },
+          (_, i) =>
+            `fragment ${type}${i} on ${type} { left { ...${type}${i + 1} } right { ...${type}${i + 1} } ...${type}${i + 1} }`,
+        ),
+        `fragment ${type}${depth} on ${type} { value }`,
+      ].join('\n');
+    const fragments: Record<string, FragmentDefinitionNode> = {};
+    for (const def of parse(`${chain('User')}\n${chain('Other')}`).definitions) {
+      if (def.kind === Kind.FRAGMENT_DEFINITION) {
+        fragments[def.name.value] = def;
+      }
+    }
+    const built = buildBatchedMergeDocument(
+      schema,
+      entry,
+      [
+        { entityTypeName: 'User', selectionSet: parseSelectionSet('{ ...User0 }') },
+        { entityTypeName: 'Other', selectionSet: parseSelectionSet('{ ...Other0 }') },
+      ],
+      'Branching',
+      null,
+      fragments,
+    );
+    const restore = built!.fieldAliasRestores![0]!;
+    expect(restore.renames).toEqual({ a0_value: 'value' });
+    expect(restore.fields!.left).toBe(restore.fields!.right);
+    const entity = { a0_value: 1, left: { a0_value: 2, right: { a0_value: 3 } } };
+    restoreMergeFieldAliases(entity, restore);
+    expect(entity).toEqual({ value: 1, left: { value: 2, right: { value: 3 } } });
+  });
+
   it.each([false, true])('compares repeated nested shared fragments once: %s', conflict => {
     const schema = buildSchema(/* GraphQL */ `
       scalar _Any

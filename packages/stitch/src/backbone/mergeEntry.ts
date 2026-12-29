@@ -578,9 +578,41 @@ function ownRecordValue<T>(target: Record<string, T> | undefined, key: string): 
   return target[key];
 }
 
+/** Equal restores share one record, and each pair of records is merged once. */
+type RestoreCache = {
+  ids: WeakMap<MergeFieldAliasRestore, number>;
+  byContent: Map<string, MergeFieldAliasRestore>;
+  merges: WeakMap<MergeFieldAliasRestore, WeakMap<MergeFieldAliasRestore, MergeFieldAliasRestore>>;
+};
+
+function internRestore(
+  cache: RestoreCache,
+  restore: MergeFieldAliasRestore,
+): MergeFieldAliasRestore {
+  if (cache.ids.has(restore)) {
+    return restore;
+  }
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(restore.renames ?? {})) {
+    parts.push(`${key}=${value}`);
+  }
+  for (const [key, value] of Object.entries(restore.fields ?? {})) {
+    parts.push(`${key}>${cache.ids.get(internRestore(cache, value))}`);
+  }
+  const content = parts.sort().join(',');
+  const known = cache.byContent.get(content);
+  const result = known ?? restore;
+  cache.byContent.set(content, result);
+  const id = cache.ids.get(result) ?? cache.byContent.size;
+  cache.ids.set(result, id);
+  cache.ids.set(restore, id);
+  return result;
+}
+
 function mergeMergeFieldAliasRestore(
   prev: MergeFieldAliasRestore | undefined,
   next: MergeFieldAliasRestore | undefined,
+  cache?: RestoreCache,
 ): MergeFieldAliasRestore | undefined {
   if (prev == null) {
     return next;
@@ -588,13 +620,43 @@ function mergeMergeFieldAliasRestore(
   if (next == null) {
     return prev;
   }
+  if (cache != null) {
+    const left = internRestore(cache, prev);
+    const right = internRestore(cache, next);
+    if (left === right) {
+      return left;
+    }
+    let byRight = cache.merges.get(left);
+    if (byRight == null) {
+      byRight = new WeakMap();
+      cache.merges.set(left, byRight);
+    }
+    let merged = byRight.get(right);
+    if (merged == null) {
+      merged = internRestore(cache, joinRestores(left, right, cache));
+      byRight.set(right, merged);
+    }
+    return merged;
+  }
+  return joinRestores(prev, next, cache);
+}
+
+function joinRestores(
+  prev: MergeFieldAliasRestore,
+  next: MergeFieldAliasRestore,
+  cache: RestoreCache | undefined,
+): MergeFieldAliasRestore {
   const renames: Record<string, string> = { ...prev.renames };
   for (const key of Object.keys(next.renames ?? {})) {
     setOwnRecordValue(renames, key, next.renames![key]!);
   }
   const fields: Record<string, MergeFieldAliasRestore> = { ...prev.fields };
   for (const key of Object.keys(next.fields ?? {})) {
-    const merged = mergeMergeFieldAliasRestore(ownRecordValue(fields, key), next.fields![key]);
+    const merged = mergeMergeFieldAliasRestore(
+      ownRecordValue(fields, key),
+      next.fields![key],
+      cache,
+    );
     if (merged != null) {
       setOwnRecordValue(fields, key, merged);
     }
@@ -835,6 +897,7 @@ type SharedRewrite = {
   levels: Map<string, RewriteLevel>;
   aliases: WeakMap<Set<string>, Map<string, string>>;
   conflicts: GroupConflicts;
+  restores: RestoreCache;
   next: number;
 };
 
@@ -919,6 +982,7 @@ function addRestore(
   renames: Record<string, string>,
   fields: Record<string, MergeFieldAliasRestore>,
   restore: MergeFieldAliasRestore,
+  cache: RestoreCache | undefined,
 ): void {
   if (restore.renames) {
     for (const key of Object.keys(restore.renames)) {
@@ -927,7 +991,11 @@ function addRestore(
   }
   if (restore.fields) {
     for (const key of Object.keys(restore.fields)) {
-      const merged = mergeMergeFieldAliasRestore(ownRecordValue(fields, key), restore.fields[key]);
+      const merged = mergeMergeFieldAliasRestore(
+        ownRecordValue(fields, key),
+        restore.fields[key],
+        cache,
+      );
       if (merged != null) {
         setOwnRecordValue(fields, key, merged);
       }
@@ -967,7 +1035,7 @@ function rewriteAliasSelection(
       );
       if (rewritten.restore) {
         changed = true;
-        addRestore(renames, fields, rewritten.restore);
+        addRestore(renames, fields, rewritten.restore, shared?.restores);
       }
       return rewritten.name === selection.name.value
         ? selection
@@ -988,7 +1056,7 @@ function rewriteAliasSelection(
       );
       if (rewritten.restore) {
         changed = true;
-        addRestore(renames, fields, rewritten.restore);
+        addRestore(renames, fields, rewritten.restore, shared?.restores);
       }
       if (rewritten.selectionSet === selection.selectionSet) {
         return selection;
@@ -1041,6 +1109,7 @@ function rewriteAliasSelection(
       const mergedRestore = mergeMergeFieldAliasRestore(
         ownRecordValue(fields, responseName),
         nested.restore,
+        shared?.restores,
       );
       if (mergedRestore != null) {
         setOwnRecordValue(fields, responseName, mergedRestore);
@@ -1087,6 +1156,7 @@ function rewriteAliasSelection(
             const mergedRestore = mergeMergeFieldAliasRestore(
               ownRecordValue(fields, responseName),
               nested.restore,
+              shared?.restores,
             );
             if (mergedRestore != null) {
               setOwnRecordValue(fields, responseName, mergedRestore);
@@ -1135,6 +1205,7 @@ function rewriteAliasSelection(
       const mergedRestore = mergeMergeFieldAliasRestore(
         ownRecordValue(fields, responseName),
         nested.restore,
+        shared?.restores,
       );
       if (mergedRestore != null) {
         setOwnRecordValue(fields, responseName, mergedRestore);
@@ -1171,6 +1242,7 @@ function aliasConflictingMergeFields(
     levels: new Map(),
     aliases: new WeakMap(),
     conflicts: { ids: new Map(), results: new Map() },
+    restores: { ids: new WeakMap(), byContent: new Map(), merges: new WeakMap() },
     next: 0,
   };
   const levelUses = new Map<string, AliasFieldUse[]>();

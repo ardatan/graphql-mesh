@@ -653,4 +653,27 @@ describe('a composite key of a nested entity inside a fragment', () => {
       data: { product: { store: { shelf: { name: 'w1 in tr', warehouse: { code: 'w1' } } } } },
     });
   });
+
+  it.each([
+    ['the field itself', 'warehouse { code country: code }', ''],
+    ['an inline fragment', '... on Shelf { warehouse { code country: code } }', ''],
+    ['a named fragment', '...Code', 'fragment Code on Shelf { warehouse { code country: code } }'],
+    [
+      'a gated fragment',
+      '... on Shelf { warehouse { code } } ... on Shelf @include(if: true) { warehouse { country: code } }',
+      '',
+    ],
+  ])('keeps a client alias that takes a key name inside %s', async (_, spread, defs) => {
+    const { result } = await run(
+      subgraphs,
+      `{ product { store { shelf { name ${spread} } } } } ${defs}`,
+    );
+    expect(result).toEqual({
+      data: {
+        product: {
+          store: { shelf: { name: 'w1 in tr', warehouse: { code: 'w1', country: 'w1' } } },
+        },
+      },
+    });
+  });
 });

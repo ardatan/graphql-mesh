@@ -25,14 +25,10 @@ function ownValue(record: Record<string, any>, key: string): unknown {
 }
 
 /**
- * Write a response key as an own property. A `__proto__` key needs `defineProperty`, because
- * assigning it would rebind the prototype of `record`.
+ * Write a response key as an own property. `defineProperty` cannot rebind the prototype, so a
+ * `__proto__` key stays an ordinary field of `record`.
  */
 function setOwn(record: Record<string, any>, key: string, value: unknown): void {
-  if (key !== '__proto__') {
-    record[key] = value;
-    return;
-  }
   Object.defineProperty(record, key, {
     value,
     enumerable: true,
@@ -254,7 +250,7 @@ function copyNodes(
           }
         }
       } else if (ownValue(parent, node.key) === undefined) {
-        setOwn(parent, node.key, cached[node.key]);
+        setOwn(parent, node.key, copyNested ? copySharedValue(cached[node.key]) : cached[node.key]);
       }
       continue;
     }

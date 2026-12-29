@@ -1,4 +1,10 @@
 import { parseSelectionSet } from '@graphql-tools/utils';
+import {
+  collectEntitiesAtPath,
+  collectEntitiesAtPathWithPaths,
+  collectEntitiesWithAncestorsAtPath,
+} from '../../../src/backbone/execute/entitiesAtPath.js';
+import { compileFlattenCollector } from '../../../src/backbone/execute/flattenProgram.js';
 import { routerDeepMerge } from '../../../src/backbone/execute/leanSchedule.js';
 import {
   copyReuseSelection,
@@ -70,6 +76,32 @@ describe('reuse copies own response keys', () => {
     expect(reuseSelectionSatisfiedBy(cached, compiled)).toBe(true);
     copyReuseSelection(parent, cached, compiled);
     expect(parent).toEqual(cached);
+  });
+
+  it.each(['tags', 'toString'])('copies a scalar list leaf %s of a nested result', key => {
+    const compiled = compileReuseSelection(parseSelectionSet(`{ box { ${key} } }`));
+    const cached = { box: { [key]: ['a'] } };
+    const parent: Record<string, any> = { box: {} };
+    copyReuseSelection(parent, cached, { ...compiled, copyNested: true });
+    expect(parent.box[key]).toEqual(['a']);
+    expect(parent.box[key]).not.toBe(cached.box[key]);
+  });
+
+  it('follows a __proto__ path only into an own field', () => {
+    const path = ['__proto__'];
+    const collect = (data: Record<string, any>) => {
+      const compiled: Array<Record<string, any>> = [];
+      compileFlattenCollector([path]).collect(data, compiled);
+      return [
+        collectEntitiesAtPath(data, path),
+        collectEntitiesAtPathWithPaths(data, path).map(({ entity }) => entity),
+        collectEntitiesWithAncestorsAtPath(data, path).map(({ entity }) => entity),
+        compiled,
+      ];
+    };
+    expect(collect({})).toEqual([[], [], [], []]);
+    const own = JSON.parse('{"__proto__": {"id": "1"}}');
+    expect(collect(own)).toEqual(Array.from({ length: 4 }, () => [own['__proto__']]));
   });
 
   it('copies scalar lists of a shared result', () => {

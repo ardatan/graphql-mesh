@@ -13,6 +13,13 @@ const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 const STITCH_KEY_VALUES = STITCH_KEY_VALUES_IMPORT;
 const isDangerousObjectKey = isDangerousObjectKeyImport;
+
+const hasOwn = Object.hasOwn;
+
+/** A `__proto__` path segment only follows an own response field, never the prototype. */
+export function ownSegment(value: any, segment: string): any {
+  return hasOwn(value, segment) ? value[segment] : undefined;
+}
 const copyPlanResolvedFields = copyPlanResolvedFieldsImport;
 
 function copyStitchKeyValues(from: object, to: object): void {
@@ -105,7 +112,7 @@ function collectEntityOnly(
     }
     return;
   }
-  const next = value[segment];
+  const next = segment === '__proto__' ? ownSegment(value, segment) : value[segment];
   if (Array.isArray(next)) {
     pushListEntities(next, path, depth + 1, out);
   } else if (next != null && typeof next === 'object') {
@@ -174,7 +181,7 @@ function collectWithMutablePath(
     }
     return;
   }
-  const next = value[segment];
+  const next = segment === '__proto__' ? ownSegment(value, segment) : value[segment];
   if (Array.isArray(next)) {
     gatewayPath.push(segment);
     pushListWithMutablePath(next, path, depth + 1, gatewayPath, out, promoteScalars);
@@ -260,7 +267,7 @@ function collectWithAncestors(
     }
     return;
   }
-  const next = value[segment];
+  const next = segment === '__proto__' ? ownSegment(value, segment) : value[segment];
   if (Array.isArray(next)) {
     let pushedAncestor = false;
     if (needAncestors && typeof value === 'object') {

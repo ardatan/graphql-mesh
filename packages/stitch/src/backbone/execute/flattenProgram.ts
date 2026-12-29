@@ -7,6 +7,9 @@
  */
 import { isDangerousObjectKey } from '@graphql-tools/utils';
 import type { PathSegment } from '../types.js';
+import { ownSegment as ownSegmentImport } from './entitiesAtPath.js';
+
+const ownSegment = ownSegmentImport;
 
 export type FlattenCollector = {
   collect(data: any, out: Array<Record<string, any>>): void;
@@ -36,7 +39,7 @@ function compileEntityOnlyWalker(
       }
       return;
     }
-    const next = value[segment];
+    const next = segment === '__proto__' ? ownSegment(value, segment) : value[segment];
     if (Array.isArray(next)) {
       pushList(next, depth + 1, out);
     } else if (next != null && typeof next === 'object') {
@@ -97,7 +100,7 @@ function compileWithPathsWalker(path: PathSegment[]) {
       }
       return;
     }
-    const next = value[segment];
+    const next = segment === '__proto__' ? ownSegment(value, segment) : value[segment];
     if (Array.isArray(next)) {
       for (let i = 0; i < next.length; i++) {
         gatewayPath.push(segment, i);

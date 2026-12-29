@@ -21,7 +21,10 @@ import { planFieldNodesByField } from './resolveTo/deps.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { fieldNodeKey } from './selection/fieldNodeKey.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
-import { mergeKeyFieldForInjection } from './selection/mergeKeyInject.js';
+import {
+  compositeKeyBesideConflict,
+  mergeKeyFieldForInjection,
+} from './selection/mergeKeyInject.js';
 import { fragmentConditionCoversType } from './selection/responseKeys.js';
 import { isGate, selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
 import { selectionSetOf, TYPENAME_FIELD } from './selection/setBasics.js';
@@ -842,7 +845,12 @@ export function shallowMergedNestedSelections(
         if (idx >= 0 && keyNode.selectionSet && (next[idx] as FieldNode).selectionSet == null) {
           next[idx] = keyNode;
         } else if (idx >= 0 && keyNode.selectionSet && (next[idx] as FieldNode).selectionSet) {
-          next[idx] = mergeFieldNodes(next[idx] as FieldNode, keyNode);
+          const beside = compositeKeyBesideConflict(keyNode, ss(), planCtx.fragments);
+          if (beside) {
+            next.push(beside);
+          } else {
+            next[idx] = mergeFieldNodes(next[idx] as FieldNode, keyNode);
+          }
         } else if (idx < 0 && keyNode.selectionSet && parentType.getFields()[key] != null) {
           const missing = missingBelowFragments(
             next,
@@ -852,7 +860,7 @@ export function shallowMergedNestedSelections(
             planCtx.fragments,
           );
           if (missing) {
-            next.push(missing);
+            next.push(compositeKeyBesideConflict(keyNode, ss(), planCtx.fragments) ?? missing);
           }
         }
         continue;
