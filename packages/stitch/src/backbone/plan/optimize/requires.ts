@@ -106,6 +106,19 @@ export function requiresTreeNeedsExternalFollowUp(
 }
 
 export function collectSelectedFieldNames(selectionSet: SelectionSetNode): Set<string> {
+  const names = collectTopLevelFieldNames(selectionSet);
+  for (const sel of selectionSet.selections) {
+    // Fragments without a type condition hold extra `@skip` and `@include` conditions.
+    if (sel.kind === Kind.INLINE_FRAGMENT && sel.typeCondition == null) {
+      for (const name of collectSelectedFieldNames(sel.selectionSet)) {
+        names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+export function collectTopLevelFieldNames(selectionSet: SelectionSetNode): Set<string> {
   const names = new Set<string>();
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {

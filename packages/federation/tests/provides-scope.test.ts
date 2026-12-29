@@ -1,9 +1,10 @@
-import { parse, print } from 'graphql';
+import { parse, print, validate, type OperationDefinitionNode } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
+import { assertAsyncIterable } from './helpers';
 
 describe('@provides only fetches client-requested fields', () => {
   // Reproduces the exact scenario reported by users: when a subgraph declares
@@ -1660,6 +1661,726 @@ describe('@provides only fetches client-requested fields', () => {
   });
 });
 
+describe('@provides fields below fragments', () => {
+  const link = /* GraphQL */ `
+    extend schema
+      @link(
+        url: "https://specs.apollo.dev/federation/v2.3"
+        import: ["@key", "@external", "@provides", "@shareable"]
+      )
+  `;
+  const items = [
+    { __typename: 'Book', id: 'b' },
+    { __typename: 'Toy', id: 't' },
+  ];
+  // Every object has its own ids, so no other part of the result can fill in a
+  // field that was not requested.
+  const reviewsOf = (parent: { id: string }) =>
+    items.map(({ __typename, id }) => {
+      const item = { __typename, id: `${parent.id}-${id}` };
+      const user = { id: `${item.id}-user` };
+      const userWithNick = { ...user, nick: `nick of ${user.id}` };
+      return {
+        id: `${item.id}-review`,
+        item,
+        thing: item,
+        pick: { ...item, title: `title of ${item.id}` },
+        owned: { ...item, owner: __typename === 'Book' ? userWithNick : user },
+        ownedByAll: { ...item, owner: userWithNick },
+        author: userWithNick,
+        plain: user,
+        box: { owner: userWithNick },
+      };
+    });
+  const localSchemas = {
+    catalog: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          ${link}
+          type Query {
+            items: [Item]
+            toys: [Toy]
+          }
+          interface Item {
+            id: ID!
+            title: String
+          }
+          type Book implements Item @key(fields: "id") {
+            id: ID!
+            title: String @shareable
+          }
+          type Toy implements Item @key(fields: "id") {
+            id: ID!
+            title: String
+          }
+        `),
+        resolvers: {
+          Query: { items: () => items, toys: () => [items[1]] },
+          Book: { title: ({ id }: { id: string }) => `title of ${id}` },
+          Toy: { title: ({ id }: { id: string }) => `title of ${id}` },
+        },
+      },
+    ]),
+    social: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          ${link}
+          interface Item {
+            id: ID!
+            owner: User
+            reviews: [Review]
+          }
+          union Thing = Book | Toy
+          type Book implements Item @key(fields: "id") {
+            id: ID!
+            title: String @external
+            owner: User
+            reviews: [Review]
+          }
+          type Toy implements Item @key(fields: "id") {
+            id: ID!
+            owner: User
+            reviews: [Review]
+          }
+          type Review @key(fields: "id") {
+            id: ID!
+            item: Item
+            thing: Thing
+            pick: Item @provides(fields: "... on Book { title }")
+            owned: Item @provides(fields: "... on Book { owner { nick } }")
+            ownedByAll: Item
+              @provides(fields: "... on Book { owner { nick } } ... on Toy { owner { nick } }")
+            author: User @provides(fields: "nick")
+            plain: User
+            box: Box @provides(fields: "owner { nick }")
+          }
+          type Box {
+            owner: User
+          }
+          type User @key(fields: "id") {
+            id: ID!
+            nick: String @external
+          }
+        `),
+        resolvers: {
+          Book: { reviews: reviewsOf },
+          Toy: { reviews: reviewsOf },
+        },
+      },
+    ]),
+    accounts: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          ${link}
+          type User @key(fields: "id") {
+            id: ID!
+            nick: String @shareable
+            name: String
+          }
+        `),
+        resolvers: {
+          User: {
+            nick: ({ id }: { id: string }) => `nick of ${id}`,
+            name: ({ id }: { id: string }) => `name of ${id}`,
+          },
+        },
+      },
+    ]),
+    scores: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          ${link}
+          type User @key(fields: "id") {
+            id: ID!
+            score: String
+          }
+        `),
+        resolvers: {
+          User: { score: ({ id }: { id: string }) => `score of ${id}` },
+        },
+      },
+    ]),
+  };
+
+  async function run(query: string) {
+    const calls: { subgraph: string; query: string }[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+        expect(validate(localSchemas[subgraph as keyof typeof localSchemas], document)).toEqual([]);
+        calls.push({ subgraph, query: print(document) });
+      },
+    });
+    const { data, errors } = (await normalizedExecutor({
+      schema,
+      document: parse(query),
+    })) as ExecutionResult<any>;
+    expect(errors).toBeUndefined();
+    return { data, calls, subgraphs: calls.map(({ subgraph }) => subgraph) };
+  }
+
+  const itemIds = items.map(({ id }) => id);
+  const expectedReviews = (parentId: string, review: (id: string) => Record<string, unknown>) =>
+    itemIds.map(id => review(`${parentId}-${id}`));
+  const nickReviews = (parentId: string) =>
+    expectedReviews(parentId, id => ({ author: { nick: `nick of ${id}-user` } }));
+
+  it.each([
+    ['on one type', 'item', '... on Toy { reviews { author { nick } } }'],
+    ['on one union member', 'thing', '... on Toy { reviews { author { nick } } }'],
+    [
+      'on an interface of a union',
+      'thing',
+      '... on Item { ... on Toy { reviews { author { nick } } } }',
+    ],
+    ['with a directive', 'item', '... on Toy @include(if: $yes) { reviews { author { nick } } }'],
+    [
+      'around the provided field too',
+      'item',
+      '... on Toy { reviews { author { ... on User { nick } } } }',
+    ],
+    ['with a name', 'item', '...ToyReviews'],
+    ['with a name, in a union', 'thing', '...ToyReviews'],
+  ])('requests a provided field below a fragment %s', async (_, field, selection) => {
+    const { data, subgraphs } = await run(/* GraphQL */ `
+        query ($yes: Boolean = true) {
+          items {
+            reviews {
+              id @include(if: $yes)
+              ${field} {
+                ${selection}
+              }
+            }
+          }
+        }
+        fragment ToyReviews on Toy {
+          reviews {
+            author {
+              nick
+            }
+          }
+        }
+      `);
+    expect(data).toEqual({
+      items: itemIds.map(itemId => ({
+        reviews: expectedReviews(itemId, id => ({
+          id: `${id}-review`,
+          [field]: id.endsWith('t') ? { reviews: nickReviews(id) } : {},
+        })),
+      })),
+    });
+    expect(subgraphs).toEqual(['catalog', 'social']);
+  });
+
+  it('does not send @defer of a provided field to a subgraph that did not opt in', async () => {
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+        expect(validate(localSchemas[subgraph as keyof typeof localSchemas], document)).toEqual([]);
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          toys {
+            reviews {
+              author {
+                id
+                ... @defer {
+                  nick
+                }
+              }
+              author {
+                id
+              }
+            }
+          }
+        }
+      `),
+    });
+    assertAsyncIterable(result);
+    const payloads: ExecutionResult[] = [];
+    for await (const payload of result) {
+      payloads.push(payload);
+    }
+    const nicks = payloads.flatMap(({ incremental }) => incremental ?? []);
+    expect(nicks.map(({ data }) => data)).toEqual(
+      itemIds.map(id => ({ nick: `nick of t-${id}-user` })),
+    );
+  });
+
+  it('requests a nested provided field below a fragment', async () => {
+    const { data, subgraphs } = await run(
+      '{ items { reviews { item { ... on Toy { reviews { box { owner { nick } } } } } } } }',
+    );
+    expect(data).toEqual({
+      items: itemIds.map(itemId => ({
+        reviews: expectedReviews(itemId, id => ({
+          item: id.endsWith('t')
+            ? {
+                reviews: expectedReviews(id, innerId => ({
+                  box: { owner: { nick: `nick of ${innerId}-user` } },
+                })),
+              }
+            : {},
+        })),
+      })),
+    });
+    expect(subgraphs).not.toContain('accounts');
+  });
+
+  it.each([
+    ['in the first one', 'author { nick } author { score }', 'author', 'nick'],
+    ['in the last one', 'author { score } author { nick }', 'author', 'nick'],
+    ['with aliases', 'a: author { n: nick } a: author { score }', 'a', 'n'],
+  ])(
+    'requests a provided field below a field that is selected twice, %s',
+    async (_, selection, author, nick) => {
+      const { data, subgraphs } = await run(`{ toys { reviews { ${selection} } } }`);
+      expect(data).toEqual({
+        toys: [
+          {
+            reviews: expectedReviews('t', id => ({
+              [author]: { [nick]: `nick of ${id}-user`, score: `score of ${id}-user` },
+            })),
+          },
+        ],
+      });
+      expect(subgraphs).toEqual(['catalog', 'social', 'scores']);
+    },
+  );
+
+  it('requests a provided field below the first of two fragments on the same type', async () => {
+    const { data, subgraphs } = await run(
+      '{ toys { reviews { item { ... on Toy { reviews { author { nick } } } ... on Toy { reviews { author { id } } } } } } }',
+    );
+    expect(data).toEqual({
+      toys: [
+        {
+          reviews: expectedReviews('t', id => ({
+            item: id.endsWith('t')
+              ? {
+                  reviews: expectedReviews(id, innerId => ({
+                    author: { id: `${innerId}-user`, nick: `nick of ${innerId}-user` },
+                  })),
+                }
+              : {},
+          })),
+        },
+      ],
+    });
+    expect(subgraphs).toEqual(['catalog', 'social']);
+  });
+
+  it.each([
+    ['first', 'pick { ... on Item { ... on Toy { id title } } } pick { id }'],
+    ['last', 'pick { id } pick { ... on Item { ... on Toy { id title } } }'],
+  ])(
+    'sends no fragment that can never match when a field is selected twice, in the %s one',
+    async (_, selection) => {
+      const { data } = await run(`{ toys { reviews { ${selection} } } }`);
+      expect(data).toEqual({
+        toys: [
+          {
+            reviews: expectedReviews('t', id => ({
+              pick: { id, ...(id.endsWith('t') && { title: `title of ${id}` }) },
+            })),
+          },
+        ],
+      });
+    },
+  );
+
+  it('requests a field that is provided for one type of an interface on that type only', async () => {
+    const { data, calls } = await run('{ items { reviews { pick { title } } } }');
+    expect(data).toEqual({
+      items: itemIds.map(itemId => ({
+        reviews: expectedReviews(itemId, id => ({ pick: { title: `title of ${id}` } })),
+      })),
+    });
+    const [social] = calls.filter(({ subgraph }) => subgraph === 'social');
+    expect(social?.query).toMatch(/\.\.\. on Book \{\s+title\s+\}/);
+    expect(social?.query.match(/\btitle\b/g)).toHaveLength(itemIds.length);
+  });
+
+  it.each([
+    ['', 'owned { owner { nick } }', 'owned', true],
+    [
+      ' unless the query asks for that type',
+      'owned { ... on Book { owner { nick } } }',
+      'owned',
+      false,
+    ],
+    [' unless all types provide it', 'ownedByAll { owner { nick } }', 'ownedByAll', false],
+  ])(
+    'loads a nested field that is provided for one type of an interface from its own subgraph%s',
+    async (_, selection, field, fromAccounts) => {
+      const { data, subgraphs } = await run(
+        `{ items { reviews { item { ... on Toy { reviews { ${selection} } } } } } }`,
+      );
+      const onBookOnly = selection.includes('on Book');
+      expect(data).toEqual({
+        items: itemIds.map(itemId => ({
+          reviews: expectedReviews(itemId, id => ({
+            item: id.endsWith('t')
+              ? {
+                  reviews: expectedReviews(id, innerId => ({
+                    [field]:
+                      onBookOnly && innerId.endsWith('t')
+                        ? {}
+                        : { owner: { nick: `nick of ${innerId}-user` } },
+                  })),
+                }
+              : {},
+          })),
+        })),
+      });
+      expect(subgraphs.includes('accounts')).toBe(fromAccounts);
+    },
+  );
+
+  it('does not request the field where the subgraph does not provide it', async () => {
+    const { data, calls } = await run(
+      '{ items { reviews { author { nick } item { ... on Toy { reviews { plain { nick } } } } } } }',
+    );
+    expect(data).toEqual({
+      items: itemIds.map(itemId => ({
+        reviews: expectedReviews(itemId, id => ({
+          author: { nick: `nick of ${id}-user` },
+          item: id.endsWith('t')
+            ? {
+                reviews: expectedReviews(id, innerId => ({
+                  plain: { nick: `nick of ${innerId}-user` },
+                })),
+              }
+            : {},
+        })),
+      })),
+    });
+    for (const { query } of calls.filter(({ subgraph }) => subgraph === 'social')) {
+      expect(query).not.toMatch(/plain \{[^}]*\bnick\b/);
+    }
+  });
+
+  it.each([
+    ['...Named', 'nick', { nick: 'provided' }],
+    ['...Named @include(if: true)', 'nick', { nick: 'provided' }],
+    ['... on Named { nick }', 'nick', { nick: 'provided' }],
+    ['...Named', 'email', { email: 'owner' }],
+    ['... on Named { email }', 'email', { email: 'owner' }],
+  ])(
+    'loads the fields of %s (%s) when the providing subgraph does not have the type',
+    async (spread, field, author) => {
+      const schemas = {
+        accounts: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              interface Named {
+                id: ID!
+                nick: String
+                email: String
+              }
+              type User implements Named @key(fields: "id") {
+                id: ID!
+                nick: String @shareable
+                email: String
+              }
+              type Query {
+                accounts: Int
+              }
+            `),
+            resolvers: { User: { nick: () => 'owner', email: () => 'owner' } },
+          },
+        ]),
+        social: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                review: Review
+              }
+              type Review {
+                author: User @provides(fields: "nick")
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                nick: String @external
+              }
+            `),
+            resolvers: {
+              Query: { review: () => ({ author: { id: 'u', nick: 'provided' } }) },
+            },
+          },
+        ]),
+      };
+      const schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas: schemas,
+        onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+          expect(validate(schemas[subgraph as keyof typeof schemas], document)).toEqual([]);
+        },
+      });
+      const fragment = spread.startsWith('...Named') ? `fragment Named on Named { ${field} }` : '';
+      const { data, errors } = (await normalizedExecutor({
+        schema,
+        document: parse(`{ review { author { ${spread} } } } ${fragment}`),
+      })) as ExecutionResult<any>;
+      expect(errors).toBeUndefined();
+      expect(data).toEqual({ review: { author } });
+    },
+  );
+
+  describe('when only Book provides `owner { nick }` on an interface', () => {
+    const entries = ['Book', 'Toy'].map(type => ({
+      __typename: type,
+      id: type,
+      owner: { id: `${type}-owner`, nick: type === 'Book' ? 'provided' : undefined },
+    }));
+    let schema: Awaited<ReturnType<typeof getStitchedSchemaFromLocalSchemas>>;
+    let subgraphs: string[] = [];
+    beforeEach(() => {
+      subgraphs = [];
+    });
+    beforeAll(async () => {
+      const schemas = {
+        catalog: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                catalog: Int
+              }
+              interface Item {
+                id: ID!
+                owner: User
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                nick: String @shareable
+              }
+            `),
+            resolvers: { User: { nick: () => 'owner' } },
+          },
+        ]),
+        social: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                review: Review
+                things: [Thing] @provides(fields: "... on Book { owner { nick } }")
+              }
+              type Review {
+                items: [Item] @provides(fields: "... on Book { owner { nick } }")
+                things: [Thing] @provides(fields: "... on Book { owner { nick } }")
+              }
+              union Thing = Book | Toy
+              interface Item {
+                id: ID!
+                owner: User
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                owner: User @shareable
+              }
+              type User @key(fields: "id") {
+                id: ID!
+                nick: String @external
+              }
+            `),
+            resolvers: {
+              Query: {
+                review: () => ({ items: entries, things: entries }),
+                things: () => entries,
+              },
+            },
+          },
+        ]),
+      };
+      schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas: schemas,
+        onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+          expect(validate(schemas[subgraph as keyof typeof schemas], document)).toEqual([]);
+          subgraphs.push(subgraph);
+        },
+      });
+    });
+
+    const expected = [{ owner: { nick: 'provided' } }, { owner: { nick: 'owner' } }];
+    it.each([
+      'owner { nick }',
+      '... on Item { owner { nick } }',
+      '... @include(if: true) { ... on Item { owner { nick } } }',
+      '...Owner',
+    ])('loads the `owner` of a Toy from its owner for %s', async selection => {
+      for (const [path, read, isUnion] of [
+        [(s: string) => `things { ${s} }`, (data: any) => data.things, true],
+        [(s: string) => `review { items { ${s} } }`, (data: any) => data.review.items, false],
+        [(s: string) => `review { things { ${s} } }`, (data: any) => data.review.things, true],
+      ] as const) {
+        if (selection === 'owner { nick }' && isUnion) {
+          continue;
+        }
+        const fragment =
+          selection === '...Owner' ? 'fragment Owner on Item { owner { nick } }' : '';
+        const { data, errors } = (await normalizedExecutor({
+          schema,
+          document: parse(`{ ${path(selection)} } ${fragment}`),
+        })) as ExecutionResult<any>;
+        expect(errors).toBeUndefined();
+        expect(read(data)).toEqual(expected);
+      }
+    });
+
+    it.each([true, false])(
+      'keeps the alias and `@include` of `owner` when $flag is %s',
+      async flag => {
+        const { data, errors } = (await normalizedExecutor({
+          schema,
+          document: parse(
+            'query ($flag: Boolean!) { review { items { id o: owner @include(if: $flag) { nick } } } }',
+          ),
+          variableValues: { flag },
+        })) as ExecutionResult<any>;
+        expect(errors).toBeUndefined();
+        expect(data.review.items).toEqual(
+          flag
+            ? [
+                { id: 'Book', o: { nick: 'provided' } },
+                { id: 'Toy', o: { nick: 'owner' } },
+              ]
+            : [{ id: 'Book' }, { id: 'Toy' }],
+        );
+        expect(subgraphs.includes('catalog')).toBe(flag);
+      },
+    );
+  });
+
+  describe('when `@provides` differs by type below a recursive interface field', () => {
+    const depth = 6;
+    const item = (level: number, type: string): any => ({
+      __typename: type,
+      id: `${type}${level}`,
+      title: type === 'Book' ? 'provided' : undefined,
+      next: level < depth + 2 ? item(level + 1, type === 'Book' ? 'Toy' : 'Book') : null,
+    });
+    let schema: Awaited<ReturnType<typeof getStitchedSchemaFromLocalSchemas>>;
+    let queries: string[] = [];
+    beforeAll(async () => {
+      const schemas = {
+        catalog: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                catalog: Int
+              }
+              interface Item {
+                id: ID!
+                title: String
+                next: Item
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                title: String @shareable
+                next: Item @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                title: String @shareable
+                next: Item @shareable
+              }
+            `),
+            resolvers: { Book: { title: () => 'owner' }, Toy: { title: () => 'owner' } },
+          },
+        ]),
+        social: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                review: Review
+              }
+              type Review {
+                item: Item @provides(fields: "... on Book { title }")
+              }
+              interface Item {
+                id: ID!
+                title: String
+                next: Item
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                title: String @external
+                next: Item @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                title: String @external
+                next: Item @shareable
+              }
+            `),
+            resolvers: { Query: { review: () => ({ item: item(0, 'Book') }) } },
+          },
+        ]),
+      };
+      let provides = '... on Book { title }';
+      for (let i = 0; i < depth; i++) {
+        provides = `... on Book { title next { ${provides} } } ... on Toy { next { id ${provides} } }`;
+      }
+      schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas: schemas,
+        onStitchingOptions({ subschemas }) {
+          for (const config of subschemas as any[]) {
+            const field = config.merge?.Review?.fields?.item;
+            if (field?.provides) {
+              field.provides = (
+                parse(`{ ${provides} }`).definitions[0] as OperationDefinitionNode
+              ).selectionSet;
+            }
+          }
+        },
+        onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+          expect(validate(schemas[subgraph as keyof typeof schemas], document)).toEqual([]);
+          queries.push(print(document));
+        },
+      });
+    });
+
+    it('plans `next` once for each level', async () => {
+      let selection = 'title';
+      for (let i = 0; i < depth; i++) {
+        selection = `title next { ${selection} }`;
+      }
+      queries = [];
+      const { data, errors } = (await normalizedExecutor({
+        schema,
+        document: parse(`{ review { item { ${selection} } } }`),
+      })) as ExecutionResult<any>;
+      expect(errors).toBeUndefined();
+      let current = data.review.item;
+      for (let i = 0; i <= depth; i++) {
+        expect(current.title).toBe(i % 2 ? 'owner' : 'provided');
+        current = current.next;
+      }
+      expect(queries[0]!.match(/\bnext\b/g)).toHaveLength(depth);
+    });
+  });
+});
+
 describe('narrowed @provides typing', () => {
   it('registers provides under join__field type narrowing as ... on Book', () => {
     // Query.media is Media on the gateway but
@@ -1770,5 +2491,150 @@ describe('narrowed @provides typing', () => {
     if (first && first.kind === 'InlineFragment') {
       expect(print(first.selectionSet)).toContain('title');
     }
+  });
+
+  async function narrowedInterfaceSchema(provides?: string) {
+    const link = /* GraphQL */ `
+      extend schema
+        @link(
+          url: "https://specs.apollo.dev/federation/v2.3"
+          import: ["@key", "@external", "@provides", "@shareable"]
+        )
+    `;
+    const items = ['Book', 'Toy'].map(__typename => ({
+      __typename,
+      id: __typename,
+      owner: { id: `${__typename}-owner`, nick: 'provided' },
+    }));
+    const localSchemas = {
+      catalog: buildSubgraphSchema([
+        {
+          typeDefs: parse(/* GraphQL */ `
+            ${link}
+            interface Node {
+              id: ID!
+              owner: User
+            }
+            interface Item implements Node {
+              id: ID!
+              owner: User
+            }
+            type Book implements Item & Node @key(fields: "id") {
+              id: ID!
+              owner: User @shareable
+            }
+            type Toy implements Item & Node @key(fields: "id") {
+              id: ID!
+              owner: User @shareable
+            }
+            type Pen implements Node @key(fields: "id") {
+              id: ID!
+              owner: User @shareable
+            }
+            type User @key(fields: "id") {
+              id: ID!
+              nick: String @shareable
+            }
+            type Review @key(fields: "id") {
+              id: ID!
+              pick: [Node] @shareable
+            }
+            type Query {
+              catalog: Int
+            }
+          `),
+          resolvers: { User: { nick: () => 'owner' } },
+        },
+      ]),
+      social: buildSubgraphSchema([
+        {
+          typeDefs: parse(/* GraphQL */ `
+            ${link}
+            interface Item {
+              id: ID!
+              owner: User
+            }
+            type Book implements Item @key(fields: "id") {
+              id: ID!
+              owner: User @shareable
+            }
+            type Toy implements Item @key(fields: "id") {
+              id: ID!
+              owner: User @shareable
+            }
+            type User @key(fields: "id") {
+              id: ID!
+              nick: String @external
+            }
+            type Review @key(fields: "id") {
+              id: ID!
+              pick: [Item] @shareable @provides(fields: "owner { nick }")
+            }
+            type Query {
+              review: Review
+            }
+          `),
+          resolvers: { Query: { review: () => ({ id: 'r', pick: items }) } },
+        },
+      ]),
+    };
+    const subgraphs: string[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      onStitchingOptions({ subschemas }) {
+        for (const config of subschemas as any[]) {
+          const field = config.merge?.Review?.fields?.pick;
+          if (provides && field?.provides) {
+            field.provides = (
+              parse(provides).definitions[0] as OperationDefinitionNode
+            ).selectionSet;
+          }
+        }
+      },
+      onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+        expect(validate(localSchemas[subgraph as keyof typeof localSchemas], document)).toEqual([]);
+        subgraphs.push(subgraph);
+      },
+    });
+    return { schema, subgraphs };
+  }
+
+  it.each([
+    ['the interface', '... on Item { owner { nick } }'],
+    ['its types', '... on Book { owner { nick } } ... on Toy { owner { nick } }'],
+  ])(
+    'uses fields provided for a narrowed interface when the query selects %s',
+    async (_, selection) => {
+      const { schema, subgraphs } = await narrowedInterfaceSchema();
+      const { data, errors } = (await normalizedExecutor({
+        schema,
+        document: parse(`{ review { pick { ${selection} } } }`),
+      })) as ExecutionResult<any>;
+      expect(errors).toBeUndefined();
+      expect(data.review.pick).toEqual([
+        { owner: { nick: 'provided' } },
+        { owner: { nick: 'provided' } },
+      ]);
+      expect(subgraphs).toEqual(['social']);
+    },
+  );
+
+  it.each([
+    '{ ... on Book { ... on Item { owner { nick } } } }',
+    '{ ... on Item { ... on Book { owner { nick } } } }',
+  ])('uses provided fields only for the type that every fragment in %s names', async provides => {
+    const { schema, subgraphs } = await narrowedInterfaceSchema(provides);
+    const { data, errors } = (await normalizedExecutor({
+      schema,
+      document: parse(
+        '{ review { pick { ... on Book { owner { nick } } ... on Toy { owner { nick } } } } }',
+      ),
+    })) as ExecutionResult<any>;
+    expect(errors).toBeUndefined();
+    expect(data.review.pick).toEqual([
+      { owner: { nick: 'provided' } },
+      { owner: { nick: 'owner' } },
+    ]);
+    expect(subgraphs).toContain('catalog');
   });
 });

@@ -397,7 +397,7 @@ export function groupParallelBatchFetches(node: PlanDraftNode, planCtx: PlanCtx)
     for (const g of group) {
       consumed.add(g);
     }
-    next.push(collapseSameSubschemaEntityFetches(stitchingInfo, group));
+    next.push(collapseSameSubschemaEntityFetches(stitchingInfo, group, planCtx));
   }
   return next.length === 1 ? next[0]! : { kind: 'Parallel', nodes: next };
 }
@@ -430,7 +430,7 @@ export function groupCanTrueBatchHttp(group: FoldableEntityNode[]): boolean {
  */
 export function foldEntityNodesByKey(
   root: PlanDraftNode,
-  stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
   groupKey: (node: FoldableEntityNode) => string,
   opts: { requireTrueBatchHttp?: boolean } = {},
 ): PlanDraftNode {
@@ -482,7 +482,7 @@ export function foldEntityNodesByKey(
     }
     const expanded = group.flatMap(expandFoldableToEntityFetches);
     const collapsed = withFoldDependencyMeta(
-      collapseSameSubschemaEntityFetches(stitchingInfo, expanded),
+      collapseSameSubschemaEntityFetches(planCtx.stitchingInfo, expanded, planCtx),
       group,
     );
     if (collapsed === group[0] && group.length === 1) {
@@ -622,7 +622,7 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
   // Pass 1: exact ready-set (never delays independent chains).
   const next = foldEntityNodesByKey(
     root,
-    stitchingInfo,
+    planCtx,
     node => `${depsKey(node)}::${subKey(node.subschema)}`,
   );
 
@@ -639,7 +639,7 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
   }
   const waved = foldEntityNodesByKey(
     next,
-    stitchingInfo,
+    planCtx,
     node => `${earliestNodeWave(node, waveById)}::${subKey(node.subschema)}`,
     { requireTrueBatchHttp: true },
   );
@@ -652,7 +652,7 @@ export function foldSameWaveSubgraphFetches(root: PlanDraftNode, planCtx: PlanCt
   // through an outside node (foldGroupWouldCreateDependsOnCycle).
   return foldEntityNodesByKey(
     waved,
-    stitchingInfo,
+    planCtx,
     node => {
       if (nodeEligibleForCrossWaveSubgraphSink(node, planCtx)) {
         return `sinksub:${subKey(node.subschema)}`;

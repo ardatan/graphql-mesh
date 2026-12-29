@@ -62,6 +62,10 @@ import {
   markNullEntityKeys as markNullEntityKeysImport,
 } from './entityBatch.js';
 import {
+  prepareBatchRequest as prepareBatchRequestImport,
+  readBatchResponse as readBatchResponseImport,
+} from './entityLists.js';
+import {
   batchedKeyIdentity as batchedKeyIdentityImport,
   entityMergeKeyFieldNames as entityMergeKeyFieldNamesImport,
   registerReuseProducer as registerReuseProducerImport,
@@ -91,7 +95,10 @@ import {
   trackSharedResults as trackSharedResultsImport,
 } from './sharedResults.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
-import { applyValuesFromResultsOnce as applyValuesFromResultsOnceImport } from './valuesFromResults.js';
+import {
+  applyValuesFromResultsOnce as applyValuesFromResultsOnceImport,
+  restoreUnownedErrorSuffix as restoreUnownedErrorSuffixImport,
+} from './valuesFromResults.js';
 import {
   ensureUsedVariableValues as ensureUsedVariableValuesImport,
   pickClientVariables as pickClientVariablesImport,
@@ -101,6 +108,8 @@ import {
 const getStitchingInfo = getStitchingInfoImport;
 const getBatchedMergeEntry = getBatchedMergeEntryImport;
 const mergeArgsFromKeys = mergeArgsFromKeysImport;
+const prepareBatchRequest = prepareBatchRequestImport;
+const readBatchResponse = readBatchResponseImport;
 const parentWithStitchKeysAsFields = parentWithStitchKeysAsFieldsImport;
 const bindMergeNodeVariables = bindMergeNodeVariablesImport;
 const executeBatchFetchNode = executeBatchFetchNodeImport;
@@ -605,8 +614,15 @@ function remapThinBatchErrors(
       const absKeyIndices =
         rawToKeyIndices == null ? [rawIdx] : (rawToKeyIndices.get(rawIdx) ?? []);
       if (absKeyIndices.length === 0) {
-        // Provenance unavailable after valuesFromResults: keep the subgraph path.
-        ctx.errors.push(error);
+        // Provenance unavailable after valuesFromResults: keep the subgraph path
+        // with the client field names.
+        const suffix = restoreUnownedErrorSuffixImport(
+          path.slice(2),
+          preps.map(prep => prep.fieldAliasRestore),
+        );
+        ctx.errors.push(
+          suffix == null ? error : relocatedError(error, [mergeField, rawIdx, ...suffix]),
+        );
         continue;
       }
       let remapped = false;
@@ -743,6 +759,10 @@ function runEntityFetch(
   producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.entityTypeName || !node.flattenPaths?.length) return;
+  // Lean collect has no gateway paths, so a per-path remap stays on the classic fetch.
+  if (node.dependencyRemapsByScope) {
+    return executeFetchNode(node, ctx);
+  }
   // Fuse collect + reuseFrom filter (one pass).
   const collected = collectAtPaths(ctx.data, node.flattenPaths, node.entityTypeName, ctx);
   const emptySelection = node.selectionSet as SelectionSetNode;
@@ -786,7 +806,7 @@ function runEntityFetch(
     // Prefer planner-stamped merge keys over a same-named client alias on the
     // parent — even when this leaf node has no stitchKeyInjects of its own
     // (classic entityBatch / batchFetch always read stamped keys).
-    const key = entry.key(parentWithStitchKeysAsFields(parent));
+    const key = entry.key(parentWithStitchKeysAsFields(parent, node.dependencyRemaps));
     if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
       parentKeyIndex[i] = -1;
       continue;
@@ -953,6 +973,9 @@ function runBatchFetch(
   producerIdsNeeded?: Set<string> | null,
 ): MaybePromise<void> {
   if (!node.document || !node.aliases.length) return;
+  if (node.aliases.some(alias => alias.dependencyRemapsByScope)) {
+    return executeBatchFetchNode(node, ctx);
+  }
   const allKeys: any[] = [];
   const prepared: Array<{
     parents: Array<Record<string, any>>;
@@ -1005,7 +1028,7 @@ function runBatchFetch(
         continue;
       }
       // Same as thin Fetch: stamped keys win over client aliases on the parent.
-      const key = entry.key(parentWithStitchKeysAsFields(parent));
+      const key = entry.key(parentWithStitchKeysAsFields(parent, a.dependencyRemaps));
       if (key == null || mergeKeyHasNullField(key, mergeKeyNames)) {
         parentKeyIndex[i] = -1;
         continue;
@@ -1039,11 +1062,12 @@ function runBatchFetch(
     return;
   }
 
+  const batch = prepareBatchRequest(node, mergeEntry, allKeys, prepared);
   const variables = bindMergeNodeVariables(
-    mergeArgsFromKeys(mergeEntry, allKeys, node.subschema.schema),
-    node.variableNames,
+    batch.mergeArgs,
+    batch.variableNames,
     ctx,
-    node.mergeVariableName,
+    batch.mergeVariableName,
   );
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
   const fieldName = mergeEntry.fieldName;
@@ -1051,7 +1075,7 @@ function runBatchFetch(
   return handleMaybePromise(
     () =>
       executor({
-        document: node.document!,
+        document: batch.document,
         variables,
         context: ctx.contextValue,
         rootValue: node.subschema.rootValue ?? ctx.rootValue,
@@ -1059,25 +1083,22 @@ function runBatchFetch(
         operationName: ctx.operation.name?.value,
         signal: ctx.signal,
         subgraphName: node.subschema.name,
-        noFiles: !node.variableNames?.length,
+        noFiles: !batch.variableNames?.length,
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
       const keyIndicesWithLeafErrors = new Set<number>();
-      let entities = result.data?.[fieldName];
-      const hasErrors = !!result.errors?.length;
-      const applied = applyValuesFromResultsOnce(
-        mergeEntry!.valuesFromResults,
-        entities,
+      const { entities, errorGroups, unanswered } = readBatchResponse(
+        batch,
+        result,
+        mergeEntry!,
         allKeys,
-        hasErrors,
       );
-      entities = applied.entities;
-      if (hasErrors) {
+      for (const { errors, fieldName: pathStart, aliasIndices, rawToKeyIndices } of errorGroups) {
         remapThinBatchErrors(
           ctx,
-          result.errors as GraphQLError[],
-          fieldName,
-          prepared.map(prep => ({
+          errors,
+          pathStart,
+          (aliasIndices?.map(i => prepared[i]!) ?? prepared).map(prep => ({
             parents: prep.parents,
             pathMap: prep.pathMap,
             flattenPaths: prep.alias.flattenPaths,
@@ -1089,13 +1110,13 @@ function runBatchFetch(
             fieldAliasRestore: prep.alias.fieldAliasRestore,
           })),
           keyIndicesWithLeafErrors,
-          applied.rawToKeyIndices,
+          rawToKeyIndices,
         );
       }
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];
-      for (const prep of prepared) {
-        if (!prep.parents.length) continue;
+      for (const [aliasIndex, prep] of prepared.entries()) {
+        if (!prep.parents.length || unanswered?.has(aliasIndex)) continue;
         const shared = trackSharedResults(prep.alias, ctx.data, prep.parents.length, prep.keyCount);
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
