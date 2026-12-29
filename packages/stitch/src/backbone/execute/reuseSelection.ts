@@ -5,44 +5,26 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import type { StitchReuseNode, StitchReuseSelection } from '../types.js';
+import {
+  copyOwnKeyReuseSelection as copyOwnKeyReuseSelectionImport,
+  ownKeyReuseSelectionSatisfiedBy as ownKeyReuseSelectionSatisfiedByImport,
+} from './reuseOwnKeys.js';
 import { copySharedValue as copySharedValueImport } from './sharedResults.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
 const isInterfaceType = isInterfaceTypeImport;
 const isObjectType = isObjectTypeImport;
 const isTypeSubTypeOf = isTypeSubTypeOfImport;
+const copyOwnKeyReuseSelection = copyOwnKeyReuseSelectionImport;
+const ownKeyReuseSelectionSatisfiedBy = ownKeyReuseSelectionSatisfiedByImport;
 const copySharedValue = copySharedValueImport;
-
-const hasOwn = Object.hasOwn;
-
-function ownValue(record: Record<string, any>, key: string): unknown {
-  const value = record[key];
-  return value === undefined || hasOwn(record, key) ? value : undefined;
-}
-
-/**
- * Write a response key as an own property. A `__proto__` key needs `defineProperty`, because
- * assigning it would rebind the prototype of `record`.
- */
-function setOwn(record: Record<string, any>, key: string, value: unknown): void {
-  if (key !== '__proto__') {
-    record[key] = value;
-    return;
-  }
-  Object.defineProperty(record, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
 
 function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
   if (!keys.length) {
     return false;
   }
   for (const key of keys) {
-    if (ownValue(value, key) === undefined) {
+    if (value[key] === undefined) {
       return false;
     }
   }
@@ -97,13 +79,13 @@ function satisfiedDeep(
         return false;
       }
       sawApplicableSelection = true;
-      if (ownValue(value, node.key) === undefined) {
+      if (value[node.key] === undefined) {
         return false;
       }
       if (node.children == null) {
         continue;
       }
-      const child = ownValue(value, node.key);
+      const child = value[node.key];
       if (child == null) {
         continue;
       }
@@ -112,23 +94,13 @@ function satisfiedDeep(
           if (
             item != null &&
             typeof item === 'object' &&
-            !reuseSelectionSatisfiedBy(
-              item,
-              { leafOnly: false, topKeys: [], hasArguments: false, nodes: node.children },
-              schema,
-            )
+            (Array.isArray(item) || !satisfiedDeep(item, node.children, schema))
           ) {
             return false;
           }
         }
       } else if (typeof child === 'object') {
-        if (
-          !reuseSelectionSatisfiedBy(
-            child,
-            { leafOnly: false, topKeys: [], hasArguments: false, nodes: node.children },
-            schema,
-          )
-        ) {
+        if (!satisfiedDeep(child, node.children, schema)) {
           return false;
         }
       } else {
@@ -168,6 +140,9 @@ export function reuseSelectionSatisfiedBy(
   if (execution.hasArguments) {
     return false;
   }
+  if (execution.plainKeys !== true) {
+    return ownKeyReuseSelectionSatisfiedBy(value, execution, schema);
+  }
   if (execution.leafOnly) {
     return leafKeysSatisfied(value, execution.topKeys);
   }
@@ -183,10 +158,14 @@ export function copyReuseSelection(
   execution: StitchReuseSelection,
   schema?: GraphQLSchema,
 ): void {
+  if (execution.plainKeys !== true) {
+    copyOwnKeyReuseSelection(parent, cached, execution, schema);
+    return;
+  }
   if (execution.leafOnly) {
     for (const key of execution.topKeys) {
-      if (ownValue(parent, key) === undefined && ownValue(cached, key) !== undefined) {
-        setOwn(parent, key, cached[key]);
+      if (parent[key] === undefined && cached[key] !== undefined) {
+        parent[key] = cached[key];
       }
     }
     if (cached.__typename != null && parent.__typename == null) {
@@ -212,20 +191,16 @@ function copyNodes(
       continue;
     }
     if (node.kind === 'field') {
-      if (node.args || ownValue(cached, node.key) === undefined) {
+      if (node.args || cached[node.key] === undefined) {
         continue;
       }
       if (node.children) {
-        if (ownValue(parent, node.key) === undefined) {
-          setOwn(
-            parent,
-            node.key,
-            copyNested ? copySharedValue(cached[node.key]) : cached[node.key],
-          );
+        if (parent[node.key] === undefined) {
+          parent[node.key] = copyNested ? copySharedValue(cached[node.key]) : cached[node.key];
           continue;
         }
-        const pv = ownValue(parent, node.key);
-        const cv = ownValue(cached, node.key);
+        const pv = parent[node.key];
+        const cv = cached[node.key];
         if (
           pv != null &&
           typeof pv === 'object' &&
@@ -249,8 +224,8 @@ function copyNodes(
             }
           }
         }
-      } else if (ownValue(parent, node.key) === undefined) {
-        setOwn(parent, node.key, cached[node.key]);
+      } else if (parent[node.key] === undefined) {
+        parent[node.key] = cached[node.key];
       }
       continue;
     }

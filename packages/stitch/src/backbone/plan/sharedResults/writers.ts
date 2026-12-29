@@ -9,7 +9,6 @@ export type FetchNode = Extract<PlanDraftNode, { kind: 'Fetch' }>;
 export type Writer = {
   id: number;
   owner: object;
-  path: PathSegment[];
   selectionSet: SelectionSetNode | undefined;
   /** The node can write any nested field. */
   opaque: boolean;
@@ -120,8 +119,22 @@ export function rootFieldsOf(node: FetchNode): readonly FieldNode[] {
   return node.rootFields?.length ? node.rootFields : node.rootField ? [node.rootField] : [];
 }
 
-export function collectWriters(root: PlanDraftNode): Map<PathSegment, Writer[]> {
-  const byRoot = new Map<PathSegment, Writer[]>();
+/** A writer below a result path, with the part of its path below that one. */
+type Below = { writer: Writer; head: string | undefined; indexed: boolean; part: string };
+
+/** The writers at one result path, and those at every path below it. */
+export type WriterTree = {
+  here: Writer[];
+  below: Below[];
+  children: Map<PathSegment, WriterTree>;
+};
+
+function writerTree(): WriterTree {
+  return { here: [], below: [], children: new Map() };
+}
+
+export function collectWriters(root: PlanDraftNode): WriterTree {
+  const tree = writerTree();
   let id = 0;
   const add = (
     owner: object,
@@ -137,12 +150,31 @@ export function collectWriters(root: PlanDraftNode): Map<PathSegment, Writer[]> 
       if (!path.length) {
         continue;
       }
-      const writer = { id, owner, path, selectionSet, perPath, opaque };
-      const list = byRoot.get(path[0]!);
-      if (list) {
-        list.push(writer);
-      } else {
-        byRoot.set(path[0]!, [writer]);
+      const writer = { id, owner, selectionSet, perPath, opaque };
+      const nodes: WriterTree[] = [];
+      let node = tree;
+      for (const segment of path) {
+        let next = node.children.get(segment);
+        if (next == null) {
+          next = writerTree();
+          node.children.set(segment, next);
+        }
+        node = next;
+        nodes.push(node);
+      }
+      node.here.push(writer);
+      let head: string | undefined;
+      let indexed = false;
+      let suffix = '';
+      for (let i = path.length - 1; i > 0; i--) {
+        const segment = path[i]!;
+        if (typeof segment === 'number') {
+          indexed = true;
+        } else {
+          head = segment;
+        }
+        suffix = suffix ? `${segment}.${suffix}` : String(segment);
+        nodes[i - 1]!.below.push({ writer, head, indexed, part: `${id}:${suffix}` });
       }
     }
   };
@@ -179,60 +211,52 @@ export function collectWriters(root: PlanDraftNode): Map<PathSegment, Writer[]> 
       }
     }
   });
-  return byRoot;
-}
-
-function startsWith(path: readonly PathSegment[], prefix: readonly PathSegment[]): boolean {
-  if (prefix.length > path.length) {
-    return false;
-  }
-  for (let i = 0; i < prefix.length; i++) {
-    if (path[i] !== prefix[i]) {
-      return false;
-    }
-  }
-  return true;
+  return tree;
 }
 
 type Writes = { signature: string; perParent: boolean };
+
+function append(signature: string, writer: Writer, part: string, path: PathSegment[]): string {
+  const next = writer.perPath ? `${part}@${path.join('.')}` : part;
+  return signature ? `${signature}|${next}` : next;
+}
 
 /** What other nodes write into the nested objects `keys` of the objects at `path`. */
 export function writesBelow(
   owner: object,
   path: PathSegment[],
   keys: ReadonlySet<string>,
-  writers: ReadonlyMap<PathSegment, Writer[]>,
+  writers: WriterTree,
   fragments: Fragments,
   source: object = owner,
 ): Writes {
-  const parts: string[] = [];
+  let signature = '';
   let perParent = false;
-  for (const writer of writers.get(path[0]!) ?? []) {
-    const at = writer.path;
-    let part: string;
-    if (at.length > path.length) {
-      if (!startsWith(at, path)) {
-        continue;
-      }
-      const suffix = at.slice(path.length);
-      const head = suffix.find((segment): segment is string => typeof segment === 'string');
-      if (head != null && !keys.has(head)) {
-        continue;
-      }
-      if (suffix.some(segment => typeof segment === 'number')) {
-        perParent = true;
-      }
-      part = `${writer.id}:${suffix.join('.')}`;
-    } else {
-      if (writer.owner === owner || writer.owner === source || !startsWith(path, at)) {
-        continue;
-      }
-      if (!writer.opaque && !selectsBelow(writer.selectionSet, path, at.length, keys, fragments)) {
-        continue;
-      }
-      part = `${writer.id}^${at.length}`;
+  let node: WriterTree | undefined = writers;
+  for (let depth = 0; depth < path.length; depth++) {
+    node = node.children.get(path[depth]!);
+    if (node == null) {
+      return { signature, perParent };
     }
-    parts.push(writer.perPath ? `${part}@${path.join('.')}` : part);
+    for (const writer of node.here) {
+      if (writer.owner === owner || writer.owner === source) {
+        continue;
+      }
+      const length = depth + 1;
+      if (!writer.opaque && !selectsBelow(writer.selectionSet, path, length, keys, fragments)) {
+        continue;
+      }
+      signature = append(signature, writer, `${writer.id}^${length}`, path);
+    }
   }
-  return { signature: parts.join('|'), perParent };
+  for (const { writer, head, indexed, part } of node.below) {
+    if (head != null && !keys.has(head)) {
+      continue;
+    }
+    if (indexed) {
+      perParent = true;
+    }
+    signature = append(signature, writer, part, path);
+  }
+  return { signature, perParent };
 }

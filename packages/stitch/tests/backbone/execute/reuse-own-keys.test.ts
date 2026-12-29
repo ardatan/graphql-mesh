@@ -1,6 +1,11 @@
+import { parseSelectionSet } from '@graphql-tools/utils';
 import { routerDeepMerge } from '../../../src/backbone/execute/leanSchedule.js';
-import { copyReuseSelection } from '../../../src/backbone/execute/reuseSelection.js';
+import {
+  copyReuseSelection,
+  reuseSelectionSatisfiedBy,
+} from '../../../src/backbone/execute/reuseSelection.js';
 import { copySharedEntityResult } from '../../../src/backbone/execute/sharedResults.js';
+import { compileReuseSelection } from '../../../src/backbone/plan/selection/reuse.js';
 
 describe('reuse copies own response keys', () => {
   it('copies a __proto__ field without changing the prototype', () => {
@@ -45,6 +50,26 @@ describe('reuse copies own response keys', () => {
       configurable: true,
     });
     expect(parent.polluted).toBeUndefined();
+  });
+
+  it.each(['{ toString }', '{ box { constructor } }', '{ ... on Box { valueOf } }'])(
+    'does not count an inherited property as present in %s',
+    selection => {
+      const compiled = compileReuseSelection(parseSelectionSet(selection));
+      expect(compiled.plainKeys).toBe(false);
+      expect(reuseSelectionSatisfiedBy({ __typename: 'Box', box: {} }, compiled)).toBe(false);
+    },
+  );
+
+  it('reads and copies ordinary response keys directly', () => {
+    const compiled = compileReuseSelection(parseSelectionSet('{ id box { name } }'));
+    expect(compiled.plainKeys).toBe(true);
+    const cached = { id: '1', box: { name: 'a' } };
+    const parent: Record<string, any> = { id: '1' };
+    expect(reuseSelectionSatisfiedBy(parent, compiled)).toBe(false);
+    expect(reuseSelectionSatisfiedBy(cached, compiled)).toBe(true);
+    copyReuseSelection(parent, cached, compiled);
+    expect(parent).toEqual(cached);
   });
 
   it('copies scalar lists of a shared result', () => {

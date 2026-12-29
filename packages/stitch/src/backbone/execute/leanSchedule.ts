@@ -885,7 +885,10 @@ function runEntityFetch(
       }
       if (!Array.isArray(entities)) return;
       const produced: Array<Record<string, any>> = [];
-      const shared = trackSharedResults(node, ctx.data, parents.length, keys.length);
+      const shared =
+        node.sharedResultGroups == null
+          ? undefined
+          : trackSharedResults(node, ctx.data, parents.length, keys.length);
       for (let i = 0; i < parents.length; i++) {
         const ki = parentKeyIndex[i]!;
         if (ki < 0) continue;
@@ -1117,7 +1120,10 @@ function runBatchFetch(
       const produced: Array<Record<string, any>> = [];
       for (const [aliasIndex, prep] of prepared.entries()) {
         if (!prep.parents.length || unanswered?.has(aliasIndex)) continue;
-        const shared = trackSharedResults(prep.alias, ctx.data, prep.parents.length, prep.keyCount);
+        const shared =
+          prep.alias.sharedResultGroups == null
+            ? undefined
+            : trackSharedResults(prep.alias, ctx.data, prep.parents.length, prep.keyCount);
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) continue;

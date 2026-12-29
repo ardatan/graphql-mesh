@@ -449,7 +449,10 @@ export function tryExecuteEntitiesBatchWithContext(
         return;
       }
     }
-    const shared = trackSharedResults(node, ctx.data, prep.items.length, prep.keys.length);
+    const shared =
+      node.sharedResultGroups == null
+        ? undefined
+        : trackSharedResults(node, ctx.data, prep.items.length, prep.keys.length);
     for (let i = 0; i < prep.items.length; i++) {
       const ki = prep.parentKeyIndex[i]!;
       if (ki < 0) {

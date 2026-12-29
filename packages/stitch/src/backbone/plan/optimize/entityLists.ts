@@ -79,6 +79,23 @@ export function assignEntityLists(
   /** What each shared fragment needs, read once and without the conditions around it. */
   const summaries = new Map<string, Map<string, FragmentNeeds>>();
   const gateIds = new Map<string, number>();
+  const addGated = (
+    gated: Map<string, Set<string>> | undefined,
+    name: string,
+    needs: Set<string>,
+    need: string,
+  ) => {
+    if (gated == null) {
+      needs.add(need);
+      return;
+    }
+    let own = gated.get(name);
+    if (own == null) {
+      own = new Set();
+      gated.set(name, own);
+    }
+    own.add(need);
+  };
   const summaryOf = (fragment: FragmentDefinitionNode): Map<string, FragmentNeeds> => {
     let summary = summaries.get(fragment.name.value);
     if (summary == null) {
@@ -118,18 +135,6 @@ export function assignEntityLists(
     parentGates: readonly string[] = [],
     gated?: Map<string, Set<string>>,
   ) => {
-    const addGated = (name: string, needs: Set<string>, need: string) => {
-      if (gated == null) {
-        needs.add(need);
-        return;
-      }
-      let own = gated.get(name);
-      if (own == null) {
-        own = new Set();
-        gated.set(name, own);
-      }
-      own.add(need);
-    };
     const possible = possibleTypeNames(schema, typeName);
     for (const selection of selections) {
       if (selection.kind === Kind.FIELD) {
@@ -158,7 +163,7 @@ export function assignEntityLists(
           }
           if (inputs.length && isNonNullField(schema, name, selection.name.value)) {
             const gates = [...parentGates, ...gateKeys(selection.directives)].sort();
-            addGated(name, needs, `!${fieldValueKey(selection)}${gates.join('')}`);
+            addGated(gated, name, needs, `!${fieldValueKey(selection)}${gates.join('')}`);
           }
           for (const use of reusedNameUses) {
             needs.add(use);
@@ -190,7 +195,7 @@ export function assignEntityLists(
           if (inner.gates != null) {
             // Name the conditions of the fragment and of the spread instead of every combination.
             const gates = [...parentGates, ...gateKeys(selection.directives)].sort();
-            addGated(name, needs, `!...${inner.gates}${gates.join('')}`);
+            addGated(gated, name, needs, `!...${inner.gates}${gates.join('')}`);
           }
         }
       }

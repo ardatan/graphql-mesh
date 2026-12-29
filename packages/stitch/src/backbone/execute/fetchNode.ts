@@ -755,8 +755,10 @@ export function executeFetchNode(
         };
         const kept =
           document.definitions.length > 1 ? fragmentsUsedBy(document, selectionSet) : null;
-        for (const name of kept?.variables ?? []) {
-          usedVars.add(name);
+        if (kept != null) {
+          for (const name of kept.variables) {
+            usedVars.add(name);
+          }
         }
         const single: DocumentNode = {
           kind: Kind.DOCUMENT,
@@ -1212,12 +1214,10 @@ export function executeFetchNode(
     list.push(pp);
   }
 
-  const shared = trackSharedResults(
-    node,
-    ctx.data,
-    parentsWithPaths.length,
-    groups.size + unhashed.length,
-  );
+  const shared =
+    node.sharedResultGroups == null
+      ? undefined
+      : trackSharedResults(node, ctx.data, parentsWithPaths.length, groups.size + unhashed.length);
   let sharedIndex = 0;
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
     const keyFields = node.mergeKeyNames;

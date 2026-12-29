@@ -556,12 +556,10 @@ export function executeBatchFetchNode(
             if (!Array.isArray(entities)) {
               continue;
             }
-            const shared = trackSharedResults(
-              aliasMeta,
-              ctx.data,
-              prep.parents.length,
-              prep.keyCount,
-            );
+            const shared =
+              aliasMeta?.sharedResultGroups == null
+                ? undefined
+                : trackSharedResults(aliasMeta, ctx.data, prep.parents.length, prep.keyCount);
             for (let i = 0; i < prep.parents.length; i++) {
               const ki = prep.parentKeyIndex[i]!;
               if (ki < 0) {

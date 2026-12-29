@@ -66,14 +66,15 @@ export function flattenToFieldNodes(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
 ): FieldNode[] {
-  return flattenFields(selections, fragments, new Map(), new Set());
+  return flattenFields(selections, fragments, {});
 }
+
+type FlattenedFragments = { memo?: Map<string, FieldNode[]>; visiting?: Set<string> };
 
 function flattenFields(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
-  memo: Map<string, FieldNode[]>,
-  visiting: Set<string>,
+  state: FlattenedFragments,
 ): FieldNode[] {
   const fieldNodes: FieldNode[] = [];
   for (const selection of selections) {
@@ -82,19 +83,21 @@ function flattenFields(
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
       fieldNodes.push(
         ...stampSkipIncludeOntoFields(
-          flattenFields(selection.selectionSet.selections, fragments, memo, visiting),
+          flattenFields(selection.selectionSet.selections, fragments, state),
           selection.directives,
         ),
       );
     } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
       const fragment = fragments[selection.name.value];
+      const memo = (state.memo ??= new Map());
+      const visiting = (state.visiting ??= new Set());
       if (!fragment || visiting.has(selection.name.value)) {
         continue;
       }
       let flattened = memo.get(selection.name.value);
       if (!flattened) {
         visiting.add(selection.name.value);
-        flattened = flattenFields(fragment.selectionSet.selections, fragments, memo, visiting);
+        flattened = flattenFields(fragment.selectionSet.selections, fragments, state);
         visiting.delete(selection.name.value);
         memo.set(selection.name.value, flattened);
       }

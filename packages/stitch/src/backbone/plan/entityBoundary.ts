@@ -23,7 +23,7 @@ import { fieldNodeKey } from './selection/fieldNodeKey.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
 import { mergeKeyFieldForInjection } from './selection/mergeKeyInject.js';
 import { fragmentConditionCoversType } from './selection/responseKeys.js';
-import { selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
+import { isGate, selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
 import { selectionSetOf, TYPENAME_FIELD } from './selection/setBasics.js';
 
 /**
@@ -514,7 +514,7 @@ function missingBelowFragments(
   const seen = new Set<string>();
   const walk = (list: readonly SelectionNode[]) => {
     for (const sel of list) {
-      if (sel.directives?.some(({ name }) => name.value === 'include' || name.value === 'skip')) {
+      if (sel.directives?.length && sel.directives.some(isGate)) {
         continue;
       }
       if (sel.kind === Kind.FIELD) {

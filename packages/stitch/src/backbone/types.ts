@@ -284,6 +284,8 @@ export interface StitchReuseSelection {
   nodes: StitchReuseNode[];
   /** True when reused nested objects must be copied, because other nodes write below them. */
   copyNested?: boolean;
+  /** True when no response key of the selection is a property that objects inherit. */
+  plainKeys?: boolean;
 }
 
 export interface StitchKeyInject {

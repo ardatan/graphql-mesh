@@ -252,12 +252,15 @@ export function executeCompiledBatchFetch(
         if (!prep.keyCount || unanswered?.has(prep.aliasIndex)) {
           continue;
         }
-        const shared = trackSharedResults(
-          node.aliases[prep.aliasIndex],
-          ctx.data,
-          prep.parents.length,
-          prep.keyCount,
-        );
+        const shared =
+          node.aliases[prep.aliasIndex]?.sharedResultGroups == null
+            ? undefined
+            : trackSharedResults(
+                node.aliases[prep.aliasIndex],
+                ctx.data,
+                prep.parents.length,
+                prep.keyCount,
+              );
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) {

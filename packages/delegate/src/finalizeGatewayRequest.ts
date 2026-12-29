@@ -912,9 +912,10 @@ function collectFragmentVariables(
   let usedVariables: Array<string> = [];
   const newFragments: Array<FragmentDefinitionNode> = [];
 
-  const expandedFragments = new Set<string>();
+  let expandedFragments: Set<string> | undefined;
   while (remainingFragments.length !== 0) {
     const nextFragmentName = remainingFragments.pop()!;
+    expandedFragments ??= new Set<string>();
     if (expandedFragments.has(nextFragmentName)) {
       continue;
     }
