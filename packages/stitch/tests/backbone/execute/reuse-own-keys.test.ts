@@ -78,6 +78,32 @@ describe('reuse copies own response keys', () => {
     expect(parent).toEqual(cached);
   });
 
+  it.each([
+    ['{ name }', (record: Record<string, any>) => record, (record: Record<string, any>) => record],
+    [
+      '{ box { name } }',
+      (record: Record<string, any>) => ({ box: record }),
+      (record: Record<string, any>) => record.box,
+    ],
+    [
+      '{ box { name } }',
+      (record: Record<string, any>) => ({ box: [record] }),
+      (record: Record<string, any>) => record.box[0],
+    ],
+  ])('ignores a field inherited from a custom prototype in %s', (selection, wrap, unwrap) => {
+    const compiled = compileReuseSelection(parseSelectionSet(selection));
+    const parent = wrap(Object.create({ name: 'placeholder' }));
+    const cached = wrap({ name: 'correct' });
+    expect(reuseSelectionSatisfiedBy(parent, compiled)).toBe(false);
+    expect(reuseSelectionSatisfiedBy(cached, compiled)).toBe(true);
+    copyReuseSelection(parent, cached, compiled);
+    expect(Object.hasOwn(unwrap(parent), 'name')).toBe(true);
+    expect(unwrap(parent).name).toBe('correct');
+    const empty = wrap({});
+    copyReuseSelection(empty, wrap(Object.create({ name: 'placeholder' })), compiled);
+    expect(unwrap(empty).name).toBeUndefined();
+  });
+
   it.each(['tags', 'toString'])('copies a scalar list leaf %s of a nested result', key => {
     const compiled = compileReuseSelection(parseSelectionSet(`{ box { ${key} } }`));
     const cached = { box: { [key]: ['a'] } };

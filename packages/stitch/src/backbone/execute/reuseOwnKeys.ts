@@ -15,7 +15,7 @@ const copySharedValue = copySharedValueImport;
 
 /**
  * The reuse checks and copies of `reuseSelection.ts` for selections with a response key that
- * objects can inherit, such as `__proto__` or `toString`.
+ * objects can inherit, such as `__proto__` or `toString`, and for results with a custom prototype.
  */
 const hasOwn = Object.hasOwn;
 
@@ -78,7 +78,7 @@ function fragmentApplies(
   return 'skip';
 }
 
-function satisfiedDeep(
+export function ownKeysSatisfiedDeep(
   value: Record<string, any>,
   nodes: readonly StitchReuseNode[],
   schema?: GraphQLSchema,
@@ -147,7 +147,7 @@ function satisfiedDeep(
       }
     }
     sawApplicableSelection = true;
-    if (!satisfiedDeep(value, node.children, schema)) {
+    if (!ownKeysSatisfiedDeep(value, node.children, schema)) {
       return false;
     }
   }
@@ -174,7 +174,7 @@ export function ownKeyReuseSelectionSatisfiedBy(
   if (execution.topKeys.length && !leafKeysSatisfied(value, execution.topKeys)) {
     return false;
   }
-  return satisfiedDeep(value, execution.nodes, schema);
+  return ownKeysSatisfiedDeep(value, execution.nodes, schema);
 }
 
 export function copyOwnKeyReuseSelection(
@@ -194,10 +194,10 @@ export function copyOwnKeyReuseSelection(
     }
     return;
   }
-  copyNodes(parent, cached, execution.nodes, schema, execution.copyNested === true);
+  copyOwnKeyNodes(parent, cached, execution.nodes, schema, execution.copyNested === true);
 }
 
-function copyNodes(
+export function copyOwnKeyNodes(
   parent: Record<string, any>,
   cached: Record<string, any>,
   nodes: readonly StitchReuseNode[],
@@ -234,7 +234,7 @@ function copyNodes(
           typeof cv === 'object' &&
           !Array.isArray(cv)
         ) {
-          copyNodes(pv, cv, node.children, schema, copyNested);
+          copyOwnKeyNodes(pv, cv, node.children, schema, copyNested);
         } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
           for (let i = 0; i < pv.length; i++) {
             if (
@@ -243,7 +243,7 @@ function copyNodes(
               cv[i] != null &&
               typeof cv[i] === 'object'
             ) {
-              copyNodes(pv[i], cv[i], node.children, schema, copyNested);
+              copyOwnKeyNodes(pv[i], cv[i], node.children, schema, copyNested);
             } else if (pv[i] === undefined && cv[i] !== undefined) {
               pv[i] = copyNested ? copySharedValue(cv[i]) : cv[i];
             }
@@ -269,7 +269,7 @@ function copyNodes(
           continue;
         }
       }
-      copyNodes(parent, cached, node.children, schema, copyNested);
+      copyOwnKeyNodes(parent, cached, node.children, schema, copyNested);
     }
   }
 }

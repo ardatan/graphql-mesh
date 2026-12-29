@@ -6,8 +6,10 @@ import {
 } from 'graphql';
 import type { StitchReuseNode, StitchReuseSelection } from '../types.js';
 import {
+  copyOwnKeyNodes as copyOwnKeyNodesImport,
   copyOwnKeyReuseSelection as copyOwnKeyReuseSelectionImport,
   ownKeyReuseSelectionSatisfiedBy as ownKeyReuseSelectionSatisfiedByImport,
+  ownKeysSatisfiedDeep as ownKeysSatisfiedDeepImport,
 } from './reuseOwnKeys.js';
 import { copySharedValue as copySharedValueImport } from './sharedResults.js';
 
@@ -17,7 +19,42 @@ const isObjectType = isObjectTypeImport;
 const isTypeSubTypeOf = isTypeSubTypeOfImport;
 const copyOwnKeyReuseSelection = copyOwnKeyReuseSelectionImport;
 const ownKeyReuseSelectionSatisfiedBy = ownKeyReuseSelectionSatisfiedByImport;
+const copyOwnKeyNodes = copyOwnKeyNodesImport;
+const ownKeysSatisfiedDeep = ownKeysSatisfiedDeepImport;
 const copySharedValue = copySharedValueImport;
+
+const getPrototypeOf = Object.getPrototypeOf;
+const objectPrototype = Object.prototype;
+
+/** Whether `record` can only inherit the properties of `Object.prototype`. */
+function hasPlainPrototype(record: Record<string, any>): boolean {
+  const proto = getPrototypeOf(record);
+  return proto === null || proto === objectPrototype;
+}
+
+function childSatisfied(
+  child: Record<string, any>,
+  nodes: readonly StitchReuseNode[],
+  schema: GraphQLSchema | undefined,
+): boolean {
+  return hasPlainPrototype(child)
+    ? satisfiedDeep(child, nodes, schema)
+    : ownKeysSatisfiedDeep(child, nodes, schema);
+}
+
+function copyChild(
+  parent: Record<string, any>,
+  cached: Record<string, any>,
+  nodes: readonly StitchReuseNode[],
+  schema: GraphQLSchema | undefined,
+  copyNested: boolean,
+): void {
+  if (hasPlainPrototype(parent) && hasPlainPrototype(cached)) {
+    copyNodes(parent, cached, nodes, schema, copyNested);
+  } else {
+    copyOwnKeyNodes(parent, cached, nodes, schema, copyNested);
+  }
+}
 
 function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
   if (!keys.length) {
@@ -94,13 +131,13 @@ function satisfiedDeep(
           if (
             item != null &&
             typeof item === 'object' &&
-            (Array.isArray(item) || !satisfiedDeep(item, node.children, schema))
+            (Array.isArray(item) || !childSatisfied(item, node.children, schema))
           ) {
             return false;
           }
         }
       } else if (typeof child === 'object') {
-        if (!satisfiedDeep(child, node.children, schema)) {
+        if (!childSatisfied(child, node.children, schema)) {
           return false;
         }
       } else {
@@ -140,14 +177,11 @@ export function reuseSelectionSatisfiedBy(
   if (execution.hasArguments) {
     return false;
   }
-  if (execution.plainKeys !== true) {
+  if (execution.plainKeys !== true || !hasPlainPrototype(value)) {
     return ownKeyReuseSelectionSatisfiedBy(value, execution, schema);
   }
   if (execution.leafOnly) {
     return leafKeysSatisfied(value, execution.topKeys);
-  }
-  if (execution.topKeys.length && !leafKeysSatisfied(value, execution.topKeys)) {
-    return false;
   }
   return satisfiedDeep(value, execution.nodes, schema);
 }
@@ -158,7 +192,7 @@ export function copyReuseSelection(
   execution: StitchReuseSelection,
   schema?: GraphQLSchema,
 ): void {
-  if (execution.plainKeys !== true) {
+  if (execution.plainKeys !== true || !hasPlainPrototype(parent) || !hasPlainPrototype(cached)) {
     copyOwnKeyReuseSelection(parent, cached, execution, schema);
     return;
   }
@@ -209,7 +243,7 @@ function copyNodes(
           typeof cv === 'object' &&
           !Array.isArray(cv)
         ) {
-          copyNodes(pv, cv, node.children, schema, copyNested);
+          copyChild(pv, cv, node.children, schema, copyNested);
         } else if (Array.isArray(pv) && Array.isArray(cv) && pv.length === cv.length) {
           for (let i = 0; i < pv.length; i++) {
             if (
@@ -218,7 +252,7 @@ function copyNodes(
               cv[i] != null &&
               typeof cv[i] === 'object'
             ) {
-              copyNodes(pv[i], cv[i], node.children, schema, copyNested);
+              copyChild(pv[i], cv[i], node.children, schema, copyNested);
             } else if (pv[i] === undefined && cv[i] !== undefined) {
               pv[i] = copyNested ? copySharedValue(cv[i]) : cv[i];
             }
