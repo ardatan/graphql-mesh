@@ -21,6 +21,7 @@ export function collectNestedKeys(
   selectionSet: SelectionSetNode | undefined,
   fragments: Fragments,
   keys: Set<string>,
+  seen?: Set<string>,
 ): Set<string> {
   if (selectionSet == null) {
     return keys;
@@ -31,9 +32,15 @@ export function collectNestedKeys(
         keys.add(sel.alias?.value ?? sel.name.value);
       }
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      collectNestedKeys(sel.selectionSet, fragments, keys);
+      seen ??= new Set();
+      collectNestedKeys(sel.selectionSet, fragments, keys, seen);
     } else {
-      collectNestedKeys(fragments[sel.name.value]?.selectionSet, fragments, keys);
+      seen ??= new Set();
+      const name = sel.name.value;
+      if (!seen.has(name)) {
+        seen.add(name);
+        collectNestedKeys(fragments[name]?.selectionSet, fragments, keys, seen);
+      }
     }
   }
   return keys;
@@ -46,6 +53,7 @@ function selectsBelow(
   index: number,
   keys: ReadonlySet<string>,
   fragments: Fragments,
+  seen?: Set<string>,
 ): boolean {
   if (selectionSet == null) {
     return false;
@@ -71,11 +79,19 @@ function selectsBelow(
       }
       continue;
     }
-    const inner =
-      sel.kind === Kind.INLINE_FRAGMENT
-        ? sel.selectionSet
-        : fragments[sel.name.value]?.selectionSet;
-    if (selectsBelow(inner, path, index, keys, fragments)) {
+    seen ??= new Set();
+    let inner: SelectionSetNode | undefined;
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      inner = sel.selectionSet;
+    } else {
+      const name = sel.name.value;
+      if (seen.has(name)) {
+        continue;
+      }
+      seen.add(name);
+      inner = fragments[name]?.selectionSet;
+    }
+    if (selectsBelow(inner, path, index, keys, fragments, seen)) {
       return true;
     }
   }

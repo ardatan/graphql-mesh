@@ -19,6 +19,7 @@ Three related cases are fixed too:
   as returned.
 - A field covered by `@provides` below a value type, such as
   `box: Box @provides(fields: "owner { nick }")`, is no longer fetched again from another subgraph.
+  When `Box.owner` has its own `@provides`, both are used.
 - Fields came back as `null` when all fields of an entity were in inline fragments, for example
   `author { ... on User { name } ... on User { text } }`. The request did not ask for `__typename`,
   so the next fetch was skipped.
@@ -36,7 +37,7 @@ fetched below them.
 
 Fields inside a named fragment on a nested entity are left out when the subgraph does not return
 them. A chain of fragments that spreads the next fragment twice stays shared, so planning and the
-subgraph request stay linear.
+subgraph request stay linear. Conflicting fields inside such fragments are still aliased in a batch.
 
 When entry points share a batch and a `cacheKeyFn` returns a symbol or an object, two different
 results stay different even if they print the same way. Copying a reused field named `__proto__`

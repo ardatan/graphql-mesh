@@ -4,6 +4,7 @@ import {
   isObjectType,
   Kind,
   type DirectiveNode,
+  type FragmentDefinitionNode,
   type GraphQLSchema,
   type SelectionNode,
   type SelectionSetNode,
@@ -50,6 +51,7 @@ export function assignEntityLists(
   subschema: Subschema,
   members: readonly EntitySelection[],
   reusedResponseNames: ReadonlySet<string>,
+  fragments?: Record<string, FragmentDefinitionNode>,
 ): number[] | undefined {
   if (stitchingInfo == null || members.length < 2) {
     return undefined;
@@ -73,6 +75,7 @@ export function assignEntityLists(
     typeName: string,
     needsByType: Map<string, Set<string>>,
     parentGates: readonly string[] = [],
+    seen: Set<string> = new Set(),
   ) => {
     const possible = possibleTypeNames(schema, typeName);
     for (const selection of selections) {
@@ -80,7 +83,15 @@ export function assignEntityLists(
         const own = inputsOf(typeName, selection.name.value);
         const reusedNameUses = new Set<string>();
         if (reusedResponseNames.size) {
-          collectReusedNameUses(schema, typeName, [selection], reusedResponseNames, reusedNameUses);
+          collectReusedNameUses(
+            schema,
+            typeName,
+            [selection],
+            reusedResponseNames,
+            reusedNameUses,
+            '',
+            fragments && { fragments, seen: new Set() },
+          );
         }
         for (const name of possible) {
           const needs = needsByType.get(name);
@@ -108,7 +119,25 @@ export function assignEntityLists(
           selection.directives?.length
             ? [...parentGates, ...gateKeys(selection.directives)]
             : parentGates,
+          seen,
         );
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD && fragments) {
+        const fragment = fragments[selection.name.value];
+        if (fragment == null) {
+          continue;
+        }
+        const gates = [...parentGates, ...gateKeys(selection.directives)];
+        const key = `${selection.name.value}${gates.join('')}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          collectNeeds(
+            fragment.selectionSet.selections,
+            fragment.typeCondition.name.value,
+            needsByType,
+            gates,
+            seen,
+          );
+        }
       }
     }
   };

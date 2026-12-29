@@ -1,4 +1,12 @@
-import { buildSchema, parse, print, type OperationDefinitionNode } from 'graphql';
+import {
+  buildSchema,
+  Kind,
+  parse,
+  print,
+  validate,
+  type FragmentDefinitionNode,
+  type OperationDefinitionNode,
+} from 'graphql';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import {
   buildBatchedMergeDocument,
@@ -130,5 +138,40 @@ describe('BatchFetch field aliases for conflicting selections', () => {
     expect(op.variableDefinitions?.map(def => def.variable.name.value)).toEqual([
       'representations',
     ]);
+  });
+
+  it('aliases conflicting fields inside shared fragments once for each fragment', () => {
+    const fragments: Record<string, FragmentDefinitionNode> = {};
+    const chain = Array.from(
+      { length: 20 },
+      (_, i) => `fragment F${i} on CartItem { ...F${i + 1} ...F${i + 1} }`,
+    ).join('\n');
+    for (const def of parse(`${chain}\nfragment F20 on CartItem { shippingWeightGrams }`)
+      .definitions) {
+      if (def.kind === Kind.FRAGMENT_DEFINITION) {
+        fragments[def.name.value] = def;
+      }
+    }
+    const built = buildBatchedMergeDocument(
+      conflictSchema,
+      entry,
+      [
+        { entityTypeName: 'CartItem', selectionSet: parseSelectionSet('{ ...F0 }') },
+        { entityTypeName: 'Variant', selectionSet: parseSelectionSet('{ shippingWeightGrams }') },
+      ],
+      'Checkout1',
+      null,
+      fragments,
+    );
+    expect(built!.fieldAliasRestores?.[0]?.renames).toEqual({
+      a0_shippingWeightGrams: 'shippingWeightGrams',
+    });
+    const copies = Object.values(fragments).filter(def => def.name.value.startsWith('_stitch'));
+    expect(copies).toHaveLength(21);
+    const document = {
+      ...built!.document,
+      definitions: [...built!.document.definitions, ...copies],
+    };
+    expect(validate(conflictSchema, document)).toEqual([]);
   });
 });

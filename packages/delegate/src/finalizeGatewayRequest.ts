@@ -696,7 +696,7 @@ function collectMatchingOriginalSelections(
           providedFieldsByName,
           fragments,
           new Set<string>(),
-          new Set<string>(),
+          seenFragmentNames,
           inner,
         );
         if (inner.length === 0) {
@@ -811,8 +811,13 @@ function collectFragmentVariables(
   let usedVariables: Array<string> = [];
   const newFragments: Array<FragmentDefinitionNode> = [];
 
+  const expandedFragments = new Set<string>();
   while (remainingFragments.length !== 0) {
-    const nextFragmentName = remainingFragments.pop();
+    const nextFragmentName = remainingFragments.pop()!;
+    if (expandedFragments.has(nextFragmentName)) {
+      continue;
+    }
+    expandedFragments.add(nextFragmentName);
     const fragment = validFragments.find(fr => fr.name.value === nextFragmentName);
     if (fragment != null) {
       const name = nextFragmentName;

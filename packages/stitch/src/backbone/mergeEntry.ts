@@ -9,6 +9,7 @@ import {
   visit,
   type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLInputType,
   type GraphQLSchema,
   type GraphQLType,
@@ -434,6 +435,22 @@ function fieldDefinition(
   return fields?.[fieldName];
 }
 
+type MergeFragments = Record<string, FragmentDefinitionNode>;
+
+/** The fragment a spread names, once for each `seen`. */
+function unseenFragment(
+  fragments: MergeFragments | undefined,
+  name: string,
+  seen: Set<string>,
+): FragmentDefinitionNode | undefined {
+  const fragment = fragments?.[name];
+  if (fragment == null || seen.has(name)) {
+    return undefined;
+  }
+  seen.add(name);
+  return fragment;
+}
+
 /**
  * True when alias selections cannot share one merge-field selection.
  * Reads types from the subgraph schema object so a second GraphQL copy cannot
@@ -442,21 +459,35 @@ function fieldDefinition(
 function mergedAliasSelectionInvalid(
   schema: GraphQLSchema,
   aliases: Array<{ entityTypeName: string; selectionSet: SelectionSetNode }>,
+  fragments: MergeFragments | undefined,
 ): boolean {
   const selectionInvalid = (
     parentType: GraphQLType | undefined,
     selectionSet: SelectionSetNode,
     uses: Map<string, MergedFieldUse[]>,
+    seen: Set<string> = new Set(),
   ): boolean => {
     for (const selection of selectionSet.selections) {
       if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = unseenFragment(fragments, selection.name.value, seen);
+        if (
+          fragment &&
+          selectionInvalid(
+            schema.getType(fragment.typeCondition.name.value),
+            fragment.selectionSet,
+            uses,
+            seen,
+          )
+        ) {
+          return true;
+        }
         continue;
       }
       if (selection.kind === Kind.INLINE_FRAGMENT) {
         const nextType = selection.typeCondition
           ? schema.getType(selection.typeCondition.name.value)
           : parentType;
-        if (selectionInvalid(nextType, selection.selectionSet, uses)) {
+        if (selectionInvalid(nextType, selection.selectionSet, uses, seen)) {
           return true;
         }
         continue;
@@ -603,16 +634,38 @@ function collectAliasFieldUses(
   parentType: GraphQLType | undefined,
   selectionSet: SelectionSetNode,
   uses: Map<string, AliasFieldUse[]>,
+  fragments: MergeFragments | undefined,
+  seen: Set<string> = new Set(),
 ): void {
   for (const selection of selectionSet.selections) {
     if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = unseenFragment(fragments, selection.name.value, seen);
+      if (fragment) {
+        collectAliasFieldUses(
+          schema,
+          aliasIndex,
+          schema.getType(fragment.typeCondition.name.value),
+          fragment.selectionSet,
+          uses,
+          fragments,
+          seen,
+        );
+      }
       continue;
     }
     if (selection.kind === Kind.INLINE_FRAGMENT) {
       const nextType = selection.typeCondition
         ? schema.getType(selection.typeCondition.name.value)
         : parentType;
-      collectAliasFieldUses(schema, aliasIndex, nextType, selection.selectionSet, uses);
+      collectAliasFieldUses(
+        schema,
+        aliasIndex,
+        nextType,
+        selection.selectionSet,
+        uses,
+        fragments,
+        seen,
+      );
       continue;
     }
     const responseName = selection.alias?.value ?? selection.name.value;
@@ -654,6 +707,7 @@ function aliasArgsOrTypesConflict(uses: readonly AliasFieldUse[]): boolean {
 function collectNestedAliasUses(
   schema: GraphQLSchema,
   uses: readonly AliasFieldUse[],
+  fragments: MergeFragments | undefined,
 ): Map<string, AliasFieldUse[]> {
   const nested = new Map<string, AliasFieldUse[]>();
   for (const use of uses) {
@@ -666,31 +720,45 @@ function collectNestedAliasUses(
       namedOutputType(use.type),
       use.field.selectionSet,
       nested,
+      fragments,
     );
   }
   return nested;
 }
 
-function aliasGroupConflicts(schema: GraphQLSchema, uses: readonly AliasFieldUse[]): boolean {
+function aliasGroupConflicts(
+  schema: GraphQLSchema,
+  uses: readonly AliasFieldUse[],
+  fragments: MergeFragments | undefined,
+): boolean {
   if (aliasArgsOrTypesConflict(uses)) {
     return true;
   }
-  const nested = collectNestedAliasUses(schema, uses);
+  const nested = collectNestedAliasUses(schema, uses, fragments);
   for (const group of nested.values()) {
-    if (aliasGroupConflicts(schema, group)) {
+    if (aliasGroupConflicts(schema, group, fragments)) {
       return true;
     }
   }
   return false;
 }
 
-function responseNamesInSelection(selectionSet: SelectionSetNode, names: Set<string>): void {
+function responseNamesInSelection(
+  selectionSet: SelectionSetNode,
+  names: Set<string>,
+  fragments: MergeFragments | undefined,
+  seen: Set<string> = new Set(),
+): void {
   for (const selection of selectionSet.selections) {
     if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragment = unseenFragment(fragments, selection.name.value, seen);
+      if (fragment) {
+        responseNamesInSelection(fragment.selectionSet, names, fragments, seen);
+      }
       continue;
     }
     if (selection.kind === Kind.INLINE_FRAGMENT) {
-      responseNamesInSelection(selection.selectionSet, names);
+      responseNamesInSelection(selection.selectionSet, names, fragments, seen);
       continue;
     }
     names.add(selection.alias?.value ?? selection.name.value);
@@ -708,6 +776,72 @@ function allocateFieldAlias(aliasIndex: number, responseName: string, used: Set<
   return name;
 }
 
+/** Rewrites of shared fragments, so each one is rewritten once for an alias and a level. */
+type SharedRewrite = {
+  fragments: MergeFragments;
+  rewrites: WeakMap<Map<string, AliasFieldUse[]>, Map<string, FragmentRewrite>>;
+  next: number;
+};
+
+type FragmentRewrite = { name: string; restore?: MergeFieldAliasRestore };
+
+function rewriteSharedFragment(
+  shared: SharedRewrite,
+  fragment: FragmentDefinitionNode,
+  aliasIndex: number,
+  levelUses: Map<string, AliasFieldUse[]>,
+  rewrite: () => { selectionSet: SelectionSetNode; restore?: MergeFieldAliasRestore },
+): FragmentRewrite {
+  let byFragment = shared.rewrites.get(levelUses);
+  if (byFragment == null) {
+    byFragment = new Map();
+    shared.rewrites.set(levelUses, byFragment);
+  }
+  const name = fragment.name.value;
+  const key = `${aliasIndex}:${name}`;
+  const known = byFragment.get(key);
+  if (known) {
+    return known;
+  }
+  const result: FragmentRewrite = { name };
+  byFragment.set(key, result);
+  const rewritten = rewrite();
+  if (rewritten.selectionSet !== fragment.selectionSet) {
+    let copy = `_stitchAlias${shared.next++}`;
+    while (shared.fragments[copy] != null) {
+      copy = `_stitchAlias${shared.next++}`;
+    }
+    shared.fragments[copy] = {
+      ...fragment,
+      name: { kind: Kind.NAME, value: copy },
+      selectionSet: rewritten.selectionSet,
+    };
+    result.name = copy;
+  }
+  result.restore = rewritten.restore;
+  return result;
+}
+
+function addRestore(
+  renames: Record<string, string>,
+  fields: Record<string, MergeFieldAliasRestore>,
+  restore: MergeFieldAliasRestore,
+): void {
+  if (restore.renames) {
+    for (const key of Object.keys(restore.renames)) {
+      setOwnRecordValue(renames, key, restore.renames[key]!);
+    }
+  }
+  if (restore.fields) {
+    for (const key of Object.keys(restore.fields)) {
+      const merged = mergeMergeFieldAliasRestore(ownRecordValue(fields, key), restore.fields[key]);
+      if (merged != null) {
+        setOwnRecordValue(fields, key, merged);
+      }
+    }
+  }
+}
+
 function rewriteAliasSelection(
   schema: GraphQLSchema,
   aliasIndex: number,
@@ -715,13 +849,36 @@ function rewriteAliasSelection(
   selectionSet: SelectionSetNode,
   levelUses: Map<string, AliasFieldUse[]>,
   usedNames: Set<string>,
+  shared: SharedRewrite | undefined,
 ): { selectionSet: SelectionSetNode; restore?: MergeFieldAliasRestore } {
+  const fragments = shared?.fragments;
   let changed = false;
   const renames: Record<string, string> = {};
   const fields: Record<string, MergeFieldAliasRestore> = {};
   const selections: SelectionNode[] = selectionSet.selections.map(selection => {
     if (selection.kind === Kind.FRAGMENT_SPREAD) {
-      return selection;
+      const fragment = fragments?.[selection.name.value];
+      if (shared == null || fragment == null) {
+        return selection;
+      }
+      const rewritten = rewriteSharedFragment(shared, fragment, aliasIndex, levelUses, () =>
+        rewriteAliasSelection(
+          schema,
+          aliasIndex,
+          schema.getType(fragment.typeCondition.name.value),
+          fragment.selectionSet,
+          levelUses,
+          usedNames,
+          shared,
+        ),
+      );
+      if (rewritten.restore) {
+        changed = true;
+        addRestore(renames, fields, rewritten.restore);
+      }
+      return rewritten.name === selection.name.value
+        ? selection
+        : { ...selection, name: { kind: Kind.NAME, value: rewritten.name } };
     }
     if (selection.kind === Kind.INLINE_FRAGMENT) {
       const nextType = selection.typeCondition
@@ -734,25 +891,11 @@ function rewriteAliasSelection(
         selection.selectionSet,
         levelUses,
         usedNames,
+        shared,
       );
       if (rewritten.restore) {
         changed = true;
-        if (rewritten.restore.renames) {
-          for (const key of Object.keys(rewritten.restore.renames)) {
-            setOwnRecordValue(renames, key, rewritten.restore.renames[key]!);
-          }
-        }
-        if (rewritten.restore.fields) {
-          for (const key of Object.keys(rewritten.restore.fields)) {
-            const merged = mergeMergeFieldAliasRestore(
-              ownRecordValue(fields, key),
-              rewritten.restore.fields[key],
-            );
-            if (merged != null) {
-              setOwnRecordValue(fields, key, merged);
-            }
-          }
-        }
+        addRestore(renames, fields, rewritten.restore);
       }
       if (rewritten.selectionSet === selection.selectionSet) {
         return selection;
@@ -777,12 +920,13 @@ function rewriteAliasSelection(
         namedOutputType(definition?.type),
         selection.selectionSet,
         isolated,
+        fragments,
       );
-      if (![...isolated.values()].some(uses => aliasGroupConflicts(schema, uses))) {
+      if (![...isolated.values()].some(uses => aliasGroupConflicts(schema, uses, fragments))) {
         return selection;
       }
       const nestedNames = new Set<string>();
-      responseNamesInSelection(selection.selectionSet, nestedNames);
+      responseNamesInSelection(selection.selectionSet, nestedNames, fragments);
       const nested = rewriteAliasSelection(
         schema,
         aliasIndex,
@@ -790,6 +934,7 @@ function rewriteAliasSelection(
         selection.selectionSet,
         isolated,
         nestedNames,
+        shared,
       );
       if (!nested.restore) {
         return selection;
@@ -818,10 +963,11 @@ function rewriteAliasSelection(
           namedOutputType(definition?.type),
           selection.selectionSet,
           isolated,
+          fragments,
         );
-        if ([...isolated.values()].some(uses => aliasGroupConflicts(schema, uses))) {
+        if ([...isolated.values()].some(uses => aliasGroupConflicts(schema, uses, fragments))) {
           const nestedNames = new Set<string>();
-          responseNamesInSelection(selection.selectionSet, nestedNames);
+          responseNamesInSelection(selection.selectionSet, nestedNames, fragments);
           const nested = rewriteAliasSelection(
             schema,
             aliasIndex,
@@ -829,6 +975,7 @@ function rewriteAliasSelection(
             selection.selectionSet,
             isolated,
             nestedNames,
+            shared,
           );
           nestedSelection = nested.selectionSet;
           if (nested.restore) {
@@ -851,14 +998,14 @@ function rewriteAliasSelection(
     if (!selection.selectionSet) {
       return selection;
     }
-    const nestedUses = collectNestedAliasUses(schema, group);
-    if (![...nestedUses.values()].some(uses => aliasGroupConflicts(schema, uses))) {
+    const nestedUses = collectNestedAliasUses(schema, group, fragments);
+    if (![...nestedUses.values()].some(uses => aliasGroupConflicts(schema, uses, fragments))) {
       return selection;
     }
     const nestedNames = new Set<string>();
     for (const use of group) {
       if (use.field.selectionSet) {
-        responseNamesInSelection(use.field.selectionSet, nestedNames);
+        responseNamesInSelection(use.field.selectionSet, nestedNames, fragments);
       }
     }
     const nested = rewriteAliasSelection(
@@ -868,6 +1015,7 @@ function rewriteAliasSelection(
       selection.selectionSet,
       nestedUses,
       nestedNames,
+      shared,
     );
     if (nested.selectionSet === selection.selectionSet) {
       return selection;
@@ -902,10 +1050,16 @@ function rewriteAliasSelection(
 function aliasConflictingMergeFields(
   schema: GraphQLSchema,
   aliases: Array<{ entityTypeName: string; selectionSet: SelectionSetNode }>,
+  fragments: MergeFragments | undefined,
 ): {
   aliases: Array<{ entityTypeName: string; selectionSet: SelectionSetNode }>;
   restores: Array<MergeFieldAliasRestore | undefined>;
 } {
+  const shared: SharedRewrite | undefined = fragments && {
+    fragments,
+    rewrites: new WeakMap(),
+    next: 0,
+  };
   const levelUses = new Map<string, AliasFieldUse[]>();
   const usedNames = new Set<string>();
   for (let i = 0; i < aliases.length; i++) {
@@ -916,8 +1070,9 @@ function aliasConflictingMergeFields(
       schema.getType(alias.entityTypeName),
       alias.selectionSet,
       levelUses,
+      fragments,
     );
-    responseNamesInSelection(alias.selectionSet, usedNames);
+    responseNamesInSelection(alias.selectionSet, usedNames, fragments);
   }
   const restores: Array<MergeFieldAliasRestore | undefined> = [];
   const rewritten = aliases.map((alias, index) => {
@@ -928,6 +1083,7 @@ function aliasConflictingMergeFields(
       alias.selectionSet,
       levelUses,
       usedNames,
+      shared,
     );
     restores.push(result.restore);
     return { entityTypeName: alias.entityTypeName, selectionSet: result.selectionSet };
@@ -1085,6 +1241,8 @@ export function buildBatchedMergeDocument(
   aliases: Array<{ alias?: string; entityTypeName: string; selectionSet: SelectionSetNode }>,
   operationName?: NameNode | string | null,
   operation?: OperationDefinitionNode | null,
+  /** Shared fragments that the alias selections spread. Rewritten copies are added to it. */
+  fragments?: Record<string, FragmentDefinitionNode>,
 ): BatchedMergeDocumentResult | null {
   if (!aliases.length) {
     return null;
@@ -1103,8 +1261,8 @@ export function buildBatchedMergeDocument(
   // selection would be invalid, such as CartItem.shippingWeightGrams Int!
   // beside Variant.shippingWeightGrams Int. Compatible aliases stay unaliased.
   const rewritten =
-    aliases.length > 1 && mergedAliasSelectionInvalid(schema, aliases)
-      ? aliasConflictingMergeFields(schema, aliases)
+    aliases.length > 1 && mergedAliasSelectionInvalid(schema, aliases, fragments)
+      ? aliasConflictingMergeFields(schema, aliases, fragments)
       : null;
   const documentAliases = rewritten?.aliases ?? aliases;
   const fieldSelection = mergeFieldSelection(schema, entry.fieldName, documentAliases);

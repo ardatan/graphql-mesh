@@ -3,6 +3,7 @@ import {
   visit,
   type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLSchema,
   type OperationDefinitionNode,
   type OperationTypeNode,
@@ -33,6 +34,7 @@ export function buildEntityListDocument(
   members: readonly StitchBatchAlias[],
   listOf: readonly number[],
   clientOperation: OperationDefinitionNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
 ): (ListDocument & { aliases: StitchBatchAlias[]; entityLists: StitchEntityList[] }) | null {
   const reserved = new Set(
     (clientOperation.variableDefinitions ?? []).map(def => def.variable.name.value),
@@ -50,6 +52,7 @@ export function buildEntityListDocument(
       aliasIndices.map(i => members[i]!),
       clientOperation.name,
       clientOperation,
+      fragments,
     );
     if (built == null) {
       return null;

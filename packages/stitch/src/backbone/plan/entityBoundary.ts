@@ -491,6 +491,16 @@ function providedBelow(
   return below.length ? selectionSetOf(below) : undefined;
 }
 
+function bothProvided(
+  inherited: SelectionSetNode | undefined,
+  own: SelectionSetNode | undefined,
+): SelectionSetNode | undefined {
+  if (!inherited || !own) {
+    return inherited ?? own;
+  }
+  return selectionSetOf([...inherited.selections, ...own.selections]);
+}
+
 function inlineFragmentSpread(
   selection: SelectionNode,
   fragments: PlanCtx['fragments'],
@@ -687,9 +697,8 @@ export function shallowMergedNestedSelections(
       next.push(sel);
       continue;
     }
-    const providedByField =
-      providedBelow(provided, parentTypeName, sel.name.value, schema) ??
-      subschema.merge?.[parentTypeName]?.fields?.[sel.name.value]?.provides;
+    const inherited = providedBelow(provided, parentTypeName, sel.name.value, schema);
+    const ownProvides = subschema.merge?.[parentTypeName]?.fields?.[sel.name.value]?.provides;
     if (!isEntityBoundaryType(namedReturn.name, schema, stitchingInfo)) {
       next.push({
         ...sel,
@@ -700,16 +709,18 @@ export function shallowMergedNestedSelections(
           planCtx,
           stripComputedLeaves,
           path,
-          providedByField,
+          bothProvided(inherited, ownProvides),
         ),
       });
       continue;
     }
     // Prefer the plan-time map; fall back to merge config when it is empty.
-    const providedSelection =
+    const providedSelection = bothProvided(
+      inherited,
       stitchingInfo.mergedTypes[parentTypeName]?.providedSelectionsByField?.get(subschema)?.[
         sel.name.value
-      ] ?? providedByField;
+      ] ?? ownProvides,
+    );
     next.push({
       ...sel,
       selectionSet: shallowEntityBoundarySelections(

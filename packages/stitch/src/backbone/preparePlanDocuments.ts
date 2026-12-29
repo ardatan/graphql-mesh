@@ -1318,6 +1318,7 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
+    const shared = sharesFragments(fragments) ? fragments : undefined;
     const listOf = canBatchDoc
       ? assignEntityLists(
           schema,
@@ -1325,10 +1326,18 @@ function preparePlanDocumentsWithOptions(
           root.subschema,
           filteredAliases,
           options.reusedResponseNames(),
+          shared,
         )
       : undefined;
     if (listOf != null) {
-      const joined = buildEntityListDocument(schema, first!, filteredAliases, listOf, operation);
+      const joined = buildEntityListDocument(
+        schema,
+        first!,
+        filteredAliases,
+        listOf,
+        operation,
+        shared,
+      );
       if (joined != null) {
         const attached = withReferencedFragments(
           joined.document,
@@ -1355,6 +1364,7 @@ function preparePlanDocumentsWithOptions(
           })),
           operation.name,
           operation,
+          shared,
         )
       : null;
     const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);

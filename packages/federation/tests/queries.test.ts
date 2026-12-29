@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { parse, print, type GraphQLSchema } from 'graphql';
+import { parse, print, validate, type GraphQLSchema } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { execute, normalizedExecutor } from '@graphql-tools/executor';
 import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
@@ -203,4 +203,153 @@ describe('one entity below several parents', () => {
       }
     });
   }
+});
+
+describe('fields provided and batched below nested entities', () => {
+  const subgraph = (typeDefs: string, resolvers: Record<string, any>) =>
+    buildSubgraphSchema([{ typeDefs: parse(typeDefs), resolvers }]);
+  const chain = (typeName: string, last: string) =>
+    [
+      ...Array.from(
+        { length: 10 },
+        (_, i) => `fragment F${i} on ${typeName} { id ...F${i + 1} ...F${i + 1} }`,
+      ),
+      `fragment F10 on ${typeName} { ${last} }`,
+    ].join('\n');
+  const user = (id: string) => ({ id, nick: `nick of ${id}`, age: id.length });
+
+  async function run(query: string) {
+    const fetches: string[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: {
+        catalog: subgraph(
+          /* GraphQL */ `
+            type Query {
+              toy: Toy
+            }
+            type Toy @key(fields: "id") {
+              id: ID!
+            }
+          `,
+          { Query: { toy: () => ({ id: 't1' }) } },
+        ),
+        social: subgraph(
+          /* GraphQL */ `
+            type Toy @key(fields: "id") {
+              id: ID!
+              review: Review
+            }
+            type Review @key(fields: "id") {
+              id: ID!
+              box: Box @provides(fields: "owner { nick }")
+            }
+            type Box {
+              owner: User @provides(fields: "age")
+            }
+            type User @key(fields: "id") {
+              id: ID!
+              nick: String @external
+              age: Int @external
+            }
+          `,
+          {
+            Toy: { review: () => ({ id: 'r1' }) },
+            Review: { box: () => ({ owner: user('u333') }) },
+          },
+        ),
+        accounts: subgraph(
+          /* GraphQL */ `
+            type User @key(fields: "id") {
+              id: ID!
+              nick: String
+              age: Int
+            }
+          `,
+          { User: { __resolveReference: ({ id }: { id: string }) => user(id) } },
+        ),
+      },
+      onSubgraphExecute: name => {
+        fetches.push(name.toLowerCase());
+      },
+    });
+    const result = await normalizedExecutor({ schema, document: parse(query) });
+    return { result, fetches };
+  }
+
+  it('uses both inherited and own @provides of a field', async () => {
+    const { result, fetches } = await run('{ toy { review { box { owner { nick age } } } } }');
+    expect(result).toEqual({
+      data: { toy: { review: { box: { owner: { nick: 'nick of u333', age: 4 } } } } },
+    });
+    expect(fetches).toEqual(['catalog', 'social']);
+  });
+
+  it('batches conflicting fields inside a shared fragment chain', async () => {
+    const fetches: string[] = [];
+    const invalid: string[] = [];
+    const localSchemas = {
+      shop: subgraph(
+        /* GraphQL */ `
+          type Query {
+            cart: Cart
+            variant: Variant
+          }
+          type Cart @key(fields: "id") {
+            id: ID!
+          }
+          type Variant @key(fields: "id") {
+            id: ID!
+          }
+        `,
+        { Query: { cart: () => ({ id: 'c1' }), variant: () => ({ id: 'v1' }) } },
+      ),
+      shipping: subgraph(
+        /* GraphQL */ `
+          type Cart @key(fields: "id") {
+            id: ID!
+            item: Item
+          }
+          type Variant @key(fields: "id") {
+            id: ID!
+            item: Option
+          }
+          type Item @key(fields: "id") {
+            id: ID!
+            weight: Int!
+          }
+          type Option @key(fields: "id") {
+            id: ID!
+            weight: Int
+          }
+        `,
+        {
+          Cart: { item: () => ({ id: 'i1' }) },
+          Variant: { item: () => ({ id: 'o1' }) },
+          Item: { weight: () => 1 },
+          Option: { weight: () => 2 },
+        },
+      ),
+    };
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas,
+      onSubgraphExecute: (name, request) => {
+        const subgraphName = name.toLowerCase() as keyof typeof localSchemas;
+        fetches.push(subgraphName);
+        for (const error of validate(localSchemas[subgraphName], request.document)) {
+          invalid.push(error.message);
+        }
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(
+        `{ cart { item { ...F0 } } variant { item { weight } } }\n${chain('Item', 'weight')}`,
+      ),
+    });
+    expect(result).toEqual({
+      data: { cart: { item: { id: 'i1', weight: 1 } }, variant: { item: { weight: 2 } } },
+    });
+    expect(invalid).toEqual([]);
+    expect(fetches).toEqual(['shop', 'shipping']);
+  });
 });

@@ -1,4 +1,6 @@
+import { routerDeepMerge } from '../../../src/backbone/execute/leanSchedule.js';
 import { copyReuseSelection } from '../../../src/backbone/execute/reuseSelection.js';
+import { copySharedEntityResult } from '../../../src/backbone/execute/sharedResults.js';
 
 describe('reuse copies own response keys', () => {
   it('copies a __proto__ field without changing the prototype', () => {
@@ -43,5 +45,13 @@ describe('reuse copies own response keys', () => {
       configurable: true,
     });
     expect(parent.polluted).toBeUndefined();
+  });
+
+  it('copies scalar lists of a shared result', () => {
+    const entity = { tags: ['a'], box: { tags: ['b'] } };
+    const copy = copySharedEntityResult(entity);
+    routerDeepMerge(copy, { tags: ['c'], box: { tags: ['d'] } });
+    expect(copy).toEqual({ tags: ['c'], box: { tags: ['d'] } });
+    expect(entity).toEqual({ tags: ['a'], box: { tags: ['b'] } });
   });
 });

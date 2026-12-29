@@ -88,22 +88,20 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
   // DataLoader compares symbol and object cache keys by identity. Encoding a
   // symbol as its description, or an object by its fields, makes two keys equal
   // when the loader would keep them apart.
-  const objectTokens = new WeakMap<object, string>();
-  const symbolTokens = new Map<symbol, string>();
+  const tokens = new WeakMap<object | symbol, string>();
   let nextToken = 0;
   const identityToken = (value: object | symbol): string => {
     if (typeof value === 'symbol') {
-      let token = symbolTokens.get(value);
-      if (token == null) {
-        token = `i${++nextToken}`;
-        symbolTokens.set(value, token);
+      // Registered symbols cannot be weak keys, and their registry key identifies them.
+      const registered = Symbol.keyFor(value);
+      if (registered !== undefined) {
+        return `r${registered}`;
       }
-      return token;
     }
-    let token = objectTokens.get(value);
+    let token = tokens.get(value);
     if (token == null) {
       token = `i${++nextToken}`;
-      objectTokens.set(value, token);
+      tokens.set(value, token);
     }
     return token;
   };
@@ -119,10 +117,16 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
       }
     },
     cacheKeyFn(key) {
-      const identity = getRepresentationIdentity(key);
       const own = typeof key === 'object' && key !== null ? cacheKeyFnByKey.get(key) : undefined;
       if (own == null) {
-        return identity;
+        return getRepresentationIdentity(key);
+      }
+      let identity: string;
+      try {
+        identity = getRepresentationIdentity(key);
+      } catch {
+        // The configured function can read keys that cannot be serialized.
+        identity = uniqueUnencodableIdentity(key);
       }
       const cacheKey = own(key);
       const encoded =

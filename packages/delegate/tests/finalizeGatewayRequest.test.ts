@@ -192,6 +192,24 @@ describe('finalizeGatewayRequest', () => {
     expect(readsAtDepth(50)).toBe(reads);
   });
 
+  test('should read a named fragment once when several paths reach it', () => {
+    const chain = Array.from(
+      { length: 40 },
+      (_, i) => `fragment F${i + 2} on Customer { ...F${i + 1} ...F${i} }`,
+    ).join('\n');
+    const { document } = finalizeGatewayRequest(
+      {
+        document: parse(`{ customerById(id: "c1") { ...F41 } }
+        fragment F0 on Customer { id }
+        fragment F1 on Customer { name ...F0 }
+        ${chain}`),
+      },
+      { targetSchema: bookingSchema } as DelegationContext,
+      () => {},
+    );
+    expect(document.definitions).toHaveLength(43);
+  });
+
   test('should accept fragments nested deeper than the call stack allows', () => {
     let selectionSet: SelectionSetNode = {
       kind: Kind.SELECTION_SET,

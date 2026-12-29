@@ -81,6 +81,12 @@ function findReusedResponseNames(
   return reused;
 }
 
+/** Shared fragments that selections spread, each read once at a response path. */
+export type SharedNameUses = {
+  fragments: Record<string, FragmentDefinitionNode>;
+  seen: Set<string>;
+};
+
 /**
  * Add the uses of `names` in `selections` to `uses`, as response path, field and
  * arguments. Fields that `schema` does not have are ignored: planning can still
@@ -93,9 +99,28 @@ export function collectReusedNameUses(
   names: ReadonlySet<string>,
   uses: Set<string>,
   parentPath = '',
+  shared?: SharedNameUses,
 ): void {
   const parent = schema.getType(parentTypeName);
   for (const selection of selections) {
+    if (selection.kind === Kind.FRAGMENT_SPREAD && shared) {
+      const name = selection.name.value;
+      const fragment = shared.fragments[name];
+      const key = `${parentPath}\0${name}`;
+      if (fragment && !shared.seen.has(key)) {
+        shared.seen.add(key);
+        collectReusedNameUses(
+          schema,
+          fragment.typeCondition.name.value,
+          fragment.selectionSet.selections,
+          names,
+          uses,
+          parentPath,
+          shared,
+        );
+      }
+      continue;
+    }
     if (selection.kind === Kind.INLINE_FRAGMENT) {
       collectReusedNameUses(
         schema,
@@ -104,6 +129,7 @@ export function collectReusedNameUses(
         names,
         uses,
         parentPath,
+        shared,
       );
       continue;
     }
@@ -126,6 +152,7 @@ export function collectReusedNameUses(
         names,
         uses,
         path,
+        shared,
       );
     }
   }

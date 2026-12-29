@@ -5,6 +5,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import { providesSelectionKey } from './provides.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 
 type OwnedFragmentState = {
@@ -71,7 +72,7 @@ export function ownedFragmentSpread(
     parentTypeName,
     typeName,
     path.join('\0'),
-    provided ? 'p' : '',
+    providesSelectionKey(provided, planCtx.schema),
   ].join('\u0001');
   const cached = state.memo.get(key);
   if (cached !== undefined) {

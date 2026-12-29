@@ -66,19 +66,15 @@ function copyValue(value: any, path: object[]): any {
     return value;
   }
   if (Array.isArray(value)) {
-    let copy: any[] | undefined;
-    for (let i = 0; i < value.length; i++) {
-      const item = value[i];
-      if (item === null || typeof item !== 'object') {
-        continue;
-      }
-      const next = copyValue(item, path);
-      if (next !== item) {
-        copy ??= value.slice();
-        copy[i] = next;
+    // Merging writes into lists in place, including lists of scalars.
+    const copy = value.slice();
+    for (let i = 0; i < copy.length; i++) {
+      const item = copy[i];
+      if (item !== null && typeof item === 'object') {
+        copy[i] = copyValue(item, path);
       }
     }
-    return copy ?? value;
+    return copy;
   }
   const proto = getPrototypeOf(value);
   if ((proto !== Object.prototype && proto !== null) || path.includes(value)) {
@@ -93,8 +89,7 @@ function copyValue(value: any, path: object[]): any {
 
 /**
  * A copy of a result value whose nested objects and lists belong to the caller alone, so that a
- * later write below one parent does not show up below another. Values without objects are returned
- * as they are.
+ * later write below one parent does not show up below another.
  */
 export function copySharedValue<T>(value: T): T {
   if (value === null || typeof value !== 'object') {
