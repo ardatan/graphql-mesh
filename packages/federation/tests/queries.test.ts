@@ -1,9 +1,9 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { parse, print, validate, type GraphQLSchema } from 'graphql';
+import { getOperationAST, parse, print, validate, type GraphQLSchema } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { execute, normalizedExecutor } from '@graphql-tools/executor';
-import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '@graphql-tools/stitch';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 
@@ -238,6 +238,7 @@ describe('fields provided and batched below nested entities', () => {
             type Toy @key(fields: "id") {
               id: ID!
               review: Review
+              author: User @provides(fields: "friend { nick }")
             }
             type Review @key(fields: "id") {
               id: ID!
@@ -250,10 +251,18 @@ describe('fields provided and batched below nested entities', () => {
               id: ID!
               nick: String @external
               age: Int @external
+              friend: Friend
+            }
+            type Friend @key(fields: "id") {
+              id: ID!
+              nick: String @external
             }
           `,
           {
-            Toy: { review: () => ({ id: 'r1' }) },
+            Toy: {
+              review: () => ({ id: 'r1' }),
+              author: () => ({ id: 'u1', friend: user('f1') }),
+            },
             Review: { box: () => ({ owner: user('u333') }) },
           },
         ),
@@ -264,8 +273,15 @@ describe('fields provided and batched below nested entities', () => {
               nick: String
               age: Int
             }
+            type Friend @key(fields: "id") {
+              id: ID!
+              nick: String
+            }
           `,
-          { User: { __resolveReference: ({ id }: { id: string }) => user(id) } },
+          {
+            User: { __resolveReference: ({ id }: { id: string }) => user(id) },
+            Friend: { __resolveReference: ({ id }: { id: string }) => user(id) },
+          },
         ),
       },
       onSubgraphExecute: name => {
@@ -273,13 +289,25 @@ describe('fields provided and batched below nested entities', () => {
       },
     });
     const result = await normalizedExecutor({ schema, document: parse(query) });
-    return { result, fetches };
+    return { result, fetches, schema };
   }
 
   it('uses both inherited and own @provides of a field', async () => {
     const { result, fetches } = await run('{ toy { review { box { owner { nick age } } } } }');
     expect(result).toEqual({
       data: { toy: { review: { box: { owner: { nick: 'nick of u333', age: 4 } } } } },
+    });
+    expect(fetches).toEqual(['catalog', 'social']);
+  });
+
+  it('uses @provides below an entity that another entity returns', async () => {
+    const query = '{ toy { author { friend { nick } } } }';
+    const { result, fetches, schema } = await run(query);
+    const { plan } = buildQueryPlan(schema, getOperationAST(parse(query))!, {});
+    const social = plan.nodes.find(node => 'subschema' in node && node.subschema.name === 'SOCIAL');
+    expect(social && 'selectionSet' in social && print(social.selectionSet!)).toContain('nick');
+    expect(result).toEqual({
+      data: { toy: { author: { friend: { nick: 'nick of f1' } } } },
     });
     expect(fetches).toEqual(['catalog', 'social']);
   });

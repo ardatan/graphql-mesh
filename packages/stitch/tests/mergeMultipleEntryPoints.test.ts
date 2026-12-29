@@ -1,7 +1,10 @@
 import { graphql } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { assertSome } from '@graphql-tools/utils';
-import { createSharedCacheKeyFn } from '../src/backbone/representationIdentity.js';
+import {
+  createSharedCacheKeyFn,
+  getRepresentationIdentity,
+} from '../src/backbone/representationIdentity.js';
 import { stitchSchemas } from '../src/stitchSchemas.js';
 
 describe('merge on multiple keys', () => {
@@ -363,6 +366,7 @@ describe('entry points with different cache key functions', () => {
     const shared = createSharedCacheKeyFn([byId, other]);
     const key: Record<string, unknown> = { id: '1' };
     key.self = key;
+    expect(() => getRepresentationIdentity(key)).toThrow(TypeError);
     shared.rememberKey(key, byId);
     const cacheKey = shared.cacheKeyFn(key);
     expect(shared.cacheKeyFn(key)).toBe(cacheKey);
@@ -386,5 +390,17 @@ describe('entry points with different cache key functions', () => {
     expect(cacheKeyOf(first)).not.toBe(cacheKeyOf(Symbol('entity')));
     expect(cacheKeyOf(registered)).toBe(cacheKeyOf(Symbol.for('stitch-entity')));
     expect(cacheKeyOf(registered)).not.toBe(cacheKeyOf(Symbol.for('stitch-other')));
+  });
+
+  it('keeps symbol keys apart', () => {
+    const own = (key: unknown) => key;
+    const shared = createSharedCacheKeyFn([own, (key: { id: string }) => key.id]);
+    const first = Symbol('entity');
+    shared.rememberKey(first, own);
+    expect(shared.cacheKeyFn(first)).toBe(shared.cacheKeyFn(first));
+    expect(shared.cacheKeyFn(first)).not.toBe(shared.cacheKeyFn(Symbol('entity')));
+    expect(shared.cacheKeyFn(Symbol.for('stitch-entity'))).toBe(
+      shared.cacheKeyFn(Symbol.for('stitch-entity')),
+    );
   });
 });

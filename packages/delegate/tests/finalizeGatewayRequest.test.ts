@@ -771,6 +771,51 @@ describe('finalizeGatewayRequest', () => {
       },
     );
 
+    test.each(['...AFields ...BFields', '...BFields ...AFields'])(
+      'keeps a provided field of a shared fragment on each type: %s',
+      spreads => {
+        const document = finalizeForEntitySubgraph(
+          `{ entity { id ${spreads} } }
+          fragment AFields on A { ...Common }
+          fragment BFields on B { ...Common }
+          fragment Common on Entity { name }`,
+          '{ name }',
+          {
+            targetSchema: buildSchema(/* GraphQL */ `
+              type Query {
+                entity: Entity
+              }
+              interface Entity {
+                id: ID!
+              }
+              type A implements Entity {
+                id: ID!
+              }
+              type B implements Entity {
+                id: ID!
+              }
+            `),
+          },
+        );
+        const printed = print(document);
+        expect(printed).toMatch(/on A \{\s+\.\.\. on Entity \{\s+name/);
+        expect(printed).toMatch(/on B \{\s+\.\.\. on Entity \{\s+name/);
+      },
+    );
+
+    test('reads a shared fragment chain once for provided fields', () => {
+      const chain = Array.from(
+        { length: 40 },
+        (_, i) => `fragment F${i} on Entity { ...F${i + 1} ...F${i + 1} }`,
+      ).join('\n');
+      const document = finalizeForEntitySubgraph(
+        `{ entity { id ...F0 } }\n${chain}\nfragment F40 on Entity { name }`,
+      );
+      expect(print(document.definitions[0]!)).toBe(
+        print(parse('{ entity { ... on Entity { name } id ...F0 } }')),
+      );
+    });
+
     test('forwards @defer of a provided field to a subgraph that opted in', () => {
       const document = finalizeForEntitySubgraph(
         '{ entity { id ... @defer { name } } }',

@@ -7,11 +7,15 @@ import {
   type FragmentDefinitionNode,
   type OperationDefinitionNode,
 } from 'graphql';
+import type { Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import {
   buildBatchedMergeDocument,
   restoreMergeFieldAliases,
 } from '../../src/backbone/mergeEntry.js';
+import { assignEntityLists } from '../../src/backbone/plan/optimize/entityLists.js';
+import { getStitchingInfo } from '../../src/getStitchingInfo.js';
+import { stitchSchemas } from '../../src/stitchSchemas.js';
 
 const conflictSchema = buildSchema(/* GraphQL */ `
   scalar _Any
@@ -174,4 +178,102 @@ describe('BatchFetch field aliases for conflicting selections', () => {
     };
     expect(validate(conflictSchema, document)).toEqual([]);
   });
+
+  it.each([false, true])('compares repeated nested shared fragments once: %s', conflict => {
+    const schema = buildSchema(/* GraphQL */ `
+      scalar _Any
+      type User {
+        value: Int
+        next: User
+      }
+      type Other {
+        value: Int!
+      }
+      union _Entity = User | Other
+      type Query {
+        _entities(representations: [_Any!]!): [_Entity]!
+      }
+    `);
+    const chain = Array.from(
+      { length: 30 },
+      (_, i) =>
+        `fragment F${i} on User { next @include(if: true) { ...F${i + 1} } next { ...F${i + 1} } }`,
+    ).join('\n');
+    const fragments: Record<string, FragmentDefinitionNode> = {};
+    for (const def of parse(`${chain}\nfragment F30 on User { value }`).definitions) {
+      if (def.kind === Kind.FRAGMENT_DEFINITION) {
+        fragments[def.name.value] = def;
+      }
+    }
+    const built = buildBatchedMergeDocument(
+      schema,
+      entry,
+      [
+        { entityTypeName: 'User', selectionSet: parseSelectionSet('{ value ...F0 }') },
+        {
+          entityTypeName: conflict ? 'Other' : 'User',
+          selectionSet: parseSelectionSet('{ value }'),
+        },
+      ],
+      'Nested',
+      null,
+      fragments,
+    );
+    expect(built!.fieldAliasRestores != null).toBe(conflict);
+  });
+});
+
+it('splits entity lists for a shared fragment chain with many conditions', () => {
+  const schema = buildSchema(/* GraphQL */ `
+    type Query {
+      users(ids: [ID!]!): [User]
+    }
+    type User {
+      id: ID!
+      weight: Int!
+    }
+  `);
+  const stitched = stitchSchemas({
+    subschemas: [
+      {
+        schema,
+        merge: {
+          User: {
+            selectionSet: '{ id }',
+            fieldName: 'users',
+            key: ({ id }: { id: string }) => id,
+            argsFromKeys: ids => ({ ids }),
+            fields: { weight: { selectionSet: '{ id }', computed: true } },
+          },
+        },
+      },
+    ],
+  });
+  const stitchingInfo = getStitchingInfo(stitched);
+  const subschema = [...stitchingInfo.mergedTypes['User']!.selectionSets.keys()][0] as Subschema;
+  const chain = Array.from(
+    { length: 30 },
+    (_, i) => `fragment F${i} on User { ...F${i + 1} @include(if: $g${i}) ...F${i + 1} }`,
+  ).join('\n');
+  const fragments: Record<string, FragmentDefinitionNode> = {};
+  for (const def of parse(`${chain}\nfragment F30 on User { weight }`).definitions) {
+    if (def.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments[def.name.value] = def;
+    }
+  }
+  const listsOf = (...selections: string[]) =>
+    assignEntityLists(
+      schema,
+      stitchingInfo,
+      subschema,
+      selections.map(selection => ({
+        entityTypeName: 'User',
+        selectionSet: parseSelectionSet(selection),
+      })),
+      new Set(),
+      fragments,
+    );
+  expect(listsOf('{ ...F0 }', '{ ...F0 }')).toBeUndefined();
+  expect(listsOf('{ ...F0 }', '{ ...F0 @include(if: $on) }')).toEqual([0, 1]);
+  expect(listsOf('{ ...F0 }', '{ id }')).toEqual([0, 1]);
 });

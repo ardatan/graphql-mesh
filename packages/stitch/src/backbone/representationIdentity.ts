@@ -117,16 +117,21 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
       }
     },
     cacheKeyFn(key) {
+      if (typeof key === 'symbol') {
+        return `\0symbol:${identityToken(key)}`;
+      }
       const own = typeof key === 'object' && key !== null ? cacheKeyFnByKey.get(key) : undefined;
       if (own == null) {
         return getRepresentationIdentity(key);
       }
-      let identity: string;
-      try {
-        identity = getRepresentationIdentity(key);
-      } catch {
-        // The configured function can read keys that cannot be serialized.
-        identity = uniqueUnencodableIdentity(key);
+      let identity = unencodableIds.get(key);
+      if (identity == null) {
+        try {
+          identity = getRepresentationIdentity(key);
+        } catch {
+          // The configured function can read keys that cannot be serialized.
+          identity = uniqueUnencodableIdentity(key);
+        }
       }
       const cacheKey = own(key);
       const encoded =
@@ -160,7 +165,7 @@ function serializeRepresentation(key: unknown): string {
   } catch {
     // JSON threw (bigint, circular, …) — stable may still encode, or throw for
     // non-plain objects so classic merge `args` callers can skip hashing.
-    return stableStringifyKey(key, '');
+    return stableStringifyKey(key, '', []);
   }
   // `toJSON` returning `undefined` makes stringify return undefined (no throw).
   // Batch dedupe needs a per-object identity; reuse of the same object is stable.
@@ -175,7 +180,7 @@ function serializeRepresentation(key: unknown): string {
  * `propertyKey` mirrors the key `JSON.stringify` passes into `toJSON`
  * (object property name or array index as a string).
  */
-function stableStringifyKey(value: unknown, propertyKey: string): string {
+function stableStringifyKey(value: unknown, propertyKey: string, path: object[]): string {
   if (value == null) {
     return 'null';
   }
@@ -196,37 +201,51 @@ function stableStringifyKey(value: unknown, propertyKey: string): string {
   if (type === 'string') {
     return JSON.stringify(value);
   }
+  if (type !== 'object') {
+    return 'null';
+  }
+  const object = value as object;
+  if (path.includes(object)) {
+    throw new TypeError('getRepresentationIdentity: cannot encode a cyclic key');
+  }
+  path.push(object);
+  try {
+    return stringifyObject(object, propertyKey, path);
+  } finally {
+    path.pop();
+  }
+}
+
+function stringifyObject(value: object, propertyKey: string, path: object[]): string {
   if (Array.isArray(value)) {
     // Array.from visits holes (as undefined -> null), matching JSON.stringify.
     // Pass the index string into nested toJSON, matching JSON.stringify.
-    return `[${Array.from(value, (item, index) => stableStringifyKey(item, String(index))).join(
-      ',',
-    )}]`;
+    return `[${Array.from(value, (item, index) =>
+      stableStringifyKey(item, String(index), path),
+    ).join(',')}]`;
   }
-  if (type === 'object') {
-    if (value instanceof Date) {
-      return JSON.stringify(value.toJSON());
-    }
-    const toJSON = (value as { toJSON?: (key: string) => unknown }).toJSON;
-    if (typeof toJSON === 'function') {
-      const encoded = toJSON.call(value, propertyKey);
-      if (encoded === undefined) {
-        throw new TypeError('getRepresentationIdentity: toJSON returned undefined');
-      }
-      return stableStringifyKey(encoded, '');
-    }
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) {
-      throw new TypeError('getRepresentationIdentity: cannot faithfully encode a non-plain object');
-    }
-    // Plain object (or null-proto): encode own enumerable fields.
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entryValue]) => entryValue !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(
-        ([k, entryValue]) => `${stableStringifyKey(k, '')}:${stableStringifyKey(entryValue, k)}`,
-      );
-    return `{${entries.join(',')}}`;
+  if (value instanceof Date) {
+    return JSON.stringify(value.toJSON());
   }
-  return 'null';
+  const toJSON = (value as { toJSON?: (key: string) => unknown }).toJSON;
+  if (typeof toJSON === 'function') {
+    const encoded = toJSON.call(value, propertyKey);
+    if (encoded === undefined) {
+      throw new TypeError('getRepresentationIdentity: toJSON returned undefined');
+    }
+    return stableStringifyKey(encoded, '', path);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('getRepresentationIdentity: cannot faithfully encode a non-plain object');
+  }
+  // Plain object (or null-proto): encode own enumerable fields.
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entryValue]) => entryValue !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(
+      ([k, entryValue]) =>
+        `${stableStringifyKey(k, '', path)}:${stableStringifyKey(entryValue, k, path)}`,
+    );
+  return `{${entries.join(',')}}`;
 }

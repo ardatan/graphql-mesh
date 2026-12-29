@@ -120,6 +120,8 @@ export function shallowEntityBoundarySelections(
    * Entity types already entered on this hop selection path (root entity first).
    */
   entityPath: readonly string[] = [],
+  /** The full `@provides` selection of the parent field, for the fields below `typeName`. */
+  provided?: SelectionSetNode,
 ): SelectionSetNode {
   const schema = planCtx.schema;
   const stitchingInfo = planCtx.stitchingInfo;
@@ -249,7 +251,10 @@ export function shallowEntityBoundarySelections(
         // appendNestedForFields plans no follow-up for a field its producer owns,
         // so a field cut here is never fetched and resolves to null.
         // Honor @provides so external leaves (username) stay on the hop too.
-        const providesSS = subschema.merge?.[typeName]?.fields?.[nestedName]?.provides;
+        const providesSS = bothProvided(
+          providedBelow(provided, ownerTypeName, nestedName, schema),
+          subschema.merge?.[typeName]?.fields?.[nestedName]?.provides,
+        );
         const providedFromField = providesSS
           ? fieldNamesFromProvidesSelectionSet(providesSS, nestedReturnName, schema)
           : undefined;
@@ -262,6 +267,7 @@ export function shallowEntityBoundarySelections(
             planCtx,
             providedFromField,
             pathForChildren,
+            providesSS,
           ),
         });
       } else {
@@ -279,7 +285,10 @@ export function shallowEntityBoundarySelections(
             planCtx,
             stripComputed,
             nestedIsEntity ? pathForChildren : entityPath,
-            subschema.merge?.[typeName]?.fields?.[nestedName]?.provides,
+            bothProvided(
+              providedBelow(provided, ownerTypeName, nestedName, schema),
+              subschema.merge?.[typeName]?.fields?.[nestedName]?.provides,
+            ),
           ),
         });
       }
@@ -302,6 +311,7 @@ export function shallowEntityBoundarySelections(
         planCtx,
         providedLeafNames,
         pathForChildren,
+        provided,
       );
       if (inner.selections.length) {
         kept.push({ ...nested, selectionSet: inner });
@@ -566,6 +576,7 @@ export function shallowMergedNestedSelections(
       planCtx,
       undefined,
       path,
+      provided,
     );
   }
   const fieldComputedOnType = (fieldName: string, typeName: string): boolean =>
@@ -732,6 +743,7 @@ export function shallowMergedNestedSelections(
           ? fieldNamesFromProvidesSelectionSet(providedSelection, namedReturn.name, schema)
           : undefined,
         path,
+        providedSelection,
       ),
     });
   }

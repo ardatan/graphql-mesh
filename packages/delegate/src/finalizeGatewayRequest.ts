@@ -562,6 +562,14 @@ function isOverridden(
   );
 }
 
+/** Named fragments read while collecting the provided fields of one selection set. */
+type ProvidedFragmentScope = {
+  /** The provided fields of each fragment, so that each is collected once. */
+  expanded: Map<string, SelectionNode[]>;
+  /** The type condition of the unconditional fragment being collected. */
+  typeName?: string;
+};
+
 function collectMatchingOriginalSelections(
   selectionSet: SelectionSetNode,
   providedFieldsByName: Map<string, Extract<SelectionNode, { kind: 'Field' }>>,
@@ -569,6 +577,7 @@ function collectMatchingOriginalSelections(
   seenFieldNames: Set<string>,
   seenFragmentNames: Set<string>,
   result: SelectionNode[],
+  scope: ProvidedFragmentScope = { expanded: new Map() },
 ): void {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
@@ -624,6 +633,10 @@ function collectMatchingOriginalSelections(
           new Set<string>(),
           new Set<string>(),
           inner,
+          {
+            expanded: scope.expanded,
+            typeName: hasDirectives ? undefined : sel.typeCondition?.name.value,
+          },
         );
         if (inner.length === 0) {
           continue;
@@ -647,6 +660,7 @@ function collectMatchingOriginalSelections(
           seenFieldNames,
           seenFragmentNames,
           result,
+          scope,
         );
       }
     } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
@@ -668,6 +682,7 @@ function collectMatchingOriginalSelections(
           new Set<string>(),
           new Set<string>(),
           inner,
+          { expanded: scope.expanded },
         );
         if (inner.length === 0) {
           continue;
@@ -686,19 +701,39 @@ function collectMatchingOriginalSelections(
         // Always retain the fragment's type condition as an inline fragment so
         // provided fields are requested only on the applicable concrete type,
         // even when the spread carries no directives.
-        if (seenFragmentNames.has(sel.name.value)) {
+        const name = sel.name.value;
+        if (seenFragmentNames.has(name)) {
           continue;
         }
-        seenFragmentNames.add(sel.name.value);
-        const inner: SelectionNode[] = [];
-        collectMatchingOriginalSelections(
-          fragmentDef.selectionSet,
-          providedFieldsByName,
-          fragments,
-          new Set<string>(),
-          seenFragmentNames,
-          inner,
-        );
+        seenFragmentNames.add(name);
+        const typeName = fragmentDef.typeCondition.name.value;
+        if (typeName === scope.typeName) {
+          // The fragment around it has the same type condition, so its fields join that one.
+          collectMatchingOriginalSelections(
+            fragmentDef.selectionSet,
+            providedFieldsByName,
+            fragments,
+            seenFieldNames,
+            seenFragmentNames,
+            result,
+            scope,
+          );
+          continue;
+        }
+        let inner = scope.expanded.get(name);
+        if (inner == null) {
+          inner = [];
+          scope.expanded.set(name, inner);
+          collectMatchingOriginalSelections(
+            fragmentDef.selectionSet,
+            providedFieldsByName,
+            fragments,
+            new Set<string>(),
+            new Set<string>([name]),
+            inner,
+            { expanded: scope.expanded, typeName },
+          );
+        }
         if (inner.length === 0) {
           continue;
         }
