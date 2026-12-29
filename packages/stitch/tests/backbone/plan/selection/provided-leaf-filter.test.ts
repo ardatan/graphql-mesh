@@ -1,9 +1,19 @@
-import { buildSchema, parse, print, type OperationDefinitionNode } from 'graphql';
+import {
+  buildSchema,
+  parse,
+  print,
+  type FieldNode,
+  type OperationDefinitionNode,
+  type SelectionSetNode,
+} from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import { partitionSelectionsForSubschema } from '../../../../src/backbone/plan/abstract/partition';
 import { fieldNamesFromProvidesSelectionSet } from '../../../../src/backbone/plan/provides';
 import { getNestedProvidesSelectionSet } from '../../../../src/backbone/plan/providesAndAvailability';
 import type { PlanCtx } from '../../../../src/backbone/plan/resolveTo/deps';
 import { entityFetchRequestSelection } from '../../../../src/backbone/preparePlanDocuments';
+import { getStitchingInfo } from '../../../../src/getStitchingInfo';
+import { stitchSchemas } from '../../../../src/stitchSchemas';
 
 const selectionSetOf = (source: string) =>
   (parse(source).definitions[0] as OperationDefinitionNode).selectionSet;
@@ -157,4 +167,85 @@ it.each([
     schema,
   );
   expect(below != null).toBe(covered);
+});
+
+describe('partitioning provided fields below a recursive interface', () => {
+  const sdl = (title: string) => /* GraphQL */ `
+    type Query {
+      item: Item
+    }
+    interface Item {
+      id: ID!
+      next: Item
+      ${title}
+    }
+    type Book implements Item {
+      id: ID!
+      next: Item
+      ${title}
+    }
+    type Toy implements Item {
+      id: ID!
+      next: Item
+      ${title}
+    }
+  `;
+  const schema = stitchSchemas({
+    subschemas: [
+      { schema: buildSchema(sdl('')), name: 'social' },
+      { schema: buildSchema(sdl('title: String')), name: 'catalog' },
+    ],
+  });
+  const stitchingInfo = getStitchingInfo(schema)!;
+  const social = [...stitchingInfo.subschemaMap.values()].find(s => s.name === 'social')!;
+
+  /** How often the deepest level of the query is read while it is partitioned. */
+  const readsOfDeepestLevel = (levels: number, level: (below: string) => string) => {
+    let provides = '... on Book { title }';
+    for (let i = 0; i < levels; i++) {
+      provides = level(provides);
+    }
+    let reads = 0;
+    const deepest = selectionSetOf('{ title }');
+    let query: SelectionSetNode = {
+      ...deepest,
+      get selections() {
+        reads++;
+        return deepest.selections;
+      },
+    };
+    for (let i = 0; i < levels; i++) {
+      const [title, next] = selectionSetOf('{ title next { id } }').selections as FieldNode[];
+      query = { ...deepest, selections: [title!, { ...next!, selectionSet: query }] };
+    }
+    const { available } = partitionSelectionsForSubschema(
+      social,
+      'Item',
+      query,
+      {
+        schema,
+        stitchingInfo,
+        fragments: {},
+        planVars: {},
+        incompleteReasons: new Set(),
+      } as unknown as PlanCtx,
+      undefined,
+      {
+        parentTypeName: 'Query',
+        parentFieldName: 'item',
+        providedSelectionSet: selectionSetOf(`{ ${provides} }`),
+      },
+    );
+    expect(print({ ...deepest, selections: available }).match(/\bnext\b/g)).toHaveLength(levels);
+    return reads;
+  };
+
+  it('reads each level of the query as often at any depth', () => {
+    const level = (below: string) =>
+      `... on Book { title next { ${below} } } ... on Toy { next { id ${below} } }`;
+    const shallow = readsOfDeepestLevel(2, level);
+    const deep = readsOfDeepestLevel(8, level);
+    expect(shallow).toBeGreaterThan(0);
+    expect(deep).toBeLessThanOrEqual(shallow);
+  });
 });

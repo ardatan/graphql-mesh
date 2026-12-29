@@ -7,7 +7,6 @@ import {
   isObjectType,
   isUnionType,
   Kind,
-  print,
   type DirectiveNode,
   type FieldNode,
   type FragmentDefinitionNode,
@@ -619,50 +618,23 @@ export function partitionSelectionsForSubschema(
   const visit = (selections: readonly SelectionNode[]) => {
     if (splitSelections) {
       const fields = selectionSetOf([...splitSelections]);
-      const parts = implementingTypes.map(name =>
-        partitionSelectionsForSubschema(
-          subschema,
+      for (const name of implementingTypes) {
+        emitConcretePartitionFragments(
+          available,
+          unavailable,
           name,
-          fields,
-          planCtx,
-          inheritedProvided,
-          providesOrigin,
-          candidates,
-          reservationScope,
-          reservationPath,
-        ),
-      );
-      const [first, ...rest] = parts;
-      const same = (a: SelectionNode[], b: SelectionNode[]) =>
-        a.length === b.length && a.every((selection, i) => print(selection) === print(b[i]!));
-      const onInterface = (selections: SelectionNode[], schema: GraphQLSchema | undefined) => {
-        const parent = schema?.getType(typeName);
-        return (
-          isInterfaceType(parent) &&
-          selections.every(
-            selection =>
-              selection.kind === Kind.FIELD &&
-              (selection.name.value === '__typename' ||
-                parent.getFields()[selection.name.value] != null),
-          )
-        );
-      };
-      if (
-        first &&
-        onInterface(first.available, subschema.transformedSchema) &&
-        onInterface(first.unavailable, gatewaySchema) &&
-        rest.every(
-          part =>
-            same(first.available, part.available) && same(first.unavailable, part.unavailable),
-        )
-      ) {
-        for (const selection of first.available) {
-          pushAvailable(selection);
-        }
-        unavailable.push(...first.unavailable);
-      } else {
-        implementingTypes.forEach((name, i) =>
-          emitConcretePartitionFragments(available, unavailable, name, undefined, parts[i]!),
+          undefined,
+          partitionSelectionsForSubschema(
+            subschema,
+            name,
+            fields,
+            planCtx,
+            inheritedProvided,
+            providesOrigin,
+            candidates,
+            reservationScope,
+            reservationPath,
+          ),
         );
       }
     }
