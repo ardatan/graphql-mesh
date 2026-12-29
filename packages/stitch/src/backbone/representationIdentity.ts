@@ -111,7 +111,7 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
         return;
       }
       for (const single of Array.isArray(key) ? key : [key]) {
-        if (typeof single === 'object' && single !== null) {
+        if (isObjectLike(single)) {
           cacheKeyFnByKey.set(single, cacheKeyFn);
         }
       }
@@ -120,7 +120,7 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
       if (typeof key === 'symbol') {
         return `\0symbol:${identityToken(key)}`;
       }
-      const own = typeof key === 'object' && key !== null ? cacheKeyFnByKey.get(key) : undefined;
+      const own = isObjectLike(key) ? cacheKeyFnByKey.get(key) : undefined;
       if (own == null) {
         return getRepresentationIdentity(key);
       }
@@ -135,12 +135,16 @@ export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | n
       }
       const cacheKey = own(key);
       const encoded =
-        (typeof cacheKey === 'object' && cacheKey !== null) || typeof cacheKey === 'symbol'
+        isObjectLike(cacheKey) || typeof cacheKey === 'symbol'
           ? identityToken(cacheKey)
           : `${typeof cacheKey}:${String(cacheKey)}`;
       return `${distinct.indexOf(own)}:${encoded.length}:${encoded}${identity}`;
     },
   };
+}
+
+function isObjectLike(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
 }
 
 /** Distinct identity per object when JSON/stable encoding cannot represent it. */

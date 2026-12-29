@@ -22,6 +22,7 @@ import type { PlanCtx } from './resolveTo/deps.js';
 import { fieldNodeKey } from './selection/fieldNodeKey.js';
 import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
 import { mergeKeyFieldForInjection } from './selection/mergeKeyInject.js';
+import { fragmentConditionCoversType } from './selection/responseKeys.js';
 import { selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
 import { selectionSetOf, TYPENAME_FIELD } from './selection/setBasics.js';
 
@@ -501,6 +502,71 @@ function providedBelow(
   return below.length ? selectionSetOf(below) : undefined;
 }
 
+/** The part of a composite `keyNode` that the fragments around its field do not select. */
+function missingBelowFragments(
+  selections: readonly SelectionNode[],
+  keyNode: FieldNode,
+  typeName: string,
+  schema: GraphQLSchema,
+  fragments: PlanCtx['fragments'],
+): FieldNode | undefined {
+  const below: SelectionNode[] = [];
+  const seen = new Set<string>();
+  const walk = (list: readonly SelectionNode[]) => {
+    for (const sel of list) {
+      if (sel.directives?.some(({ name }) => name.value === 'include' || name.value === 'skip')) {
+        continue;
+      }
+      if (sel.kind === Kind.FIELD) {
+        if (sel.alias == null && sel.name.value === keyNode.name.value && sel.selectionSet) {
+          for (const child of sel.selectionSet.selections) {
+            below.push(child);
+          }
+        }
+        continue;
+      }
+      if (sel.kind === Kind.FRAGMENT_SPREAD) {
+        if (seen.has(sel.name.value)) {
+          continue;
+        }
+        seen.add(sel.name.value);
+      }
+      const fragment = sel.kind === Kind.FRAGMENT_SPREAD ? fragments[sel.name.value] : sel;
+      const on = fragment?.typeCondition?.name.value;
+      if (fragment && (on == null || fragmentConditionCoversType(on, typeName, schema))) {
+        walk(fragment.selectionSet.selections);
+      }
+    }
+  };
+  walk(selections);
+  const type = schema.getType(typeName);
+  const field =
+    isObjectType(type) || isInterfaceType(type) ? type.getFields()[keyNode.name.value] : undefined;
+  const belowType = field ? getNamedType(field.type).name : typeName;
+  const missing: SelectionNode[] = [];
+  for (const child of keyNode.selectionSet!.selections) {
+    if (child.kind !== Kind.FIELD) {
+      missing.push(child);
+    } else if (child.selectionSet) {
+      const rest = missingBelowFragments(below, child, belowType, schema, fragments);
+      if (rest) {
+        missing.push(rest);
+      }
+    } else if (
+      !selectionSetHasUnaliasedField(
+        selectionSetOf(below),
+        child.name.value,
+        belowType,
+        schema,
+        fragments,
+      )
+    ) {
+      missing.push(child);
+    }
+  }
+  return missing.length ? { ...keyNode, selectionSet: selectionSetOf(missing) } : undefined;
+}
+
 function bothProvided(
   inherited: SelectionSetNode | undefined,
   own: SelectionSetNode | undefined,
@@ -618,7 +684,10 @@ export function shallowMergedNestedSelections(
             planCtx,
             stripComputedLeaves,
             path,
-            fragmentType === parentTypeName ? provided : undefined,
+            fragmentType === parentTypeName ||
+              (provided && fragmentConditionCoversType(fragmentType, parentTypeName, schema))
+              ? provided
+              : undefined,
           ),
       );
       if (kept) {
@@ -774,6 +843,17 @@ export function shallowMergedNestedSelections(
           next[idx] = keyNode;
         } else if (idx >= 0 && keyNode.selectionSet && (next[idx] as FieldNode).selectionSet) {
           next[idx] = mergeFieldNodes(next[idx] as FieldNode, keyNode);
+        } else if (idx < 0 && keyNode.selectionSet && parentType.getFields()[key] != null) {
+          const missing = missingBelowFragments(
+            next,
+            keyNode,
+            parentTypeName,
+            schema,
+            planCtx.fragments,
+          );
+          if (missing) {
+            next.push(missing);
+          }
         }
         continue;
       }

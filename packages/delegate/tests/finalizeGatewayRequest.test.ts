@@ -798,10 +798,40 @@ describe('finalizeGatewayRequest', () => {
           },
         );
         const printed = print(document);
-        expect(printed).toMatch(/on A \{\s+\.\.\. on Entity \{\s+name/);
-        expect(printed).toMatch(/on B \{\s+\.\.\. on Entity \{\s+name/);
+        expect(printed).toMatch(/on A \{\s+name/);
+        expect(printed).toMatch(/on B \{\s+name/);
       },
     );
+
+    test('keeps a diamond of fragments on two types small for provided fields', () => {
+      const chain = Array.from(
+        { length: 16 },
+        (_, i) => `fragment F${i} on Entity { ...L${i} ...R${i} }
+        fragment L${i} on A { ...F${i + 1} }
+        fragment R${i} on A { ...F${i + 1} }`,
+      ).join('\n');
+      const document = finalizeForEntitySubgraph(
+        `{ entity { id ...F0 } }\n${chain}\nfragment F16 on Entity { name }`,
+        '{ name }',
+        {
+          targetSchema: buildSchema(/* GraphQL */ `
+            type Query {
+              entity: Entity
+            }
+            interface Entity {
+              id: ID!
+            }
+            type A implements Entity {
+              id: ID!
+            }
+            type B implements Entity {
+              id: ID!
+            }
+          `),
+        },
+      );
+      expect(print(document.definitions[0]!).match(/\bname\b/g)?.length).toBe(1);
+    });
 
     test('reads a shared fragment chain once for provided fields', () => {
       const chain = Array.from(

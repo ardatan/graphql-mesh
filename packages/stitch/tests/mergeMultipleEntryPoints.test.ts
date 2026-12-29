@@ -403,4 +403,19 @@ describe('entry points with different cache key functions', () => {
       shared.cacheKeyFn(Symbol.for('stitch-entity')),
     );
   });
+
+  it('keeps function keys and function cache keys apart', () => {
+    const own = (key: Map<string, unknown>) => key.get('id');
+    const callable = (key: () => number) => key;
+    const shared = createSharedCacheKeyFn([own, callable]);
+    const first = new Map([['id', () => 1]]);
+    const second = new Map([['id', () => 1]]);
+    shared.rememberKey(first, own);
+    shared.rememberKey(second, own);
+    expect(shared.cacheKeyFn(first)).toBe(shared.cacheKeyFn(first));
+    expect(shared.cacheKeyFn(first)).not.toBe(shared.cacheKeyFn(second));
+    const key = () => 1;
+    shared.rememberKey(key, callable);
+    expect(shared.cacheKeyFn(key)).toBe(shared.cacheKeyFn(key));
+  });
 });

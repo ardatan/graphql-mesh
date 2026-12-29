@@ -1,6 +1,13 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { getOperationAST, parse, print, validate, type GraphQLSchema } from 'graphql';
+import {
+  getOperationAST,
+  parse,
+  print,
+  validate,
+  type FragmentDefinitionNode,
+  type GraphQLSchema,
+} from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { execute, normalizedExecutor } from '@graphql-tools/executor';
 import { buildQueryPlan, getBackboneExecutorBySchema } from '@graphql-tools/stitch';
@@ -379,5 +386,83 @@ describe('fields provided and batched below nested entities', () => {
     });
     expect(invalid).toEqual([]);
     expect(fetches).toEqual(['shop', 'shipping']);
+  });
+
+  it('keeps @provides inside a shared fragment on an interface', async () => {
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: {
+        catalog: subgraph(
+          /* GraphQL */ `
+            type Query {
+              toy: Toy
+            }
+            type Toy @key(fields: "id") {
+              id: ID!
+            }
+          `,
+          { Query: { toy: () => ({ id: 't1' }) } },
+        ),
+        social: subgraph(
+          /* GraphQL */ `
+            type Toy @key(fields: "id") {
+              id: ID!
+              author: User @provides(fields: "friend { next { nick } }")
+            }
+            type User @key(fields: "id") {
+              id: ID!
+              friend: Friend
+            }
+            interface FriendLike {
+              id: ID!
+              next: Friend
+            }
+            type Friend implements FriendLike @key(fields: "id") {
+              id: ID!
+              next: Friend
+              nick: String @external
+            }
+          `,
+          {
+            Toy: {
+              author: () => ({ id: 'u1', friend: { id: 'f1', next: user('f2') } }),
+            },
+          },
+        ),
+        accounts: subgraph(
+          /* GraphQL */ `
+            type User @key(fields: "id") {
+              id: ID!
+              name: String
+            }
+            type Friend @key(fields: "id") {
+              id: ID!
+              nick: String
+            }
+          `,
+          { Friend: { __resolveReference: ({ id }: { id: string }) => user(id) } },
+        ),
+      },
+    });
+    const fragments = [
+      ...Array.from(
+        { length: 10 },
+        (_, i) => `fragment F${i} on Friend { id ...F${i + 1} ...F${i + 1} }`,
+      ),
+      'fragment F10 on FriendLike { next { nick } }',
+    ].join('\n');
+    const document = parse(`{ toy { author { friend { ...F0 } } } }\n${fragments}`);
+    const definitions = Object.fromEntries(
+      document.definitions.slice(1).map(def => {
+        const fragment = def as FragmentDefinitionNode;
+        return [fragment.name.value, fragment];
+      }),
+    );
+    const { plan } = buildQueryPlan(schema, getOperationAST(document)!, definitions);
+    const social = plan.nodes.find(node => 'subschema' in node && node.subschema.name === 'SOCIAL');
+    expect(social && 'document' in social && print(social.document!)).toContain('nick');
+    const result = await normalizedExecutor({ schema, document });
+    expect(result).toEqual({
+      data: { toy: { author: { friend: { id: 'f1', next: { nick: 'nick of f2' } } } } },
+    });
   });
 });

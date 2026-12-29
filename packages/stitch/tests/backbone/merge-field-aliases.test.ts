@@ -179,6 +179,59 @@ describe('BatchFetch field aliases for conflicting selections', () => {
     expect(validate(conflictSchema, document)).toEqual([]);
   });
 
+  it('rewrites a shared fragment once for equal nested conflicts', () => {
+    const schema = buildSchema(/* GraphQL */ `
+      scalar _Any
+      type User {
+        value: Int
+        next: User
+      }
+      type Other {
+        value: Int!
+        next: Other
+      }
+      union _Entity = User | Other
+      type Query {
+        _entities(representations: [_Any!]!): [_Entity]!
+      }
+    `);
+    const depth = 14;
+    const chain = (type: string) =>
+      [
+        ...Array.from(
+          { length: depth },
+          (_, i) =>
+            `fragment ${type}${i} on ${type} { next @include(if: true) { ...${type}${i + 1} } next { ...${type}${i + 1} } }`,
+        ),
+        `fragment ${type}${depth} on ${type} { value }`,
+      ].join('\n');
+    const fragments: Record<string, FragmentDefinitionNode> = {};
+    for (const def of parse(`${chain('User')}\n${chain('Other')}`).definitions) {
+      if (def.kind === Kind.FRAGMENT_DEFINITION) {
+        fragments[def.name.value] = def;
+      }
+    }
+    const built = buildBatchedMergeDocument(
+      schema,
+      entry,
+      [
+        { entityTypeName: 'User', selectionSet: parseSelectionSet('{ ...User0 }') },
+        { entityTypeName: 'Other', selectionSet: parseSelectionSet('{ ...Other0 }') },
+      ],
+      'Nested',
+      null,
+      fragments,
+    );
+    expect(built!.fieldAliasRestores?.[0]).toBeDefined();
+    const copies = Object.values(fragments).filter(def => def.name.value.startsWith('_stitch'));
+    expect(copies.length).toBe(2 * (depth + 1));
+    const document = {
+      ...built!.document,
+      definitions: [...built!.document.definitions, ...copies],
+    };
+    expect(validate(schema, document)).toEqual([]);
+  });
+
   it.each([false, true])('compares repeated nested shared fragments once: %s', conflict => {
     const schema = buildSchema(/* GraphQL */ `
       scalar _Any
@@ -276,4 +329,14 @@ it('splits entity lists for a shared fragment chain with many conditions', () =>
   expect(listsOf('{ ...F0 }', '{ ...F0 }')).toBeUndefined();
   expect(listsOf('{ ...F0 }', '{ ...F0 @include(if: $on) }')).toEqual([0, 1]);
   expect(listsOf('{ ...F0 }', '{ id }')).toEqual([0, 1]);
+  for (const def of parse(
+    'fragment F on User { ...G @include(if: $x) } fragment G on User { weight }',
+  ).definitions) {
+    if (def.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments[def.name.value] = def;
+    }
+  }
+  expect(
+    listsOf('{ ...F @include(if: $y) }', '{ ...F @include(if: $y) ...G @include(if: $x) }'),
+  ).toEqual([0, 1]);
 });

@@ -37,8 +37,9 @@ fetched below them.
 
 Fields inside a named fragment on a nested entity are left out when the subgraph does not return
 them. A chain of fragments that spreads the next fragment twice stays shared, so planning and the
-subgraph request stay linear. Conflicting fields inside such fragments are still aliased in a batch.
+subgraph request stay linear. Conflicting fields inside such fragments are still aliased in a batch,
+and a composite key that is partly selected inside a fragment gets the rest of its fields.
 
-When entry points share a batch and a `cacheKeyFn` returns a symbol or an object, two different
-results stay different even if they print the same way. Copying a reused field named `__proto__`
-keeps it as an own property of that result.
+When entry points share a batch and a `cacheKeyFn` returns a symbol, an object or a function, two
+different results stay different even if they print the same way. Copying a reused field named
+`__proto__` keeps it as an own property of that result.

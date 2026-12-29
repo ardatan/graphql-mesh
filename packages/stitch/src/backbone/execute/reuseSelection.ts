@@ -13,15 +13,22 @@ const isObjectType = isObjectTypeImport;
 const isTypeSubTypeOf = isTypeSubTypeOfImport;
 const copySharedValue = copySharedValueImport;
 
+const hasOwn = Object.hasOwn;
+
 function ownValue(record: Record<string, any>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+  const value = record[key];
+  return value === undefined || hasOwn(record, key) ? value : undefined;
 }
 
 /**
- * Write a response key as an own property. `defineProperty` cannot rebind the prototype, so a
- * `__proto__` key stays an ordinary field of `record`.
+ * Write a response key as an own property. A `__proto__` key needs `defineProperty`, because
+ * assigning it would rebind the prototype of `record`.
  */
 function setOwn(record: Record<string, any>, key: string, value: unknown): void {
+  if (key !== '__proto__') {
+    record[key] = value;
+    return;
+  }
   Object.defineProperty(record, key, {
     value,
     enumerable: true,

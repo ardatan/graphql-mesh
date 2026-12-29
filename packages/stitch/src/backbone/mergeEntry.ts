@@ -752,6 +752,19 @@ function collectNestedAliasUses(
 /** Results of `aliasGroupConflicts` by the fields of the group, for shared fragments. */
 type GroupConflicts = { ids: Map<FieldNode, number>; results: Map<string, boolean> };
 
+function groupKey(uses: readonly AliasFieldUse[], known: GroupConflicts): string {
+  return uses
+    .map(use => {
+      let id = known.ids.get(use.field);
+      if (id == null) {
+        id = known.ids.size;
+        known.ids.set(use.field, id);
+      }
+      return `${use.aliasIndex}:${id}:${namedOutputType(use.type)}`;
+    })
+    .join();
+}
+
 function aliasGroupConflicts(
   schema: GraphQLSchema,
   uses: readonly AliasFieldUse[],
@@ -760,16 +773,7 @@ function aliasGroupConflicts(
 ): boolean {
   let key: string | undefined;
   if (known) {
-    key = uses
-      .map(use => {
-        let id = known.ids.get(use.field);
-        if (id == null) {
-          id = known.ids.size;
-          known.ids.set(use.field, id);
-        }
-        return `${use.aliasIndex}:${id}:${namedOutputType(use.type)}`;
-      })
-      .join();
+    key = groupKey(uses, known);
     const result = known.results.get(key);
     if (result !== undefined) {
       return result;
@@ -828,11 +832,51 @@ function allocateFieldAlias(aliasIndex: number, responseName: string, used: Set<
 type SharedRewrite = {
   fragments: MergeFragments;
   rewrites: WeakMap<Map<string, AliasFieldUse[]>, Map<string, FragmentRewrite>>;
+  levels: Map<string, RewriteLevel>;
+  aliases: WeakMap<Set<string>, Map<string, string>>;
   conflicts: GroupConflicts;
   next: number;
 };
 
 type FragmentRewrite = { name: string; restore?: MergeFieldAliasRestore };
+
+type RewriteLevel = { uses: Map<string, AliasFieldUse[]>; names: Set<string> };
+
+/** One level for every equal set of nested fields, so equal levels share their rewrites. */
+function sharedLevel(
+  shared: SharedRewrite,
+  uses: Map<string, AliasFieldUse[]>,
+  names: Set<string>,
+): RewriteLevel {
+  const key = `${[...uses.values()].map(group => groupKey(group, shared.conflicts)).join(';')}|${[...names].join()}`;
+  let level = shared.levels.get(key);
+  if (level == null) {
+    level = { uses, names };
+    shared.levels.set(key, level);
+  }
+  return level;
+}
+
+/** The same alias for every occurrence of a field in one alias and level. */
+function sharedFieldAlias(
+  shared: SharedRewrite,
+  aliasIndex: number,
+  responseName: string,
+  usedNames: Set<string>,
+): string {
+  let byName = shared.aliases.get(usedNames);
+  if (byName == null) {
+    byName = new Map();
+    shared.aliases.set(usedNames, byName);
+  }
+  const key = `${aliasIndex}:${responseName}`;
+  let alias = byName.get(key);
+  if (alias == null) {
+    alias = allocateFieldAlias(aliasIndex, responseName, usedNames);
+    byName.set(key, alias);
+  }
+  return alias;
+}
 
 function rewriteSharedFragment(
   shared: SharedRewrite,
@@ -980,13 +1024,14 @@ function rewriteAliasSelection(
       }
       const nestedNames = new Set<string>();
       responseNamesInSelection(selection.selectionSet, nestedNames, fragments);
+      const level = shared ? sharedLevel(shared, isolated, nestedNames) : undefined;
       const nested = rewriteAliasSelection(
         schema,
         aliasIndex,
         namedOutputType(definition?.type),
         selection.selectionSet,
-        isolated,
-        nestedNames,
+        level?.uses ?? isolated,
+        level?.names ?? nestedNames,
         shared,
       );
       if (!nested.restore) {
@@ -1004,7 +1049,9 @@ function rewriteAliasSelection(
     }
     const topConflict = aliasArgsOrTypesConflict(group);
     if (topConflict) {
-      const aliasName = allocateFieldAlias(aliasIndex, responseName, usedNames);
+      const aliasName = shared
+        ? sharedFieldAlias(shared, aliasIndex, responseName, usedNames)
+        : allocateFieldAlias(aliasIndex, responseName, usedNames);
       setOwnRecordValue(renames, aliasName, responseName);
       changed = true;
       let nestedSelection = selection.selectionSet;
@@ -1025,13 +1072,14 @@ function rewriteAliasSelection(
         ) {
           const nestedNames = new Set<string>();
           responseNamesInSelection(selection.selectionSet, nestedNames, fragments);
+          const level = shared ? sharedLevel(shared, isolated, nestedNames) : undefined;
           const nested = rewriteAliasSelection(
             schema,
             aliasIndex,
             namedOutputType(definition?.type),
             selection.selectionSet,
-            isolated,
-            nestedNames,
+            level?.uses ?? isolated,
+            level?.names ?? nestedNames,
             shared,
           );
           nestedSelection = nested.selectionSet;
@@ -1069,13 +1117,14 @@ function rewriteAliasSelection(
         responseNamesInSelection(use.field.selectionSet, nestedNames, fragments);
       }
     }
+    const level = shared ? sharedLevel(shared, nestedUses, nestedNames) : undefined;
     const nested = rewriteAliasSelection(
       schema,
       aliasIndex,
       namedOutputType(definition?.type),
       selection.selectionSet,
-      nestedUses,
-      nestedNames,
+      level?.uses ?? nestedUses,
+      level?.names ?? nestedNames,
       shared,
     );
     if (nested.selectionSet === selection.selectionSet) {
@@ -1119,6 +1168,8 @@ function aliasConflictingMergeFields(
   const shared: SharedRewrite | undefined = fragments && {
     fragments,
     rewrites: new WeakMap(),
+    levels: new Map(),
+    aliases: new WeakMap(),
     conflicts: { ids: new Map(), results: new Map() },
     next: 0,
   };
