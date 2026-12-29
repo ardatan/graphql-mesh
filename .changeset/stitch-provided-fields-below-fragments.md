@@ -40,5 +40,6 @@ field, the fields it provides are also used when the query selects them on the t
 Fields inside several nested fragments of a `provides` selection are used only for the types that
 all of those fragments include.
 
-A named fragment on a type that the providing subgraph does not have is no longer sent to that
-subgraph. Its fields are loaded from the subgraph that owns them, as for an inline fragment.
+A fragment on an interface or union that the subgraph cannot use at that place, such as an interface
+that only another subgraph has, is now planned on the object types that it covers. Provided fields
+come from that subgraph, and the other fields are loaded from the subgraph that owns them.

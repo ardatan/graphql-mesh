@@ -2063,9 +2063,15 @@ describe('@provides fields below fragments', () => {
     }
   });
 
-  it.each(['...Named', '...Named @include(if: true)'])(
-    'does not send %s to a providing subgraph that does not have the type',
-    async spread => {
+  it.each([
+    ['...Named', 'nick', { nick: 'provided' }],
+    ['...Named @include(if: true)', 'nick', { nick: 'provided' }],
+    ['... on Named { nick }', 'nick', { nick: 'provided' }],
+    ['...Named', 'email', { email: 'owner' }],
+    ['... on Named { email }', 'email', { email: 'owner' }],
+  ])(
+    'loads the fields of %s (%s) when the providing subgraph does not have the type',
+    async (spread, field, author) => {
       const schemas = {
         accounts: buildSubgraphSchema([
           {
@@ -2074,16 +2080,18 @@ describe('@provides fields below fragments', () => {
               interface Named {
                 id: ID!
                 nick: String
+                email: String
               }
               type User implements Named @key(fields: "id") {
                 id: ID!
                 nick: String @shareable
+                email: String
               }
               type Query {
                 accounts: Int
               }
             `),
-            resolvers: { User: { nick: () => 'nick' } },
+            resolvers: { User: { nick: () => 'owner', email: () => 'owner' } },
           },
         ]),
         social: buildSubgraphSchema([
@@ -2102,7 +2110,7 @@ describe('@provides fields below fragments', () => {
               }
             `),
             resolvers: {
-              Query: { review: () => ({ author: { id: 'u', nick: 'nick' } }) },
+              Query: { review: () => ({ author: { id: 'u', nick: 'provided' } }) },
             },
           },
         ]),
@@ -2113,12 +2121,13 @@ describe('@provides fields below fragments', () => {
           expect(validate(schemas[subgraph as keyof typeof schemas], document)).toEqual([]);
         },
       });
+      const fragment = spread.startsWith('...Named') ? `fragment Named on Named { ${field} }` : '';
       const { data, errors } = (await normalizedExecutor({
         schema,
-        document: parse(`{ review { author { id ${spread} } } } fragment Named on Named { nick }`),
+        document: parse(`{ review { author { ${spread} } } } ${fragment}`),
       })) as ExecutionResult<any>;
       expect(errors).toBeUndefined();
-      expect(data).toEqual({ review: { author: { id: 'u', nick: 'nick' } } });
+      expect(data).toEqual({ review: { author } });
     },
   );
 
@@ -2129,6 +2138,10 @@ describe('@provides fields below fragments', () => {
       owner: { id: `${type}-owner`, nick: type === 'Book' ? 'provided' : undefined },
     }));
     let schema: Awaited<ReturnType<typeof getStitchedSchemaFromLocalSchemas>>;
+    let subgraphs: string[] = [];
+    beforeEach(() => {
+      subgraphs = [];
+    });
     beforeAll(async () => {
       const schemas = {
         catalog: buildSubgraphSchema([
@@ -2201,6 +2214,7 @@ describe('@provides fields below fragments', () => {
         localSchemas: schemas,
         onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
           expect(validate(schemas[subgraph as keyof typeof schemas], document)).toEqual([]);
+          subgraphs.push(subgraph);
         },
       });
     });
@@ -2212,23 +2226,157 @@ describe('@provides fields below fragments', () => {
       '... @include(if: true) { ... on Item { owner { nick } } }',
       '...Owner',
     ])('loads the `owner` of a Toy from its owner for %s', async selection => {
-      for (const [path, read] of [
-        ['things { $ }', (data: any) => data.things],
-        ['review { items { $ } }', (data: any) => data.review.items],
-        ['review { things { $ } }', (data: any) => data.review.things],
+      for (const [path, read, isUnion] of [
+        [(s: string) => `things { ${s} }`, (data: any) => data.things, true],
+        [(s: string) => `review { items { ${s} } }`, (data: any) => data.review.items, false],
+        [(s: string) => `review { things { ${s} } }`, (data: any) => data.review.things, true],
       ] as const) {
-        if (selection === 'owner { nick }' && path.includes('things')) {
+        if (selection === 'owner { nick }' && isUnion) {
           continue;
         }
         const fragment =
           selection === '...Owner' ? 'fragment Owner on Item { owner { nick } }' : '';
         const { data, errors } = (await normalizedExecutor({
           schema,
-          document: parse(`{ ${path.replace('$', selection)} } ${fragment}`),
+          document: parse(`{ ${path(selection)} } ${fragment}`),
         })) as ExecutionResult<any>;
         expect(errors).toBeUndefined();
         expect(read(data)).toEqual(expected);
       }
+    });
+
+    it.each([true, false])(
+      'keeps the alias and `@include` of `owner` when $flag is %s',
+      async flag => {
+        const { data, errors } = (await normalizedExecutor({
+          schema,
+          document: parse(
+            'query ($flag: Boolean!) { review { items { id o: owner @include(if: $flag) { nick } } } }',
+          ),
+          variableValues: { flag },
+        })) as ExecutionResult<any>;
+        expect(errors).toBeUndefined();
+        expect(data.review.items).toEqual(
+          flag
+            ? [
+                { id: 'Book', o: { nick: 'provided' } },
+                { id: 'Toy', o: { nick: 'owner' } },
+              ]
+            : [{ id: 'Book' }, { id: 'Toy' }],
+        );
+        expect(subgraphs.includes('catalog')).toBe(flag);
+      },
+    );
+  });
+
+  describe('when `@provides` differs by type below a recursive interface field', () => {
+    const depth = 6;
+    const item = (level: number, type: string): any => ({
+      __typename: type,
+      id: `${type}${level}`,
+      title: type === 'Book' ? 'provided' : undefined,
+      next: level < depth + 2 ? item(level + 1, type === 'Book' ? 'Toy' : 'Book') : null,
+    });
+    let schema: Awaited<ReturnType<typeof getStitchedSchemaFromLocalSchemas>>;
+    let queries: string[] = [];
+    beforeAll(async () => {
+      const schemas = {
+        catalog: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                catalog: Int
+              }
+              interface Item {
+                id: ID!
+                title: String
+                next: Item
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                title: String @shareable
+                next: Item @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                title: String @shareable
+                next: Item @shareable
+              }
+            `),
+            resolvers: { Book: { title: () => 'owner' }, Toy: { title: () => 'owner' } },
+          },
+        ]),
+        social: buildSubgraphSchema([
+          {
+            typeDefs: parse(/* GraphQL */ `
+              ${link}
+              type Query {
+                review: Review
+              }
+              type Review {
+                item: Item @provides(fields: "... on Book { title }")
+              }
+              interface Item {
+                id: ID!
+                title: String
+                next: Item
+              }
+              type Book implements Item @key(fields: "id") {
+                id: ID!
+                title: String @external
+                next: Item @shareable
+              }
+              type Toy implements Item @key(fields: "id") {
+                id: ID!
+                title: String @external
+                next: Item @shareable
+              }
+            `),
+            resolvers: { Query: { review: () => ({ item: item(0, 'Book') }) } },
+          },
+        ]),
+      };
+      let provides = '... on Book { title }';
+      for (let i = 0; i < depth; i++) {
+        provides = `... on Book { title next { ${provides} } } ... on Toy { next { id ${provides} } }`;
+      }
+      schema = await getStitchedSchemaFromLocalSchemas({
+        localSchemas: schemas,
+        onStitchingOptions({ subschemas }) {
+          for (const config of subschemas as any[]) {
+            const field = config.merge?.Review?.fields?.item;
+            if (field?.provides) {
+              field.provides = (
+                parse(`{ ${provides} }`).definitions[0] as OperationDefinitionNode
+              ).selectionSet;
+            }
+          }
+        },
+        onSubgraphExecute(subgraph, { document }: ExecutionRequest) {
+          expect(validate(schemas[subgraph as keyof typeof schemas], document)).toEqual([]);
+          queries.push(print(document));
+        },
+      });
+    });
+
+    it('plans `next` once for each level', async () => {
+      let selection = 'title';
+      for (let i = 0; i < depth; i++) {
+        selection = `title next { ${selection} }`;
+      }
+      queries = [];
+      const { data, errors } = (await normalizedExecutor({
+        schema,
+        document: parse(`{ review { item { ${selection} } } }`),
+      })) as ExecutionResult<any>;
+      expect(errors).toBeUndefined();
+      let current = data.review.item;
+      for (let i = 0; i <= depth; i++) {
+        expect(current.title).toBe(i % 2 ? 'owner' : 'provided');
+        current = current.next;
+      }
+      expect(queries[0]!.match(/\bnext\b/g)).toHaveLength(depth);
     });
   });
 });

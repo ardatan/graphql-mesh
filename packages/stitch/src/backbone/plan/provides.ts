@@ -115,6 +115,45 @@ export function fieldNamesFromProvidesSelectionSet(
   return names;
 }
 
+const providesKeysBySchema = new WeakMap<
+  GraphQLSchema,
+  { keys: WeakMap<SelectionSetNode, number>; ids: Map<string, number> }
+>();
+
+/** A number that is the same for `@provides` selection sets with the same fields. */
+export function providesSelectionKey(
+  provided: SelectionSetNode | undefined,
+  schema: GraphQLSchema,
+): number {
+  if (!provided) {
+    return 0;
+  }
+  let cache = providesKeysBySchema.get(schema);
+  if (!cache) {
+    cache = { keys: new WeakMap(), ids: new Map() };
+    providesKeysBySchema.set(schema, cache);
+  }
+  let key = cache.keys.get(provided);
+  if (key == null) {
+    const text = provided.selections
+      .map(sel =>
+        sel.kind === Kind.FIELD
+          ? `${sel.name.value}:${providesSelectionKey(sel.selectionSet, schema)}`
+          : sel.kind === Kind.INLINE_FRAGMENT
+            ? `...${sel.typeCondition?.name.value ?? ''}:${providesSelectionKey(sel.selectionSet, schema)}`
+            : print(sel),
+      )
+      .join(',');
+    key = cache.ids.get(text);
+    if (key == null) {
+      key = cache.ids.size + 1;
+      cache.ids.set(text, key);
+    }
+    cache.keys.set(provided, key);
+  }
+  return key;
+}
+
 /**
  * Names of the fields that `@provides` covers differently on `typeNames`, such
  * as `owner` in `... on Book { owner { nick } }` for `Book` and `Toy`.
@@ -129,11 +168,11 @@ export function fieldsProvidedDifferently(
     return names;
   }
   const coverage = typeNames.map(typeName => {
-    const byName = new Map<string, string[]>();
+    const byName = new Map<string, number[]>();
     forEachProvidedField(provided, typeName, schema, field => {
       const name = field.name.value;
       const entries = byName.get(name) ?? [];
-      entries.push(field.selectionSet ? print(field.selectionSet) : '');
+      entries.push(providesSelectionKey(field.selectionSet, schema));
       byName.set(name, entries);
     });
     return byName;
