@@ -24,4 +24,24 @@ describe('reuse copies own response keys', () => {
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(parent['__proto__'], 'polluted')).toBe(true);
   });
+
+  it('copies a __proto__ leaf as an ordinary own property', () => {
+    const cached = JSON.parse('{"__proto__": {"polluted": true}, "name": "a"}');
+    const parent: Record<string, any> = {};
+    copyReuseSelection(parent, cached, {
+      leafOnly: true,
+      topKeys: ['__proto__', 'name'],
+      hasArguments: false,
+      nodes: [],
+    });
+    expect(Object.getPrototypeOf(parent)).toBe(Object.prototype);
+    expect(Object.keys(parent)).toEqual(['__proto__', 'name']);
+    expect(Object.getOwnPropertyDescriptor(parent, 'name')).toEqual({
+      value: 'a',
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    expect(parent.polluted).toBeUndefined();
+  });
 });

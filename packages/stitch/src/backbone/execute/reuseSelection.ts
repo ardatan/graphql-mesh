@@ -4,7 +4,6 @@ import {
   isTypeSubTypeOf as isTypeSubTypeOfImport,
   type GraphQLSchema,
 } from 'graphql';
-import { isDangerousObjectKey as isDangerousObjectKeyImport } from '@graphql-tools/utils';
 import type { StitchReuseNode, StitchReuseSelection } from '../types.js';
 import { copySharedValue as copySharedValueImport } from './sharedResults.js';
 
@@ -13,24 +12,22 @@ const isInterfaceType = isInterfaceTypeImport;
 const isObjectType = isObjectTypeImport;
 const isTypeSubTypeOf = isTypeSubTypeOfImport;
 const copySharedValue = copySharedValueImport;
-const isDangerousObjectKey = isDangerousObjectKeyImport;
 
 function ownValue(record: Record<string, any>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
-/** Write a response key without letting `__proto__` replace the object's prototype. */
+/**
+ * Write a response key as an own property. `defineProperty` cannot rebind the prototype, so a
+ * `__proto__` key stays an ordinary field of `record`.
+ */
 function setOwn(record: Record<string, any>, key: string, value: unknown): void {
-  if (isDangerousObjectKey(key)) {
-    Object.defineProperty(record, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-    return;
-  }
-  record[key] = value;
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 function leafKeysSatisfied(value: Record<string, any>, keys: readonly string[]): boolean {
