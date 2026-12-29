@@ -10,17 +10,18 @@ import {
   type FieldNode,
   type SelectionNode,
 } from 'graphql';
-import { andRunIf, isNeverRunIf, orRunIf } from '../../../runIf.js';
+import { andRunIf, asRunIfDnf, isNeverRunIf, orRunIf } from '../../../runIf.js';
 import { stripOwnSkipIncludeDirectives } from '../../complete/runIfRoot.js';
 import { fieldResponseKey } from '../../optimize/fetchKeys.js';
 import {
+  fieldNodeKeyIgnoringAlias,
   planFieldNodesByField,
   type FieldNodesByFieldTable,
   type PlanCtx,
 } from '../../resolveTo/deps.js';
 import { gateCovers, withDirectives, type Gate } from '../dependencyRemaps/gates.js';
-import { fieldNodeKey } from '../fieldNodeKey.js';
 import { isSkipOrIncludeDirective } from '../mergeFieldsOccupancy.js';
+import { stampSkipIncludeOntoFields } from '../skipIncludeStamp.js';
 
 /** An input that other fields on the same object read, and when they read it. */
 export type InputNeed = { inputs: FieldNode[]; gate: Gate };
@@ -148,8 +149,9 @@ export function inputNeedOf(needs: InputNeeds, field: FieldNode): InputNeed | un
   if (need == null) {
     return undefined;
   }
-  const key = fieldNodeKey(field);
-  return need.inputs.some(input => fieldNodeKey(input) === key) ? need : undefined;
+  // `years: years` is the same input as `years`.
+  const key = fieldNodeKeyIgnoringAlias(field);
+  return need.inputs.some(input => fieldNodeKeyIgnoringAlias(input) === key) ? need : undefined;
 }
 
 /** True when `gate` can leave out an input while another field reads it. */
@@ -193,17 +195,40 @@ export function childInputNeeds(need: InputNeed | undefined): InputNeeds | undef
 }
 
 /**
- * Remove the `@skip` and `@include` conditions of fields that other fields read as inputs
- * under other conditions. `weight @include(if: $a) shipping @include(if: $b)` still needs
- * `weight` when only `$b` holds, and the response keeps `weight` only when `$a` holds.
+ * The alternatives under which an input is fetched: its own conditions or the
+ * conditions of the fields that read it. Empty when the input is always fetched.
  */
-export function withoutGatesOnInputs(
+export function widenedGates(need: InputNeed, gate: Gate): DirectiveNode[][] {
+  const widened = asRunIfDnf(orRunIf(gate, need.gate));
+  return (widened ?? []).map(group =>
+    group.map(({ variable, equals }) => ({
+      kind: Kind.DIRECTIVE,
+      name: { kind: Kind.NAME, value: equals ? 'include' : 'skip' },
+      arguments: [
+        {
+          kind: Kind.ARGUMENT,
+          name: { kind: Kind.NAME, value: 'if' },
+          value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: variable } },
+        },
+      ],
+    })),
+  );
+}
+
+/**
+ * Widen the `@skip` and `@include` conditions of fields that other fields read as inputs
+ * under other conditions. `weight @include(if: $a) shipping @include(if: $b)` fetches
+ * `weight` when `$a` or `$b` holds, and the response keeps `weight` only when `$a` holds.
+ * Each alternative is one field node, and `widened` holds their response keys.
+ */
+export function withGatesOfReaders(
   reader: InputReader,
   typeName: string,
   fields: FieldNode[],
-): FieldNode[] {
+): { fields: FieldNode[]; widened: ReadonlySet<string> } {
+  const widened = new Set<string>();
   if (!fields.some(field => field.directives?.some(isSkipOrIncludeDirective))) {
-    return fields;
+    return { fields, widened };
   }
   const users = fields.map(field => ({
     field,
@@ -215,14 +240,21 @@ export function withoutGatesOnInputs(
     gates.set(key, gates.has(key) ? orRunIf(gates.get(key), gate) : gate);
   }
   const needs = reader.needsOf(typeName, users);
-  let changed = false;
-  const next = users.map(({ field, gate }) => {
+  const next = users.flatMap(({ field, gate }) => {
     const need = gate != null ? inputNeedOf(needs, field) : undefined;
-    if (need != null && leavesOutInput(need, gates.get(fieldResponseKey(field)))) {
-      changed = true;
-      return stripOwnSkipIncludeDirectives(field);
+    const key = fieldResponseKey(field);
+    if (need == null || !leavesOutInput(need, gates.get(key))) {
+      return [field];
     }
-    return field;
+    if (widened.has(key)) {
+      return [];
+    }
+    widened.add(key);
+    const bare = stripOwnSkipIncludeDirectives(field);
+    const alternatives = widenedGates(need, gates.get(key));
+    return alternatives.length
+      ? alternatives.map(directives => stampSkipIncludeOntoFields([bare], directives)[0]!)
+      : [bare];
   });
-  return changed ? next : fields;
+  return { fields: widened.size ? next : fields, widened };
 }

@@ -46,10 +46,15 @@ did not ask for that field, or asks for it under a different `@include` or `@ski
 input can be `null`, and a field that fails on it would turn the whole entity into `null`. Nested
 entity fetches keep the `@include` and `@skip` conditions of their fields.
 
-A field that another field needs as its `@requires` input or key is fetched even when the client
-selects it under a different condition. In
+A field that another field needs as its `@requires` input or key is fetched when the client asks
+for it or when that other field needs it. In
 `product { weight @include(if: $a) shipping @include(if: $b) }` with
-`shipping @requires(fields: "weight")` and a `weight` that comes from another subgraph, `shipping`
-gets its `weight`, and the response still follows `$a` for `weight`.
+`shipping @requires(fields: "weight")` and a `weight` that comes from another subgraph, `weight` is
+fetched when `$a` or `$b` holds, and the response still follows `$a` for `weight`.
+
+When the client selects one object under several conditions, as in
+`author @include(if: $a) { id } author @include(if: $b) { id name }`, a field below only one of them
+keeps that condition. A field that is fetched after its `@requires` inputs and has several
+conditions runs only when one of them holds.
 
 Entities still share one list when that is safe, so other requests do not change.

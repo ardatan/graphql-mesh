@@ -20,14 +20,16 @@ import type { PlanDraftNode } from '../../types.js';
 import { shallowMergedNestedSelections } from '../entityBoundary.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
 import { nestedPlanners } from '../nestedPlanners.js';
+import { fieldResponseKey } from '../optimize/fetchKeys.js';
 import { fieldFetchableOnSubschema, getProvidedFieldNames } from '../providesAndAvailability.js';
 import { planFieldNodesByField } from '../resolveTo/deps.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
-import { inputReader, withoutGatesOnInputs } from '../selection/fieldGates/inputs.js';
+import { inputReader, withGatesOfReaders } from '../selection/fieldGates/inputs.js';
+import { restoreNestedSkipInclude } from '../selection/fieldGates/nested.js';
 import {
   restampAlternativeSkipInclude,
-  restoreNestedSkipInclude,
-} from '../selection/fieldGates/nested.js';
+  withParentSkipInclude,
+} from '../selection/fieldGates/occurrences.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
 import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
 import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
@@ -127,7 +129,42 @@ export function planMergedTypeFollowUps(
   );
   const stages: PlanDraftNode[] = [];
   const inputs = inputReader(planCtx);
-  const gatedFields = withoutGatesOnInputs(inputs, typeName, fieldNodes);
+  const { fields: gatedFields, widened } = withGatesOfReaders(inputs, typeName, fieldNodes);
+  const entityType = schema.getType(typeName);
+  const entityFetch = (
+    subschema: Subschema,
+    selectionSet: ReturnType<typeof selectionSetOf>,
+    leftover = false,
+  ): PlanDraftNode => {
+    // collectSubFields may evaluate @include/@skip and return fields without
+    // those directives — re-stamp from the originals so `$a` vs `$b` absorb
+    // keys stay distinct after DPB.
+    const entitySelectionSet = withEntityTypename(
+      restampSkipIncludeFromOriginals(selectionSet, gatedFields),
+    );
+    const mergeFields = subschema.merge?.[typeName]?.fields;
+    return {
+      kind: 'Fetch',
+      subschema,
+      entityTypeName: typeName,
+      selectionSet: restampAlternativeSkipInclude(entitySelectionSet, gatedFields, field => {
+        if (widened.has(fieldResponseKey(field))) {
+          return true;
+        }
+        const fieldName = field.name.value;
+        const mergeField = mergeFields?.[fieldName];
+        return (
+          (mergeField?.computed === true || mergeField?.selectionSet != null) &&
+          (leftover ||
+            (isObjectType(entityType) && isNonNullType(entityType.getFields()[fieldName]?.type)))
+        );
+      }),
+      flattenPaths: [flattenPath],
+      // Multi-gate restamp leaves fields ungated — OR originals onto runIf
+      // so both-false skips the foreign resolver (not only projection).
+      runIf: runIfForRestampedForeignFetch(entitySelectionSet, gatedFields),
+    };
+  };
   for (const delegationMap of delegationMaps) {
     const parallel: PlanDraftNode[] = [];
     for (const [targetSubschema, selectionSet] of delegationMap) {
@@ -141,32 +178,7 @@ export function planMergedTypeFollowUps(
         typeName,
         planCtx,
       );
-      // collectSubFields may evaluate @include/@skip and return fields without
-      // those directives — re-stamp from the originals so `$a` vs `$b` absorb
-      // keys stay distinct after DPB.
-      const restamped = restampSkipIncludeFromOriginals(shallowed, gatedFields);
-      const entitySelectionSet = withEntityTypename(restamped);
-      const mergeFields = targetSubschema.merge?.[typeName]?.fields;
-      const entityType = schema.getType(typeName);
-      parallel.push({
-        kind: 'Fetch',
-        subschema: targetSubschema,
-        entityTypeName: typeName,
-        selectionSet:
-          mergeFields && isObjectType(entityType)
-            ? restampAlternativeSkipInclude(entitySelectionSet, gatedFields, fieldName => {
-                const mergeField = mergeFields[fieldName];
-                return (
-                  (mergeField?.computed === true || mergeField?.selectionSet != null) &&
-                  isNonNullType(entityType.getFields()[fieldName]?.type)
-                );
-              })
-            : entitySelectionSet,
-        flattenPaths: [flattenPath],
-        // Multi-gate restamp leaves fields ungated — OR originals onto runIf
-        // so both-false skips the foreign resolver (not only projection).
-        runIf: runIfForRestampedForeignFetch(entitySelectionSet, gatedFields),
-      });
+      parallel.push(entityFetch(targetSubschema, shallowed));
     }
     if (parallel.length === 1) {
       stages.push(parallel[0]!);
@@ -589,8 +601,8 @@ export function planMergedTypeFollowUps(
       }
       list.push(fieldNode);
     }
-    const leftoverSelectionSet = (fields: FieldNode[]) =>
-      withEntityTypename(restampSkipIncludeFromOriginals(selectionSetOf(fields), gatedFields));
+    const leftoverFetch = (target: Subschema, fields: FieldNode[]) =>
+      entityFetch(target, selectionSetOf(fields), true);
     // Order leftovers by @requires edges among themselves (byNovice before
     // byExpert in requires-circular). Independent leftovers stay Parallel.
     const leftoverEntries = [...leftoverByTarget.entries()];
@@ -607,23 +619,11 @@ export function planMergedTypeFollowUps(
     if (!hasCrossDeps) {
       if (leftoverByTarget.size === 1) {
         const [target, fields] = leftoverEntries[0]!;
-        stages.push({
-          kind: 'Fetch',
-          subschema: target,
-          entityTypeName: typeName,
-          selectionSet: leftoverSelectionSet(fields),
-          flattenPaths: [flattenPath],
-        });
+        stages.push(leftoverFetch(target, fields));
       } else if (leftoverByTarget.size > 1) {
         stages.push({
           kind: 'Parallel',
-          nodes: leftoverEntries.map(([target, fields]) => ({
-            kind: 'Fetch' as const,
-            subschema: target,
-            entityTypeName: typeName,
-            selectionSet: leftoverSelectionSet(fields),
-            flattenPaths: [flattenPath],
-          })),
+          nodes: leftoverEntries.map(([target, fields]) => leftoverFetch(target, fields)),
         });
       }
     } else {
@@ -668,23 +668,11 @@ export function planMergedTypeFollowUps(
         }
         if (byTarget.size === 1) {
           const [target, fields] = [...byTarget.entries()][0]!;
-          return {
-            kind: 'Fetch' as const,
-            subschema: target,
-            entityTypeName: typeName,
-            selectionSet: leftoverSelectionSet(fields),
-            flattenPaths: [flattenPath],
-          };
+          return leftoverFetch(target, fields);
         }
         return {
           kind: 'Parallel' as const,
-          nodes: [...byTarget.entries()].map(([target, fields]) => ({
-            kind: 'Fetch' as const,
-            subschema: target,
-            entityTypeName: typeName,
-            selectionSet: leftoverSelectionSet(fields),
-            flattenPaths: [flattenPath],
-          })),
+          nodes: [...byTarget.entries()].map(([target, fields]) => leftoverFetch(target, fields)),
         };
       });
       if (batchNodes.length === 1) {
@@ -696,7 +684,11 @@ export function planMergedTypeFollowUps(
   }
 
   // Nested merges for the original client selection (Review.product.inStock, …).
-  appendNestedForFields(fieldNodes);
+  appendNestedForFields(
+    withParentSkipInclude(fieldNodes, inputs, typeName, name =>
+      isLocalField(stitchingInfo.localFields, typeName, name),
+    ),
+  );
 
   if (!stages.length) {
     return null;
