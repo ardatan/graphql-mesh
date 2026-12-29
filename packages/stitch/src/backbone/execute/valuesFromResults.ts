@@ -42,6 +42,7 @@ export function applyValuesFromResultsOnce(
   const rawByObj = new WeakMap<object, number>();
   // Snapshot taken only for repeated references: the mapper may reorder in place.
   let rawWithRepeats: any[] | undefined;
+  let nullRow: number | undefined;
   for (let i = 0; i < rawLen; i++) {
     const item = entities[i];
     if (item != null && typeof item === 'object') {
@@ -51,6 +52,8 @@ export function applyValuesFromResultsOnce(
       } else {
         rawByObj.set(item, i);
       }
+    } else {
+      nullRow = i;
     }
   }
   const mapped = valuesFromResults(entities, keys);
@@ -64,16 +67,15 @@ export function applyValuesFromResultsOnce(
     mapped.length === rawLen &&
     rawWithRepeats.every((item, i) => item === mapped[i]);
   const rawToKeyIndices = new Map<number, number[]>();
+  const unownedKeys: number[] = [];
   for (let keyIdx = 0; keyIdx < mapped.length; keyIdx++) {
     const item = mapped[keyIdx];
-    if (item == null || typeof item !== 'object') {
-      continue;
-    }
-    let rawIdx = rawByObj.get(item);
+    let rawIdx = item != null && typeof item === 'object' ? rawByObj.get(item) : undefined;
     if (rawIdx === REPEATED_RAW && keptPositions) {
       rawIdx = keyIdx;
     }
     if (rawIdx == null || rawIdx === REPEATED_RAW) {
+      unownedKeys.push(keyIdx);
       continue;
     }
     let list = rawToKeyIndices.get(rawIdx);
@@ -82,6 +84,19 @@ export function applyValuesFromResultsOnce(
       rawToKeyIndices.set(rawIdx, list);
     }
     list.push(keyIdx);
+  }
+  // A null row has no identity. It belongs to the one key left over when every
+  // other row belongs to one key and that key holds null too. A new object there
+  // can be a copy of another row, and several null rows cannot be told apart.
+  if (
+    nullRow != null &&
+    unownedKeys.length === 1 &&
+    mapped[unownedKeys[0]!] == null &&
+    rawToKeyIndices.size === rawLen - 1 &&
+    mapped.length === rawLen &&
+    keys.length === rawLen
+  ) {
+    rawToKeyIndices.set(nullRow, unownedKeys);
   }
   return { entities: mapped, rawToKeyIndices };
 }
@@ -97,17 +112,13 @@ type BatchAliasPrep = {
  * Generated aliases carry their entity alias index, so at most one restore map
  * normally applies. Returns undefined when none or several disagree.
  */
-function restoreUnownedErrorSuffix(
+export function restoreUnownedErrorSuffix(
   suffix: ReadonlyArray<string | number>,
-  prepared: readonly BatchAliasPrep[],
-  aliases: ReadonlyArray<{ fieldAliasRestore?: MergeFieldAliasRestore }>,
+  restores: Iterable<MergeFieldAliasRestore | undefined>,
 ): Array<string | number> | undefined {
   let found: Array<string | number> | undefined;
-  for (const prep of prepared) {
-    const restored = restoreMergeFieldErrorPath(
-      suffix,
-      aliases[prep.aliasIndex]?.fieldAliasRestore,
-    );
+  for (const restore of restores) {
+    const restored = restoreMergeFieldErrorPath(suffix, restore);
     if (restored.every((segment, i) => segment === suffix[i])) {
       continue;
     }
@@ -138,7 +149,10 @@ export function remapBatchAliasErrors(
       const absKeyIndices =
         rawToKeyIndices == null ? [rawIdx] : (rawToKeyIndices.get(rawIdx) ?? []);
       if (absKeyIndices.length === 0) {
-        const suffix = restoreUnownedErrorSuffix(path.slice(2), prepared, aliases);
+        const suffix = restoreUnownedErrorSuffix(
+          path.slice(2),
+          prepared.map(prep => aliases[prep.aliasIndex]?.fieldAliasRestore),
+        );
         ctx.errors.push(
           suffix == null ? error : relocatedError(error, [fieldName, rawIdx, ...suffix]),
         );

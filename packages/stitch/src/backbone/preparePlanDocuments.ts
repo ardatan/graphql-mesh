@@ -22,11 +22,14 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import { buildEntityListDocument } from './entityListDocument.js';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
+import { assignEntityLists } from './plan/optimize/entityLists.js';
+import { getReusedResponseNames } from './plan/optimize/reusedResponseNames.js';
 import { fieldNamesFromProvidesSelectionSet } from './plan/provides.js';
 import { getNestedProvidesSelectionSet } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
@@ -1057,6 +1060,7 @@ export interface PreparePlanDocumentsOptions {
   /** Keeps `@provides` external leaves under providing fields (Review.author). */
   stitchingInfo?: StitchingInfo;
   gatewaySchema?: GraphQLSchema;
+  reusedResponseNames: () => ReadonlySet<string>;
 }
 
 function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
@@ -1066,6 +1070,7 @@ function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
     fieldNodesByField: planFieldNodesByField(planCtx),
     stitchingInfo: planCtx.stitchingInfo,
     gatewaySchema: planCtx.schema,
+    reusedResponseNames: () => getReusedResponseNames(planCtx),
   };
 }
 
@@ -1260,6 +1265,21 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
+    const listOf = canBatchDoc
+      ? assignEntityLists(
+          schema,
+          stitchingInfo,
+          root.subschema,
+          filteredAliases,
+          options.reusedResponseNames(),
+        )
+      : undefined;
+    if (listOf != null) {
+      const joined = buildEntityListDocument(schema, first!, filteredAliases, listOf, operation);
+      if (joined != null) {
+        return { ...root, ...joined };
+      }
+    }
     const built = canBatchDoc
       ? buildBatchedMergeDocument(
           schema,

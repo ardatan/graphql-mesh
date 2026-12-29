@@ -7,7 +7,6 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import {
   getBatchedMergeEntry,
-  mergeArgsFromKeys,
   restoreMergeFieldAliases,
   type BatchedMergeEntry,
 } from '../mergeEntry.js';
@@ -19,6 +18,7 @@ import {
   projectRepresentations,
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
+import { prepareBatchRequest, readBatchResponse } from './entityLists.js';
 import {
   beginEntityReuseNode,
   entityReuseAllowed,
@@ -30,7 +30,7 @@ import {
 import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
-import { applyValuesFromResultsOnce, remapBatchAliasErrors } from './valuesFromResults.js';
+import { remapBatchAliasErrors } from './valuesFromResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 
@@ -201,43 +201,41 @@ export function executeCompiledBatchFetch(
       break;
     }
   }
+  const batch = prepareBatchRequest(node, mergeEntry, allKeys, prepared);
   const variables = bindMergeNodeVariables(
-    mergeArgsFromKeys(mergeEntry, allKeys, nodeSubschema.schema),
-    node.variableNames,
+    batch.mergeArgs,
+    batch.variableNames,
     ctx,
-    node.mergeVariableName,
+    batch.mergeVariableName,
   );
 
   return handleMaybePromise(
     () =>
       executor({
-        document: node.document!,
+        document: batch.document,
         variables,
         context: ctx.contextValue,
         rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-        noFiles: !node.variableNames?.length,
+        noFiles: !batch.variableNames?.length,
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
-      let entities = result.data?.[fieldName];
-      const hasErrors = !!result.errors?.length;
-      const applied = applyValuesFromResultsOnce(
-        mergeEntry.valuesFromResults,
-        entities,
+      const { entities, errorGroups, unanswered } = readBatchResponse(
+        batch,
+        result,
+        mergeEntry,
         allKeys,
-        hasErrors,
       );
-      entities = applied.entities;
-      if (hasErrors) {
+      for (const { errors, fieldName: pathStart, aliasIndices, rawToKeyIndices } of errorGroups) {
         remapBatchAliasErrors(
           ctx,
-          result.errors!,
-          fieldName,
-          prepared,
+          errors,
+          pathStart,
+          aliasIndices?.map(i => prepared[i]!) ?? prepared,
           node.aliases,
-          applied.rawToKeyIndices,
+          rawToKeyIndices,
         );
       }
       if (!Array.isArray(entities)) {
@@ -245,7 +243,7 @@ export function executeCompiledBatchFetch(
       }
       const stitchingInfo = getStitchingInfo(ctx.schema);
       for (const prep of prepared) {
-        if (!prep.keyCount) {
+        if (!prep.keyCount || unanswered?.has(prep.aliasIndex)) {
           continue;
         }
         for (let i = 0; i < prep.parents.length; i++) {
