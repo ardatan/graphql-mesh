@@ -78,7 +78,10 @@ export function ownedFragmentSpread(
     return cached == null ? null : { ...spread, name: { kind: Kind.NAME, value: cached } };
   }
   // Mark the fragment before filtering it, so a cycle does not recurse forever.
-  const name = `_stitchOwn${state.nextName++}`;
+  let name = `_stitchOwn${state.nextName++}`;
+  while (planCtx.fragments[name] != null) {
+    name = `_stitchOwn${state.nextName++}`;
+  }
   state.memo.set(key, name);
   const selectionSet = filter(fragment.selectionSet, typeName);
   if (!selectionSet.selections.length) {

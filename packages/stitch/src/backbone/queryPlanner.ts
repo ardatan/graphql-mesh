@@ -14,6 +14,7 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { compileVariableCoercers } from './plan/variableCoercers.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
+import { shareFragmentsLike } from './referencedFragments.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';
@@ -63,6 +64,7 @@ export function buildQueryPlan(
   const preparedPublish = prepareMutationPubSubPublishPlan(schema, operation, fragments);
   const planningOperation = preparedPublish.planningOperation;
   const planningFragments = preparedPublish.planningFragments;
+  shareFragmentsLike(planningFragments, fragments);
 
   // Subscription `@resolveTo(pubsubTopic:)` is planned as Subscription;
   // other subscription roots still fall back to schema execute in the executor.

@@ -8,7 +8,13 @@ import {
   Kind,
   OperationTypeNode,
 } from 'graphql';
-import type { DocumentNode, FieldNode, GraphQLOutputType, OperationDefinitionNode } from 'graphql';
+import type {
+  DocumentNode,
+  FieldNode,
+  GraphQLOutputType,
+  OperationDefinitionNode,
+  SelectionSetNode,
+} from 'graphql';
 import {
   createDefaultExecutor,
   mergeFields as mergeFieldsImport,
@@ -35,6 +41,7 @@ import {
   filterVariableDefinitions,
 } from '../plan/selection/usedVariables.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
+import { fragmentsUsedBy } from '../referencedFragments.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
@@ -742,6 +749,15 @@ export function executeFetchNode(
           return undefined;
         }
         const usedVars = collectUsedVariableNames(selection);
+        const selectionSet: SelectionSetNode = {
+          kind: Kind.SELECTION_SET,
+          selections: [selection],
+        };
+        const kept =
+          document.definitions.length > 1 ? fragmentsUsedBy(document, selectionSet) : null;
+        for (const name of kept?.variables ?? []) {
+          usedVars.add(name);
+        }
         const single: DocumentNode = {
           kind: Kind.DOCUMENT,
           definitions: [
@@ -751,11 +767,9 @@ export function executeFetchNode(
                 operation.variableDefinitions,
                 usedVars,
               ),
-              selectionSet: {
-                kind: Kind.SELECTION_SET,
-                selections: [selection],
-              },
+              selectionSet,
             },
+            ...(kept?.fragments ?? []),
           ],
         };
         return handleMaybePromise(

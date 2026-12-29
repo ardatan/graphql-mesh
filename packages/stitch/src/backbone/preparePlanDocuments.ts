@@ -37,9 +37,10 @@ import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
 import {
-  documentWithReferencedFragments,
   fragmentFilterCache,
-  fragmentFilterCacheKey,
+  nextFilteredFragmentName,
+  sharesFragments,
+  withReferencedFragments,
 } from './referencedFragments.js';
 import type { PlanDraftNode, StitchBatchAlias } from './types.js';
 
@@ -421,7 +422,6 @@ export function filterSelectionSetForSubschema(
   fieldNodesByField?: Record<string, Record<string, FieldNode[]>>,
   provided?: ProvidedLeafFilter,
 ): SelectionSetNode {
-  const fragmentMemo = fragmentFilterCache(fragments, schema);
   const type = schema.getType(typeName);
   if (!type) {
     return { kind: Kind.SELECTION_SET, selections: [TYPENAME_FIELD] };
@@ -807,14 +807,13 @@ export function filterSelectionSetForSubschema(
       if (!schema.getType(on)) {
         continue;
       }
-      const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
-      // Keep a same-type spread and filter the fragment once. Expanding every
-      // occurrence turns a chain that spreads the next fragment twice into a tree.
-      if (on === typeName) {
-        const memoKey = fragmentFilterCacheKey(sel.name.value, typeName, provided != null);
+      // Only a fragment graph that would grow too large when expanded stays shared.
+      if (on === typeName && sharesFragments(fragments)) {
+        const fragmentMemo = fragmentFilterCache(fragments, schema, provided);
+        const memoKey = `${sel.name.value}\0${typeName}`;
         let filteredName = fragmentMemo.get(memoKey);
         if (filteredName === undefined) {
-          filteredName = `_stitchDoc${fragmentMemo.size}`;
+          filteredName = nextFilteredFragmentName(fragments);
           fragmentMemo.set(memoKey, filteredName);
           const filtered = filterSelectionSetForSubschema(
             frag.selectionSet,
@@ -839,14 +838,9 @@ export function filterSelectionSetForSubschema(
             selectionSet: filtered,
           };
         }
-        if (filteredName == null) {
-          continue;
+        if (filteredName != null) {
+          next.push({ ...sel, name: { kind: Kind.NAME, value: filteredName } });
         }
-        next.push({
-          ...sel,
-          name: { kind: Kind.NAME, value: filteredName },
-          directives: directives.length ? directives : sel.directives,
-        });
         continue;
       }
       const filtered = filterSelectionSetForSubschema(
@@ -860,15 +854,32 @@ export function filterSelectionSetForSubschema(
       if (!filtered.selections.length) {
         continue;
       }
-      next.push({
-        kind: Kind.INLINE_FRAGMENT,
-        typeCondition: {
-          kind: Kind.NAMED_TYPE,
-          name: { kind: Kind.NAME, value: on },
-        },
-        directives: directives.length ? directives : undefined,
-        selectionSet: filtered,
-      });
+      const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
+      // Same-type spread with no directives: expand in place (avoids rewriting
+      // `...Review` as `... on Review { ... }` under Review). Keep the wrapper
+      // when child fields are independently gated.
+      if (on === typeName && directives.length === 0 && !childFieldsAreGated(filtered)) {
+        for (const s of filtered.selections) {
+          if (s.kind === Kind.FIELD) {
+            if (s.name.value === '__typename') {
+              hasTypename = true;
+            }
+            pushField(s);
+          } else {
+            next.push(s);
+          }
+        }
+      } else {
+        next.push({
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: {
+            kind: Kind.NAMED_TYPE,
+            name: { kind: Kind.NAME, value: on },
+          },
+          directives: directives.length ? directives : undefined,
+          selectionSet: filtered,
+        });
+      }
     }
   }
   // Concrete object parents already have a known runtime type (typed entity
@@ -1206,8 +1217,12 @@ function preparePlanDocumentsWithOptions(
             );
       return {
         ...root,
-        document: documentWithReferencedFragments(prepared.document, fragments),
-        variableNames: prepared.variableNames,
+        ...withReferencedFragments(
+          prepared.document,
+          prepared.variableNames,
+          fragments,
+          operation.variableDefinitions,
+        ),
         continue: preparedContinue,
       };
     }
@@ -1250,10 +1265,14 @@ function preparePlanDocumentsWithOptions(
         : null;
     return {
       ...root,
-      document: built?.document
-        ? documentWithReferencedFragments(built.document, fragments)
-        : built?.document,
-      variableNames: built?.clientVariableNames,
+      ...(built
+        ? withReferencedFragments(
+            built.document,
+            built.clientVariableNames,
+            fragments,
+            operation.variableDefinitions,
+          )
+        : { document: undefined, variableNames: undefined }),
       mergeVariableName: built?.mergeVariableName,
       continue: preparedContinue,
     };
@@ -1311,7 +1330,18 @@ function preparePlanDocumentsWithOptions(
     if (listOf != null) {
       const joined = buildEntityListDocument(schema, first!, filteredAliases, listOf, operation);
       if (joined != null) {
-        return { ...root, ...joined };
+        const attached = withReferencedFragments(
+          joined.document,
+          joined.variableNames,
+          fragments,
+          operation.variableDefinitions,
+        );
+        return {
+          ...root,
+          ...joined,
+          document: attached.document,
+          variableNames: attached.variableNames ?? joined.variableNames,
+        };
       }
     }
     const built = canBatchDoc
@@ -1336,10 +1366,14 @@ function preparePlanDocumentsWithOptions(
     return {
       ...root,
       aliases,
-      document: built?.document
-        ? documentWithReferencedFragments(built.document, fragments)
-        : built?.document,
-      variableNames: built?.clientVariableNames,
+      ...(built
+        ? withReferencedFragments(
+            built.document,
+            built.clientVariableNames,
+            fragments,
+            operation.variableDefinitions,
+          )
+        : { document: undefined, variableNames: undefined }),
       mergeVariableName: built?.mergeVariableName,
     };
   }

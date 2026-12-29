@@ -11,6 +11,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { sharesFragments } from '../referencedFragments.js';
 import { implementingTypeKeySelections } from './abstract/implementingTypeKeys.js';
 import { entityTypeIsSelfRecursive } from './optimize/batchShape.js';
 import { ownedFragmentSpread } from './ownedFragments.js';
@@ -490,6 +491,22 @@ function providedBelow(
   return below.length ? selectionSetOf(below) : undefined;
 }
 
+function inlineFragmentSpread(
+  selection: SelectionNode,
+  fragments: PlanCtx['fragments'],
+): SelectionNode {
+  const fragment =
+    selection.kind === Kind.FRAGMENT_SPREAD ? fragments[selection.name.value] : undefined;
+  return fragment
+    ? {
+        kind: Kind.INLINE_FRAGMENT,
+        typeCondition: fragment.typeCondition,
+        directives: selection.directives,
+        selectionSet: fragment.selectionSet,
+      }
+    : selection;
+}
+
 /**
  * For entity Fetches: under nested merged / abstract entity-boundary return
  * types, keep only `__typename`, merge keys, and non-computed fields local to
@@ -560,10 +577,11 @@ export function shallowMergedNestedSelections(
 
   const next: SelectionNode[] = [];
   const foreignFieldDeps: FieldNode[] = [];
+  const sharedFragments = checksOwnership && sharesFragments(planCtx.fragments);
   for (const selection of selectionSet.selections) {
-    // The fields inside a named fragment need the same checks. Keep the spread
-    // and filter the fragment once, so a shared fragment chain stays shared.
-    if (checksOwnership && selection.kind === Kind.FRAGMENT_SPREAD) {
+    // The fields inside a named fragment need the same checks. A fragment graph that would
+    // grow too large when expanded stays shared and is filtered once.
+    if (checksOwnership && selection.kind === Kind.FRAGMENT_SPREAD && sharedFragments) {
       const kept = ownedFragmentSpread(
         selection,
         subschema,
@@ -587,7 +605,7 @@ export function shallowMergedNestedSelections(
       }
       continue;
     }
-    const sel = selection;
+    const sel = checksOwnership ? inlineFragmentSpread(selection, planCtx.fragments) : selection;
     if (sel.kind === Kind.INLINE_FRAGMENT) {
       const cond = sel.typeCondition?.name.value ?? parentTypeName;
       next.push({
