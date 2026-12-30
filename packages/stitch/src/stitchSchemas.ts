@@ -40,7 +40,7 @@ import {
   assertResolversPresent,
   extendResolversFromInterfaces,
 } from '@graphql-tools/schema';
-import { inspect, type IResolvers } from '@graphql-tools/utils';
+import { inspect, relocatedError, type IResolvers } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js';
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
@@ -514,6 +514,7 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           // Missing key: rethrow unpathed subgraph errors (shared-root non-null).
           // Otherwise fall through so subscription / local resolvers still run.
           const unpathed = getUnpathedErrors(parent);
+          const clientPath = info.path ? responsePathAsArray(info.path) : [];
           const match = unpathed.find(error => {
             const path = error.path;
             if (!path?.length) {
@@ -521,14 +522,18 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
             }
             // Compare the whole client path. The last name alone would treat
             // an error on touched.label as an error on touched.related.label.
-            const clientPath = info.path ? responsePathAsArray(info.path) : [];
+            // Delegation drops a subscription root alias, so the stored path
+            // can still start with the subgraph field name.
+            const located = pathOnClientResponse(path, clientPath);
             return (
-              path.length === clientPath.length &&
-              path.every((segment, index) => segment === clientPath[index])
+              located.length === clientPath.length &&
+              located.every((segment, index) => segment === clientPath[index])
             );
           });
           if (match) {
-            throw match;
+            throw match.path?.length && clientPath.length
+              ? relocatedError(match, pathOnClientResponse(match.path, clientPath))
+              : match;
           }
           // A nested subscription field whose stored key is missing is resolved
           // like a deferred field, after a matching error has been kept.
@@ -545,6 +550,27 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
       };
     }
   }
+}
+
+/**
+ * Map a stored subgraph error path onto the client path.
+ * Stitching drops the alias of a delegated subscription root, so the stored
+ * path starts with the subgraph field name. Nested aliases stay on the request,
+ * so the rest of the path already matches when the error belongs to this field.
+ */
+function pathOnClientResponse(
+  path: ReadonlyArray<string | number>,
+  clientPath: ReadonlyArray<string | number>,
+): ReadonlyArray<string | number> {
+  if (path.length !== clientPath.length || path.length === 0 || path[0] === clientPath[0]) {
+    return path;
+  }
+  for (let index = 1; index < path.length; index++) {
+    if (path[index] !== clientPath[index]) {
+      return path;
+    }
+  }
+  return [clientPath[0]!, ...path.slice(1)];
 }
 
 function addLocalFieldResolvers<TContext extends Record<string, any>>(
