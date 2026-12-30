@@ -10,6 +10,7 @@ import { planFieldNodesByField, type PlanCtx } from '../resolveTo/deps.js';
 import { mergeKeyNamesFromSelection } from '../selection/mergeKeys.js';
 import { selectionIsLeafOnly } from './batchShape.js';
 import { waitsAmong } from './dependsOnCore.js';
+import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import { entityBatchKey } from './fetchKeys.js';
 import { pathIsPrefix } from './paths.js';
 import { writesObjectAt } from './pathUse.js';
@@ -606,6 +607,14 @@ export function dropCoveredEntityPaths(root: PlanDraftNode, planCtx: PlanCtx): P
     return false;
   };
 
+  /** The merge keys of `reader`, one list for each entry point. */
+  const keySetsOf = memoize1((reader: FetchNode) =>
+    keySelectionSetsForSubschema(
+      planCtx.stitchingInfo.mergedTypes[reader.entityTypeName!],
+      reader.subschema,
+    ).map(mergeKeyNamesFromSelection),
+  );
+
   /** Whether fetches below `place` find their merge keys without `fetch`, which can add them. */
   const readersHaveKeys = (
     fetch: FetchNode,
@@ -626,17 +635,16 @@ export function dropCoveredEntityPaths(root: PlanDraftNode, planCtx: PlanCtx): P
             if (!isPlainEntityFetch(reader)) {
               return false;
             }
-            const keys = mergeKeyNamesFromSelection(
-              planCtx.stitchingInfo.mergedTypes[reader.entityTypeName!]?.selectionSets.get(
-                reader.subschema,
-              ),
-            );
+            const keySets = keySetsOf(reader);
             const readerTypes = typesOf(reader, subschema);
             for (const way of ways) {
               for (const type of readerTypes) {
                 if (
                   way.types.includes(type) &&
-                  !keys.every(key => selectsKey(subschema.schema, way.selections, type, key))
+                  keySets.length > 0 &&
+                  !keySets.some(keys =>
+                    keys.every(key => selectsKey(subschema.schema, way.selections, type, key)),
+                  )
                 ) {
                   return false;
                 }

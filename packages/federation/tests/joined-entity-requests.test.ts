@@ -1,4 +1,11 @@
-import { buildSchema, parse, print, printSchema, type OperationDefinitionNode } from 'graphql';
+import {
+  buildSchema,
+  GraphQLError,
+  parse,
+  print,
+  printSchema,
+  type OperationDefinitionNode,
+} from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
@@ -301,6 +308,64 @@ describe('requests for entities of the same subgraph', () => {
     expect(await run(query, { on })).toEqual(requests);
   });
 
+  it.each(['field', 'entity', 'request'])(
+    'reports a failed %s of a partly conditional request at the fields it fills',
+    async failure => {
+      const schema = getStitchedSchemaFromSupergraphSdl({
+        supergraphSdl,
+        onSubschemaConfig(subschemaConfig) {
+          const name = subschemaConfig.name.toLowerCase() as keyof typeof subgraphs;
+          const executor = createDefaultExecutor(subgraphs[name]);
+          subschemaConfig.executor = async request => {
+            if (name !== 'stock') {
+              return executor(request);
+            }
+            if (failure === 'request') {
+              throw new Error('stock is down');
+            }
+            const { data } = (await executor(request)) as { data: { _entities: any[] } };
+            const suffix = failure === 'field' ? ['stock'] : [];
+            return {
+              data: {
+                _entities: data._entities.map(entity =>
+                  failure === 'field' ? { ...entity, stock: null } : null,
+                ),
+              } as any,
+              errors: data._entities.map(
+                (_, i) => new GraphQLError('no stock', { path: ['_entities', i, ...suffix] }),
+              ),
+            };
+          };
+        },
+      });
+      const document = parse(/* GraphQL */ `
+        query ($on: Boolean!) {
+          any {
+            ... on Toy {
+              stock @include(if: $on)
+            }
+            ... on Book {
+              stock
+            }
+          }
+        }
+      `);
+      for (const [on, indices] of [
+        [true, [0, 1, 2]],
+        [false, [0, 2]],
+      ] as const) {
+        const result = (await normalizedExecutor({
+          schema,
+          document,
+          variableValues: { on },
+        })) as { errors?: GraphQLError[] };
+        expect(result.errors?.map(error => error.path)).toEqual(
+          indices.map(i => ['any', i, 'stock']),
+        );
+      }
+    },
+  );
+
   it.each([
     '{ toy { reviews { author { friend { score } reviews { plain { score } } } } } }',
     '{ toy { reviews { author { friend { nick ... { score } } } } } }',
@@ -490,10 +555,18 @@ describe('requests for entities of the same subgraph', () => {
       }
     `);
     const schema = getStitchedSchemaFromSupergraphSdl({ supergraphSdl });
-    const { plan } = buildQueryPlan(schema, document.definitions[0] as OperationDefinitionNode, {});
-    for (const node of plan.nodes) {
-      const parts = node.kind === 'BatchFetch' ? node.aliases : [];
-      const fields = parts.map(part => `${part.entityTypeName} ${print(part.selectionSet)}`);
+    const { plan, incomplete } = buildQueryPlan(
+      schema,
+      document.definitions[0] as OperationDefinitionNode,
+      {},
+    );
+    expect(incomplete).toBeFalsy();
+    const batches = plan.nodes.filter(node => node.kind === 'BatchFetch');
+    expect(batches.length).toBeGreaterThan(0);
+    for (const batch of batches) {
+      const fields = batch.aliases.map(
+        part => `${part.entityTypeName} ${print(part.selectionSet)}`,
+      );
       expect(fields).toEqual([...new Set(fields)]);
     }
   });

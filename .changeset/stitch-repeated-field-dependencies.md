@@ -12,3 +12,7 @@ Also keep every place a request is needed for when two requests for the same typ
 
 Many queries now send fewer requests to subgraphs. Stitching leaves out a request when another one
 already returns its fields, and joins requests to the same subgraph that can wait for each other.
+
+Errors of a request that fetches several entities at once now name the fields of the query that
+failed, such as `["any", 0, "stock"]`. Before, such an error could be missing or name the internal
+`_entities` list.

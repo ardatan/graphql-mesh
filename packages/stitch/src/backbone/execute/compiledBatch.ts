@@ -11,6 +11,7 @@ import {
   type BatchedMergeEntry,
 } from '../mergeEntry.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
+import { BatchErrors } from './batchErrors.js';
 import {
   bindMergeNodeVariables,
   collectAliasParents,
@@ -27,14 +28,12 @@ import {
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseNode,
 } from './entityReuse.js';
-import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import {
   entityResultForParent as entityResultForParentImport,
   trackSharedResults as trackSharedResultsImport,
 } from './sharedResults.js';
-import { remapBatchAliasErrors } from './valuesFromResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
 const entityResultForParent = entityResultForParentImport;
@@ -234,15 +233,11 @@ export function executeCompiledBatchFetch(
         mergeEntry,
         allKeys,
       );
-      for (const { errors, fieldName: pathStart, aliasIndices, rawToKeyIndices } of errorGroups) {
-        remapBatchAliasErrors(
-          ctx,
-          errors,
-          pathStart,
-          aliasIndices?.map(i => prepared[i]!) ?? prepared,
-          node.aliases,
-          rawToKeyIndices,
-        );
+      const batchErrors = errorGroups.length
+        ? new BatchErrors(ctx, node.aliases, prepared)
+        : undefined;
+      for (const group of errorGroups) {
+        batchErrors!.add(group);
       }
       if (!Array.isArray(entities)) {
         return;
@@ -268,10 +263,17 @@ export function executeCompiledBatchFetch(
           }
           const entity = entities[prep.keyOffset + ki];
           if (entity instanceof Error) {
-            ctx.errors.push(entity);
+            (batchErrors ?? new BatchErrors(ctx, node.aliases, prepared)).failParent(
+              prep,
+              prep.parents[i]!,
+              entity,
+            );
             continue;
           }
           if (entity == null || typeof entity !== 'object') {
+            if (batchErrors?.failedKeys.has(prep.keyOffset + ki)) {
+              continue;
+            }
             markNullEntityKeys(
               prep.parents[i]!,
               nodeSubschema,
@@ -303,7 +305,7 @@ export function executeCompiledBatchFetch(
       }
     },
     err => {
-      ctx.errors.push(errorFromFetchThrow(err, nodeSubschema, node.aliases[0]?.alias ?? fieldName));
+      new BatchErrors(ctx, node.aliases, prepared).failAll(err);
     },
   );
 }
