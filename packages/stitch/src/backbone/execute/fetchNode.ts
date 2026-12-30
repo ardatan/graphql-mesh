@@ -8,7 +8,13 @@ import {
   Kind,
   OperationTypeNode,
 } from 'graphql';
-import type { DocumentNode, FieldNode, GraphQLOutputType, OperationDefinitionNode } from 'graphql';
+import type {
+  DocumentNode,
+  FieldNode,
+  GraphQLOutputType,
+  OperationDefinitionNode,
+  SelectionSetNode,
+} from 'graphql';
 import {
   createDefaultExecutor,
   mergeFields as mergeFieldsImport,
@@ -35,6 +41,7 @@ import {
   filterVariableDefinitions,
 } from '../plan/selection/usedVariables.js';
 import { isPlanResolvedField, markPlanResolvedField } from '../planResolvedFields.js';
+import { fragmentsUsedBy } from '../referencedFragments.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
 import {
@@ -44,6 +51,7 @@ import {
 } from './batchFetchNode.js';
 import { tryExecuteEntitiesBatchWithContext } from './contextBatch.js';
 import { executeDelegatedDocument } from './delegateDocument.js';
+import { remapsAtGatewayPath } from './dependencyRemaps.js';
 import {
   collectEntitiesAtPathWithPaths as collectEntitiesAtPathWithPathsImport,
   collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
@@ -93,6 +101,10 @@ import {
   resolveToNodeReturnType,
 } from './resolveTo/write.js';
 import { stampStitchTypenamesFromInjects as stampStitchTypenamesFromInjectsImport } from './runtimeTypename.js';
+import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { parentAndAncestorsMatchTypeGuards } from './typeGuards.js';
 import {
@@ -116,6 +128,8 @@ const getDefinedRootType = getDefinedRootTypeImport;
 const getStitchingInfo = getStitchingInfoImport;
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 const stampStitchTypenamesFromInjects = stampStitchTypenamesFromInjectsImport;
 const stampStitchKeysFromSelection = stampStitchKeysFromSelectionImport;
 const collectEntitiesAtPathWithPaths = collectEntitiesAtPathWithPathsImport;
@@ -735,6 +749,17 @@ export function executeFetchNode(
           return undefined;
         }
         const usedVars = collectUsedVariableNames(selection);
+        const selectionSet: SelectionSetNode = {
+          kind: Kind.SELECTION_SET,
+          selections: [selection],
+        };
+        const kept =
+          document.definitions.length > 1 ? fragmentsUsedBy(document, selectionSet) : null;
+        if (kept != null) {
+          for (const name of kept.variables) {
+            usedVars.add(name);
+          }
+        }
         const single: DocumentNode = {
           kind: Kind.DOCUMENT,
           definitions: [
@@ -744,11 +769,9 @@ export function executeFetchNode(
                 operation.variableDefinitions,
                 usedVars,
               ),
-              selectionSet: {
-                kind: Kind.SELECTION_SET,
-                selections: [selection],
-              },
+              selectionSet,
             },
+            ...(kept?.fragments ?? []),
           ],
         };
         return handleMaybePromise(
@@ -1170,7 +1193,15 @@ export function executeFetchNode(
   const groups = new Map<string, ParentWithGatewayPath[]>();
   const unhashed: ParentWithGatewayPath[] = [];
   for (const pp of parentsWithPaths) {
-    const hash = representationHash(pp.parent, nodeSubschema, node.entityTypeName!);
+    const remaps = remapsAtGatewayPath(node, ctx.data, pp.gatewayPath);
+    let hash = representationHash(
+      remaps ? parentWithStitchKeysAsFields(pp.parent, remaps) : pp.parent,
+      nodeSubschema,
+      node.entityTypeName!,
+    );
+    if (hash && node.dependencyRemapsByScope) {
+      hash += JSON.stringify(remaps ?? null);
+    }
     if (!hash) {
       unhashed.push(pp);
       continue;
@@ -1183,10 +1214,18 @@ export function executeFetchNode(
     list.push(pp);
   }
 
+  const shared =
+    node.sharedResultGroups == null
+      ? undefined
+      : trackSharedResults(node, ctx.data, parentsWithPaths.length, groups.size + unhashed.length);
+  let sharedIndex = 0;
   const resolveInto = (primary: ParentWithGatewayPath, siblings: ParentWithGatewayPath[]) => {
     const keyFields = node.mergeKeyNames;
+    const remaps = remapsAtGatewayPath(node, ctx.data, primary.gatewayPath);
+    const keyedParent = parentWithStitchKeysAsFields(primary.parent, remaps);
+    const checkedParent = remaps ? keyedParent : primary.parent;
     // Explicit null-keys from a prior node: skip without SATISFIABILITY_ERROR.
-    if (keyFields?.length && parentHasNullMergeKey(primary.parent, keyFields)) {
+    if (keyFields?.length && parentHasNullMergeKey(checkedParent, keyFields)) {
       return;
     }
     // Unresolvable leftover (bio needing email): do not call merge with
@@ -1194,7 +1233,7 @@ export function executeFetchNode(
     if (
       emitSatisfiabilityIfUnresolvable(
         ctx,
-        primary.parent,
+        checkedParent,
         nodeSubschema,
         node.entityTypeName!,
         node.selectionSet,
@@ -1209,7 +1248,7 @@ export function executeFetchNode(
     return handleMaybePromise(
       () =>
         resolver(
-          parentWithStitchKeysAsFields(primary.parent),
+          keyedParent,
           ctx.contextValue,
           info,
           nodeSubschema,
@@ -1250,10 +1289,11 @@ export function executeFetchNode(
         }
         const entity = resolverResult as Record<string, any>;
         const mergedParents: Array<Record<string, any>> = [];
+        const index = sharedIndex++;
         for (const { parent: p } of siblings) {
           mergeEntityIntoParent(
             p,
-            entity,
+            shared === undefined ? entity : entityResultForParent(entity, shared, index, p),
             ctx.schema,
             node.subschema,
             ctx,

@@ -14,6 +14,7 @@ import {
   stableStringifyContext,
 } from '../contextArguments.js';
 import { getBatchedMergeEntry, mergeArgsFromKeys } from '../mergeEntry.js';
+import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type {
   BackboneExecutionContext,
   PathSegment,
@@ -23,6 +24,7 @@ import type {
 } from '../types.js';
 import { matchEntityParent as matchEntityParentImport } from './batchFetchNode.js';
 import { fillContextAliasedDocument } from './contextAlias.js';
+import { remapsAtGatewayPath } from './dependencyRemaps.js';
 import {
   collectEntitiesWithAncestorsAtPath as collectEntitiesWithAncestorsAtPathImport,
   forkEntityAtGatewayPath as forkEntityAtGatewayPathImport,
@@ -39,6 +41,10 @@ import { leafKeysFromSelection } from './leafKeys.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import { nodeVariableValue } from './nodeVariableValue.js';
 import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
+import {
   nodeWireValue,
   remapMergeArgsToVariables,
   shouldForwardRawNodeVariable,
@@ -46,6 +52,8 @@ import {
 
 const matchEntityParent = matchEntityParentImport;
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 const collectEntitiesWithAncestorsAtPath = collectEntitiesWithAncestorsAtPathImport;
 const forkEntityAtGatewayPath = forkEntityAtGatewayPathImport;
 
@@ -326,7 +334,9 @@ export function tryExecuteEntitiesBatchWithContext(
     const parentKeyIndex: number[] = new Array(group.length);
     const identityToIndex = new Map<string, number>();
     for (let i = 0; i < group.length; i++) {
-      const key = entry.key(group[i]!.entity);
+      const entity = group[i]!.entity;
+      const remaps = remapsAtGatewayPath(node, ctx.data, group[i]!.gatewayPath);
+      const key = entry.key(remaps ? parentWithStitchKeysAsFields(entity, remaps) : entity);
       if (key == null) {
         parentKeyIndex[i] = -1;
         continue;
@@ -439,6 +449,10 @@ export function tryExecuteEntitiesBatchWithContext(
         return;
       }
     }
+    const shared =
+      node.sharedResultGroups == null
+        ? undefined
+        : trackSharedResults(node, ctx.data, prep.items.length, prep.keys.length);
     for (let i = 0; i < prep.items.length; i++) {
       const ki = prep.parentKeyIndex[i]!;
       if (ki < 0) {
@@ -463,7 +477,9 @@ export function tryExecuteEntitiesBatchWithContext(
       // fields reach registered forks.
       mergeEntityIntoParent(
         prep.items[i]!.entity,
-        entityResult as Record<string, any>,
+        shared === undefined
+          ? (entityResult as Record<string, any>)
+          : entityResultForParent(entityResult, shared, ki, prep.items[i]!.entity),
         ctx.schema,
         node.subschema,
         undefined,

@@ -45,6 +45,7 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { stampFragments, stampOperation } from '../resolveTo/deps.js';
 import { buildEntityReusePlanIndex } from '../reuse/index.js';
 import { planRootField } from '../root/planRootField.js';
+import { stampDependencyRemaps } from '../selection/dependencyRemaps/index.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { rootOccurrenceForMerge } from '../selection/gatedWrapMerge.js';
 import { stampLeafKeySelections } from '../selection/leafKeys.js';
@@ -54,6 +55,7 @@ import { stampReuseSelections } from '../selection/reuse.js';
 import { isUnconditionallyOmittedBySkipInclude } from '../selection/skipIncludeDeep.js';
 import { stampStitchKeyInjects } from '../selection/stitchKeys.js';
 import { stampStitchTypenameInjects } from '../selection/stitchTypenames.js';
+import { stampSharedResults } from '../sharedResults/index.js';
 import { stampExecuteFacts } from '../stampExecuteFacts.js';
 import { compileVariableCoercers } from '../variableCoercers.js';
 import {
@@ -299,6 +301,8 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     coalesceSamePathEntityFields,
     // Second optimize pass feeds pack (same as the previous nested call).
     optimizeQueryPlanNode,
+    // Joined fetches can cover a fetch that was kept beside one of their parts.
+    ...(isMutation ? [] : [dropCoveredEntityPaths]),
     packIndependentWaves,
   ];
   if (!isMutation) {
@@ -352,12 +356,14 @@ export function buildCompleteQueryPlan(planCtx: PlanCtx): QueryPlan {
     stampContextAliasTemplates,
     stampLeafKeySelections,
     stampReuseSelections,
+    stampDependencyRemaps,
     stampStitchKeyInjects,
     stampStitchTypenameInjects,
     stampIslandIntrospectionDocuments,
     stampDelegatedDocuments,
     stampHydrateSelections,
     stampResolveToCoverage,
+    stampSharedResults,
   );
 
   const root = stages.reduce<PlanDraftNode>((node, stage) => stage(node, planCtx), rootRaw);

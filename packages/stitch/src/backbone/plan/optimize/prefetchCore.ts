@@ -4,7 +4,7 @@ import type { PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { selectionIsLeafOnly } from './batchShape.js';
 import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
-import { collectSelectedFieldNames } from './requires.js';
+import { collectSelectedFieldNames, collectTopLevelFieldNames } from './requires.js';
 
 function entityKeyFieldNames(
   node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
@@ -111,7 +111,7 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
     }
     const prefetchDeps: string[] = [];
     const keyFields = entityKeyFieldNames(node, planCtx);
-    const laterSelects = collectSelectedFieldNames(node.selectionSet);
+    const laterSelects = collectTopLevelFieldNames(node.selectionSet);
     const missingKeys = new Set<string>();
     for (const key of keyFields) {
       if (!laterSelects.has(key)) {

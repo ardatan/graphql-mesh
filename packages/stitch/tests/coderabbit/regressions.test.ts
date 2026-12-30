@@ -875,7 +875,7 @@ describe('CodeRabbit stitch regressions', () => {
       expect(siblingVars?.[siblingBind!.name]).toBe('C');
     });
 
-    it('emits union reentry merge keys under member inline fragments', async () => {
+    it('emits union merge keys under member inline fragments', async () => {
       const { shallowEntityBoundarySelections } =
         await import('../../src/backbone/plan/entityBoundary.js');
       const schema = buildSchema(/* GraphQL */ `
@@ -946,15 +946,14 @@ describe('CodeRabbit stitch regressions', () => {
         planCtx,
         undefined,
         ['Author'],
-        { backEdgeParentType: 'Author', allowProvidesSideExpand: false },
       );
       const printed = print(shaped);
       expect(printed).toContain('... on Book');
       expect(printed).toContain('... on Magazine');
       // Keys survive under member fragments, not as bare union fields.
       expect(printed).toMatch(/works\s*\{\s*__typename/);
-      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+id/);
-      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+id/);
+      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+title\s+id/);
+      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+issue\s+id/);
       const works = shaped.selections.find(
         s => s.kind === Kind.FIELD && s.name.value === 'works',
       ) as FieldNode | undefined;
@@ -3791,7 +3790,8 @@ describe('CodeRabbit stitch regressions', () => {
         { name: 'raw, copied rows', raw: true, nullRow: false },
         { name: 'compiled, null row', raw: false, nullRow: true },
         { name: 'raw, null row', raw: true, nullRow: true },
-      ])('restores the client field name ($name)', async ({ raw, nullRow }) => {
+        { name: 'lean, copied rows', raw: false, nullRow: false, lean: true },
+      ])('restores the client field name ($name)', async ({ raw, nullRow, lean }) => {
         const schema = mixedBatchSchemas({
           valuesFromResults: nullRow ? sameRows : copyRows,
           executor: request => {
@@ -3818,7 +3818,7 @@ describe('CodeRabbit stitch regressions', () => {
           ),
           variables: raw ? { on: true } : {},
           context: {},
-          info: { schema } as any,
+          ...(lean ? {} : { info: { schema } as any }),
         })) as { errors?: GraphQLError[] };
         expect(result.errors?.map(error => error.path)).toEqual([['_entities', 3, 'note']]);
       });
@@ -3840,6 +3840,16 @@ describe('CodeRabbit stitch regressions', () => {
         );
         return errors.map(error => error.path);
       }
+
+      it('leaves a null row unowned when the remaining key holds a new object', () => {
+        const row = { id: 'b' };
+        expect(remappedPaths([null, row], () => [row, { ...row }], [0])).toEqual([
+          ['_entities', 0, 'note'],
+        ]);
+        expect(remappedPaths([null, row], () => [row, null], [0])).toEqual([
+          ['_entities', 1, 'note'],
+        ]);
+      });
 
       it('reports the error for every key that consumes the failed row', () => {
         const [rowA, rowB] = [{ id: 'a' }, { id: 'b' }];

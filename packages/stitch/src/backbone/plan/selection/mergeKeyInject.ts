@@ -45,11 +45,88 @@ export function mergeKeyFieldForInjection(
   });
 }
 
+/** Every field that `selections` put under `responseKey`, in any fragment and with any gate. */
+function fieldsUnderResponseKey(
+  selections: readonly SelectionNode[],
+  responseKey: string,
+  fragments: Record<string, FragmentDefinitionNode> | undefined,
+  found: FieldNode[] = [],
+  seen = new Set<string>(),
+): FieldNode[] {
+  for (const sel of selections) {
+    if (sel.kind === Kind.FIELD) {
+      if ((sel.alias?.value ?? sel.name.value) === responseKey) {
+        found.push(sel);
+      }
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      fieldsUnderResponseKey(sel.selectionSet.selections, responseKey, fragments, found, seen);
+    } else if (!seen.has(sel.name.value)) {
+      seen.add(sel.name.value);
+      const fragment = fragments?.[sel.name.value];
+      if (fragment) {
+        fieldsUnderResponseKey(
+          fragment.selectionSet.selections,
+          responseKey,
+          fragments,
+          found,
+          seen,
+        );
+      }
+    }
+  }
+  return found;
+}
+
+function conflictsBelow(
+  keyNode: FieldNode,
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode> | undefined,
+): boolean {
+  const below: SelectionNode[] = [];
+  for (const field of fieldsUnderResponseKey(selections, keyNode.name.value, fragments)) {
+    if (field.name.value !== keyNode.name.value) {
+      return true;
+    }
+    for (const child of field.selectionSet?.selections ?? []) {
+      below.push(child);
+    }
+  }
+  return (
+    below.length > 0 &&
+    (keyNode.selectionSet?.selections ?? []).some(
+      child => child.kind === Kind.FIELD && conflictsBelow(child, below, fragments),
+    )
+  );
+}
+
+/**
+ * The whole composite `keyNode` under a planner alias when a client alias below its field takes
+ * the name of one of its key fields, or `undefined` when the key can join that field.
+ */
+export function compositeKeyBesideConflict(
+  keyNode: FieldNode,
+  selectionSet: SelectionSetNode,
+  fragments?: Record<string, FragmentDefinitionNode>,
+): FieldNode | undefined {
+  if (!conflictsBelow(keyNode, selectionSet.selections, fragments)) {
+    return undefined;
+  }
+  const used = collectObjectResponseKeys(selectionSet, fragments);
+  used.add(keyNode.name.value);
+  return markPlannerStitchKeyInject({
+    ...keyNode,
+    alias: { kind: Kind.NAME, value: allocateStitchKeyResponseName(keyNode.name.value, used) },
+  });
+}
+
 /**
  * Move `@skip`/`@include` from a field onto an inline fragment wrap so two
  * independently gated occurrences of the same response key can coexist as
  * separate scopes (GraphQL OR). Optional type condition keeps concrete arms
  * valid under abstract parents.
+ *
+ * GraphQL allows each directive once per location, so a second `@include` or
+ * `@skip` goes on a fragment nested inside the first (GraphQL AND).
  */
 export function wrapFieldWithSkipIncludeGates(
   field: FieldNode,
@@ -60,6 +137,17 @@ export function wrapFieldWithSkipIncludeGates(
     return field;
   }
   const nonGates = (field.directives ?? []).filter(d => !isSkipOrIncludeDirective(d));
+  const outer: DirectiveNode[] = [];
+  const nested: DirectiveNode[] = [];
+  const seen = new Set<string>();
+  for (const gate of gates) {
+    const key = skipIncludeGateKey(gate);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    (outer.some(d => d.name.value === gate.name.value) ? nested : outer).push(gate);
+  }
   return {
     kind: Kind.INLINE_FRAGMENT,
     typeCondition: typeConditionName
@@ -68,13 +156,16 @@ export function wrapFieldWithSkipIncludeGates(
           name: { kind: Kind.NAME, value: typeConditionName },
         }
       : undefined,
-    directives: gates,
-    selectionSet: selectionSetOf([
-      {
-        ...field,
-        directives: nonGates.length ? nonGates : undefined,
-      },
-    ]),
+    directives: outer,
+    selectionSet: wrapSelectionsWithGateDirectives(
+      [
+        {
+          ...field,
+          directives: nonGates.length ? nonGates : undefined,
+        },
+      ],
+      nested,
+    ),
   };
 }
 
@@ -238,5 +329,5 @@ export function restampSkipIncludeFromOriginals(
     changed = true;
     return { ...sel, directives: [...(sel.directives ?? []), ...extra] };
   });
-  return changed ? { ...selectionSet, selections } : selectionSet;
+  return changed ? selectionSetOf(selections) : selectionSet;
 }

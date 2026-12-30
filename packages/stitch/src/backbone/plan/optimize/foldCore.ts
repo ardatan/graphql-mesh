@@ -441,7 +441,7 @@ function groupParallelFetches(
     for (const members of independent) {
       next.push(
         members.length > 1
-          ? collapseSameSubschemaEntityFetches(stitchingInfo, members)
+          ? collapseSameSubschemaEntityFetches(stitchingInfo, members, planCtx)
           : members[0]!,
       );
     }
@@ -477,7 +477,7 @@ export function groupCanTrueBatchHttp(group: FoldableEntityNode[]): boolean {
  */
 export function foldEntityNodesByKey(
   root: PlanDraftNode,
-  stitchingInfo: StitchingInfo,
+  planCtx: PlanCtx,
   groupKey: (node: FoldableEntityNode) => string,
   opts: { requireTrueBatchHttp?: boolean } = {},
 ): PlanDraftNode {
@@ -529,7 +529,7 @@ export function foldEntityNodesByKey(
     }
     const expanded = group.flatMap(expandFoldableToEntityFetches);
     const collapsed = withFoldDependencyMeta(
-      collapseSameSubschemaEntityFetches(stitchingInfo, expanded),
+      collapseSameSubschemaEntityFetches(planCtx.stitchingInfo, expanded, planCtx),
       group,
     );
     if (collapsed === group[0] && group.length === 1) {
@@ -773,12 +773,9 @@ function foldSameReadyFetches(
   if (!shared) {
     return root;
   }
-  return foldEntityNodesByKey(
-    root,
-    planCtx.stitchingInfo,
-    node => keys.get(node) ?? `keep:${node.id}`,
-    { requireTrueBatchHttp: true },
-  );
+  return foldEntityNodesByKey(root, planCtx, node => keys.get(node) ?? `keep:${node.id}`, {
+    requireTrueBatchHttp: true,
+  });
 }
 
 /**
@@ -841,11 +838,11 @@ function foldIntoLaterFetch(
       }
       const next = foldEntityNodesByKey(
         root,
-        planCtx.stitchingInfo,
+        planCtx,
         n => (n === early || n === node ? 'join' : `keep:${n.id}`),
         { requireTrueBatchHttp: true },
       );
-      if (next !== root) {
+      if (hasFewerNodes(next, root, nodes.length)) {
         return next;
       }
     }
@@ -1054,12 +1051,28 @@ function mapBatchFetches(
   return node.kind === 'BatchFetch' ? map(node) : node;
 }
 
+/**
+ * Whether folding joined some nodes. A group that has to stay apart, such as one of contextual
+ * fetches, comes back as a new `Parallel` with as many nodes as before.
+ */
+function hasFewerNodes(next: PlanDraftNode, root: PlanDraftNode, count: number): boolean {
+  if (next === root) {
+    return false;
+  }
+  const nodes: ExecutableNode[] = [];
+  collectExecutableNodes(next, nodes, {});
+  return nodes.length < count;
+}
+
 function foldReadyFetches(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   let current = root;
   for (;;) {
     const graph = readNodeGraph(current);
     const joinable = joinableNodes(graph.nodes);
     let next = joinable.length ? foldSameReadyFetches(current, planCtx, graph, joinable) : current;
+    if (!hasFewerNodes(next, current, graph.nodes.length)) {
+      next = current;
+    }
     if (next === current && joinable.length) {
       next = foldIntoLaterFetch(current, planCtx, graph, joinable);
     }
@@ -1087,7 +1100,7 @@ function foldByWave(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   // Pass 1: exact ready-set (never delays independent chains).
   const next = foldEntityNodesByKey(
     root,
-    stitchingInfo,
+    planCtx,
     node => `${depsKey(node)}::${subKey(node.subschema)}`,
   );
 
@@ -1104,7 +1117,7 @@ function foldByWave(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   }
   const waved = foldEntityNodesByKey(
     next,
-    stitchingInfo,
+    planCtx,
     node => `${earliestNodeWave(node, waveById)}::${subKey(node.subschema)}`,
     { requireTrueBatchHttp: true },
   );
@@ -1117,7 +1130,7 @@ function foldByWave(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   // through an outside node (foldGroupWouldCreateDependsOnCycle).
   return foldEntityNodesByKey(
     waved,
-    stitchingInfo,
+    planCtx,
     node => {
       if (nodeEligibleForCrossWaveSubgraphSink(node, planCtx)) {
         return `sinksub:${subKey(node.subschema)}`;

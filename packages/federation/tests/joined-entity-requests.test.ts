@@ -313,6 +313,39 @@ describe('requests for entities of the same subgraph', () => {
     await run(query);
   });
 
+  it.each([true, false])(
+    'returns every field below a repeated field with a condition: %s',
+    async b => {
+      await run(
+        /* GraphQL */ `
+          query ($b: Boolean!) {
+            any {
+              ... on Toy {
+                reviews {
+                  plain {
+                    score
+                  }
+                }
+                reviews {
+                  plain @skip(if: $b) {
+                    reviews {
+                      any {
+                        ... on Toy {
+                          title
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        `,
+        { b },
+      );
+    },
+  );
+
   it.each([
     { a: true, b: true, requests: ['accounts', 'accounts', 'social', 'stock'] },
     { a: true, b: false, requests: ['accounts', 'social'] },
@@ -380,6 +413,48 @@ describe('requests for entities of the same subgraph', () => {
       }
     `;
     expect(await run(query, { on: true })).toEqual(['accounts', 'catalog', 'social', 'stock']);
+  });
+
+  it('leaves out one that a joined request covers', async () => {
+    const query = /* GraphQL */ `
+      query ($on: Boolean!) {
+        any {
+          ... on Toy {
+            reviews {
+              author @include(if: $on) {
+                reviews {
+                  author {
+                    name
+                  }
+                }
+                friend {
+                  home {
+                    city
+                  }
+                }
+              }
+            }
+            reviews {
+              author {
+                home {
+                  city
+                }
+                name
+              }
+            }
+          }
+          ... on Book {
+            reviews {
+              author {
+                nick
+              }
+            }
+          }
+        }
+      }
+    `;
+    expect(await run(query, { on: false })).toEqual(['accounts', 'catalog', 'social']);
+    await run(query, { on: true });
   });
 
   it('lists the same fields of a type once in a joined request', () => {

@@ -3,6 +3,7 @@ import { getNamedType, isObjectType, Kind } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { memoize1 } from '@graphql-tools/utils';
 import { entityFetchRequestSelection } from '../../preparePlanDocuments.js';
+import { sharesFragments } from '../../referencedFragments.js';
 import { runIfKey } from '../../runIf.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import { planFieldNodesByField, type PlanCtx } from '../resolveTo/deps.js';
@@ -363,7 +364,12 @@ type Candidate = {
  */
 export function dropCoveredEntityPaths(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
   const fetches: FetchNode[] = [];
-  if (!collectPlainFetches(root, fetches) || fetches.length < 3) {
+  // Coverage is read from expanded selections, and shared fragments are too large to expand.
+  if (
+    sharesFragments(planCtx.fragments) ||
+    !collectPlainFetches(root, fetches) ||
+    fetches.length < 3
+  ) {
     return root;
   }
   const top: Place = { path: [], parent: undefined, children: undefined, fetches: [], initial: [] };

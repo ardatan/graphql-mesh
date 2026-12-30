@@ -1,7 +1,9 @@
+import { parse, type OperationDefinitionNode } from 'graphql';
 import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import {
+  buildQueryPlan,
   collapseSameSubschemaEntityFetchesForTest,
   expandBatchFetchForTest,
   type PlanDraftNode,
@@ -337,5 +339,55 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
     expect(contextual.id).toBe('item');
     expect(contextual.completesIds).toEqual(['item']);
     expect(contextual.dependsOn).toEqual(['provider']);
+  });
+
+  it('plans two contextual entity types that share a merge field', () => {
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type A {
+          id: ID!
+          value(code: String): String
+        }
+        type B {
+          id: ID!
+          value(code: String): String
+        }
+        union Entity = A | B
+        type Host {
+          currency: String
+          a: A
+          b: B
+        }
+        type Query {
+          host: Host
+          entities(ids: [ID!]!): [Entity]
+        }
+      `,
+    });
+    const merge = {
+      selectionSet: '{ id }',
+      fieldName: 'entities',
+      key: ({ id }: { id: string }) => id,
+      argsFromKeys: (ids: readonly string[]) => ({ ids }),
+      fields: {
+        value: {
+          selectionSet: '{ id }',
+          computed: true,
+          contextArguments: [
+            { context: 'hostContext', name: 'code', type: 'String', selection: '{ currency }' },
+          ],
+        },
+      },
+    };
+    const schema = stitchSchemas({
+      subschemas: [{ schema: subgraph, merge: { A: merge, B: merge } }],
+      contextProviders: { hostContext: ['Host'] },
+    });
+    const document = parse('{ host { a { value } b { value } } }');
+    const { plan } = buildQueryPlan(schema, document.definitions[0] as OperationDefinitionNode, {});
+    const contextual = plan.nodes.flatMap(node =>
+      node.kind === 'Fetch' && node.contextArguments?.length ? [node.entityTypeName] : [],
+    );
+    expect(contextual.sort()).toEqual(['A', 'B']);
   });
 });

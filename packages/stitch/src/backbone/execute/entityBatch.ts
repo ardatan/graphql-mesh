@@ -120,6 +120,10 @@ export function tryExecuteEntitiesBatch(
   if (!(node.document && node.leafOnly === true)) {
     return undefined;
   }
+  // One representation list cannot apply a different remap to each path.
+  if (node.dependencyRemapsByScope) {
+    return undefined;
+  }
 
   const parents = parentsWithPaths.map(pp => pp.parent);
   const parentGatewayPaths = parentsWithPaths.map(pp => pp.gatewayPath);
@@ -135,7 +139,12 @@ export function tryExecuteEntitiesBatch(
   let anyUnsatisfiable = false;
   for (let i = 0; i < parents.length; i++) {
     if (keyFields?.length) {
-      const keyState = classifyParentMergeKeys(parents[i]!, keyFields);
+      const keyState = classifyParentMergeKeys(
+        node.dependencyRemaps
+          ? parentWithStitchKeysAsFields(parents[i]!, node.dependencyRemaps)
+          : parents[i]!,
+        keyFields,
+      );
       // Explicit null-keys (prior node returned null entity): skip silently.
       if (keyState === 'nullKey') {
         parentKeyIndex[i] = -1;
@@ -163,7 +172,7 @@ export function tryExecuteEntitiesBatch(
         }
       }
     }
-    const key = keyFn(parentWithStitchKeysAsFields(parents[i]!));
+    const key = keyFn(parentWithStitchKeysAsFields(parents[i]!, node.dependencyRemaps));
     if (key == null) {
       parentKeyIndex[i] = -1;
       continue;

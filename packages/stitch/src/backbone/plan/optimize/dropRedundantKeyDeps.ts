@@ -8,7 +8,7 @@ import { collectRequiresDeps, contextProviderDependsOn } from './dependsOnCore.j
 import { keySelectionSetsForSubschema, selectionProducesPathSuffix } from './dependsOnHelpers.js';
 import { resolveToArgsDependsOn } from './dependsOnMore.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
-import { collectSelectedFieldNames } from './requires.js';
+import { collectSelectedFieldNames, collectTopLevelFieldNames } from './requires.js';
 
 type EntityFetch = Extract<PlanDraftNode, { kind: 'Fetch' }>;
 
@@ -100,7 +100,7 @@ function selectionSatisfiesKeys(
   if (!selectionSet) {
     return false;
   }
-  const provided = collectSelectedFieldNames(selectionSet);
+  const provided = collectTopLevelFieldNames(selectionSet);
   return keySets.some(fields => fields.every(field => provided.has(field)));
 }
 

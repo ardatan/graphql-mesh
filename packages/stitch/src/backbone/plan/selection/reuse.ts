@@ -44,6 +44,19 @@ function hasArguments(nodes: readonly StitchReuseNode[]): boolean {
   return false;
 }
 
+function hasPlainKeys(nodes: readonly StitchReuseNode[]): boolean {
+  for (const node of nodes) {
+    if (node.kind === 'field') {
+      if (node.key in Object.prototype || (node.children != null && !hasPlainKeys(node.children))) {
+        return false;
+      }
+    } else if (node.kind === 'fragment' && !hasPlainKeys(node.children)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function compileReuseSelection(selectionSet: SelectionSetNode): StitchReuseSelection {
   let leafOnly = true;
   const topKeys: string[] = [];
@@ -66,6 +79,7 @@ export function compileReuseSelection(selectionSet: SelectionSetNode): StitchReu
     topKeys,
     hasArguments: hasArguments(nodes),
     nodes,
+    plainKeys: hasPlainKeys(nodes),
   };
 }
 

@@ -7,10 +7,12 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  print,
   visit,
   type DirectiveNode,
   type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLNamedType,
   type GraphQLObjectType,
   type GraphQLSchema,
@@ -21,16 +23,26 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import { buildEntityListDocument } from './entityListDocument.js';
 import {
   buildBatchedMergeDocument,
   getBatchedMergeEntry,
   inferMergeArgName,
 } from './mergeEntry.js';
+import { assignEntityLists } from './plan/optimize/entityLists.js';
+import { getReusedResponseNames } from './plan/optimize/reusedResponseNames.js';
 import { knownRequestSelection, memoRequestSelection } from './plan/planCaches.js';
-import { getProvidedFieldNames } from './plan/providesAndAvailability.js';
+import { fieldNamesFromProvidesSelectionSet } from './plan/provides.js';
+import { getNestedProvidesSelectionSet } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
 import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { fieldGateKey, flattenSameTypeSelections } from './plan/selection/setBasics.js';
+import {
+  fragmentFilterCache,
+  nextFilteredFragmentName,
+  sharesFragments,
+  withReferencedFragments,
+} from './referencedFragments.js';
 import { asRunIfDnf, isNeverRunIf, runIfKey } from './runIf.js';
 import type { PlanDraftNode, StitchBatchAlias, StitchRunIf, StitchRunIfClause } from './types.js';
 
@@ -252,17 +264,14 @@ function filterInjectedDepField(
 }
 
 /**
- * `@provides` leaf names a subgraph may return under `parent.field` even when
- * the child type does not declare them (external on that subgraph).
+ * What `@provides` lets a subgraph return in the selection set being filtered,
+ * even when the type does not declare it (external on that subgraph). It holds
+ * inside fragments too, so pass it on to them unchanged.
  */
 export interface ProvidedLeafFilter {
-  lookup: (
-    parentTypeName: string,
-    fieldName: string,
-    childTypeName: string,
-  ) => ReadonlySet<string> | undefined;
-  /** Names provided for the selection set currently being filtered. */
-  here?: ReadonlySet<string>;
+  has: (typeName: string, fieldName: string) => boolean;
+  /** The filter for the selection set of `parentTypeName.fieldName`. */
+  below: (parentTypeName: string, fieldName: string) => ProvidedLeafFilter;
 }
 
 function providedLeafFilterFor(
@@ -273,18 +282,117 @@ function providedLeafFilterFor(
   if (!stitchingInfo) {
     return undefined;
   }
-  return {
-    lookup: (parentTypeName, fieldName, childTypeName) => {
-      const names = getProvidedFieldNames(
-        stitchingInfo,
-        parentTypeName,
-        fieldName,
-        subschema,
-        childTypeName,
-        gatewaySchema,
+  const schema = targetSchema(subschema);
+  const known = new Map<string, ProvidedLeafFilter>();
+  const ids = new Map<ProvidedLeafFilter, number>();
+  // Equal filters are one object, and each remembers its answers. The filters
+  // below a recursive interface share most of their parts, so without this the
+  // work doubles with every level of the query.
+  const filterOf = (
+    key: string,
+    has: ProvidedLeafFilter['has'],
+    below: ProvidedLeafFilter['below'],
+  ): ProvidedLeafFilter => {
+    let filter = known.get(key);
+    if (!filter) {
+      filter = { has: memoizeByNames(has), below: memoizeByNames(below) };
+      known.set(key, filter);
+      ids.set(filter, ids.size);
+    }
+    return filter;
+  };
+  const nothing: ProvidedLeafFilter = { has: () => false, below: () => nothing };
+  const listed = (selectionSet: SelectionSetNode | undefined): ProvidedLeafFilter => {
+    if (!selectionSet) {
+      return nothing;
+    }
+    const namesByType = new Map<string, Set<string>>();
+    return filterOf(
+      print(selectionSet),
+      (typeName, fieldName) => {
+        let names = namesByType.get(typeName);
+        if (!names) {
+          names = fieldNamesFromProvidesSelectionSet(selectionSet, typeName, gatewaySchema);
+          namesByType.set(typeName, names);
+        }
+        return names.has(fieldName);
+      },
+      (typeName, fieldName) =>
+        listed(
+          getNestedProvidesSelectionSet(
+            { providedSelectionSet: selectionSet },
+            fieldName,
+            typeName,
+            gatewaySchema,
+          ),
+        ),
+    );
+  };
+  const combine = (
+    operator: '&' | '|',
+    filters: readonly ProvidedLeafFilter[],
+  ): ProvidedLeafFilter => {
+    const parts = [...new Set(filters)];
+    if (parts.length === 1) {
+      return parts[0]!;
+    }
+    return filterOf(
+      operator + parts.map(part => ids.get(part)).join(operator),
+      (typeName, fieldName) =>
+        operator === '&'
+          ? parts.every(part => part.has(typeName, fieldName))
+          : parts.some(part => part.has(typeName, fieldName)),
+      (typeName, fieldName) =>
+        (operator === '&' ? allOf : anyOf)(parts.map(part => part.below(typeName, fieldName))),
+    );
+  };
+  const allOf = (filters: readonly ProvidedLeafFilter[]) =>
+    !filters.length || filters.includes(nothing) ? nothing : combine('&', filters);
+  const anyOf = (filters: readonly ProvidedLeafFilter[]) => {
+    const some = filters.filter(filter => filter !== nothing);
+    return some.length ? combine('|', some) : nothing;
+  };
+  const selected = (inherited: ProvidedLeafFilter): ProvidedLeafFilter => ({
+    has: inherited.has,
+    below: memoizeByNames((parentTypeName, fieldName) => {
+      const parentType = schema.getType(parentTypeName);
+      const parentTypeNames = isInterfaceType(parentType)
+        ? schema.getPossibleTypes(parentType).map(({ name }) => name)
+        : [parentTypeName];
+      // A field on an interface is requested for all of its types at once, and
+      // each of them can provide something else below it. A leaf counts as
+      // provided only when all of them have it.
+      return selected(
+        allOf(
+          parentTypeNames.map(name =>
+            anyOf([
+              listed(
+                stitchingInfo.mergedTypes[name]?.providedSelectionsByField?.get(subschema)?.[
+                  fieldName
+                ],
+              ),
+              inherited.below(name, fieldName),
+            ]),
+          ),
+        ),
       );
-      return names.size ? names : undefined;
-    },
+    }),
+  });
+  return selected(nothing);
+}
+
+function memoizeByNames<T>(
+  getValue: (typeName: string, fieldName: string) => T,
+): (typeName: string, fieldName: string) => T {
+  const values = new Map<string, T>();
+  return (typeName, fieldName) => {
+    const key = `${typeName}.${fieldName}`;
+    let value = values.get(key);
+    if (value === undefined) {
+      value = getValue(typeName, fieldName);
+      values.set(key, value);
+    }
+    return value;
   };
 }
 
@@ -352,6 +460,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           // Keep @include/@skip (etc.) on the union wrapper so expansion does
           // not force subgraph work when the directive would skip the fragment.
@@ -378,6 +487,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           if (filtered.selections.length) {
             next.push({ ...sel, selectionSet: filtered });
@@ -400,6 +510,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           if (filtered.selections.length) {
             next.push({
@@ -432,6 +543,7 @@ export function filterSelectionSetForSubschema(
             schema,
             fragments,
             fieldNodesByField,
+            provided,
           );
           const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
           if (directives.length) {
@@ -464,6 +576,7 @@ export function filterSelectionSetForSubschema(
               schema,
               fragments,
               fieldNodesByField,
+              provided,
             );
             if (filtered.selections.length) {
               next.push({
@@ -485,6 +598,7 @@ export function filterSelectionSetForSubschema(
           schema,
           fragments,
           fieldNodesByField,
+          provided,
         );
         if (filtered.selections.length) {
           const directives = [...(frag.directives ?? []), ...(sel.directives ?? [])];
@@ -523,10 +637,28 @@ export function filterSelectionSetForSubschema(
         continue;
       }
       const field = fields[name];
-      if (!field && !sel.selectionSet && provided?.here?.has(name)) {
-        // Federation @provides: this subgraph returns the (external) leaf here.
-        pushField(sel);
-        continue;
+      if (!field && !sel.selectionSet && provided) {
+        if (!isInterfaceType(type)) {
+          if (provided.has(typeName, name)) {
+            // Federation @provides: this subgraph returns the (external) leaf here.
+            pushField(sel);
+            continue;
+          }
+        } else {
+          // The interface does not declare the leaf, and it can be provided on
+          // some of its types only, so ask for it on each of those.
+          const owners = schema.getPossibleTypes(type).filter(t => provided.has(t.name, name));
+          for (const owner of owners) {
+            next.push({
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: {
+                kind: Kind.NAMED_TYPE,
+                name: { kind: Kind.NAME, value: owner.name },
+              },
+              selectionSet: { kind: Kind.SELECTION_SET, selections: [sel] },
+            });
+          }
+        }
       }
       if (!field) {
         // Field absent on this subgraph - still pull key deps (authorId for
@@ -614,9 +746,7 @@ export function filterSelectionSetForSubschema(
           schema,
           fragments,
           fieldNodesByField,
-          provided
-            ? { lookup: provided.lookup, here: provided.lookup(typeName, name, childTypeName) }
-            : undefined,
+          provided?.below(typeName, name),
         ),
       });
       continue;
@@ -640,7 +770,7 @@ export function filterSelectionSetForSubschema(
         schema,
         fragments,
         fieldNodesByField,
-        provided && on === typeName ? provided : undefined,
+        provided,
       );
       if (!filtered.selections.length) {
         continue;
@@ -679,13 +809,49 @@ export function filterSelectionSetForSubschema(
       if (!schema.getType(on)) {
         continue;
       }
+      // Only a fragment graph that would grow too large when expanded stays shared.
+      if (on === typeName && sharesFragments(fragments)) {
+        const fragmentMemo = fragmentFilterCache(fragments, schema, provided);
+        const memoKey = `${sel.name.value}\0${typeName}`;
+        let filteredName = fragmentMemo.get(memoKey);
+        if (filteredName === undefined) {
+          filteredName = nextFilteredFragmentName(fragments);
+          fragmentMemo.set(memoKey, filteredName);
+          const filtered = filterSelectionSetForSubschema(
+            frag.selectionSet,
+            on,
+            schema,
+            fragments,
+            fieldNodesByField,
+            provided,
+          );
+          if (!filtered.selections.length) {
+            fragmentMemo.set(memoKey, null);
+            continue;
+          }
+          (fragments as Record<string, FragmentDefinitionNode>)[filteredName] = {
+            kind: Kind.FRAGMENT_DEFINITION,
+            name: { kind: Kind.NAME, value: filteredName },
+            typeCondition: {
+              kind: Kind.NAMED_TYPE,
+              name: { kind: Kind.NAME, value: on },
+            },
+            directives: frag.directives,
+            selectionSet: filtered,
+          };
+        }
+        if (filteredName != null) {
+          next.push({ ...sel, name: { kind: Kind.NAME, value: filteredName } });
+        }
+        continue;
+      }
       const filtered = filterSelectionSetForSubschema(
         frag.selectionSet,
         on,
         schema,
         fragments,
         fieldNodesByField,
-        provided && on === typeName ? provided : undefined,
+        provided,
       );
       if (!filtered.selections.length) {
         continue;
@@ -939,6 +1105,7 @@ export interface PreparePlanDocumentsOptions {
   /** Keeps `@provides` external leaves under providing fields (Review.author). */
   stitchingInfo?: StitchingInfo;
   gatewaySchema?: GraphQLSchema;
+  reusedResponseNames: () => ReadonlySet<string>;
   /** Reuses request selections that earlier stages built. */
   planCtx?: PlanCtx;
 }
@@ -950,6 +1117,7 @@ function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
     fieldNodesByField: planFieldNodesByField(planCtx),
     stitchingInfo: planCtx.stitchingInfo,
     gatewaySchema: planCtx.schema,
+    reusedResponseNames: () => getReusedResponseNames(planCtx),
   };
 }
 
@@ -1056,7 +1224,7 @@ function preparePlanDocumentsWithOptions(
   root: PlanDraftNode,
   options: PreparePlanDocumentsOptions,
 ): PlanDraftNode {
-  const { operation } = options;
+  const { operation, fragments, stitchingInfo } = options;
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
@@ -1106,8 +1274,12 @@ function preparePlanDocumentsWithOptions(
             );
       return {
         ...root,
-        document: prepared.document,
-        variableNames: prepared.variableNames,
+        ...withReferencedFragments(
+          prepared.document,
+          prepared.variableNames,
+          fragments,
+          operation.variableDefinitions,
+        ),
         continue: preparedContinue,
       };
     }
@@ -1150,8 +1322,14 @@ function preparePlanDocumentsWithOptions(
         : null;
     return {
       ...root,
-      document: built?.document,
-      variableNames: built?.clientVariableNames,
+      ...(built
+        ? withReferencedFragments(
+            built.document,
+            built.clientVariableNames,
+            fragments,
+            operation.variableDefinitions,
+          )
+        : { document: undefined, variableNames: undefined }),
       mergeVariableName: built?.mergeVariableName,
       continue: preparedContinue,
     };
@@ -1187,6 +1365,41 @@ function preparePlanDocumentsWithOptions(
           e.fieldName === first.fieldName &&
           inferMergeArgName(e.argsFromKeys) === argName,
       );
+    const shared = sharesFragments(fragments) ? fragments : undefined;
+    const listOf = canBatchDoc
+      ? assignEntityLists(
+          schema,
+          stitchingInfo,
+          root.subschema,
+          filteredAliases,
+          options.reusedResponseNames(),
+          shared,
+        )
+      : undefined;
+    if (listOf != null) {
+      const joined = buildEntityListDocument(
+        schema,
+        first!,
+        filteredAliases,
+        listOf,
+        operation,
+        shared,
+      );
+      if (joined != null) {
+        const attached = withReferencedFragments(
+          joined.document,
+          joined.variableNames,
+          fragments,
+          operation.variableDefinitions,
+        );
+        return {
+          ...root,
+          ...joined,
+          document: attached.document,
+          variableNames: attached.variableNames ?? joined.variableNames,
+        };
+      }
+    }
     // Aliases with their own condition carry it in the document, so one request also serves the
     // others when it is off.
     const gated =
@@ -1205,6 +1418,7 @@ function preparePlanDocumentsWithOptions(
           })),
           operation.name,
           operation,
+          shared,
         )
       : null;
     const mergeVar = built?.mergeVariableName ?? (canBatchDoc ? argName! : undefined);
@@ -1217,8 +1431,14 @@ function preparePlanDocumentsWithOptions(
       ...root,
       aliases,
       ...(built && documentHasRunIf ? { documentHasRunIf } : {}),
-      document: built?.document,
-      variableNames: built?.clientVariableNames,
+      ...(built
+        ? withReferencedFragments(
+            built.document,
+            built.clientVariableNames,
+            fragments,
+            operation.variableDefinitions,
+          )
+        : { document: undefined, variableNames: undefined }),
       mergeVariableName: built?.mergeVariableName,
     };
   }
