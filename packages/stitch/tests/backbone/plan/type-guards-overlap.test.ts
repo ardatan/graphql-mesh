@@ -201,6 +201,46 @@ describe('coverage of selections that are planned in more than one step', () => 
     expect(printed(completeSelections(selectionsOf(planned), wanted, 'Item', ctx))).toBe(completed);
   });
 
+  it('keeps the narrower type of the fields it adds to a field that returns a broader type', () => {
+    const narrow = buildSchema(/* GraphQL */ `
+      interface Named {
+        part: SpecialPart
+      }
+      interface Priced {
+        part: Part
+      }
+      type Kit implements Named & Priced {
+        part: SpecialPart
+      }
+      interface Part {
+        size: Int
+      }
+      type SpecialPart implements Part {
+        id: ID
+        size: Int
+      }
+      type Query {
+        kit: Kit
+      }
+    `);
+    const complete = (planned: string, wanted: string) =>
+      printed(
+        completeSelections(selectionsOf(planned), selectionsOf(wanted), 'Kit', {
+          schema: narrow,
+          fragments: {},
+        }),
+      );
+    const completed = complete(
+      '... on Named { ... on Priced { part { size } } }',
+      '... on Named { part { id size } }',
+    );
+    expect(completed).toBe(
+      '... on Named { ... on Priced { part { size ... on SpecialPart { id } } } }',
+    );
+    expect(validate(narrow, parse(`{ kit { ${completed} } }`))).toEqual([]);
+    expect(complete('part { id }', '... on Priced { part { id size } }')).toBe('part { id size }');
+  });
+
   it('does not add what only some of the objects select', () => {
     const wanted = selectionsOf('... on Named { ... on Priced { part { id size } } }');
     const complete = (planned: string, typeName: string) =>

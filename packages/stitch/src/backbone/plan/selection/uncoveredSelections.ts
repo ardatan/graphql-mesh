@@ -8,6 +8,7 @@ import type {
   SelectionNode,
 } from 'graphql';
 import { sharesFragments } from '../../referencedFragments.js';
+import { enclosingTypeConditionsIntersect } from '../typeGuards.js';
 import { fieldNodeKey } from './fieldNodeKey.js';
 import { selectionSetOf } from './setBasics.js';
 import { skipIncludeGateKey } from './skipIncludeStamp.js';
@@ -280,9 +281,12 @@ export function completeSelections(
         return sel;
       }
       completedKeys.add(key);
+      const childType = childTypeName({ field: sel, typeName: parentTypeName }, ctx.schema);
       const missing = uncoveredSelections(
         (candidatesByKey.get(key) ?? []).flatMap(w =>
-          selectedOnEvery(w, typeConditions, ctx.schema) ? underGates(w) : [],
+          selectedOnEvery(w, typeConditions, ctx.schema)
+            ? underChildType(w, childType, ctx.schema)
+            : [],
         ),
         [
           ...sel.selectionSet.selections,
@@ -290,7 +294,7 @@ export function completeSelections(
             o.field === sel ? [] : (o.field.selectionSet?.selections ?? []),
           ),
         ],
-        childTypeName({ field: sel, typeName: parentTypeName }, ctx.schema),
+        childType,
         ctx,
       );
       if (!missing.length) {
@@ -305,6 +309,32 @@ export function completeSelections(
     return changed ? next : selections;
   };
   return complete(planned, typeName, typeName == null ? [] : [typeName]);
+}
+
+/**
+ * Sub-selections of a field, kept under the type that field returns when the field
+ * they are added to returns a broader type: `id` of `Named.part: SpecialPart` goes
+ * into `Priced.part: Part` as `... on SpecialPart { id }`.
+ */
+function underChildType(
+  wanted: ScopedField,
+  childType: string | undefined,
+  schema: GraphQLSchema,
+): readonly SelectionNode[] {
+  const selections = underGates(wanted);
+  const own = childTypeName(wanted, schema);
+  if (own == null || childType == null || typeSatisfies(schema, childType, own)) {
+    return selections;
+  }
+  return enclosingTypeConditionsIntersect(schema, [childType, own])
+    ? [
+        {
+          kind: Kind.INLINE_FRAGMENT,
+          typeCondition: { kind: Kind.NAMED_TYPE, name: { kind: Kind.NAME, value: own } },
+          selectionSet: selectionSetOf(selections),
+        },
+      ]
+    : [];
 }
 
 /** Sub-selections of a field, under every gate that applies to the field itself. */
