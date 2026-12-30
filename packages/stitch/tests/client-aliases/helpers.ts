@@ -1,5 +1,7 @@
 import { Kind, parse, type GraphQLSchema, type OperationDefinitionNode } from 'graphql';
-import { buildQueryPlan } from '../../src/backbone/index.js';
+import { buildQueryPlan, getBackboneExecutorBySchema } from '../../src/backbone/index.js';
+import { setStitchPublishResult } from '../../src/backbone/pubsub/publish/plan.js';
+import type { stitchSchemas } from '../../src/stitchSchemas.js';
 
 export const idHintTypeDefs = /* GraphQL */ `
   extend type Item {
@@ -45,4 +47,20 @@ export function expectIsolatedId(schema: GraphQLSchema, query: string): void {
   );
   const plan = buildQueryPlan(schema, operation!, fragments);
   expect(plan.clientResponseKeys?.get('__stitch_alias_id')).toBe('id');
+}
+
+export async function publishRaw(
+  schema: ReturnType<typeof stitchSchemas>,
+  query: string,
+): Promise<{ result: unknown; raw: Record<string, unknown> | undefined }> {
+  let raw: Record<string, unknown> | undefined;
+  const context = {};
+  setStitchPublishResult(context, args => {
+    raw = args.rawData;
+  });
+  const result = await getBackboneExecutorBySchema(schema)({
+    document: parse(query),
+    context,
+  });
+  return { result, raw };
 }

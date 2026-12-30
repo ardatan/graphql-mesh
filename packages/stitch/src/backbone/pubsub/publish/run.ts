@@ -13,6 +13,7 @@ import {
   type GraphQLNamedType,
   type GraphQLOutputType,
   type GraphQLSchema,
+  type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
@@ -92,21 +93,30 @@ function fragmentConditionApplies(
   );
 }
 
-/** Later selections of the same response name add their child fields. */
-function mergeFieldSelection(existing: FieldNode, next: FieldNode): FieldNode {
+type CollectedField = {
+  node: FieldNode;
+  children: SelectionNode[] | null;
+};
+
+/** Later selections of the same response name append child fields to one array. */
+function collectFieldSelection(
+  existing: CollectedField | undefined,
+  next: FieldNode,
+): CollectedField {
+  if (existing == null) {
+    return { node: next, children: null };
+  }
   if (next.selectionSet == null) {
     return existing;
   }
-  if (existing.selectionSet == null) {
-    return next;
+  if (existing.node.selectionSet == null && existing.children == null) {
+    return { node: next, children: null };
   }
-  return {
-    ...existing,
-    selectionSet: {
-      kind: Kind.SELECTION_SET,
-      selections: [...existing.selectionSet.selections, ...next.selectionSet.selections],
-    },
-  };
+  if (existing.children == null) {
+    existing.children = [...(existing.node.selectionSet?.selections ?? [])];
+  }
+  existing.children.push(...next.selectionSet.selections);
+  return existing;
 }
 
 function selectionFields(
@@ -120,16 +130,13 @@ function selectionFields(
   if (!isCompositeType(named) || selectionSet == null) {
     return fields;
   }
+  const collected = new Map<string, CollectedField>();
   const visited = new Set<string>();
   const walk = (current: SelectionSetNode): void => {
     for (const selection of current.selections) {
       if (selection.kind === Kind.FIELD) {
         const responseKey = selection.alias?.value ?? selection.name.value;
-        const existing = fields.get(responseKey);
-        fields.set(
-          responseKey,
-          existing == null ? selection : mergeFieldSelection(existing, selection),
-        );
+        collected.set(responseKey, collectFieldSelection(collected.get(responseKey), selection));
       } else if (selection.kind === Kind.INLINE_FRAGMENT) {
         if (fragmentConditionApplies(schema, named, selection.typeCondition?.name.value)) {
           walk(selection.selectionSet);
@@ -141,13 +148,29 @@ function selectionFields(
         }
         visited.add(name);
         const fragment = fragments[name];
-        if (fragment != null) {
+        if (
+          fragment != null &&
+          fragmentConditionApplies(schema, named, fragment.typeCondition.name.value)
+        ) {
           walk(fragment.selectionSet);
         }
       }
     }
   };
   walk(selectionSet);
+  for (const [responseKey, entry] of collected) {
+    if (entry.children == null) {
+      fields.set(responseKey, entry.node);
+      continue;
+    }
+    fields.set(responseKey, {
+      ...entry.node,
+      selectionSet: {
+        kind: Kind.SELECTION_SET,
+        selections: entry.children,
+      },
+    });
+  }
   return fields;
 }
 
