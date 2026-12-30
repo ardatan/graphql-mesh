@@ -9538,6 +9538,66 @@ describe('backbone plan quality', () => {
       expect(plan.passthrough).toBeUndefined();
     });
 
+    it('does not forward a gateway field that a literal directive removes', async () => {
+      const remote = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            part: Part
+          }
+          type Part {
+            name: String
+            box: Box
+          }
+          type Box {
+            size: Int
+          }
+        `,
+        resolvers: { Query: { part: () => ({ name: 'Bolt', box: { size: 1 } }) } },
+      });
+      const documents: string[] = [];
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: remote,
+            executor: async req => {
+              documents.push(print(req.document).replace(/\s+/g, ' '));
+              return createDefaultExecutor(remote)(req);
+            },
+          },
+        ],
+        typeDefs: /* GraphQL */ `
+          extend type Part {
+            bare: String
+          }
+          extend type Box {
+            bare: String
+          }
+        `,
+        resolvers: { Part: { bare: () => 'part' }, Box: { bare: () => 'box' } },
+      });
+      const run = (source: string) =>
+        exec(getBackboneExecutorBySchema(schema), { document: parse(source), context: {} });
+
+      expect(await run(`{ part { name bare @include(if: false) } }`)).toEqual({
+        data: { part: { name: 'Bolt' } },
+      });
+      expect(
+        await run(`{ part { name box { size ...B @skip(if: true) } } } fragment B on Box { bare }`),
+      ).toEqual({
+        data: { part: { name: 'Bolt', box: { size: 1 } } },
+      });
+      expect(documents).toEqual(['{ part { name } }', '{ part { name box { __typename size } } }']);
+
+      const withoutGatewayFields = parse(`{ part { name box { size } } }`);
+      const plan = buildQueryPlan(
+        schema,
+        withoutGatewayFields.definitions[0] as any,
+        {},
+        undefined,
+      );
+      expect(plan.passthrough).toBeDefined();
+    });
+
     it('does not stamp passthrough for mutations or non-null projection fields', () => {
       const remote = makeExecutableSchema({
         typeDefs: /* GraphQL */ `

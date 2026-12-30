@@ -2,6 +2,7 @@ import { GraphQLError, parse, print } from 'graphql';
 import type { ExecutionResult } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
+import { getBackboneExecutorBySchema } from '@graphql-tools/stitch';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 import { assertAsyncIterable } from './helpers';
 
@@ -852,5 +853,113 @@ describe('Shared Root Fields', () => {
     expect(({} as any).call).toBeUndefined();
     expect(Object.prototype).not.toHaveProperty('call');
     expect(typeof Function.prototype.call).toBe('function');
+  });
+
+  it('loads objects that have only gateway fields selected', async () => {
+    const products = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Query {
+            product: Product
+            missing: Product
+            stats: Stats
+          }
+          type Product @key(fields: "id") {
+            id: ID!
+          }
+          type Stats {
+            views: Int
+          }
+        `),
+        resolvers: {
+          Query: { product: () => ({ id: '1' }), missing: () => null, stats: () => ({ views: 1 }) },
+        },
+      },
+    ]);
+    const reviews = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          type Product @key(fields: "id") {
+            id: ID!
+            rating: Rating
+          }
+          type Rating {
+            score: Int
+          }
+        `),
+        resolvers: {
+          Product: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, rating: { score: 5 } }),
+          },
+        },
+      },
+    ]);
+    const requests: string[] = [];
+    const schema = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: { products, reviews },
+      onSubgraphExecute(subgraph, request) {
+        requests.push(`${subgraph}: ${print(request.document).replace(/\s+/g, ' ').trim()}`);
+      },
+      onStitchingOptions(opts) {
+        opts.typeDefs = [
+          opts.typeDefs!,
+          parse(/* GraphQL */ `
+            extend type Product {
+              label: String
+            }
+            extend type Stats {
+              label: String
+            }
+            extend type Rating {
+              label: String
+            }
+          `),
+        ];
+        opts.resolvers = {
+          Product: { label: () => 'product' },
+          Stats: { label: () => 'stats' },
+          Rating: { label: () => 'rating' },
+        };
+      },
+    });
+    const document = parse(/* GraphQL */ `
+      {
+        product {
+          label
+        }
+        missing {
+          label
+        }
+        stats {
+          label
+        }
+      }
+    `);
+    const data = { product: { label: 'product' }, missing: null, stats: { label: 'stats' } };
+    const merged = [
+      'products: { product { __typename } missing { __typename } stats { __typename } }',
+    ];
+
+    expect(await normalizedExecutor({ schema, document })).toEqual({ data });
+    expect(requests.splice(0)).toEqual(merged);
+    expect(await getBackboneExecutorBySchema(schema)({ document })).toEqual({ data });
+    expect(requests.splice(0)).toEqual(merged);
+
+    const nested = parse(/* GraphQL */ `
+      {
+        product {
+          rating {
+            label
+          }
+        }
+      }
+    `);
+    const nestedData = { product: { rating: { label: 'rating' } } };
+    expect(await normalizedExecutor({ schema, document: nested })).toEqual({ data: nestedData });
+    expect(await getBackboneExecutorBySchema(schema)({ document: nested })).toEqual({
+      data: nestedData,
+    });
+    expect(requests).toHaveLength(4);
+    expect(requests[1]).toContain('rating { __typename }');
   });
 });
