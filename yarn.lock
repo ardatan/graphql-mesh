@@ -5697,7 +5697,7 @@ __metadata:
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     dockerode: "npm:^5.0.1"
-    glob: "npm:^15.0.17"
+    glob: "npm:^15.0.18"
     graphql: "npm:^17.1.0"
     tsx: "npm:^4.23.16"
   languageName: unknown
@@ -29048,13 +29048,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"glob@npm:^15.0.17":
-  version: 15.0.17
-  resolution: "glob@npm:15.0.17"
+"glob@npm:^15.0.18":
+  version: 15.0.18
+  resolution: "glob@npm:15.0.18"
   dependencies:
-    minimatch: "npm:^11.0.28"
-    path-scurry: "npm:^4.1.6"
-  checksum: 10c0/52b5b4fee72f08d2b2c5cad6974bf8d7886fe8ad847f104767f133eda590832ba6bf9ed0eb0176e1802619629253c1cf3ae161819d80f538c1477cdec8223208
+    minimatch: "npm:^11.0.29"
+    path-scurry: "npm:^4.1.8"
+  checksum: 10c0/6ccc7d77a46393ede4c60a6e110c59e8a9ccef2a820bc9848b5f63ebf4e5dba729a425b45e620cf283e48ddb433e89d8a21b5826fea52648c05c411637273661
   languageName: node
   linkType: hard
 
@@ -37410,7 +37410,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"path-scurry@npm:^4.1.6":
+"path-scurry@npm:^4.1.8":
   version: 4.1.8
   resolution: "path-scurry@npm:4.1.8"
   checksum: 10c0/58e32b961de73e458a6800828a868f3378c39908e2c697e92c5580b9d55c44b62946e838ba10e48b0aeab2f413ca43cadd5a4f70c7ac9489dc8bf2b7e72a9493
