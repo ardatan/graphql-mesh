@@ -1,7 +1,7 @@
 import type { GraphQLFieldResolver } from 'graphql';
 import {
   delegateToSchema,
-  getStoredResponseKey,
+  getStoredResponseKey as getStoredResponseKeyImport,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
   isExternalObject as isExternalObjectImport,
@@ -12,6 +12,7 @@ import {
 import { getRootTypeMap } from '@graphql-tools/utils';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getStoredResponseKey = getStoredResponseKeyImport;
 const getSubschema = getSubschemaImport;
 const getUnpathedErrors = getUnpathedErrorsImport;
 const isExternalObject = isExternalObjectImport;

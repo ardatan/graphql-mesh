@@ -17,7 +17,10 @@ import {
   relocatedError as relocatedErrorImport,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { getDelegatedClientKeys, storedKeyOf } from './clientKeys/delegatedClientKeys.js';
+import {
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  storedKeyOf as storedKeyOfImport,
+} from './clientKeys/delegatedClientKeys.js';
 import { getCoercedVariableValues, getVariableValues } from './getCoercedVariableValues.js';
 import { setOwnProp } from './isPrototypePollutingKey.js';
 import { leftOverByDelegationPlan, PLAN_LEFT_OVER } from './leftOver.js';
@@ -29,6 +32,8 @@ import {
 } from './symbols.js';
 import { type ExternalObject, type MergedTypeInfo, type SubschemaConfig } from './types.js';
 
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const storedKeyOf = storedKeyOfImport;
 const collectFields = collectFieldsImport;
 const memoize1 = memoize1Import;
 const mergeDeep = mergeDeepImport;

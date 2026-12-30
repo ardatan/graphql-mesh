@@ -2,7 +2,7 @@ import {
   FIELD_SUBSCHEMA_MAP_SYMBOL as FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
   UNPATHED_ERRORS_SYMBOL as UNPATHED_ERRORS_SYMBOL_IMPORT,
-  withClientErrorPaths,
+  withClientErrorPaths as withClientErrorPathsImport,
   type ClientResponseKeys,
 } from '@graphql-tools/delegate';
 import {
@@ -14,6 +14,7 @@ const FIELD_SUBSCHEMA_MAP_SYMBOL = FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT;
 const OBJECT_SUBSCHEMA_SYMBOL = OBJECT_SUBSCHEMA_SYMBOL_IMPORT;
 const UNPATHED_ERRORS_SYMBOL = UNPATHED_ERRORS_SYMBOL_IMPORT;
 const copyPlanResolvedFields = copyPlanResolvedFieldsImport;
+const withClientErrorPaths = withClientErrorPathsImport;
 const hasOwn = Object.prototype.hasOwnProperty;
 
 /** Own-property probe; avoids `in` prototype walks on hot projection objects. */

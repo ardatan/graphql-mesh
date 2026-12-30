@@ -19,13 +19,13 @@ import {
   type GraphQLTypeResolver,
 } from 'graphql';
 import {
-  canReadByFieldName,
+  canReadByFieldName as canReadByFieldNameImport,
   defaultMergedResolver as classicDefaultMergedResolverImport,
   getReceiver as getReceiverImport,
-  getStoredResponseKey,
+  getStoredResponseKey as getStoredResponseKeyImport,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
-  isDelegatedOperation,
+  isDelegatedOperation as isDelegatedOperationImport,
   isExternalObject as isExternalObjectImport,
   isSubschemaConfig,
   resolveExternalValue as resolveExternalValueImport,
@@ -65,7 +65,10 @@ import {
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
 const classicDefaultMergedResolver = classicDefaultMergedResolverImport;
+const canReadByFieldName = canReadByFieldNameImport;
 const getReceiver = getReceiverImport;
+const getStoredResponseKey = getStoredResponseKeyImport;
+const isDelegatedOperation = isDelegatedOperationImport;
 const getSubschema = getSubschemaImport;
 const getUnpathedErrors = getUnpathedErrorsImport;
 const isExternalObject = isExternalObjectImport;

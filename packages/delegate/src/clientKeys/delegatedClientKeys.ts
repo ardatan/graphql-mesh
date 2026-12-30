@@ -9,14 +9,19 @@ import {
   type SelectionNode,
 } from 'graphql';
 import type { StitchingInfo } from '../types.js';
-import { withClientErrorPaths } from './clientResponseKeys.js';
+import { withClientErrorPaths as withClientErrorPathsImport } from './clientResponseKeys.js';
 import {
-  fieldSignature,
+  fieldSignature as fieldSignatureImport,
   findClientKeyClashes,
   isolateClientKeys,
-  responseKeyOf,
+  responseKeyOf as responseKeyOfImport,
   type ClientKeyClashes,
 } from './isolateClientKeys.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const withClientErrorPaths = withClientErrorPathsImport;
+const fieldSignature = fieldSignatureImport;
+const responseKeyOf = responseKeyOfImport;
 
 /** The parts of the resolve info that decide how an operation is executed. */
 type OperationInfo = Pick<GraphQLResolveInfo, 'operation' | 'fragments'>;

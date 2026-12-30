@@ -14,10 +14,10 @@ import {
 } from 'graphql';
 import { createDeferredPromise, handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
-  canReadByFieldName,
-  getDelegatedClientKeys,
-  getStoredResponseKey,
-  storedKeyOf,
+  canReadByFieldName as canReadByFieldNameImport,
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  getStoredResponseKey as getStoredResponseKeyImport,
+  storedKeyOf as storedKeyOfImport,
 } from './clientKeys/delegatedClientKeys.js';
 import { getCoercedVariableValues } from './getCoercedVariableValues.js';
 import { handleOverrideByDelegation } from './handleOverrideByDelegation.js';
@@ -55,6 +55,10 @@ import {
 } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const canReadByFieldName = canReadByFieldNameImport;
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const getStoredResponseKey = getStoredResponseKeyImport;
+const storedKeyOf = storedKeyOfImport;
 const getReceiver = getReceiverImport;
 const annotateExternalObject = annotateExternalObjectImport;
 const getActualFieldNodes = getActualFieldNodesImport;

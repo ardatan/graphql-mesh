@@ -1,13 +1,17 @@
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { checkResultAndHandleErrors } from './checkResultAndHandleErrors.js';
 import {
-  getDelegatedClientKeys,
-  isolateDelegatedDocument,
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  isolateDelegatedDocument as isolateDelegatedDocumentImport,
 } from './clientKeys/delegatedClientKeys.js';
 import { finalizeGatewayRequest } from './finalizeGatewayRequest.js';
 import { prepareDeferredSelections } from './prepareDeferredSelections.js';
 import { prepareGatewayDocument } from './prepareGatewayDocument.js';
 import { type DelegationContext, type Transform } from './types.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const isolateDelegatedDocument = isolateDelegatedDocumentImport;
 
 interface Transformation<TContext> {
   transform: Transform<any, TContext>;

@@ -2,10 +2,10 @@ import { GraphQLError, responsePathAsArray, type GraphQLResolveInfo } from 'grap
 import { isDangerousObjectKey, type ExecutionResult } from '@graphql-tools/utils';
 import { createDeferredPromise, fakePromise } from '@whatwg-node/promise-helpers';
 import {
-  getDelegatedClientKeys,
-  getStoredResponseKey,
-  toClientError,
-  toStoredPath,
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  getStoredResponseKey as getStoredResponseKeyImport,
+  toClientError as toClientErrorImport,
+  toStoredPath as toStoredPathImport,
 } from './clientKeys/delegatedClientKeys.js';
 import type { ClientKeyClashes } from './clientKeys/isolateClientKeys.js';
 import { setOwnProp } from './isPrototypePollutingKey.js';
@@ -17,6 +17,10 @@ import { RECEIVER_SYMBOL as RECEIVER_SYMBOL_IMPORT } from './symbols.js';
 import { type DelegationContext } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const getStoredResponseKey = getStoredResponseKeyImport;
+const toClientError = toClientErrorImport;
+const toStoredPath = toStoredPathImport;
 const annotateExternalObject = annotateExternalObjectImport;
 const isExternalObject = isExternalObjectImport;
 const RECEIVER_SYMBOL = RECEIVER_SYMBOL_IMPORT;
