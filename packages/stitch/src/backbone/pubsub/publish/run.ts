@@ -52,10 +52,14 @@ function cloneOpaque(value: unknown, seen: WeakMap<object, unknown>): unknown {
   if (Array.isArray(value)) {
     const out: unknown[] = new Array(value.length);
     seen.set(value, out);
-    for (let i = 0; i < value.length; i++) {
-      out[i] = cloneOpaque(value[i], seen);
+    try {
+      for (let i = 0; i < value.length; i++) {
+        out[i] = cloneOpaque(value[i], seen);
+      }
+      return out;
+    } finally {
+      seen.delete(value);
     }
-    return out;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto != null && proto !== Object.prototype) {
@@ -64,15 +68,19 @@ function cloneOpaque(value: unknown, seen: WeakMap<object, unknown>): unknown {
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = Object.create(null);
   seen.set(value, out);
-  for (const key of Object.keys(record)) {
-    Object.defineProperty(out, key, {
-      value: cloneOpaque(record[key], seen),
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
+  try {
+    for (const key of Object.keys(record)) {
+      Object.defineProperty(out, key, {
+        value: cloneOpaque(record[key], seen),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
   }
-  return out;
 }
 
 /** True when a fragment condition can apply to this object type. */
@@ -178,7 +186,7 @@ function selectionFields(
  * Plain copy of the raw result, with the response names the client used.
  * Keys inside a scalar are left as they are: they are not response names.
  */
-function clonePlainPublishData(
+export function clonePlainPublishData(
   value: unknown,
   type: GraphQLOutputType,
   selectionSet: SelectionSetNode | undefined,
@@ -205,23 +213,28 @@ function clonePlainPublishData(
     }
     const out: unknown[] = new Array(value.length);
     seen.set(value, out);
-    for (let i = 0; i < value.length; i++) {
-      out[i] = clonePlainPublishData(
-        value[i],
-        nullable.ofType,
-        selectionSet,
-        schema,
-        fragments,
-        clientResponseKeys,
-        seen,
-      );
+    try {
+      for (let i = 0; i < value.length; i++) {
+        out[i] = clonePlainPublishData(
+          value[i],
+          nullable.ofType,
+          selectionSet,
+          schema,
+          fragments,
+          clientResponseKeys,
+          seen,
+        );
+      }
+      return out;
+    } finally {
+      seen.delete(value);
     }
-    return out;
   }
   const named = getNamedType(type);
   if (!isCompositeType(named)) {
     return cloneOpaque(value, seen);
   }
+  // A finished copy is not reused: the next selection may need different names.
   const cached = seen.get(value);
   if (cached !== undefined) {
     return cached;
@@ -274,18 +287,25 @@ function clonePlainPublishData(
       seen,
     );
   };
-  for (const key of Object.keys(record)) {
-    if (clientResponseKeys?.has(key)) {
-      renamed.push(key);
-    } else {
-      write(key, child(key));
+  try {
+    for (const key of Object.keys(record)) {
+      if (clientResponseKeys?.has(key)) {
+        // A shared record can carry an alias that belongs to another selection.
+        if (fields.has(key)) {
+          renamed.push(key);
+        }
+      } else {
+        write(key, child(key));
+      }
     }
+    // After the plain keys: a client field wins over the key Stitching added.
+    for (const key of renamed) {
+      write(clientResponseKeys!.get(key)!, child(key));
+    }
+    return out;
+  } finally {
+    seen.delete(value);
   }
-  // After the plain keys: a client field wins over the key Stitching added.
-  for (const key of renamed) {
-    write(clientResponseKeys!.get(key)!, child(key));
-  }
-  return out;
 }
 
 function filterInjectAliasErrors(

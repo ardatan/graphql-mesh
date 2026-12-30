@@ -1,4 +1,6 @@
+import { buildSchema, Kind, parse, type OperationDefinitionNode } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { clonePlainPublishData } from '../../src/backbone/pubsub/publish/run.js';
 import { stitchSchemas } from '../../src/stitchSchemas.js';
 import {
   detailIdHintResolvers,
@@ -153,5 +155,96 @@ describe('published mutation data keeps client response names', () => {
       touch: { left: { id: 'Left' }, right: { id: 'Right' } },
     });
     expect(JSON.stringify(raw)).not.toContain('__stitch_alias_id');
+  });
+});
+
+const publishCopySchema = buildSchema(/* GraphQL */ `
+  type Detail {
+    id: ID
+    title: String
+  }
+  type Owner {
+    name: String
+    detail: Detail
+  }
+  type Side {
+    detail: Detail
+  }
+  type Item {
+    left: Owner
+    right: Owner
+    leftSide: Side
+    rightSide: Side
+  }
+  type Query {
+    item: Item
+  }
+  type Mutation {
+    touch: Item
+  }
+`);
+
+function copyPublished(query: string, data: unknown): unknown {
+  const operation = parse(query).definitions.find(
+    (definition): definition is OperationDefinitionNode =>
+      definition.kind === Kind.OPERATION_DEFINITION,
+  );
+  return clonePlainPublishData(
+    data,
+    publishCopySchema.getMutationType()!,
+    operation!.selectionSet,
+    publishCopySchema,
+    {},
+    new Map([['__stitch_alias_id', 'id']]),
+  );
+}
+
+describe('published copy of a shared record', () => {
+  it('restores client names when the same object is selected with different fields', () => {
+    const detail = { __typename: 'Detail', id: 'd', __stitch_alias_id: 'Title' };
+    const owner = { __typename: 'Owner', name: 'Ann', detail };
+    const copied = copyPublished(
+      'mutation { touch { left { name } right { name detail { __stitch_alias_id: title } } } }',
+      {
+        __typename: 'Mutation',
+        touch: { __typename: 'Item', left: owner, right: owner },
+      },
+    ) as {
+      touch: { right: { detail: { id?: string; __stitch_alias_id?: string } } };
+    };
+    expect(copied.touch.right.detail.id).toBe('Title');
+    expect(copied.touch.right.detail.__stitch_alias_id).toBeUndefined();
+  });
+
+  it('does not let an alias from another path overwrite a selected field', () => {
+    const detail = {
+      __typename: 'Detail',
+      id: 'd',
+      __stitch_alias_id: 'T',
+      __stitch_key_id_0: 'd',
+    };
+    const copied = copyPublished(
+      'mutation { touch { leftSide { detail { id } } rightSide { detail { __stitch_alias_id: title } } } }',
+      {
+        __typename: 'Mutation',
+        touch: {
+          __typename: 'Item',
+          leftSide: { __typename: 'Side', detail },
+          rightSide: { __typename: 'Side', detail },
+        },
+      },
+    ) as {
+      touch: {
+        leftSide: { detail: { id: string; __stitch_key_id_0: string } };
+        rightSide: { detail: { id: string; __stitch_key_id_0: string } };
+      };
+    };
+    expect(copied.touch.leftSide.detail).toEqual({
+      __typename: 'Detail',
+      id: 'd',
+      __stitch_key_id_0: 'd',
+    });
+    expect(copied.touch.rightSide.detail.id).toBe('T');
+    expect(copied.touch.rightSide.detail.__stitch_key_id_0).toBe('d');
   });
 });
