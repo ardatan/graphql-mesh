@@ -526,8 +526,29 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
         ],
       });
       const result = await normalizedExecutor({ schema, document: parse(query) });
-      const data = {};
+      const values: ExecutionResult[] = [];
       for await (const value of result as AsyncIterable<ExecutionResult>) {
+        values.push(value);
+      }
+      expect(values[0]?.hasNext).toBe(true);
+      if (query.includes('updateProduct { ... @defer')) {
+        expect(values[0]?.data).toEqual({ updateProduct: {} });
+        expect(
+          values
+            .slice(1)
+            .some(value => value.incremental?.some(patch => patch.data?.name === 'Bolt')),
+        ).toBe(true);
+      }
+      if (query.includes('updateProduct { id ... @defer')) {
+        expect(values[0]?.data).toEqual({ updateProduct: { id: '1' } });
+        expect(
+          values
+            .slice(1)
+            .some(value => value.incremental?.some(patch => patch.data?.name === 'Bolt')),
+        ).toBe(true);
+      }
+      const data = {};
+      for (const value of values) {
         _.merge(data, value.data);
         for (const { data: patch, path = [] } of value.incremental ?? []) {
           _.merge(path.length ? _.get(data, path) : data, patch);

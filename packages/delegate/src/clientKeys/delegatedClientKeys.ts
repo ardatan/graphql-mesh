@@ -26,7 +26,12 @@ const responseKeyOf = responseKeyOfImport;
 /** The parts of the resolve info that decide how an operation is executed. */
 type OperationInfo = Pick<GraphQLResolveInfo, 'operation' | 'fragments'>;
 
-const delegatesByOperation = new WeakMap<OperationDefinitionNode, boolean>();
+const emptyFragments = {};
+const delegatesByOperation = new WeakMap<OperationDefinitionNode, WeakMap<object, boolean>>();
+
+function fragmentsIdentity(fragments: OperationInfo['fragments'] | undefined): object {
+  return fragments ?? emptyFragments;
+}
 
 /**
  * True for operations whose fields are merged by the resolvers while they run:
@@ -40,14 +45,20 @@ export function isDelegatedOperation({ operation, fragments }: OperationInfo): b
   if (operation.operation === 'subscription') {
     return true;
   }
-  let delegates = delegatesByOperation.get(operation);
+  let byFragments = delegatesByOperation.get(operation);
+  if (byFragments == null) {
+    byFragments = new WeakMap();
+    delegatesByOperation.set(operation, byFragments);
+  }
+  const fragmentKey = fragmentsIdentity(fragments);
+  let delegates = byFragments.get(fragmentKey);
   if (delegates == null) {
     delegates =
       hasDeferOrStream(operation.selectionSet.selections) ||
       Object.values(fragments ?? {}).some(fragment =>
         hasDeferOrStream(fragment.selectionSet.selections),
       );
-    delegatesByOperation.set(operation, delegates);
+    byFragments.set(fragmentKey, delegates);
   }
   return delegates;
 }
@@ -64,7 +75,7 @@ function hasDeferOrStream(selections: readonly SelectionNode[]): boolean {
 
 const clashesBySchema = new WeakMap<
   StitchingInfo,
-  WeakMap<OperationDefinitionNode, ClientKeyClashes | null>
+  WeakMap<OperationDefinitionNode, WeakMap<object, ClientKeyClashes | null>>
 >();
 
 /**
@@ -87,13 +98,19 @@ export function getDelegatedClientKeys(
     byOperation = new WeakMap();
     clashesBySchema.set(stitchingInfo, byOperation);
   }
-  let clashes = byOperation.get(info.operation);
+  let byFragments = byOperation.get(info.operation);
+  if (byFragments == null) {
+    byFragments = new WeakMap();
+    byOperation.set(info.operation, byFragments);
+  }
+  const fragmentKey = fragmentsIdentity(info.fragments);
+  let clashes = byFragments.get(fragmentKey);
   if (clashes === undefined) {
     const found = isDelegatedOperation(info)
       ? findClientKeyClashes(info.schema, stitchingInfo, info.operation, info.fragments)
       : undefined;
     clashes = found?.internalKeys.size ? found : null;
-    byOperation.set(info.operation, clashes);
+    byFragments.set(fragmentKey, clashes);
   }
   return clashes;
 }

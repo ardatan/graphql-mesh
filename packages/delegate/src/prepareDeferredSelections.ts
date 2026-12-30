@@ -35,10 +35,10 @@ const TYPENAME_FIELD: FieldNode = {
   name: { kind: Kind.NAME, value: '__typename' },
 };
 
-/** A field together with the innermost type condition it is selected under. */
+/** A field together with the type conditions of all fragments that enclose it. */
 interface ConditionedField {
   field: FieldNode;
-  type: GraphQLNamedType;
+  types: readonly GraphQLNamedType[];
 }
 
 /** Everything selected on one object, looking through its fragments. */
@@ -188,8 +188,8 @@ export function prepareDeferredSelections(
     facts: ObjectFacts,
   ): SelectionNode[] | undefined {
     const deferred: ConditionedField[] = [];
-    walkFields([withoutDirectives(fragment)], parentType, ({ field, type }) => {
-      deferred.push({ field, type });
+    walkFields([withoutDirectives(fragment)], [parentType], ({ field, types }) => {
+      deferred.push({ field, types });
     });
 
     const result: SelectionNode[] = [];
@@ -237,9 +237,9 @@ export function prepareDeferredSelections(
     }
     return getObjectTypes(type).every(objectType => {
       const sourceType = sourceSchema.getType(objectType.name);
-      return deferred.every(({ field, type }) => {
+      return deferred.every(({ field, types }) => {
         const fieldName = field.name.value;
-        if (!isObjectType(sourceType) || !includesType(type, objectType)) {
+        if (!isObjectType(sourceType) || !includesAllTypes(types, objectType)) {
           return true;
         }
         const sourceField =
@@ -258,9 +258,9 @@ export function prepareDeferredSelections(
     const ownFields = objectType.getFields();
     const dependencies = new Set<SelectionNode>();
     let needsSourceKey = false;
-    for (const { field, type } of deferred) {
+    for (const { field, types } of deferred) {
       const fieldName = field.name.value;
-      if (fieldName === '__typename' || !includesType(type, objectType)) {
+      if (fieldName === '__typename' || !includesAllTypes(types, objectType)) {
         continue;
       }
       if (ownFields[fieldName]) {
@@ -283,11 +283,11 @@ export function prepareDeferredSelections(
       node.kind === Kind.FIELD &&
       !node.selectionSet &&
       facts.immediate.some(
-        ({ field, type }) =>
+        ({ field, types }) =>
           field.name.value === node.name.value &&
           !field.alias &&
           !field.arguments?.length &&
-          includesType(type, objectType),
+          includesAllTypes(types, objectType),
       );
 
     if (needsSourceKey && !forwardDefer) {
@@ -346,10 +346,10 @@ export function prepareDeferredSelections(
       responseKeys: new Map(),
       hasImmediateData: false,
     };
-    walkFields(selectionSet.selections, type, ({ field, type, deferred }) => {
+    walkFields(selectionSet.selections, [type], ({ field, types, deferred }) => {
       facts.responseKeys.set(field.alias?.value ?? field.name.value, field.name.value);
       if (!deferred) {
-        facts.immediate.push({ field, type });
+        facts.immediate.push({ field, types });
         facts.hasImmediateData ||= field.name.value !== '__typename';
       }
     });
@@ -358,30 +358,44 @@ export function prepareDeferredSelections(
 
   function walkFields(
     selections: readonly SelectionNode[],
-    type: GraphQLNamedType,
+    types: readonly GraphQLNamedType[],
     onField: (field: ConditionedField & { deferred: boolean }) => void,
     deferred = false,
-    visitedFragments: readonly string[] = [],
+    visitedFragments = new Set<string>(),
   ): void {
+    const type = types[types.length - 1]!;
     for (const selection of selections) {
       if (!shouldIncludeNode(includeVariableValues, selection)) {
         continue;
       }
       if (selection.kind === Kind.FIELD) {
-        onField({ field: selection, type, deferred });
+        onField({ field: selection, types, deferred });
         continue;
       }
       const fragmentType = getFragmentType(selection, type);
-      const isSpread = selection.kind === Kind.FRAGMENT_SPREAD;
-      if (!fragmentType || (isSpread && visitedFragments.includes(selection.name.value))) {
+      if (!fragmentType) {
         continue;
       }
+      const nextDeferred = deferred || hasDeferDirective(selection.directives, variableValues);
+      if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        // Sibling spreads of one fragment expand the same fields when they
+        // share the deferred state and the enclosing type conditions. Visit
+        // each of those once, and stop a cycle on the same path.
+        const visitKey = `${selection.name.value}\0${nextDeferred ? '1' : '0'}\0${types
+          .map(enclosing => enclosing.name)
+          .join(',')}\0${fragmentType.name}`;
+        if (visitedFragments.has(visitKey)) {
+          continue;
+        }
+        visitedFragments.add(visitKey);
+      }
       walkFields(
-        (isSpread ? fragments[selection.name.value]! : selection).selectionSet.selections,
-        fragmentType,
+        (selection.kind === Kind.FRAGMENT_SPREAD ? fragments[selection.name.value]! : selection)
+          .selectionSet.selections,
+        [...types, fragmentType],
         onField,
-        deferred || hasDeferDirective(selection.directives, variableValues),
-        isSpread ? [...visitedFragments, selection.name.value] : visitedFragments,
+        nextDeferred,
+        visitedFragments,
       );
     }
   }
@@ -410,6 +424,13 @@ export function prepareDeferredSelections(
   function includesType(type: GraphQLNamedType, objectType: GraphQLObjectType): boolean {
     return type === objectType || (isAbstractType(type) && schema.isSubType(type, objectType));
   }
+
+  function includesAllTypes(
+    types: readonly GraphQLNamedType[],
+    objectType: GraphQLObjectType,
+  ): boolean {
+    return types.every(type => includesType(type, objectType));
+  }
 }
 
 function withoutDirectives<TNode extends InlineFragmentNode | FragmentSpreadNode>(
@@ -437,18 +458,23 @@ const hasFieldResolvers = memoize1(function hasFieldResolvers(schema: GraphQLSch
   );
 });
 
-const operationsWithDefer = new WeakMap<object, boolean>();
+const operationsWithDefer = new WeakMap<object, WeakMap<object, boolean>>();
 
 /** Walks each operation once, so operations without `@defer` pay one lookup per delegation. */
 function operationHasDefer({ operation, fragments }: GraphQLResolveInfo): boolean {
-  let hasDefer = operationsWithDefer.get(operation);
+  let byFragments = operationsWithDefer.get(operation);
+  if (byFragments == null) {
+    byFragments = new WeakMap();
+    operationsWithDefer.set(operation, byFragments);
+  }
+  let hasDefer = byFragments.get(fragments);
   if (hasDefer == null) {
     const selectionSets: SelectionSetNode[] = [operation.selectionSet];
     for (const name in fragments) {
       selectionSets.push(fragments[name]!.selectionSet);
     }
     hasDefer = selectionSets.some(selectionSetHasDefer);
-    operationsWithDefer.set(operation, hasDefer);
+    byFragments.set(fragments, hasDefer);
   }
   return hasDefer;
 }

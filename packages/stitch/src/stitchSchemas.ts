@@ -504,10 +504,13 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           // Classic @defer/@stream: gateway-owned deferred selections are
           // omitted from the initial subgraph response, so the key is missing.
           // Classic DMR runs mergeFields / resolveMissingFieldFromSourceSubschema.
-          // Subscription must NOT take this path — missing keys fall through
-          // to local / previous resolvers (Comment.post → Post.title merge
-          // still runs above when the key is present).
+          // A subscription root stays on the previous resolver. A nested
+          // subscription field whose stored key is missing is resolved the
+          // same way, so a deferred alias is not read from the key property.
           if (!skipTypeMerging && info?.operation?.operation !== 'subscription') {
+            return classicDefaultMergedResolver(parent, args, context, info);
+          }
+          if (!skipTypeMerging && info.path?.prev != null && !hasUsableKey(responseKey)) {
             return classicDefaultMergedResolver(parent, args, context, info);
           }
           // Missing key: rethrow unpathed subgraph errors (shared-root non-null).
@@ -656,8 +659,9 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
           info != null &&
           getBackboneStatus(context) !== BackboneStatus.EXECUTING
         ) {
-          const responseKey =
-            typeof info.path?.key === 'string'
+          const responseKey = isExternalObject(parent)
+            ? getStoredResponseKey(info)
+            : typeof info.path?.key === 'string'
               ? info.path.key
               : typeof info.fieldName === 'string'
                 ? info.fieldName
@@ -671,6 +675,7 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
           if (
             responseKey != null &&
             Object.prototype.hasOwnProperty.call(parent, responseKey) &&
+            parent[responseKey] != null &&
             (isExternalObject(parent) || isPlanResolvedField(parent, responseKey))
           ) {
             return gatewayDefaultFieldResolver(parent, args, context, info);
