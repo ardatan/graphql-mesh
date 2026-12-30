@@ -37,11 +37,11 @@
   },
   "dependencies": {
     "@graphql-hive/pubsub": "^3.0.1",
-    "@graphql-hive/yoga": "^0.52.1",
+    "@graphql-hive/yoga": "^0.52.2",
     "@graphql-mesh/cross-helpers": "^0.4.19",
     "@graphql-mesh/string-interpolation": "^0.6.3",
     "@graphql-mesh/types": "^0.108.2",
-    "graphql-yoga": "^6.1.1",
+    "graphql-yoga": "^6.2.1",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

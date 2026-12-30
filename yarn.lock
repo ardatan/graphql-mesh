@@ -4798,9 +4798,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/auto-type-merging@workspace:e2e/auto-type-merging"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4810,14 +4810,14 @@ __metadata:
   dependencies:
     "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch"
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/cache-upstash-redis": "npm:^0.5.1"
     "@graphql-mesh/compose-cli": "npm:^2.0.3"
     "@graphql-mesh/plugin-http-cache": "npm:^0.109.1"
-    "@graphql-yoga/plugin-response-cache": "npm:^4.2.0"
+    "@graphql-yoga/plugin-response-cache": "npm:^4.2.1"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     tslib: "npm:^2.9.1"
   languageName: unknown
   linkType: soft
@@ -4827,11 +4827,11 @@ __metadata:
   resolution: "@e2e/cache-tag@workspace:e2e/cache-tag"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.3"
     "@graphql-mesh/plugin-response-cache": "npm:^0.108.2"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4839,7 +4839,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/cjs-project@workspace:e2e/cjs-project"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -4848,12 +4848,12 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/complex-encapsulation@workspace:e2e/complex-encapsulation"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/openapi": "workspace:*"
     fets: "npm:^0.8.15"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4861,7 +4861,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/compose-to-output@workspace:e2e/compose-to-output"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -4870,7 +4870,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/connect-entity-batch@workspace:e2e/connect-entity-batch"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -4880,7 +4880,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/connect-queryparams@workspace:e2e/connect-queryparams"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -4890,11 +4890,11 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/defer-transforms@workspace:e2e/defer-transforms"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
-    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.0"
+    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.1"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     meros: "npm:^1.3.2"
   languageName: unknown
   linkType: soft
@@ -4903,9 +4903,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/deprecated-merging@workspace:e2e/deprecated-merging"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4914,14 +4914,14 @@ __metadata:
   resolution: "@e2e/edfs-additional-resolver-with-cursor@workspace:e2e/edfs-additional-resolver-with-cursor"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@nats-io/jetstream": "npm:^3.5.0"
     "@nats-io/transport-node": "npm:^3.5.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
     graphql-sse: "npm:^2.6.4"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4930,13 +4930,13 @@ __metadata:
   resolution: "@e2e/edfs-gateway-defs@workspace:e2e/edfs-gateway-defs"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-hive/pubsub": "npm:^3.0.1"
     "@nats-io/transport-node": "npm:^3.5.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
     graphql-sse: "npm:^2.6.4"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4945,14 +4945,14 @@ __metadata:
   resolution: "@e2e/edfs-mesh-defs-with-entity-resolution@workspace:e2e/edfs-mesh-defs-with-entity-resolution"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-hive/pubsub": "npm:^3.0.1"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@nats-io/transport-node": "npm:^3.5.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
     graphql-sse: "npm:^2.6.4"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4961,12 +4961,12 @@ __metadata:
   resolution: "@e2e/edfs-subgraph-defs@workspace:e2e/edfs-subgraph-defs"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@nats-io/transport-node": "npm:^3.5.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
     graphql-sse: "npm:^2.6.4"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -4974,7 +4974,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/esm-config-in-cjs-project@workspace:e2e/esm-config-in-cjs-project"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -4983,7 +4983,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/esm-project@workspace:e2e/esm-project"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -4992,9 +4992,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/extra-fields@workspace:e2e/extra-fields"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5004,7 +5004,7 @@ __metadata:
   dependencies:
     "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch"
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5014,10 +5014,10 @@ __metadata:
   resolution: "@e2e/federation-from-context@workspace:e2e/federation-from-context"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.3"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5027,7 +5027,7 @@ __metadata:
   dependencies:
     "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch"
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     fets: "npm:^0.8.15"
     graphql: "npm:^17.1.0"
   languageName: unknown
@@ -5038,12 +5038,12 @@ __metadata:
   resolution: "@e2e/federation-rate-limiting@workspace:e2e/federation-rate-limiting"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.3"
     "@graphql-mesh/plugin-rate-limit": "npm:^0.112.1"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5052,10 +5052,10 @@ __metadata:
   resolution: "@e2e/federation-stream@workspace:e2e/federation-stream"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
-    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
+    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.1"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     meros: "npm:^1.3.2"
   languageName: unknown
   linkType: soft
@@ -5065,10 +5065,10 @@ __metadata:
   resolution: "@e2e/federation-subgraph-defer@workspace:e2e/federation-subgraph-defer"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
-    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
+    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.1"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     meros: "npm:^1.3.2"
   languageName: unknown
   linkType: soft
@@ -5080,7 +5080,7 @@ __metadata:
     "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch"
     "@apollo/subgraph": "npm:^2.17.2"
     "@as-integrations/express5": "npm:^2.0.0"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/transport-ws": "workspace:*"
     "@repeaterjs/repeater": "npm:^3.1.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
@@ -5096,7 +5096,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/file-upload@workspace:e2e/file-upload"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-tools/schema": "npm:^11.0.11"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -5106,8 +5106,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/hive-external-composition@workspace:e2e/hive-external-composition"
   dependencies:
-    "@graphql-hive/cli": "npm:0.70.2"
-    "@graphql-hive/gateway": "npm:3.3.0"
+    "@graphql-hive/cli": "npm:0.70.3"
+    "@graphql-hive/gateway": "npm:3.5.0"
     "@graphql-mesh/transport-connect": "workspace:*"
     "@graphql-mesh/transport-http": "workspace:*"
     "@graphql-mesh/transport-protobuf": "workspace:*"
@@ -5119,10 +5119,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/hoist-and-prefix-transform@workspace:e2e/hoist-and-prefix-transform"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-tools/schema": "npm:^11.0.11"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5130,10 +5130,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/inaccessible-all-mutations@workspace:e2e/inaccessible-all-mutations"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-tools/schema": "npm:^11.0.11"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5141,10 +5141,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/interface-additional-resolvers@workspace:e2e/interface-additional-resolvers"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5152,7 +5152,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/js-config@workspace:e2e/js-config"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -5161,7 +5161,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/json-schema-connect-enum-null@workspace:e2e/json-schema-connect-enum-null"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/json-schema": "workspace:*"
     fets: "npm:^0.8.15"
@@ -5173,7 +5173,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/json-schema-fhir@workspace:e2e/json-schema-fhir"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/json-schema": "workspace:*"
     "@types/unzip-stream": "npm:0.3.4"
@@ -5188,7 +5188,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/json-schema-subscriptions@workspace:e2e/json-schema-subscriptions"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     fets: "npm:^0.8.15"
     graphql: "npm:17.1.0"
     graphql-sse: "npm:^2.6.4"
@@ -5199,7 +5199,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/logs-to-stderr-results-to-stdout@workspace:e2e/logs-to-stderr-results-to-stdout"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -5208,7 +5208,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/manual-transport-def@workspace:e2e/manual-transport-def"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     fets: "npm:0.8.15"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -5218,13 +5218,13 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/mesh-subgraph-apollo-router@workspace:e2e/mesh-subgraph-apollo-router"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@graphql-mesh/subgraph": "workspace:*"
     "@graphql-mesh/transport-http": "workspace:*"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5235,7 +5235,7 @@ __metadata:
     "@graphql-mesh/subgraph": "workspace:*"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5243,7 +5243,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/mongoose-users@workspace:e2e/mongoose-users"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/transport-mongo": "npm:0.2.4"
     "@omnigraph/mongo": "npm:0.2.4"
     graphql: "npm:^17.1.0"
@@ -5255,7 +5255,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/mysql-employees@workspace:e2e/mysql-employees"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@omnigraph/sql": "npm:0.2.7"
     graphql: "npm:^17.1.0"
   languageName: unknown
@@ -5265,7 +5265,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/mysql-rfam@workspace:e2e/mysql-rfam"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -5274,7 +5274,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/naming-convention-additional-typedefs@workspace:e2e/naming-convention-additional-typedefs"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/openapi": "workspace:*"
     fets: "npm:^0.8.15"
@@ -5286,7 +5286,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/neo4j-example@workspace:e2e/neo4j-example"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5297,7 +5297,7 @@ __metadata:
   dependencies:
     "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch"
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5306,7 +5306,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/odata-msgraph@workspace:e2e/odata-msgraph"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5315,7 +5315,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/odata-sap-products@workspace:e2e/odata-sap-products"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/plugin-sap-odata-csrf": "workspace:*"
     "@graphql-mesh/utils": "workspace:*"
     graphql: "npm:^17.1.0"
@@ -5326,7 +5326,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/odata-trippin-example@workspace:e2e/odata-trippin"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5335,7 +5335,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-additional-resolvers@workspace:e2e/openapi-additional-resolvers"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
   languageName: unknown
@@ -5345,7 +5345,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-arg-rename@workspace:e2e/openapi-arg-rename"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
   languageName: unknown
@@ -5355,7 +5355,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-connect-cycles@workspace:e2e/openapi-connect-cycles"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/openapi": "workspace:*"
     fets: "npm:^0.8.15"
@@ -5367,7 +5367,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-entity-stubs@workspace:e2e/openapi-entity-stubs"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/openapi": "workspace:*"
     fets: "npm:^0.8.15"
@@ -5379,7 +5379,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-hateoas@workspace:e2e/openapi-hateoas"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
   languageName: unknown
@@ -5390,7 +5390,7 @@ __metadata:
   resolution: "@e2e/openapi-javascript-wiki@workspace:e2e/openapi-javascript-wiki"
   dependencies:
     "@graphql-codegen/cli": "npm:^8.0.0"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.3"
     "@graphql-mesh/incontext-sdk-codegen": "npm:^0.4.19"
     "@omnigraph/openapi": "npm:^0.113.3"
@@ -5405,7 +5405,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-min-length@workspace:e2e/openapi-min-length"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
   languageName: unknown
@@ -5415,7 +5415,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-naming-convention@workspace:e2e/openapi-naming-convention"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
   languageName: unknown
@@ -5425,7 +5425,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-prune@workspace:e2e/openapi-prune"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
     moment: "npm:2.31.0"
   languageName: unknown
@@ -5435,7 +5435,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/openapi-subscriptions@workspace:e2e/openapi-subscriptions"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     fets: "npm:^0.8.15"
     graphql: "npm:17.1.0"
     graphql-sse: "npm:^2.6.4"
@@ -5447,7 +5447,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/postgres-geodb@workspace:e2e/postgres-geodb"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@omnigraph/sql": "npm:0.2.7"
     graphql: "npm:^17.1.0"
   languageName: unknown
@@ -5457,10 +5457,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/prefix-force-protected-types@workspace:e2e/prefix-force-protected-types"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.3"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5468,7 +5468,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/programmatic-batching-example@workspace:e2e/programmatic-batching"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     fets: "npm:^0.8.15"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -5479,9 +5479,9 @@ __metadata:
   resolution: "@e2e/progressive-override-mixed@workspace:e2e/progressive-override-mixed"
   dependencies:
     "@apollo/subgraph": "npm:^2.17.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5489,7 +5489,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/protobuf-grpc-example@workspace:e2e/protobuf-grpc-example"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@graphql-mesh/transport-protobuf": "workspace:*"
     "@graphql-tools/executor-http": "npm:^4.1.3"
@@ -5510,7 +5510,7 @@ __metadata:
     "@bufbuild/protoc-gen-es": "npm:2.17.0"
     "@connectrpc/connect": "npm:2.4.2"
     "@connectrpc/connect-node": "npm:2.4.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@graphql-mesh/transport-protobuf": "workspace:*"
     "@protobuf-ts/plugin": "npm:2.11.1"
@@ -5525,7 +5525,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/protobuf-multiple@workspace:e2e/protobuf-multiple"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@graphql-mesh/transport-protobuf": "workspace:*"
     "@grpc/grpc-js": "npm:^1.14.7"
@@ -5540,7 +5540,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/protobuf-options@workspace:e2e/protobuf-options"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@graphql-mesh/transport-protobuf": "workspace:*"
     "@grpc/grpc-js": "npm:^1.14.7"
@@ -5564,10 +5564,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/reproduction-9435@workspace:e2e/reproduction-9435"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5575,9 +5575,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/resolve-to-value-key-field@workspace:e2e/resolve-to-value-key-field"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5585,11 +5585,11 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/response-cache-session-headers@workspace:e2e/response-cache-session-headers"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "npm:^2.0.3"
     "@graphql-mesh/plugin-response-cache": "npm:^0.108.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5606,7 +5606,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/soap-demo@workspace:e2e/soap-demo"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5615,7 +5615,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/sqlite-chinook@workspace:e2e/sqlite-chinook"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@omnigraph/sql": "npm:0.2.7"
     graphql: "npm:^17.1.0"
   languageName: unknown
@@ -5625,7 +5625,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/supergraph-url@workspace:e2e/supergraph-url"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
   languageName: unknown
   linkType: soft
@@ -5637,7 +5637,7 @@ __metadata:
     "@creditkarma/thrift-server-core": "npm:^1.0.4"
     "@creditkarma/thrift-server-express": "npm:^1.0.4"
     "@creditkarma/thrift-typescript": "npm:^3.7.6"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@omnigraph/thrift": "npm:^0.13.2"
     "@types/express": "npm:^5.0.6"
     express: "npm:^5.3.0"
@@ -5650,7 +5650,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/top-level-await@workspace:e2e/top-level-await"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:17.1.0"
   languageName: unknown
   linkType: soft
@@ -5659,9 +5659,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/type-merging-batching@workspace:e2e/type-merging-batching"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5669,9 +5669,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@e2e/type-merging-with-transforms@workspace:e2e/type-merging-with-transforms"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     graphql: "npm:^17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -5691,7 +5691,7 @@ __metadata:
   resolution: "@e2e/utils@workspace:e2e/utils"
   dependencies:
     "@apollo/gateway": "npm:^2.14.5"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@types/dockerode": "npm:^4.0.2"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
@@ -6136,56 +6136,56 @@ __metadata:
   linkType: hard
 
 "@escape.tech/graphql-armor-block-field-suggestions@npm:^3.0.1":
-  version: 3.0.1
-  resolution: "@escape.tech/graphql-armor-block-field-suggestions@npm:3.0.1"
+  version: 3.0.2
+  resolution: "@escape.tech/graphql-armor-block-field-suggestions@npm:3.0.2"
   dependencies:
     "@envelop/core": "npm:^5.2.3"
     graphql: "npm:^16.10.0"
   dependenciesMeta:
     "@envelop/core":
       optional: true
-  checksum: 10c0/b90c32530d6d7ad5bf713f3f6f864d214fbdf9b3930eead5511009f2926a3804ed3c9c6bbe08e12db794e9fe4745aeb620b4e96fd3416c958c1d2580e2d19e1a
+  checksum: 10c0/e90f0ef639c1877d891ef92f87b63785a5afa877a3168c7bef4e78d579d3b26930b2cb81522ce695fb5de1554bbbb480db8e30173fd6ebce96c65228582e9c1c
   languageName: node
   linkType: hard
 
 "@escape.tech/graphql-armor-max-depth@npm:^2.4.2":
-  version: 2.4.2
-  resolution: "@escape.tech/graphql-armor-max-depth@npm:2.4.2"
+  version: 2.4.3
+  resolution: "@escape.tech/graphql-armor-max-depth@npm:2.4.3"
   dependencies:
     "@envelop/core": "npm:^5.2.3"
-    "@escape.tech/graphql-armor-types": "npm:0.7.0"
+    "@escape.tech/graphql-armor-types": "npm:0.7.1"
     graphql: "npm:^16.10.0"
   dependenciesMeta:
     "@envelop/core":
       optional: true
     "@escape.tech/graphql-armor-types":
       optional: true
-  checksum: 10c0/e38612e5bb0ed5db1d36100ca0701d32cc22a28f0418b56106a756683d86c1eef56d6987965748f1dbf386c19f7d693ae6a9b1416104cc63795e3dcb6ee0e27a
+  checksum: 10c0/00912f8b0f1952df59aea25c1b9f62e324f6f4261ebb30064cbb9eb5cd0507e8262f6fea73da013daacabe312dc6fc350b0502b8eaa129048b6102e9f06c774a
   languageName: node
   linkType: hard
 
 "@escape.tech/graphql-armor-max-tokens@npm:^2.5.1":
-  version: 2.5.1
-  resolution: "@escape.tech/graphql-armor-max-tokens@npm:2.5.1"
+  version: 2.5.2
+  resolution: "@escape.tech/graphql-armor-max-tokens@npm:2.5.2"
   dependencies:
     "@envelop/core": "npm:^5.2.3"
-    "@escape.tech/graphql-armor-types": "npm:0.7.0"
+    "@escape.tech/graphql-armor-types": "npm:0.7.1"
     graphql: "npm:^16.10.0"
   dependenciesMeta:
     "@envelop/core":
       optional: true
     "@escape.tech/graphql-armor-types":
       optional: true
-  checksum: 10c0/db9e5cbdbd66a1aa031e2398fdf507bb9cb51321e9bb9c75dc668c6a250c6e7b5bc8d499487973184af0dd6fc2c150f88e008b1badfe01e6690397763765de7f
+  checksum: 10c0/a767311bde34b39b70cb0c32e280c5d96dfb9de11fe881a503bcd0c186cb840f6420b69dd177b1898456c26601f125a7a6b5e9e5f9b53252d94ff505fc8d1c9b
   languageName: node
   linkType: hard
 
-"@escape.tech/graphql-armor-types@npm:0.7.0":
-  version: 0.7.0
-  resolution: "@escape.tech/graphql-armor-types@npm:0.7.0"
+"@escape.tech/graphql-armor-types@npm:0.7.1":
+  version: 0.7.1
+  resolution: "@escape.tech/graphql-armor-types@npm:0.7.1"
   dependencies:
-    graphql: "npm:^16.0.0"
-  checksum: 10c0/555d8ce8c364b31dfd8239cfb3cac3b44307950df457ce7f3585aa30d112edb9332ea6aa417f9e9fb245ed913004f8350ba9abbc60847fde75d4c006fd5c68b7
+    graphql: "npm:^16.10.0"
+  checksum: 10c0/be035e631f2ad49c0d429240eda8b255eec19f5960fa1926ea166d7213bf67624571b4295ca0718b4799e1e5f42c725e7daba395617ee17fc452ea06642906be
   languageName: node
   linkType: hard
 
@@ -6293,7 +6293,7 @@ __metadata:
   dependencies:
     "@envelop/auth0": "npm:^10.0.2"
     "@envelop/core": "npm:^6.0.1"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/compose-cli": "workspace:^"
     "@graphql-mesh/plugin-operation-field-permissions": "npm:^0.108.1"
@@ -6307,7 +6307,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/cfw-breweries@workspace:examples/v1-next/integrations/cfw-breweries"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/cache-cfw-kv": "workspace:^"
     "@graphql-mesh/cache-localforage": "workspace:^"
     "@graphql-mesh/compose-cli": "workspace:^"
@@ -6324,7 +6324,7 @@ __metadata:
   dependencies:
     "@envelop/core": "npm:^6.0.1"
     "@envelop/depth-limit": "npm:^8.0.2"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/cache-cfw-kv": "workspace:^"
     "@graphql-mesh/plugin-rate-limit": "npm:^0.112.1"
     "@graphql-mesh/plugin-response-cache": "npm:^0.108.2"
@@ -6337,7 +6337,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/fastify@workspace:examples/v1-next/integrations/fastify"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:^"
     "@omnigraph/openapi": "workspace:^"
     "@types/node": "npm:^26.6.12"
@@ -6354,7 +6354,7 @@ __metadata:
   resolution: "@examples-v1-next/gcp-functions@workspace:examples/v1-next/integrations/gcp-functions"
   dependencies:
     "@google-cloud/functions-framework": "npm:^5.0.5"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:^"
     "@omnigraph/json-schema": "workspace:^"
     "@types/node": "npm:^26.6.12"
@@ -6367,7 +6367,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/hive-example-gateway@workspace:examples/v1-next/hive-example/gateway"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     dotenv: "npm:^18.0.10"
     graphql: "npm:17.1.0"
   languageName: unknown
@@ -6377,9 +6377,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/hive-example-my-graphql@workspace:examples/v1-next/hive-example/my-graphql"
   dependencies:
-    "@graphql-hive/cli": "npm:0.70.2"
+    "@graphql-hive/cli": "npm:0.70.3"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
   languageName: unknown
   linkType: soft
 
@@ -6387,7 +6387,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/hive-example-my-rest@workspace:examples/v1-next/hive-example/my-rest"
   dependencies:
-    "@graphql-hive/cli": "npm:0.70.2"
+    "@graphql-hive/cli": "npm:0.70.3"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/openapi": "workspace:*"
     fets: "npm:0.8.15"
@@ -6405,7 +6405,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/json-schema-reddit@workspace:examples/v1-next/json-schema-reddit"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:*"
     "@omnigraph/json-schema": "workspace:*"
     graphql: "npm:17.1.0"
@@ -6416,7 +6416,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/openapi-location-weather@workspace:examples/v1-next/openapi-location-weather"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/cache-localforage": "workspace:^"
     "@graphql-mesh/compose-cli": "workspace:^"
     "@omnigraph/openapi": "workspace:^"
@@ -6428,7 +6428,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/openapi-youtrack@workspace:examples/v1-next/openapi-youtrack"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "workspace:^"
     "@omnigraph/openapi": "workspace:^"
     graphql: "npm:^17.1.0"
@@ -6439,7 +6439,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples-v1-next/openwhisk-example@workspace:examples/v1-next/integrations/openwhisk-example"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     esbuild: "npm:^0.28.2"
     graphql: "npm:17.1.0"
     typescript: "npm:^7.1.2"
@@ -6637,7 +6637,7 @@ __metadata:
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:10.1.0"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     jest: "npm:30.4.2"
     sharp: "npm:0.35.6"
     ts-jest: "npm:29.4.12"
@@ -6717,9 +6717,9 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.104.8"
     "@graphql-mesh/json-schema": "npm:0.113.4"
     "@graphql-mesh/plugin-mock": "npm:0.109.5"
-    "@graphql-yoga/plugin-sofa": "npm:4.2.0"
+    "@graphql-yoga/plugin-sofa": "npm:4.2.1"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     jest: "npm:30.4.2"
   languageName: unknown
   linkType: soft
@@ -6740,7 +6740,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hive-example-sources-authors@workspace:examples/hive-example/sources/authors"
   dependencies:
-    "@graphql-hive/cli": "npm:0.70.2"
+    "@graphql-hive/cli": "npm:0.70.3"
     "@graphql-mesh/cli": "npm:0.104.8"
     "@graphql-mesh/openapi": "npm:0.113.3"
     "@types/node": "npm:^26.6.12"
@@ -6755,7 +6755,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@examples/hive-example-sources-books@workspace:examples/hive-example/sources/books"
   dependencies:
-    "@graphql-hive/cli": "npm:0.70.2"
+    "@graphql-hive/cli": "npm:0.70.3"
     "@graphql-mesh/cli": "npm:0.104.8"
     "@graphql-mesh/openapi": "npm:0.113.3"
     "@types/node": "npm:^26.6.12"
@@ -7132,9 +7132,9 @@ __metadata:
     "@graphql-mesh/cli": "npm:0.104.8"
     "@graphql-mesh/json-schema": "npm:0.113.4"
     "@graphql-mesh/plugin-mock": "npm:0.109.5"
-    "@graphql-yoga/plugin-sofa": "npm:4.2.0"
+    "@graphql-yoga/plugin-sofa": "npm:4.2.1"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     jest: "npm:30.4.2"
   languageName: unknown
   linkType: soft
@@ -7256,7 +7256,7 @@ __metadata:
     "@types/wait-on": "npm:^5.3.1"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7272,7 +7272,7 @@ __metadata:
     "@graphql-tools/wrap": "workspace:*"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7296,7 +7296,7 @@ __metadata:
     "@types/jest": "npm:^30.0.0"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     jest: "npm:^30.0.0"
     typescript: "npm:7.1.2"
   languageName: unknown
@@ -7312,7 +7312,7 @@ __metadata:
     "@types/node": "npm:^26.6.12"
     dataloader: "npm:^2.1.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7329,7 +7329,7 @@ __metadata:
     "@types/wait-on": "npm:^5.3.1"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7350,7 +7350,7 @@ __metadata:
     "@types/wait-on": "npm:^5.3.1"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7372,7 +7372,7 @@ __metadata:
     "@types/wait-on": "npm:^5.3.1"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     mime-types: "npm:^3.0.2"
     sharp: "npm:^0.35.3"
     ts-node: "npm:^10.9.1"
@@ -7395,7 +7395,7 @@ __metadata:
     "@types/wait-on": "npm:^5.3.1"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7414,7 +7414,7 @@ __metadata:
     "@types/wait-on": "npm:^5.3.1"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7435,7 +7435,7 @@ __metadata:
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
     graphql-ws: "npm:^6.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7452,7 +7452,7 @@ __metadata:
     "@graphql-tools/utils": "npm:^13.2.4"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7470,7 +7470,7 @@ __metadata:
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7491,7 +7491,7 @@ __metadata:
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
     graphql-scalars: "npm:^2.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     nexus: "patch:nexus@npm%3A1.3.0#~/.yarn/patches/nexus-npm-1.3.0-4c5d5754f1.patch"
     nodemon: "npm:^3.0.0"
     reflect-metadata: "npm:^0.2.0"
@@ -7514,7 +7514,7 @@ __metadata:
     "@types/wait-on": "npm:^5.3.1"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     kill-port-process: "npm:5.0.0"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
@@ -7533,7 +7533,7 @@ __metadata:
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7548,7 +7548,7 @@ __metadata:
     "@graphql-tools/stitch": "workspace:*"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7562,7 +7562,7 @@ __metadata:
     "@graphql-tools/stitch": "workspace:*"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7576,7 +7576,7 @@ __metadata:
     "@graphql-tools/stitch": "workspace:*"
     "@types/node": "npm:^26.6.12"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7593,7 +7593,7 @@ __metadata:
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -7614,7 +7614,7 @@ __metadata:
     concurrently: "npm:^10.0.0"
     cross-env: "npm:^10.0.0"
     graphql: "npm:^17.0.0"
-    graphql-yoga: "npm:^6.0.0"
+    graphql-yoga: "npm:^6.2.1"
     ts-node: "npm:^10.9.1"
     ts-node-dev: "npm:^2.0.0"
     typescript: "npm:^7.1.2"
@@ -8138,12 +8138,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-hive/cli@npm:0.70.2":
-  version: 0.70.2
-  resolution: "@graphql-hive/cli@npm:0.70.2"
+"@graphql-hive/cli@npm:0.70.3":
+  version: 0.70.3
+  resolution: "@graphql-hive/cli@npm:0.70.3"
   dependencies:
-    "@graphql-hive/core": "npm:0.26.0"
-    "@graphql-hive/federation-composition-wasm": "npm:0.1.10"
+    "@graphql-hive/core": "npm:0.26.1"
+    "@graphql-hive/federation-composition-wasm": "npm:0.1.11"
     "@graphql-inspector/core": "npm:^9.1.0"
     "@graphql-tools/code-file-loader": "npm:^9.1.3"
     "@graphql-tools/graphql-file-loader": "npm:^9.1.3"
@@ -8164,7 +8164,7 @@ __metadata:
     zod: "npm:^4.6.6"
   bin:
     hive: bin/run
-  checksum: 10c0/090eff3ef22b6e7d60dac9e0e65b8b3d50fb4783046e106a2cc7fd44e88473a4071e83ade369898e774325359cbc877af09be7b640b3b1c587fd3d22ab17da34
+  checksum: 10c0/ac039eea1bbaf93399c0e9c887312ca1eb0de37101503d72243c52f7137860a4fb2893b47c47e3b62fbb61b3ba38ae4ad65428b6f1a622b0aecc5794fcc7e524
   languageName: node
   linkType: hard
 
@@ -8188,7 +8188,27 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-hive/core@npm:0.26.0, @graphql-hive/core@npm:^0.26.0":
+"@graphql-hive/core@npm:0.26.1, @graphql-hive/core@npm:^0.26.1":
+  version: 0.26.1
+  resolution: "@graphql-hive/core@npm:0.26.1"
+  dependencies:
+    "@graphql-hive/logger": "npm:^1.1.1"
+    "@graphql-hive/signal": "npm:^3.0.0"
+    "@graphql-tools/utils": "npm:^13.2.3"
+    "@whatwg-node/fetch": "npm:^0.12.1"
+    async-retry: "npm:^1.3.3"
+    events: "npm:^3.3.0"
+    js-md5: "npm:0.8.3"
+    lodash.sortby: "npm:^4.7.0"
+    tiny-lru: "npm:^11.4.7"
+    tslib: "npm:^2.8.1"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
+  checksum: 10c0/f4d5cf7b6973f11bf0b1568ea72228656bce21e974f96b99e5a6445d5895cf47e8634a1769f7f859c2b4bc812027b7f216f23039e65cace4dfb33471a5b831aa
+  languageName: node
+  linkType: hard
+
+"@graphql-hive/core@npm:^0.26.0":
   version: 0.26.0
   resolution: "@graphql-hive/core@npm:0.26.0"
   dependencies:
@@ -8208,10 +8228,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-hive/federation-composition-wasm@npm:0.1.10":
-  version: 0.1.10
-  resolution: "@graphql-hive/federation-composition-wasm@npm:0.1.10"
-  checksum: 10c0/008e2a636b1e6182c97fe46c9da170d5fbf958aa26365f702032fd0df15d28037c0d628b2c1664959c547b319c3d36821528070dd10671286818999d9a2b1212
+"@graphql-hive/federation-composition-wasm@npm:0.1.11":
+  version: 0.1.11
+  resolution: "@graphql-hive/federation-composition-wasm@npm:0.1.11"
+  checksum: 10c0/926c772f2553283e0573261a3a5239aaa5ba8fd36baa85b5e88a856d6068447e5702d911dc805ee984dfcc51eeadd63d87afc480c6ba628c08d45d92e1b64cf2
   languageName: node
   linkType: hard
 
@@ -8288,6 +8308,56 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@graphql-hive/gateway-runtime@npm:^3.3.0":
+  version: 3.3.0
+  resolution: "@graphql-hive/gateway-runtime@npm:3.3.0"
+  dependencies:
+    "@envelop/core": "npm:^6.0.2"
+    "@envelop/disable-introspection": "npm:^10.0.2"
+    "@envelop/generic-auth": "npm:^12.0.3"
+    "@envelop/instrumentation": "npm:^2.0.1"
+    "@graphql-hive/core": "npm:^0.26.0"
+    "@graphql-hive/logger": "npm:^2.0.0"
+    "@graphql-hive/pubsub": "npm:^3.0.1"
+    "@graphql-hive/signal": "npm:^3.1.0"
+    "@graphql-hive/yoga": "npm:^0.52.0"
+    "@graphql-mesh/cross-helpers": "npm:^0.4.20"
+    "@graphql-mesh/fusion-runtime": "npm:^3.0.17"
+    "@graphql-mesh/hmac-upstream-signature": "npm:^3.1.2"
+    "@graphql-mesh/plugin-response-cache": "npm:^0.108.1"
+    "@graphql-mesh/subgraph": "npm:^0.1.8"
+    "@graphql-mesh/transport-common": "npm:^2.0.7"
+    "@graphql-mesh/types": "npm:^0.108.3"
+    "@graphql-mesh/utils": "npm:^0.108.7"
+    "@graphql-tools/batch-delegate": "npm:^11.0.8"
+    "@graphql-tools/delegate": "npm:^14.0.7"
+    "@graphql-tools/executor-common": "npm:^2.1.2"
+    "@graphql-tools/executor-http": "npm:^4.1.3"
+    "@graphql-tools/federation": "npm:^6.0.17"
+    "@graphql-tools/schema": "npm:^11.0.9"
+    "@graphql-tools/stitch": "npm:^12.0.16"
+    "@graphql-tools/utils": "npm:^13.2.4"
+    "@graphql-tools/wrap": "npm:^12.0.8"
+    "@graphql-yoga/plugin-apollo-usage-report": "npm:^1.2.0"
+    "@graphql-yoga/plugin-csrf-prevention": "npm:^4.2.0"
+    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.0"
+    "@graphql-yoga/plugin-persisted-operations": "npm:^4.2.0"
+    "@theguild/federation-composition": "npm:^0.27.3"
+    "@types/node": "npm:^26.6.6"
+    "@whatwg-node/disposablestack": "npm:^0.1.0"
+    "@whatwg-node/fetch": "npm:^0.12.1"
+    "@whatwg-node/promise-helpers": "npm:^2.0.2"
+    "@whatwg-node/server": "npm:^0.13.4"
+    "@whatwg-node/server-plugin-cookies": "npm:^2.0.1"
+    graphql-ws: "npm:^6.5.0"
+    graphql-yoga: "npm:^6.2.1"
+    tslib: "npm:^2.9.1"
+  peerDependencies:
+    graphql: ^16.9.0 || ^17.0.0
+  checksum: 10c0/3d92fcf260749259d883983979423fd60b5aa832618975971567112d504931e90ef5a4307f988df429ccd61fd352aae427c314edae1ea93a0070f075d334dadc
+  languageName: node
+  linkType: hard
+
 "@graphql-hive/gateway@npm:3.3.0":
   version: 3.3.0
   resolution: "@graphql-hive/gateway@npm:3.3.0"
@@ -8360,9 +8430,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-hive/laboratory@npm:0.4.3":
-  version: 0.4.3
-  resolution: "@graphql-hive/laboratory@npm:0.4.3"
+"@graphql-hive/laboratory@npm:0.4.4":
+  version: 0.4.4
+  resolution: "@graphql-hive/laboratory@npm:0.4.4"
   dependencies:
     "@graphql-tools/url-loader": "npm:^10.0.10"
     dompurify: "npm:3.5.0"
@@ -8379,7 +8449,7 @@ __metadata:
     react-dom: ^18.0.0 || ^19.0.0
     tslib: ^2.8.1
     zod: ^4.6.6
-  checksum: 10c0/e7c71e8a3525c8c7445054955e1ec9ae58d1d2dec2acf1526519dfebd34be3f14320b9d1b6586c7318d443cfd0815c9b83abfe52d245440a69a457a83e92523b
+  checksum: 10c0/d469b41d4428e710abec3389f8c6a7b0842a969906fe27f9e04b209d177e60e7cc0e0a72d7f0ef61a3cadd44ba6e9e6d94fed2e55e8e7485e64c422203a8ae3a
   languageName: node
   linkType: hard
 
@@ -8401,49 +8471,49 @@ __metadata:
   linkType: hard
 
 "@graphql-hive/plugin-aws-sigv4@npm:^3.0.2":
-  version: 3.0.2
-  resolution: "@graphql-hive/plugin-aws-sigv4@npm:3.0.2"
+  version: 3.0.3
+  resolution: "@graphql-hive/plugin-aws-sigv4@npm:3.0.3"
   dependencies:
     "@aws-sdk/client-sts": "npm:^3.1173.0"
-    "@graphql-mesh/fusion-runtime": "npm:^3.0.5"
+    "@graphql-mesh/fusion-runtime": "npm:^3.0.17"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     aws4: "npm:1.13.2"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.9.0 || ^17.0.0
-  checksum: 10c0/f3ef95615ed314e2c96bb9f487b5a1d2cefcd790ee2f6406641369dd4e3b8089752776dc2812e1eaec5dd0e5b7756454b0e59ea5eb0ed150c8094090b899b439
+  checksum: 10c0/97ab0f9cb7f4791e237639730198f8569b681461e4a141e68b452deb15fad2308df475ea09dff4e19f880221475459d9a3f0c5e6b826fc0da8d237ead66dff9c
   languageName: node
   linkType: hard
 
 "@graphql-hive/plugin-opentelemetry@npm:^2.0.5":
-  version: 2.0.5
-  resolution: "@graphql-hive/plugin-opentelemetry@npm:2.0.5"
+  version: 2.0.7
+  resolution: "@graphql-hive/plugin-opentelemetry@npm:2.0.7"
   dependencies:
     "@graphql-hive/core": "npm:^0.26.0"
-    "@graphql-hive/gateway-runtime": "npm:^3.1.2"
+    "@graphql-hive/gateway-runtime": "npm:^3.3.0"
     "@graphql-hive/logger": "npm:^2.0.0"
-    "@graphql-mesh/cross-helpers": "npm:^0.4.19"
-    "@graphql-mesh/transport-common": "npm:^2.0.5"
-    "@graphql-mesh/types": "npm:^0.108.1"
-    "@graphql-mesh/utils": "npm:0.108.5"
-    "@graphql-tools/utils": "npm:^13.2.2"
+    "@graphql-mesh/cross-helpers": "npm:^0.4.20"
+    "@graphql-mesh/transport-common": "npm:^2.0.7"
+    "@graphql-mesh/types": "npm:^0.108.3"
+    "@graphql-mesh/utils": "npm:^0.108.7"
+    "@graphql-tools/utils": "npm:^13.2.4"
     "@opentelemetry/api": "npm:^1.10.0"
-    "@opentelemetry/auto-instrumentations-node": "npm:^0.83.1"
-    "@opentelemetry/context-async-hooks": "npm:^3.1.1"
-    "@opentelemetry/core": "npm:^3.1.1"
-    "@opentelemetry/exporter-trace-otlp-grpc": "npm:^0.301.2"
-    "@opentelemetry/exporter-trace-otlp-http": "npm:^0.301.2"
-    "@opentelemetry/instrumentation": "npm:^0.301.2"
-    "@opentelemetry/resources": "npm:^3.1.1"
-    "@opentelemetry/sdk-logs": "npm:^3.1.1"
-    "@opentelemetry/sdk-node": "npm:^0.301.2"
-    "@opentelemetry/sdk-trace": "npm:^3.1.1"
+    "@opentelemetry/auto-instrumentations-node": "npm:^0.85.0"
+    "@opentelemetry/context-async-hooks": "npm:^3.2.0"
+    "@opentelemetry/core": "npm:^3.2.0"
+    "@opentelemetry/exporter-trace-otlp-grpc": "npm:^0.303.0"
+    "@opentelemetry/exporter-trace-otlp-http": "npm:^0.303.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+    "@opentelemetry/resources": "npm:^3.2.0"
+    "@opentelemetry/sdk-logs": "npm:^3.2.0"
+    "@opentelemetry/sdk-node": "npm:^0.303.0"
+    "@opentelemetry/sdk-trace": "npm:^3.2.0"
     "@opentelemetry/semantic-conventions": "npm:^1.45.0"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.9.0 || ^17.0.0
-  checksum: 10c0/9aa27b5bf9ed7349bf6cda07b6d908e5693b023f6a987ed81454fc24d35c9c605f39d2047257be7e2ed0b8eb21321d31541e680832b3a7afe52c01d82aca8b61
+  checksum: 10c0/246ba1225f8043e53212436f6c27963a379d9ff8137d9a542872aa61c9636122d4150ae669a13924da968a2b105edb229e2e61cd047403c5a794114260c8adcd
   languageName: node
   linkType: hard
 
@@ -8470,13 +8540,13 @@ __metadata:
   linkType: hard
 
 "@graphql-hive/render-laboratory@npm:^0.3.0":
-  version: 0.3.1
-  resolution: "@graphql-hive/render-laboratory@npm:0.3.1"
+  version: 0.3.2
+  resolution: "@graphql-hive/render-laboratory@npm:0.3.2"
   dependencies:
-    "@graphql-hive/laboratory": "npm:0.4.3"
+    "@graphql-hive/laboratory": "npm:0.4.4"
   peerDependencies:
     graphql-yoga: ^6.0.1
-  checksum: 10c0/0d960acf20c3019e5f4a39e59762972f68859e21c2da36ef43157ac901e722ed87785ac89ff83bec1205bb2fc659701d215156e6c0464692044d2f3c973a6c7c
+  checksum: 10c0/042a506a56783d5a7a52abca0566549f7854e20ab64fabbe4e79797bc9f2b0472ef85c13ec282efc495ef86f052322b22ae7b3c15cfc46d453384050eb41f3d4
   languageName: node
   linkType: hard
 
@@ -8487,25 +8557,25 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-hive/router-runtime@npm:2.1.3":
-  version: 2.1.3
-  resolution: "@graphql-hive/router-runtime@npm:2.1.3"
+"@graphql-hive/router-runtime@npm:2.1.5":
+  version: 2.1.5
+  resolution: "@graphql-hive/router-runtime@npm:2.1.5"
   dependencies:
     "@envelop/core": "npm:^6.0.2"
     "@graphql-hive/router-query-planner": "npm:0.0.64"
-    "@graphql-mesh/fusion-runtime": "npm:3.0.15"
-    "@graphql-mesh/transport-common": "npm:^2.0.5"
-    "@graphql-mesh/utils": "npm:0.108.5"
-    "@graphql-tools/delegate": "npm:^14.0.5"
-    "@graphql-tools/executor": "npm:^4.1.10"
-    "@graphql-tools/executor-common": "npm:^2.1.1"
-    "@graphql-tools/federation": "npm:6.0.15"
-    "@graphql-tools/utils": "npm:^13.2.2"
+    "@graphql-mesh/fusion-runtime": "npm:^3.0.17"
+    "@graphql-mesh/transport-common": "npm:^2.0.7"
+    "@graphql-mesh/utils": "npm:^0.108.7"
+    "@graphql-tools/delegate": "npm:^14.0.7"
+    "@graphql-tools/executor": "npm:^4.2.1"
+    "@graphql-tools/executor-common": "npm:^2.1.2"
+    "@graphql-tools/federation": "npm:^6.0.17"
+    "@graphql-tools/utils": "npm:^13.2.4"
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-  checksum: 10c0/9090f6f28612cffd90d0a4bd78341d757b864008c6651794f67397cb7f3488f59534bb30be457c22183ff2cc86176d5b0a6547e1df495896a9a139e02a495ab8
+  checksum: 10c0/36dcd31547b9a173af51234818265a0c24c642086bfbeea86d2fd7f2c69b80f2b5b092c7c052389df544f5a4a8d33a96a03cf56b457be6055b3cab4bc5e23514
   languageName: node
   linkType: hard
 
@@ -8529,16 +8599,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-hive/yoga@npm:^0.52.1":
-  version: 0.52.1
-  resolution: "@graphql-hive/yoga@npm:0.52.1"
+"@graphql-hive/yoga@npm:^0.52.2":
+  version: 0.52.2
+  resolution: "@graphql-hive/yoga@npm:0.52.2"
   dependencies:
-    "@graphql-hive/core": "npm:0.26.0"
+    "@graphql-hive/core": "npm:0.26.1"
     "@graphql-hive/logger": "npm:^1.1.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
     graphql-yoga: ^6.0.1
-  checksum: 10c0/ee2a44efaa511e1602073b8e1e5549c39ec6fea39d5ca0aaeef3a9fb824358804ae6c541dea33f136c92284bed2b1fa6436b796c31e87934a8708a5817f8ff90
+  checksum: 10c0/b22bca8f40a41aed5f3552f19ef91a9da5a73533f4b266854a1f5e3703856bc5fe67b2797d93fea54c31ef886d7add49e215a2231a2d76496d4f01908e911acb
   languageName: node
   linkType: hard
 
@@ -8709,7 +8779,7 @@ __metadata:
     "@graphql-mesh/types": "npm:^0.108.3"
     "@graphql-mesh/utils": "npm:^0.108.7"
     "@graphql-tools/utils": "npm:^13.2.4"
-    "@graphql-yoga/render-graphiql": "npm:^6.2.0"
+    "@graphql-yoga/render-graphiql": "npm:^6.2.1"
     "@types/lodash.get": "npm:4.4.9"
     "@types/mkdirp": "npm:2.0.0"
     "@types/rimraf": "npm:4.0.5"
@@ -8725,7 +8795,7 @@ __metadata:
     graphql-import-node: "npm:^0.0.5"
     graphql-tag: "npm:^2.13.0"
     graphql-ws: "npm:^6.4.1"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     jiti: "npm:^2.7.0"
     json-bigint-patch: "npm:^0.0.9"
     json5: "npm:^2.2.3"
@@ -8817,12 +8887,12 @@ __metadata:
     "@graphql-tools/graphql-file-loader": "npm:^9.1.4"
     "@graphql-tools/load": "npm:^9.1.5"
     "@graphql-tools/utils": "npm:^13.2.4"
-    "@graphql-yoga/plugin-persisted-operations": "npm:^4.2.0"
+    "@graphql-yoga/plugin-persisted-operations": "npm:^4.2.1"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     camel-case: "npm:^4.1.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     param-case: "npm:^3.0.4"
     pascal-case: "npm:^3.1.2"
     tslib: "npm:^2.9.1"
@@ -8847,7 +8917,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/fusion-composition@workspace:packages/fusion/composition"
   dependencies:
-    "@graphql-hive/gateway-runtime": "npm:^3.1.2"
+    "@graphql-hive/gateway-runtime": "npm:^3.3.0"
     "@graphql-mesh/fusion-runtime": "workspace:*"
     "@graphql-mesh/json-selection": "workspace:*"
     "@graphql-mesh/string-interpolation": "npm:^0.6.5"
@@ -8901,7 +8971,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     change-case: "npm:^4.1.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -8974,7 +9044,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.108.7"
     "@graphql-tools/utils": "npm:^13.2.4"
     "@theguild/federation-composition": "npm:^0.30.0"
-    "@whatwg-node/server": "npm:^0.13.3"
+    "@whatwg-node/server": "npm:^0.13.4"
     esbuild: "npm:^0.28.2"
     fets: "npm:^0.8.15"
     graphql: "npm:17.1.0"
@@ -9002,6 +9072,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@graphql-mesh/hmac-upstream-signature@npm:^3.1.2":
+  version: 3.1.2
+  resolution: "@graphql-mesh/hmac-upstream-signature@npm:3.1.2"
+  dependencies:
+    "@graphql-mesh/cross-helpers": "npm:^0.4.20"
+    "@graphql-mesh/types": "npm:^0.108.3"
+    "@graphql-mesh/utils": "npm:^0.108.7"
+    "@graphql-tools/executor-common": "npm:^2.1.2"
+    "@graphql-tools/utils": "npm:^13.2.4"
+    "@whatwg-node/promise-helpers": "npm:^2.0.2"
+    tslib: "npm:^2.9.1"
+  peerDependencies:
+    graphql: ^16.9.0 || ^17.0.0
+  checksum: 10c0/31f669c286cb83125206d3be9c34356b9e622b83605688e78b0e42a5ff615f8fa90d8df39f127ee90aea0429ec9ca97b087e6e33fce296f571e19b0efa8ad459
+  languageName: node
+  linkType: hard
+
 "@graphql-mesh/http@npm:^0.110.2, @graphql-mesh/http@workspace:packages/legacy/http":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/http@workspace:packages/legacy/http"
@@ -9017,9 +9104,9 @@ __metadata:
     "@types/rimraf": "npm:4.0.5"
     "@types/yargs": "npm:17.0.35"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
-    "@whatwg-node/server": "npm:^0.13.3"
+    "@whatwg-node/server": "npm:^0.13.4"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9256,12 +9343,12 @@ __metadata:
   resolution: "@graphql-mesh/plugin-hive@workspace:packages/plugins/hive"
   dependencies:
     "@graphql-hive/pubsub": "npm:^3.0.1"
-    "@graphql-hive/yoga": "npm:^0.52.1"
+    "@graphql-hive/yoga": "npm:^0.52.2"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
     "@graphql-mesh/string-interpolation": "npm:^0.6.3"
     "@graphql-mesh/types": "npm:^0.108.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9272,7 +9359,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/plugin-http-cache@workspace:packages/plugins/http-cache"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/runtime": "npm:^0.110.1"
     "@graphql-mesh/types": "npm:^0.108.1"
@@ -9280,7 +9367,7 @@ __metadata:
     "@types/http-cache-semantics": "npm:4.2.0"
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
-    "@whatwg-node/server": "npm:^0.13.3"
+    "@whatwg-node/server": "npm:^0.13.4"
     graphql: "npm:17.1.0"
     http-cache-semantics: "npm:^4.3.0"
     tslib: "npm:^2.9.1"
@@ -9309,7 +9396,7 @@ __metadata:
   resolution: "@graphql-mesh/plugin-jit@workspace:packages/plugins/jit"
   dependencies:
     "@envelop/core": "npm:^6.0.1"
-    "@graphql-hive/gateway-runtime": "npm:^3.1.2"
+    "@graphql-hive/gateway-runtime": "npm:^3.3.0"
     "@graphql-mesh/utils": "npm:^0.108.7"
     "@graphql-tools/utils": "npm:^13.2.4"
     graphql: "npm:17.1.0"
@@ -9321,16 +9408,16 @@ __metadata:
   linkType: soft
 
 "@graphql-mesh/plugin-jwt-auth@npm:^3.0.1":
-  version: 3.0.1
-  resolution: "@graphql-mesh/plugin-jwt-auth@npm:3.0.1"
+  version: 3.0.2
+  resolution: "@graphql-mesh/plugin-jwt-auth@npm:3.0.2"
   dependencies:
-    "@graphql-mesh/types": "npm:^0.108.0"
-    "@graphql-mesh/utils": "npm:^0.108.2"
+    "@graphql-mesh/types": "npm:^0.108.3"
+    "@graphql-mesh/utils": "npm:^0.108.7"
     "@graphql-yoga/plugin-jwt": "npm:^4.2.0"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.9.0 || ^17.0.0
-  checksum: 10c0/cba1232837634fccec5ffdb2fe0746212af53fc8cd2f288ceaf1ada10d3bb79001812881d1402bdee6ad12ca04bf2924adf29bb66480ff89a45bd5adff592a1d
+  checksum: 10c0/f03cac962e49be16be0a14f8ef043231143f458ad3352437d3a7bd9697db189966c8ccd4661f8ad1c6046d2330b34e2ab58ef5b0cf5f6fbb1bd3ffdefa7e1d0e
   languageName: node
   linkType: hard
 
@@ -9396,7 +9483,7 @@ __metadata:
     "@types/newrelic": "npm:9.14.8"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     newrelic: "npm:14.16.0"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -9437,22 +9524,22 @@ __metadata:
   linkType: soft
 
 "@graphql-mesh/plugin-prometheus@npm:^3.0.5":
-  version: 3.0.5
-  resolution: "@graphql-mesh/plugin-prometheus@npm:3.0.5"
+  version: 3.0.7
+  resolution: "@graphql-mesh/plugin-prometheus@npm:3.0.7"
   dependencies:
-    "@graphql-hive/gateway-runtime": "npm:^3.1.2"
+    "@graphql-hive/gateway-runtime": "npm:^3.3.0"
     "@graphql-hive/logger": "npm:^2.0.0"
-    "@graphql-mesh/cross-helpers": "npm:^0.4.19"
-    "@graphql-mesh/types": "npm:^0.108.1"
-    "@graphql-mesh/utils": "npm:0.108.5"
-    "@graphql-tools/utils": "npm:^13.2.2"
+    "@graphql-mesh/cross-helpers": "npm:^0.4.20"
+    "@graphql-mesh/types": "npm:^0.108.3"
+    "@graphql-mesh/utils": "npm:^0.108.7"
+    "@graphql-tools/utils": "npm:^13.2.4"
     "@graphql-yoga/plugin-prometheus": "npm:^7.2.0"
     prom-client: "npm:^15.1.3"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.9.0 || ^17.0.0
     prom-client: ^13 || ^14.0.0 || ^15.0.0
-  checksum: 10c0/b4a21d0d4fadc1cbd74047b8bf0bf753af70d6ef2f039ed81aa541fdaccd711faa58bb4f46f8062ad30dc6966ec8809bdaf76dea0645b27d9dcc8b0285fa9d73
+  checksum: 10c0/11856cc925f7f861ad9c41a88649dff57239ddd21163ff8e5ca2057775d40cb86a1de0a155fdd34744945030d52a187f786df86ffe6f841f22f33c4cd11fb698
   languageName: node
   linkType: hard
 
@@ -9504,7 +9591,7 @@ __metadata:
   dependencies:
     "@envelop/core": "npm:^6.0.1"
     "@envelop/response-cache": "npm:^10.0.2"
-    "@graphql-hive/gateway-runtime": "npm:^3.1.2"
+    "@graphql-hive/gateway-runtime": "npm:^3.3.0"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.20"
     "@graphql-mesh/fusion-composition": "npm:^0.12.9"
@@ -9512,11 +9599,11 @@ __metadata:
     "@graphql-mesh/types": "npm:^0.108.3"
     "@graphql-mesh/utils": "npm:^0.108.7"
     "@graphql-tools/utils": "npm:^13.2.4"
-    "@graphql-yoga/plugin-response-cache": "npm:^4.2.0"
+    "@graphql-yoga/plugin-response-cache": "npm:^4.2.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     cache-control-parser: "npm:^2.2.0"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9527,13 +9614,13 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/plugin-sap-odata-csrf@workspace:packages/plugins/sap-odata-csrf"
   dependencies:
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/utils": "workspace:*"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
     tslib: "npm:^2.9.1"
   peerDependencies:
-    "@graphql-hive/gateway": ^3.3.0
+    "@graphql-hive/gateway": ^3.5.0
     graphql: ^16.0.0 || ^17.0.0
   languageName: unknown
   linkType: soft
@@ -9692,7 +9779,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-mesh/subgraph@npm:^0.1.6, @graphql-mesh/subgraph@workspace:*, @graphql-mesh/subgraph@workspace:packages/subgraph":
+"@graphql-mesh/subgraph@npm:^0.1.6, @graphql-mesh/subgraph@npm:^0.1.8, @graphql-mesh/subgraph@workspace:*, @graphql-mesh/subgraph@workspace:packages/subgraph":
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/subgraph@workspace:packages/subgraph"
   dependencies:
@@ -9711,7 +9798,7 @@ __metadata:
     "@graphql-tools/wrap": "workspace:*"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9860,7 +9947,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/transform-hive@workspace:packages/legacy/transforms/hive"
   dependencies:
-    "@graphql-hive/core": "npm:^0.26.0"
+    "@graphql-hive/core": "npm:^0.26.1"
     "@graphql-mesh/cross-helpers": "npm:^0.4.20"
     "@graphql-mesh/string-interpolation": "npm:^0.6.5"
     "@graphql-mesh/types": "npm:^0.108.3"
@@ -10426,7 +10513,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@graphql-tools/code-file-loader@npm:^9.0.3, @graphql-tools/code-file-loader@npm:^9.1.2, @graphql-tools/code-file-loader@npm:^9.1.3":
+"@graphql-tools/code-file-loader@npm:^9.0.3, @graphql-tools/code-file-loader@npm:^9.1.3":
   version: 9.1.3
   resolution: "@graphql-tools/code-file-loader@npm:9.1.3"
   dependencies:
@@ -10441,7 +10528,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-tools/code-file-loader@npm:^9.1.4":
+"@graphql-tools/code-file-loader@npm:^9.1.2, @graphql-tools/code-file-loader@npm:^9.1.4":
   version: 9.1.4
   resolution: "@graphql-tools/code-file-loader@npm:9.1.4"
   dependencies:
@@ -10529,7 +10616,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     extract-files: "npm:14.0.0"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     meros: "npm:^1.3.2"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -10584,7 +10671,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-tools/executor@npm:^4.1.10, @graphql-tools/executor@npm:^4.1.2":
+"@graphql-tools/executor@npm:^4.1.2":
   version: 4.1.10
   resolution: "@graphql-tools/executor@npm:4.1.10"
   dependencies:
@@ -10619,7 +10706,7 @@ __metadata:
     "@graphql-tools/stitch": "workspace:*"
     "@graphql-tools/utils": "npm:^13.2.4"
     "@graphql-tools/wrap": "workspace:*"
-    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.0"
+    "@graphql-yoga/plugin-defer-stream": "npm:^4.2.1"
     "@graphql-yoga/typed-event-target": "npm:^4.0.0"
     "@theguild/federation-composition": "npm:^0.30.0"
     "@types/lodash": "npm:4.17.28"
@@ -10629,7 +10716,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     change-case: "npm:^4.1.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -10669,7 +10756,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-tools/graphql-file-loader@npm:^9.0.2, @graphql-tools/graphql-file-loader@npm:^9.0.6, @graphql-tools/graphql-file-loader@npm:^9.1.2, @graphql-tools/graphql-file-loader@npm:^9.1.3":
+"@graphql-tools/graphql-file-loader@npm:^9.0.2, @graphql-tools/graphql-file-loader@npm:^9.0.6, @graphql-tools/graphql-file-loader@npm:^9.1.3":
   version: 9.1.3
   resolution: "@graphql-tools/graphql-file-loader@npm:9.1.3"
   dependencies:
@@ -10684,7 +10771,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-tools/graphql-file-loader@npm:^9.1.4":
+"@graphql-tools/graphql-file-loader@npm:^9.1.2, @graphql-tools/graphql-file-loader@npm:^9.1.4":
   version: 9.1.4
   resolution: "@graphql-tools/graphql-file-loader@npm:9.1.4"
   dependencies:
@@ -10796,7 +10883,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-tools/load@npm:^9.0.2, @graphql-tools/load@npm:^9.0.6, @graphql-tools/load@npm:^9.1.3, @graphql-tools/load@npm:^9.1.4":
+"@graphql-tools/load@npm:^9.0.2, @graphql-tools/load@npm:^9.0.6, @graphql-tools/load@npm:^9.1.4":
   version: 9.1.4
   resolution: "@graphql-tools/load@npm:9.1.4"
   dependencies:
@@ -10809,7 +10896,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-tools/load@npm:^9.1.5":
+"@graphql-tools/load@npm:^9.1.3, @graphql-tools/load@npm:^9.1.5":
   version: 9.1.5
   resolution: "@graphql-tools/load@npm:9.1.5"
   dependencies:
@@ -11052,7 +11139,7 @@ __metadata:
     array-shuffle: "npm:4.1.0"
     dataloader: "npm:^2.2.3"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     rxjs: "npm:^7.8.2"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -11260,7 +11347,22 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-yoga/plugin-apollo-inline-trace@npm:4.2.0, @graphql-yoga/plugin-apollo-inline-trace@npm:^4.2.0":
+"@graphql-yoga/plugin-apollo-inline-trace@npm:4.2.1":
+  version: 4.2.1
+  resolution: "@graphql-yoga/plugin-apollo-inline-trace@npm:4.2.1"
+  dependencies:
+    "@apollo/usage-reporting-protobuf": "npm:^4.1.1"
+    "@envelop/on-resolve": "npm:^8.0.2"
+    "@whatwg-node/promise-helpers": "npm:^2.0.2"
+    tslib: "npm:^2.8.1"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
+    graphql-yoga: ^6.2.1
+  checksum: 10c0/831bd980332563cbbdcb275cebb59f11d9bdf5a77d21ad6bb16454aa05879d5c7bd47d5fafca7456d84f21c6aa59e9fb6d7c13c608b77a84c298ce8b341624ed
+  languageName: node
+  linkType: hard
+
+"@graphql-yoga/plugin-apollo-inline-trace@npm:^4.2.0":
   version: 4.2.0
   resolution: "@graphql-yoga/plugin-apollo-inline-trace@npm:4.2.0"
   dependencies:
@@ -11315,6 +11417,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@graphql-yoga/plugin-defer-stream@npm:^4.2.1":
+  version: 4.2.1
+  resolution: "@graphql-yoga/plugin-defer-stream@npm:4.2.1"
+  dependencies:
+    "@graphql-tools/utils": "npm:^13.1.1"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
+    graphql-yoga: ^6.2.1
+  checksum: 10c0/2d58428fc70f82d722905b7159e29d3bc1851f294f62522b268fb6ea8414816b76a2482388caa4bdf80147c3fbb2c33842f7b73b7e5a87626c726921d53ed836
+  languageName: node
+  linkType: hard
+
 "@graphql-yoga/plugin-jwt@npm:^4.0.1":
   version: 4.0.1
   resolution: "@graphql-yoga/plugin-jwt@npm:4.0.1"
@@ -11356,40 +11470,40 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@graphql-yoga/plugin-response-cache@npm:^4.2.0":
-  version: 4.2.0
-  resolution: "@graphql-yoga/plugin-response-cache@npm:4.2.0"
+"@graphql-yoga/plugin-response-cache@npm:^4.2.1":
+  version: 4.2.1
+  resolution: "@graphql-yoga/plugin-response-cache@npm:4.2.1"
   dependencies:
     "@envelop/core": "npm:^6.0.2"
     "@envelop/response-cache": "npm:^10.0.2"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-    graphql-yoga: ^6.2.0
-  checksum: 10c0/fa867e55f006939c08d7e208788deaaba25073a0efe9b57e22e47e800d07e8a9b2c24094ca050624843770c8313bcf12027f11469fc2755188d2ce2f7ced086c
+    graphql-yoga: ^6.2.1
+  checksum: 10c0/b76286397622cde7e902bc07bbb2ce50a3ceac2d20cdb2b22250f93bd06ffaffdf7878a1373c700eec0c2254f364857b59e4ba31031a1cbac437d8a267684bc8
   languageName: node
   linkType: hard
 
-"@graphql-yoga/plugin-sofa@npm:4.2.0":
-  version: 4.2.0
-  resolution: "@graphql-yoga/plugin-sofa@npm:4.2.0"
+"@graphql-yoga/plugin-sofa@npm:4.2.1":
+  version: 4.2.1
+  resolution: "@graphql-yoga/plugin-sofa@npm:4.2.1"
   dependencies:
     "@graphql-tools/utils": "npm:^13.0.0"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     sofa-api: "npm:^0.18.8"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
-    graphql-yoga: ^6.2.0
-  checksum: 10c0/dd81dd15ec2c035c7dff522d6a4ed8c8ad7036aaa56dbf8543ca3a4bad50ee54387403f9236c65614fd85a814bb577478a05a6a51c3aaac1b764c50dd136f27f
+    graphql-yoga: ^6.2.1
+  checksum: 10c0/532e76c2564d4e9305dcfc61a3d590b5d42c1bb96658a688ced306fc576f1b806eb5899f3412ecc980c34e32000cc915a4c53d7763199dbec82a176d3915216f
   languageName: node
   linkType: hard
 
-"@graphql-yoga/render-graphiql@npm:^6.2.0":
-  version: 6.2.0
-  resolution: "@graphql-yoga/render-graphiql@npm:6.2.0"
+"@graphql-yoga/render-graphiql@npm:^6.2.0, @graphql-yoga/render-graphiql@npm:^6.2.1":
+  version: 6.2.1
+  resolution: "@graphql-yoga/render-graphiql@npm:6.2.1"
   peerDependencies:
-    graphql-yoga: ^6.2.0
-  checksum: 10c0/40b624506926b985b0f746e5a68ede8db207880f9e249187daaed4a4974645eb4a45c5081a1121a20bda1a7df99ce2380cc14215394c663bb358ad85dca64bf6
+    graphql-yoga: ^6.2.1
+  checksum: 10c0/6ab39e0cb94c6d36887fc353a85575481a398eab2604be86592f6447b567ddfbf01c059f6adc5b19f8dd301edd3b0572ba92d2f279ec99caeef7ea999e2abb86
   languageName: node
   linkType: hard
 
@@ -14248,7 +14362,7 @@ __metadata:
     change-case: "npm:^4.1.2"
     fets: "npm:0.8.15"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     json-bigint-patch: "npm:0.0.9"
     json-machete: "npm:^0.98.2"
     openapi-types: "npm:^13.1.1"
@@ -14379,6 +14493,13 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@opentelemetry/api-config@npm:0.303.0, @opentelemetry/api-config@npm:^0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/api-config@npm:0.303.0"
+  checksum: 10c0/1036d47f39deba3d89d8bc6b1fa655432d0dc256895e3c49e0e75646f71796bfec2062dcb53f369ec24c3df93ad4a04bd58bab71f0805286ce818f924b911bc2
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/api-logs@npm:0.221.0":
   version: 0.221.0
   resolution: "@opentelemetry/api-logs@npm:0.221.0"
@@ -14404,106 +14525,94 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/auto-instrumentations-node@npm:^0.83.1":
-  version: 0.83.1
-  resolution: "@opentelemetry/auto-instrumentations-node@npm:0.83.1"
+"@opentelemetry/auto-instrumentations-node@npm:^0.85.0":
+  version: 0.85.0
+  resolution: "@opentelemetry/auto-instrumentations-node@npm:0.85.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-    "@opentelemetry/instrumentation-amqplib": "npm:^0.72.0"
-    "@opentelemetry/instrumentation-aws-lambda": "npm:^0.77.1"
-    "@opentelemetry/instrumentation-aws-sdk": "npm:^0.80.0"
-    "@opentelemetry/instrumentation-bunyan": "npm:^0.70.0"
-    "@opentelemetry/instrumentation-cassandra-driver": "npm:^0.70.0"
-    "@opentelemetry/instrumentation-connect": "npm:^0.68.0"
-    "@opentelemetry/instrumentation-cucumber": "npm:^0.41.0"
-    "@opentelemetry/instrumentation-dataloader": "npm:^0.42.0"
-    "@opentelemetry/instrumentation-dns": "npm:^0.68.0"
-    "@opentelemetry/instrumentation-express": "npm:^0.73.0"
-    "@opentelemetry/instrumentation-fs": "npm:^0.44.0"
-    "@opentelemetry/instrumentation-generic-pool": "npm:^0.68.0"
-    "@opentelemetry/instrumentation-graphql": "npm:^0.73.0"
-    "@opentelemetry/instrumentation-grpc": "npm:^0.301.0"
-    "@opentelemetry/instrumentation-hapi": "npm:^0.71.0"
-    "@opentelemetry/instrumentation-host-metrics": "npm:^0.8.0"
-    "@opentelemetry/instrumentation-http": "npm:^0.301.0"
-    "@opentelemetry/instrumentation-ioredis": "npm:^0.73.0"
-    "@opentelemetry/instrumentation-kafkajs": "npm:^0.34.0"
-    "@opentelemetry/instrumentation-knex": "npm:^0.69.0"
-    "@opentelemetry/instrumentation-koa": "npm:^0.73.0"
-    "@opentelemetry/instrumentation-lru-memoizer": "npm:^0.69.0"
-    "@opentelemetry/instrumentation-memcached": "npm:^0.68.0"
-    "@opentelemetry/instrumentation-mongodb": "npm:^0.78.0"
-    "@opentelemetry/instrumentation-mongoose": "npm:^0.71.0"
-    "@opentelemetry/instrumentation-mysql": "npm:^0.71.0"
-    "@opentelemetry/instrumentation-mysql2": "npm:^0.71.0"
-    "@opentelemetry/instrumentation-nestjs-core": "npm:^0.72.1"
-    "@opentelemetry/instrumentation-net": "npm:^0.69.0"
-    "@opentelemetry/instrumentation-openai": "npm:^0.23.0"
-    "@opentelemetry/instrumentation-oracledb": "npm:^0.50.0"
-    "@opentelemetry/instrumentation-pg": "npm:^0.78.0"
-    "@opentelemetry/instrumentation-pino": "npm:^0.71.0"
-    "@opentelemetry/instrumentation-redis": "npm:^0.73.0"
-    "@opentelemetry/instrumentation-restify": "npm:^0.70.0"
-    "@opentelemetry/instrumentation-router": "npm:^0.69.0"
-    "@opentelemetry/instrumentation-runtime-node": "npm:^0.38.0"
-    "@opentelemetry/instrumentation-socket.io": "npm:^0.72.0"
-    "@opentelemetry/instrumentation-tedious": "npm:^0.44.0"
-    "@opentelemetry/instrumentation-undici": "npm:^0.35.1"
-    "@opentelemetry/instrumentation-winston": "npm:^0.70.0"
-    "@opentelemetry/resource-detector-alibaba-cloud": "npm:^0.40.0"
-    "@opentelemetry/resource-detector-aws": "npm:^3.1.0"
-    "@opentelemetry/resource-detector-azure": "npm:^0.33.0"
-    "@opentelemetry/resource-detector-container": "npm:^0.9.1"
-    "@opentelemetry/resource-detector-gcp": "npm:^0.60.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+    "@opentelemetry/instrumentation-amqplib": "npm:^0.74.0"
+    "@opentelemetry/instrumentation-aws-lambda": "npm:^0.79.0"
+    "@opentelemetry/instrumentation-aws-sdk": "npm:^0.82.0"
+    "@opentelemetry/instrumentation-bunyan": "npm:^0.72.0"
+    "@opentelemetry/instrumentation-cassandra-driver": "npm:^0.72.0"
+    "@opentelemetry/instrumentation-connect": "npm:^0.70.0"
+    "@opentelemetry/instrumentation-cucumber": "npm:^0.43.0"
+    "@opentelemetry/instrumentation-dataloader": "npm:^0.44.0"
+    "@opentelemetry/instrumentation-dns": "npm:^0.70.0"
+    "@opentelemetry/instrumentation-express": "npm:^0.75.0"
+    "@opentelemetry/instrumentation-fs": "npm:^0.46.0"
+    "@opentelemetry/instrumentation-generic-pool": "npm:^0.70.0"
+    "@opentelemetry/instrumentation-graphql": "npm:^0.75.0"
+    "@opentelemetry/instrumentation-grpc": "npm:^0.303.0"
+    "@opentelemetry/instrumentation-hapi": "npm:^0.73.0"
+    "@opentelemetry/instrumentation-host-metrics": "npm:^0.10.0"
+    "@opentelemetry/instrumentation-http": "npm:^0.303.0"
+    "@opentelemetry/instrumentation-ioredis": "npm:^0.75.0"
+    "@opentelemetry/instrumentation-kafkajs": "npm:^0.36.0"
+    "@opentelemetry/instrumentation-knex": "npm:^0.71.0"
+    "@opentelemetry/instrumentation-koa": "npm:^0.75.0"
+    "@opentelemetry/instrumentation-lru-memoizer": "npm:^0.71.0"
+    "@opentelemetry/instrumentation-memcached": "npm:^0.70.0"
+    "@opentelemetry/instrumentation-mongodb": "npm:^0.80.0"
+    "@opentelemetry/instrumentation-mongoose": "npm:^0.73.0"
+    "@opentelemetry/instrumentation-mysql": "npm:^0.73.0"
+    "@opentelemetry/instrumentation-mysql2": "npm:^0.73.0"
+    "@opentelemetry/instrumentation-nestjs-core": "npm:^0.74.0"
+    "@opentelemetry/instrumentation-net": "npm:^0.71.0"
+    "@opentelemetry/instrumentation-openai": "npm:^0.25.0"
+    "@opentelemetry/instrumentation-oracledb": "npm:^0.52.0"
+    "@opentelemetry/instrumentation-pg": "npm:^0.80.0"
+    "@opentelemetry/instrumentation-pino": "npm:^0.73.0"
+    "@opentelemetry/instrumentation-redis": "npm:^0.75.0"
+    "@opentelemetry/instrumentation-restify": "npm:^0.72.0"
+    "@opentelemetry/instrumentation-router": "npm:^0.71.0"
+    "@opentelemetry/instrumentation-runtime-node": "npm:^0.40.0"
+    "@opentelemetry/instrumentation-socket.io": "npm:^0.74.0"
+    "@opentelemetry/instrumentation-tedious": "npm:^0.46.0"
+    "@opentelemetry/instrumentation-undici": "npm:^0.37.0"
+    "@opentelemetry/instrumentation-winston": "npm:^0.72.0"
+    "@opentelemetry/resource-detector-alibaba-cloud": "npm:^0.42.0"
+    "@opentelemetry/resource-detector-aws": "npm:^3.3.0"
+    "@opentelemetry/resource-detector-azure": "npm:^0.35.0"
+    "@opentelemetry/resource-detector-container": "npm:^0.9.4"
+    "@opentelemetry/resource-detector-gcp": "npm:^0.62.0"
     "@opentelemetry/resources": "npm:^3.0.0"
-    "@opentelemetry/sdk-node": "npm:^0.301.0"
+    "@opentelemetry/sdk-node": "npm:^0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
     "@opentelemetry/core": ^3.0.0
-  checksum: 10c0/c17aa683498c0bb7c806119407658a57b76faf46cfdbeb4d4071230240ec606f3970fbb6b372f1828c46ec9a588e1474fefe9d6e74a71dbb416a1e81cf765e51
+  checksum: 10c0/c328fd2494be347c4956bb2ec3fcbb487b20046bcac32ea7918b0f475ea5ff8aa307fa012ba86fcf564f6ecc7f846fe51d08f7386c7593fa52209446931af2b4
   languageName: node
   linkType: hard
 
-"@opentelemetry/configuration@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/configuration@npm:0.301.2"
-  dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    yaml: "npm:^2.8.3"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/b8ce448fda378bd7dd451ea6fd16ec540ff7b61a9a0b3614abcb0eeb6b4bd78f999181894c20ffdf46af03432f1308e63c634f08dda066a6bd2ecc0bc0596f01
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/context-async-hooks@npm:3.1.1, @opentelemetry/context-async-hooks@npm:^3.1.1":
-  version: 3.1.1
-  resolution: "@opentelemetry/context-async-hooks@npm:3.1.1"
+"@opentelemetry/context-async-hooks@npm:3.2.0, @opentelemetry/context-async-hooks@npm:^3.1.1, @opentelemetry/context-async-hooks@npm:^3.2.0":
+  version: 3.2.0
+  resolution: "@opentelemetry/context-async-hooks@npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ">=1.0.0 <1.11.0"
-  checksum: 10c0/70d26beee812852b6edc51282fe8053ca7190157987ccf0487020f53984ecc33ddda2561ae21d9ed02a966316f7c7c98d9fa901de65cc138abd89d9177fdf16f
+  checksum: 10c0/4a35a8b050ec5a5f72d8db35119d4052442b0360f67b3785b8f0eb4a22971c4c93d27c26b27d2580b534e9f02dcc569da5ac3243835c7db8ad2e699652f97270
   languageName: node
   linkType: hard
 
-"@opentelemetry/context-zone-peer-dep@npm:3.1.1":
-  version: 3.1.1
-  resolution: "@opentelemetry/context-zone-peer-dep@npm:3.1.1"
+"@opentelemetry/context-zone-peer-dep@npm:3.2.0":
+  version: 3.2.0
+  resolution: "@opentelemetry/context-zone-peer-dep@npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ">=1.0.0 <1.11.0"
     zone.js: ^0.10.2 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^0.14.0 || ^0.15.0 || ^0.16.0
-  checksum: 10c0/ae2450b5c925a5cc51d9abbe45fb02015a8826d5b6a9f78a60c6ef18b7c1f8d5e02dc1c5fdc61d0d345bd268607910bd02e63b4814c3e5d022f94aa8010c2454
+  checksum: 10c0/9966649f408dd4fb2e0ba6f7634dc31866736d6ba443555e6f5290c2ceda195aff50d44d722a60eb79a642e95d597b6a1eade8f4497be74b255ab3c91c729d77
   languageName: node
   linkType: hard
 
 "@opentelemetry/context-zone@npm:^3.1.1":
-  version: 3.1.1
-  resolution: "@opentelemetry/context-zone@npm:3.1.1"
+  version: 3.2.0
+  resolution: "@opentelemetry/context-zone@npm:3.2.0"
   dependencies:
-    "@opentelemetry/context-zone-peer-dep": "npm:3.1.1"
+    "@opentelemetry/context-zone-peer-dep": "npm:3.2.0"
     zone.js: "npm:^0.11.0 || ^0.12.0 || ^0.13.0 || ^0.14.0 || ^0.15.0 || ^0.16.0"
   peerDependencies:
     "@opentelemetry/api": ">=1.0.0 <1.11.0"
-  checksum: 10c0/af07da16a7108dfb2202387aeb3543858900de6cf0a0bc7da62ab1908d1bc0ce803358aa2e73073d90cde507a3a0a15960f52f76a6e0e44b3660911c9d44aa3d
+  checksum: 10c0/075073ef090d0af431a57ca0496ee300ef17fded69c0c9005b7de1bad38982b3affb2bbebe14b59c7851aedcea6777acd3fa7c964264a7dacd1684290d076012
   languageName: node
   linkType: hard
 
@@ -14518,70 +14627,70 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-logs-otlp-grpc@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-logs-otlp-grpc@npm:0.301.2"
+"@opentelemetry/exporter-logs-otlp-grpc@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-logs-otlp-grpc@npm:0.303.0"
   dependencies:
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-    "@opentelemetry/sdk-logs": "npm:3.1.1"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+    "@opentelemetry/sdk-logs": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/36f47904b5da02946896e94f843b40902f5d226046936e6803fc279152f1c8e8c90f9eb57f01ac15c082e2625052eaa18a4bbc953429f4d65d614405237c994a
+  checksum: 10c0/65ca703afec8c48f220fe3d3edc98804c654d2ba0f5391b81a89b866aeb9cb21285eb9afd0b05c267cdf6d033735fcde438f931e87921957b2847bf17163e4c6
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-logs-otlp-http@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-logs-otlp-http@npm:0.301.2"
+"@opentelemetry/exporter-logs-otlp-http@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-logs-otlp-http@npm:0.303.0"
   dependencies:
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-    "@opentelemetry/sdk-logs": "npm:3.1.1"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+    "@opentelemetry/sdk-logs": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/3a3f99ec78a99d6a5e17443673e85fc3b301ea9947f0051f51bdc04fb3ec2816449a330658ca4173a420d3b6ecb9219c356439566f3324b66e89a34c041dd9d0
+  checksum: 10c0/33a6d46c5ee918baf9ef2d81907c508742044b49ecacc69fea8f98d3632b71037c597e39510107293900a12556abc5ca244d782f349984c8fc2db720557b9e2c
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-logs-otlp-proto@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-logs-otlp-proto@npm:0.301.2"
+"@opentelemetry/exporter-logs-otlp-proto@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-logs-otlp-proto@npm:0.303.0"
   dependencies:
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-    "@opentelemetry/sdk-logs": "npm:3.1.1"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+    "@opentelemetry/sdk-logs": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/b2ce571c99a05337ee4e67df5cfce801c65fa21512c01b72e31b5dc55085a88366255d21a08379344c4dec178ab0ae84471f49e14cd4e0cfc1587ef384626e88
+  checksum: 10c0/f8a9d08dbed33d50503e7d16292874b61a8a33b1f66b3c269da72ce7bd39f63436927c0d41e52ea98982dabfc7fa20678708948afaaaa31e2ad3f33eb7a4cdef
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-metrics-otlp-grpc@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-metrics-otlp-grpc@npm:0.301.2"
+"@opentelemetry/exporter-metrics-otlp-grpc@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-metrics-otlp-grpc@npm:0.303.0"
   dependencies:
-    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.301.2"
-    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
+    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.303.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/fce7ef2412d1c9e46e6d7b9277eada7035c166a63d2463ab445132dd0d592dee8db1b95eecbd4ae70ad35fc246613c971cdeba294c575484252eea83ae60bc50
+  checksum: 10c0/ef61198125541f13c72b53ada618f180d96d11344e7edb26e7b65c9ce461cf136111022a3fc4c93fd3a7c686c57f4b73ba29d6a7e0dfe26eb04580b3c8626880
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-metrics-otlp-http@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-metrics-otlp-http@npm:0.301.2"
+"@opentelemetry/exporter-metrics-otlp-http@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-metrics-otlp-http@npm:0.303.0"
   dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-    "@opentelemetry/sdk-metrics": "npm:3.1.1"
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+    "@opentelemetry/sdk-metrics": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/28c6711c43728ea3fa36183585591f89615b5c4c1e0e3517347ee96c232186246f1bbd38dd513e06d50b24ad8409ef52aea4116155243d6d992c6451043c493e
+  checksum: 10c0/6dac07da3b945c65f0a6a840124a35e8bb6e1ded84de1a57588dcec8c68f2dd9091e42c264edeca71ea9312def482bad79e1b6f9f2b14c635a553554dbc82e2f
   languageName: node
   linkType: hard
 
@@ -14614,135 +14723,147 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-metrics-otlp-proto@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-metrics-otlp-proto@npm:0.301.2"
+"@opentelemetry/exporter-metrics-otlp-proto@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-metrics-otlp-proto@npm:0.303.0"
   dependencies:
-    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.301.2"
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
+    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.303.0"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/03b03ea178720de0441d87ea0031a447e145f812d279586d7fd49e68d0928bcbe3ca1ebe06786ee9f20f35dab9a82586ec48673041f32543cda49870c9916ca4
+  checksum: 10c0/745b65ab973efd2ccf581b62630d6e478f2b2882e35401d101cce4a0feacb5a0029db27516e5c9dfe9ebd3c8adeeff7a95bdb8e3ef601197b15525dde7539dbc
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-prometheus@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-prometheus@npm:0.301.2"
+"@opentelemetry/exporter-prometheus@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-prometheus@npm:0.303.0"
   dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/resources": "npm:3.1.1"
-    "@opentelemetry/sdk-metrics": "npm:3.1.1"
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/resources": "npm:3.2.0"
+    "@opentelemetry/sdk-metrics": "npm:3.2.0"
     "@opentelemetry/semantic-conventions": "npm:^1.29.0"
   peerDependencies:
     "@opentelemetry/api": ">=1.10.0 <1.11.0"
-  checksum: 10c0/da1484f56af2023849d628d53ed64f7c7e7fb48d51c37ea86059ac43c72ad1f81ca117f642878cead7445d10a53431f6623f02a01259f4df3e31e898f7ab6425
+  checksum: 10c0/152f2aa1d83ebf46ed5d85189718d1dade1fd60dcc4f3f6e5baf54337dea9b63cb7eef4c99c32735f026b753bbdd5a61d6b02c9f70700b0cca1046cdae1b3a91
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-trace-otlp-grpc@npm:0.301.2, @opentelemetry/exporter-trace-otlp-grpc@npm:^0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-trace-otlp-grpc@npm:0.301.2"
+"@opentelemetry/exporter-trace-otlp-grpc@npm:0.303.0, @opentelemetry/exporter-trace-otlp-grpc@npm:^0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-trace-otlp-grpc@npm:0.303.0"
   dependencies:
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-    "@opentelemetry/sdk-trace": "npm:3.1.1"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+    "@opentelemetry/sdk-trace": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/bfb415271e63856b89262a6e654cfcf763d66ba299e74627787dba3c284290ec01ee724e9ae9cc75c854c9c7e628b49c879f1b7c5d18e6cf6bb64a0acf49a150
+  checksum: 10c0/64311fe947c43bf42577aa472b46ef8ccb9177788aab7111dbbbc7535e60cad066a27aaf9a159e95ee94be754b29684c0ab939bff7a1af52420178f6c535bb32
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-trace-otlp-http@npm:0.301.2, @opentelemetry/exporter-trace-otlp-http@npm:^0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-trace-otlp-http@npm:0.301.2"
+"@opentelemetry/exporter-trace-otlp-http@npm:0.303.0, @opentelemetry/exporter-trace-otlp-http@npm:^0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-trace-otlp-http@npm:0.303.0"
   dependencies:
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-    "@opentelemetry/sdk-trace": "npm:3.1.1"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+    "@opentelemetry/sdk-trace": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/0da9c3623778b4b0e6aa1051df846a616201972f00ee43a4a5b43fe8a8a21703044ada7d157fd103b22615ef1da7079cfea6c6086ccbb06f8f2e48242bc208b4
+  checksum: 10c0/c7287ea20ea1f4b96cc569eb94112e59c86e5d7577edeb9c53aa605a587fee92ff68e2c32ec8a8a4dca1383964ed292dc5a5e4fbd7aaf2dd018281562244bc06
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-trace-otlp-proto@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/exporter-trace-otlp-proto@npm:0.301.2"
+"@opentelemetry/exporter-trace-otlp-proto@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/exporter-trace-otlp-proto@npm:0.303.0"
   dependencies:
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-    "@opentelemetry/sdk-trace": "npm:3.1.1"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+    "@opentelemetry/sdk-trace": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/f721018b40363e424736a7893f5d2890f6e0f6d7a0e9041de651a774b714cb7b918d69bc0c7a9b6120e82380b06d83a32ca9a67c0e4af0a76bc1cc14f6ebae41
+  checksum: 10c0/99d769be1a7b302e8ea79b7599356c47fcbcaef2c7c4885cebd7e656ee18a672c9cd5016f1706504dba12d20b7436094be5b87c623f322abba7606efd87dc19c
   languageName: node
   linkType: hard
 
-"@opentelemetry/exporter-zipkin@npm:3.1.1, @opentelemetry/exporter-zipkin@npm:^3.1.1":
-  version: 3.1.1
-  resolution: "@opentelemetry/exporter-zipkin@npm:3.1.1"
+"@opentelemetry/exporter-zipkin@npm:3.2.0, @opentelemetry/exporter-zipkin@npm:^3.1.1":
+  version: 3.2.0
+  resolution: "@opentelemetry/exporter-zipkin@npm:3.2.0"
   dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/sdk-trace": "npm:3.1.1"
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/sdk-trace": "npm:3.2.0"
     "@opentelemetry/semantic-conventions": "npm:^1.29.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/c75000276af450055f3424d048aa0b55e5e22e19e6ce039fcdb4943257b1d034c56aca073beea595c9d759346dbb2758a361d6645fbf5211118530da8c8bc056
+  checksum: 10c0/638b96e0871741bccbaeb47222e2ee721f510917a09b4be22946b2b26ba3df13e19e367efe9d4aea0dc8aab9eb3f049bf33978fdb197220500c2244241da655b
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-amqplib@npm:^0.72.0":
-  version: 0.72.0
-  resolution: "@opentelemetry/instrumentation-amqplib@npm:0.72.0"
+"@opentelemetry/genai-util@npm:^0.7.0":
+  version: 0.7.0
+  resolution: "@opentelemetry/genai-util@npm:0.7.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.27.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/5375148a200e81efd9b61abefb5a1a0c25e5fb627d305e7a71f86a434c3220c5f5e9f0dd9f6b9c8963de99ba4eaa6b3f231840c854511b21686fb2d15e3c2fd5
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation-amqplib@npm:^0.74.0":
+  version: 0.74.0
+  resolution: "@opentelemetry/instrumentation-amqplib@npm:0.74.0"
+  dependencies:
+    "@opentelemetry/core": "npm:^3.0.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.33.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/2424f2094fdc8ad30ae871b8cdddc4e51d01ce5cf6345199ee38b75b4d30eac726cc986261215ddfb258d3c15629b06b44eef6631ea1ddce2ea5a60bb9217db3
+  checksum: 10c0/512409126543edc3ebf73e5bf4a5087fa99c435c689dc62b764bbe08177df34a025da54bc1b07afe10ad8f29e89f8fc7ef5002ba9508b7ed959353f7e72dd833
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-aws-lambda@npm:^0.77.1":
-  version: 0.77.1
-  resolution: "@opentelemetry/instrumentation-aws-lambda@npm:0.77.1"
+"@opentelemetry/instrumentation-aws-lambda@npm:^0.79.0":
+  version: 0.79.0
+  resolution: "@opentelemetry/instrumentation-aws-lambda@npm:0.79.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/propagator-aws-xray": "npm:^3.0.0"
     "@opentelemetry/semantic-conventions": "npm:^1.27.0"
     "@types/aws-lambda": "npm:^8.10.155"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/fd7248a1d21a0bfa7749faa5e5dc159cc74a5910cf1f8e247ead5703ce13de017b4ef7597559b6c3ad415acbbc20192b1e703fbbd8a2cdc682c94cf443d8b990
+  checksum: 10c0/c3c66e43478efa622804af72d7c870a2be4878c522101d4a4c24040fc50a0174f7a2a03c4cf03ee6b9781bd510d68273053b2fa5b57ca1f1c0425607bad8fde1
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-aws-sdk@npm:^0.80.0":
-  version: 0.80.0
-  resolution: "@opentelemetry/instrumentation-aws-sdk@npm:0.80.0"
+"@opentelemetry/instrumentation-aws-sdk@npm:^0.82.0":
+  version: 0.82.0
+  resolution: "@opentelemetry/instrumentation-aws-sdk@npm:0.82.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.34.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/6ce54ccd9bdaee4ab55af8d1e6911d9ae270b48bae7722b03a1802673be52ef3241cb07c4739eb2511bac35fd9c6341e38befd63b10dc4dbd43e596da58b7d16
+  checksum: 10c0/a60df5bc796b78bf8279777e4dd58b3797482a7f9b9ca7e30a8828101dec5a7acadeddc208c6ee0395396c2fb39b42c5dbaaa3c1f7827aece1a34ebbf77601b7
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-bunyan@npm:^0.70.0":
-  version: 0.70.0
-  resolution: "@opentelemetry/instrumentation-bunyan@npm:0.70.0"
+"@opentelemetry/instrumentation-bunyan@npm:^0.72.0":
+  version: 0.72.0
+  resolution: "@opentelemetry/instrumentation-bunyan@npm:0.72.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.41.1"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/a180d50a85304ad12b364af8eb2dfd8125af6199df0703f3e0297940f6c04ebf8adbb5babd841553151c190495707b7c62eb7b942099cf14f9a30eb73b7c8cb4
+  checksum: 10c0/82a3f54246e6555bc765d8806b40aa8954c5c78ffdfc9e06570e55c550400598e72357c674be930c27a23d14016e605087a7f45a8bfd6f590b3061eb46c39388
   languageName: node
   linkType: hard
 
@@ -14758,174 +14879,175 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-connect@npm:^0.68.0":
-  version: 0.68.0
-  resolution: "@opentelemetry/instrumentation-connect@npm:0.68.0"
+"@opentelemetry/instrumentation-connect@npm:^0.70.0":
+  version: 0.70.0
+  resolution: "@opentelemetry/instrumentation-connect@npm:0.70.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.27.0"
     "@types/connect": "npm:3.4.38"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/d4ce2d4be3b869a4ed8312e32281fcc736a46f1eb7206ca5cee04d9bfc3e9c60555d2923771a7121eec2eded909602a39478b673e2e33f38c32e6f748f250067
+  checksum: 10c0/cb52dabd46ff7eaef49ebced57dbacf50b9f34c9384108ea84e74cdaf176ada653f7fbf1694960368f3dd401f5fd7f663973c96f54dbda7bab00f0fa9c53aeb4
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-cucumber@npm:^0.41.0":
-  version: 0.41.0
-  resolution: "@opentelemetry/instrumentation-cucumber@npm:0.41.0"
+"@opentelemetry/instrumentation-cucumber@npm:^0.43.0":
+  version: 0.43.0
+  resolution: "@opentelemetry/instrumentation-cucumber@npm:0.43.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.27.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/176894f7fa755c55367ada51103b17462c23fe1934a634274e70a2f3f9ac5f672a61fbdbb3474d310bb1cc9868e70a3ef5779da184c28ff3c46401878b96fc7f
+  checksum: 10c0/6eb22b0a453a2d8d5cf9b34f029ca268c3cf0e25d7bc317de7a2813c0852bf207f2bf11a7e52c185db8cafaefed4e7ed0e0b40e7015d239808888f9b90584f7e
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-dataloader@npm:^0.42.0":
-  version: 0.42.0
-  resolution: "@opentelemetry/instrumentation-dataloader@npm:0.42.0"
-  dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/91760966a9093b2990db632b2672f86b9e3a6448054c55c3cc9b33515e5554428287ea624f1e4baa4689e96da98ecff9451bd57b5cb557383bb0989dc45bd692
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/instrumentation-dns@npm:^0.68.0":
-  version: 0.68.0
-  resolution: "@opentelemetry/instrumentation-dns@npm:0.68.0"
-  dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/d42473e619359cbf3dc3997e4a7b903610ec6a650af13d9ebe78876c087d02df3b9ac0edcdf4917a6c1910cb94179e1d2db73bb5ca8b56556884a0bb3bc1d7fe
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/instrumentation-express@npm:^0.73.0":
-  version: 0.73.0
-  resolution: "@opentelemetry/instrumentation-express@npm:0.73.0"
-  dependencies:
-    "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-    "@opentelemetry/semantic-conventions": "npm:^1.27.0"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/dc801c5dcb4b961b75fee8d0a938d7d7cd4c337a482b3819ebc99fc8d489e62bd8857fb10709e7afda5f5931a9313d2510b6385ca3368ed1f634c4e9e05bac5b
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/instrumentation-fs@npm:^0.44.0":
+"@opentelemetry/instrumentation-dataloader@npm:^0.44.0":
   version: 0.44.0
-  resolution: "@opentelemetry/instrumentation-fs@npm:0.44.0"
+  resolution: "@opentelemetry/instrumentation-dataloader@npm:0.44.0"
+  dependencies:
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/34546f440477ec87a6af0f7c23a7b315a3b49e8e726b663ae0413f96f1af4b9e052f6edd7d1b8aa5cbb992b3381eeaa1d12cd8473874ee837b532295f7c01560
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation-dns@npm:^0.70.0":
+  version: 0.70.0
+  resolution: "@opentelemetry/instrumentation-dns@npm:0.70.0"
+  dependencies:
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/8031e24efef0d60ba255f5d30eca7a39a9437b8e7fb5711f38def9bdc7d042a7456a8e295eef90a4e0fc9caee7fb168cd9baf12104ad2166a4591b094d7fc141
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation-express@npm:^0.75.0":
+  version: 0.75.0
+  resolution: "@opentelemetry/instrumentation-express@npm:0.75.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.27.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/f78153ede511a6b301e72b3f30bf67b4cca160eb4c15dd440deaf3d4ce5cd6a07504d74b2e2e831db573bcef5970fcbc97177cb8c9d7beb211f028bd95aa1456
+  checksum: 10c0/b464f9ecb3a4a6a9be989394799a7f9aafa0beed506bbb084a00d74fd5fc3a77febc4a683f343d7396e7a3b81b96e86c54bb882b0442cc8f0d1a0346e118a155
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-generic-pool@npm:^0.68.0":
-  version: 0.68.0
-  resolution: "@opentelemetry/instrumentation-generic-pool@npm:0.68.0"
+"@opentelemetry/instrumentation-fs@npm:^0.46.0":
+  version: 0.46.0
+  resolution: "@opentelemetry/instrumentation-fs@npm:0.46.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/core": "npm:^3.0.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/2533e28f26e41cdbdfae45a1dcf434ea92b94c69889054da1203a1354ef4917e7fa274a53923b07c9e44ff44aa3390a24c88bd291d213c3594f7a67ead2dbfa4
+  checksum: 10c0/c06f0be51bb9cd43604d801ae14bbe0a78b62bc1243060217f1c6e8f603990514912b9cf9b9748bffcb2930f6e5cc62e65dee5e5d3d9c9cfcab53184f0bac622
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-graphql@npm:^0.73.0":
-  version: 0.73.0
-  resolution: "@opentelemetry/instrumentation-graphql@npm:0.73.0"
+"@opentelemetry/instrumentation-generic-pool@npm:^0.70.0":
+  version: 0.70.0
+  resolution: "@opentelemetry/instrumentation-generic-pool@npm:0.70.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/9c1deb3b5b44f86f86bacbbd436b224bcc9f0d51615337f87bcf4aa180e784047340d796bb4d77d09511d43486dba109465e148fc83b94cc170fb9af3f2315d5
+  checksum: 10c0/d32eef1edd659c4d1d162a7b9120b4563d26dfb85f443b0b9321ab03c0dd127d940e9c72b2fc554864af48cc0b499b6a14c14206a0870b3f0d906c8b62f149ad
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-grpc@npm:^0.301.0":
-  version: 0.301.2
-  resolution: "@opentelemetry/instrumentation-grpc@npm:0.301.2"
+"@opentelemetry/instrumentation-graphql@npm:^0.75.0":
+  version: 0.75.0
+  resolution: "@opentelemetry/instrumentation-graphql@npm:0.75.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:0.301.2"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/d8acf7db0bd5b91bad9695ab5487d6aeca5a1f43a2eddf23b7898b28bb0c455578aec19ccbe6fa900fb055e5b2e663bd4ed7c1a435cd38797d3839f3f7c6f5e2
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation-grpc@npm:^0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/instrumentation-grpc@npm:0.303.0"
+  dependencies:
+    "@opentelemetry/instrumentation": "npm:0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.29.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/5122062d15997e19b20409a0c29b6f97accf8cf6b27c8881a4297160a48a4ed91ea11a3802030f19f280851d9977f0db5ac3b634bedfc9a77c0ec74cea3afc1f
+  checksum: 10c0/816f88ddf94086f4a564b00eb19e68f32db33b6bb9aae242fc00ade8bd8e3a3eb39582bf8045c48b4db3f88642e0260bc0b622eed167add17ea7e2a87e2b9af0
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-hapi@npm:^0.71.0":
-  version: 0.71.0
-  resolution: "@opentelemetry/instrumentation-hapi@npm:0.71.0"
+"@opentelemetry/instrumentation-hapi@npm:^0.73.0":
+  version: 0.73.0
+  resolution: "@opentelemetry/instrumentation-hapi@npm:0.73.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.27.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/8ccc27366857e3ca61b0fd435a3924e5aa3980b37f98c66ed3aec8928d69597a19d8e1b6fe3ec640623de3d5cc5bf43898c0bd44d742306ced827aeee948d825
+  checksum: 10c0/3de54cf16cb7442a3c1db392df3e74f8ec6cc0b4ff5a4d6b0c4e6464eead596711f15630b411343178067bef709ce038678137272a4066971308f365221264ab
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-host-metrics@npm:^0.8.0":
-  version: 0.8.0
-  resolution: "@opentelemetry/instrumentation-host-metrics@npm:0.8.0"
+"@opentelemetry/instrumentation-host-metrics@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@opentelemetry/instrumentation-host-metrics@npm:0.10.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-    systeminformation: "npm:^5.31.6"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+    systeminformation: "npm:^5.33.19"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/97f1c07d9617f08b3eabd239b480835b12f0379403182ba3aefb9805ad38028f7bd3ccb7f965919ece33f88fc13304d7130b0c9a041f9c025f545619683b74eb
+  checksum: 10c0/a04043c9436dc1924057933f6d8018aaf9cf6ba9c41d033c7d1a7d3cbdd129a8c321721545426075b090e032b8a92ca972c6f4b36eed5e4e23d0f66a54d9d2a8
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-http@npm:^0.301.0":
-  version: 0.301.2
-  resolution: "@opentelemetry/instrumentation-http@npm:0.301.2"
+"@opentelemetry/instrumentation-http@npm:^0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/instrumentation-http@npm:0.303.0"
   dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/instrumentation": "npm:0.301.2"
+    "@opentelemetry/api-config": "npm:0.303.0"
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/instrumentation": "npm:0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.29.0"
     forwarded-parse: "npm:2.2.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/5cf483a4be2788601bb1ac388c480a3ecce34ae4c9804849983b4c655ecd0ff71997ca917672125030df7527711a3e06927f0ee7833a26569c25a7d2b66c68d7
+  checksum: 10c0/6a748478a4642a75337585fc3a40857c6c3329f3ea0f8701dbd6e8b6ac12e06e61786fd9b45c46d7ec3576e2fb32526341f571c42189b12906af7bf13d4bc0af
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-ioredis@npm:^0.73.0":
-  version: 0.73.0
-  resolution: "@opentelemetry/instrumentation-ioredis@npm:0.73.0"
+"@opentelemetry/instrumentation-ioredis@npm:^0.75.0":
+  version: 0.75.0
+  resolution: "@opentelemetry/instrumentation-ioredis@npm:0.75.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/redis-common": "npm:^0.39.0"
     "@opentelemetry/semantic-conventions": "npm:^1.33.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/87c9b866b7232bc8155934959a1d0d7dcf57ba0486b8d34d95e39f46fc3b30e9ef40534213775b649503fc51fdc7d587737579896b36616b3027441c24f076fe
+  checksum: 10c0/3c62e8f3f59095166f82f80ef7fd71584af43e387c43f0152b2e1af1f588922fe373b37a384268a2ad15e17312e097b8a565aeee5bdc885ab142e8322ef27ab5
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-kafkajs@npm:^0.34.0":
-  version: 0.34.0
-  resolution: "@opentelemetry/instrumentation-kafkajs@npm:0.34.0"
+"@opentelemetry/instrumentation-kafkajs@npm:^0.36.0":
+  version: 0.36.0
+  resolution: "@opentelemetry/instrumentation-kafkajs@npm:0.36.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.30.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/760ae1a721042ae5063561b2a33d4d606a991c606c6522d4d2e9f6b700709bb4902395289eba649c65c24b7acc0afeba3d1ae6d2cd266c1fc795138bd1db7963
+  checksum: 10c0/90e92de4919e86b1a61436acdd64723a3b144943189057b5dc73f8d163de2d77fe3e27696193436809e26e3c9d2f8edc5bb9cc9eecf9ec065f1a6f5568006917
   languageName: node
   linkType: hard
 
@@ -14941,52 +15063,52 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-koa@npm:^0.73.0":
-  version: 0.73.0
-  resolution: "@opentelemetry/instrumentation-koa@npm:0.73.0"
+"@opentelemetry/instrumentation-koa@npm:^0.75.0":
+  version: 0.75.0
+  resolution: "@opentelemetry/instrumentation-koa@npm:0.75.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.36.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/80e41ddac245edbf5cdb5a844ff116b50d46e16a51f203a67970e3df65b8344e47a86bf375e5b37c6b4e090985fb6ad5b49fa3280ab9d6cf1b3a6854332feb55
+  checksum: 10c0/f6d6f93abd8437515f27e2a700135bff1b4e234f417a33060907e67303fab5ba5c3a9ac68029e31525e882ab664fc11c603311343cb4bd68a7dd5513c5fa1c30
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-lru-memoizer@npm:^0.69.0":
-  version: 0.69.0
-  resolution: "@opentelemetry/instrumentation-lru-memoizer@npm:0.69.0"
+"@opentelemetry/instrumentation-lru-memoizer@npm:^0.71.0":
+  version: 0.71.0
+  resolution: "@opentelemetry/instrumentation-lru-memoizer@npm:0.71.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/534c763c06d1f97d90439ee46af9cd76c19284404caf506431179bad87c48811c1b24584254dc1cf978faac10cfe68399c7a6930fe0e51ebd2b7045728605273
+  checksum: 10c0/f294c47d6e77507106269be02d2c2757d3a1384db70eb5985af201bc1a42a9d750b6043f3b48c4d2da1e92e61018f8f28bd77bd34e6c9cf92c7734dac0f5d939
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-memcached@npm:^0.68.0":
-  version: 0.68.0
-  resolution: "@opentelemetry/instrumentation-memcached@npm:0.68.0"
+"@opentelemetry/instrumentation-memcached@npm:^0.70.0":
+  version: 0.70.0
+  resolution: "@opentelemetry/instrumentation-memcached@npm:0.70.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.33.0"
     "@types/memcached": "npm:^2.2.6"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/205c7e4d2d743edde7c9f91800c6f210b8b6533e9f056e884d1f1b1976b92e734ef66ef1c9ef45f6aff05f3ee61ca3efce2ca518f6964991f76b923db28cb05a
+  checksum: 10c0/80281f26a9f8bac02299580936d027ca7ef821ef3d9c9d37b39b4a0671fa10d3c552df33b3dbc8757d52744ddf7bb50f42bb6ac6b83009c262a86308c957c996
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-mongodb@npm:^0.78.0":
-  version: 0.78.0
-  resolution: "@opentelemetry/instrumentation-mongodb@npm:0.78.0"
+"@opentelemetry/instrumentation-mongodb@npm:^0.80.0":
+  version: 0.80.0
+  resolution: "@opentelemetry/instrumentation-mongodb@npm:0.80.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.33.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/dea443314dc940b651a30b7fae4d09c9edf09aaf487b1aed08fe5cd92e0a36330d9b540207193f1cff946570fa62ceee99383620c87be0cdb825bd0f6d0d2824
+  checksum: 10c0/8936a951ff182ce1d6e7f0771617928778bf88cfab518ec980a80d187d13dd39deb244dc8e42f4f93b0dbbfc8ed3ad055091204e6de4d4e1fbd6b69b4c1bde37
   languageName: node
   linkType: hard
 
@@ -15029,39 +15151,40 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-nestjs-core@npm:^0.72.1":
-  version: 0.72.1
-  resolution: "@opentelemetry/instrumentation-nestjs-core@npm:0.72.1"
+"@opentelemetry/instrumentation-nestjs-core@npm:^0.74.0":
+  version: 0.74.0
+  resolution: "@opentelemetry/instrumentation-nestjs-core@npm:0.74.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.30.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/c7d8186a458cd9eea9b3cfd86b66081bf76d1d58d08abffacbfcc2a6b689b7e9b0a75cc59940e9440a9bd48a37862ab7112ed047cfb13203c3ebfb86138535b4
+  checksum: 10c0/2d22645503a195256dd889172c4e29ab5128898a87c12a3be974150fb09c20eee6531a803ccfd0a1f2ded77b54cd76165113462a063b949c2aabdb8bb8fecc02
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-net@npm:^0.69.0":
-  version: 0.69.0
-  resolution: "@opentelemetry/instrumentation-net@npm:0.69.0"
+"@opentelemetry/instrumentation-net@npm:^0.71.0":
+  version: 0.71.0
+  resolution: "@opentelemetry/instrumentation-net@npm:0.71.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.33.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/c54d58db50aec47c701bcbf3286dc6c4062b32a1a313ea963558e740a5803c21658b226167e275bd902daba6b541b0398f906a8cad943d4580998a61e686b83f
+  checksum: 10c0/c55a46dbb4b3f16429656eacc2cd1a265b023be3cf29b3b40054fe7cc4d188246577e109332e499666e5b7e8a44110151f7f112f7b5f22984b50d03ea4c5a9f4
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-openai@npm:^0.23.0":
-  version: 0.23.0
-  resolution: "@opentelemetry/instrumentation-openai@npm:0.23.0"
+"@opentelemetry/instrumentation-openai@npm:^0.25.0":
+  version: 0.25.0
+  resolution: "@opentelemetry/instrumentation-openai@npm:0.25.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-    "@opentelemetry/semantic-conventions": "npm:^1.36.0"
+    "@opentelemetry/core": "npm:^3.1.0"
+    "@opentelemetry/genai-util": "npm:^0.7.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/56f4bb0278f24657ebd960b230d71da828fa385d4fdf8e42557325b12b29f89ba1b6f375607167d404b6ee0d77b56762eb8cb9b91c2f629d5770cda33cd72ac1
+  checksum: 10c0/4b4a8385e018d7b4ae33ea85a8502033a0083247fe87bb48652ed0ceda38e555646e7fdd08f7785233e586b9eb673f0f4b7c32c65cfbceb3112fee28cba69daf
   languageName: node
   linkType: hard
 
@@ -15094,77 +15217,77 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-pino@npm:^0.71.0":
-  version: 0.71.0
-  resolution: "@opentelemetry/instrumentation-pino@npm:0.71.0"
+"@opentelemetry/instrumentation-pino@npm:^0.73.0":
+  version: 0.73.0
+  resolution: "@opentelemetry/instrumentation-pino@npm:0.73.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.41.1"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/785eb5c19e99b639944e97cddedf97be731f318cbd758f443a253ead386482b98b986927e2d711693850830a1c6da2b1c9e87f24b263f8d5c4e068f782646697
+  checksum: 10c0/f703e4f847ab4c37896237162769de413f0d1d793906ccc448a4702623315beab7d0fe86305be8004b0ffecbf47368eba4e6ff651356eb0bcd08a608cda5c539
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-redis@npm:^0.73.0":
-  version: 0.73.0
-  resolution: "@opentelemetry/instrumentation-redis@npm:0.73.0"
+"@opentelemetry/instrumentation-redis@npm:^0.75.0":
+  version: 0.75.0
+  resolution: "@opentelemetry/instrumentation-redis@npm:0.75.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/redis-common": "npm:^0.39.0"
     "@opentelemetry/semantic-conventions": "npm:^1.27.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/545bac23d7dcdd97c7d27c40ac35c19a64b4521f591928796e7400687358aec16354567896edf4e1c651637a6e20cbaf2c8bc5fdedc3dfc4bd293bbda9aa23c3
+  checksum: 10c0/d6aaa7e6f18190fef0036c0cdae0ad0f7df9bb99df5c2e8d7a58436e824dbb7dac06d091fbd0fe733945ed60a43bac4c19b0a39ebac7b66d804e04238d4d93d2
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-restify@npm:^0.70.0":
-  version: 0.70.0
-  resolution: "@opentelemetry/instrumentation-restify@npm:0.70.0"
-  dependencies:
-    "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-    "@opentelemetry/semantic-conventions": "npm:^1.27.0"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/ece040c60d2b702edfe9c76bb531de3936e33880021f686df000709333fb4844f63b99b0480082264262950170bcee9cb5bf051333cf81923c6878ce54cedee6
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/instrumentation-router@npm:^0.69.0":
-  version: 0.69.0
-  resolution: "@opentelemetry/instrumentation-router@npm:0.69.0"
-  dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-    "@opentelemetry/semantic-conventions": "npm:^1.27.0"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/87cfd03c56dbf4dd87692cec6a73f1eb8a5dd60fe4deb6ca9712bf5175318f8de38f68de1303a2a330b2ed74bfcd28374f87e8e38075f5b24b43c83e7ffe0fc5
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/instrumentation-runtime-node@npm:^0.38.0":
-  version: 0.38.0
-  resolution: "@opentelemetry/instrumentation-runtime-node@npm:0.38.0"
-  dependencies:
-    "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/c583ba4e42ae38bb04ab21a5552609cdc47c506bc5763740398cc32fc80150565fc817c6446e85d80539fda22d96261287a909bc032a1f4ea82ae6a8d4879f67
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/instrumentation-socket.io@npm:^0.72.0":
+"@opentelemetry/instrumentation-restify@npm:^0.72.0":
   version: 0.72.0
-  resolution: "@opentelemetry/instrumentation-socket.io@npm:0.72.0"
+  resolution: "@opentelemetry/instrumentation-restify@npm:0.72.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/core": "npm:^3.0.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.27.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/0e5d97712f4ea5ecefd6ce868cfbf57928169e87d976ce5e7b2111e3d0580adf83d6086425ae600966d409dbee6c4cc914c7d0734bc5cf842c7230084eeca2a5
+  checksum: 10c0/a7422a204380d15d17903347adfc0792d2b384ab21c05236fb515aa4492cc67d38521a62b04b8e5bc435cf1c4f1c6dd340225327e52459100f8b419aca22ca54
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation-router@npm:^0.71.0":
+  version: 0.71.0
+  resolution: "@opentelemetry/instrumentation-router@npm:0.71.0"
+  dependencies:
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.27.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/ae4ecdb09e95f406f008a2ec9c134a45c029f4736be4a9410a13922bda0bc4bedbb832fc7770efafe3d127abfccc2631e3ff51fe04fa08647c37abbece76ea32
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation-runtime-node@npm:^0.40.0":
+  version: 0.40.0
+  resolution: "@opentelemetry/instrumentation-runtime-node@npm:0.40.0"
+  dependencies:
+    "@opentelemetry/core": "npm:^3.0.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/7030b460c6def5a9fb41f98800c741810349fb228a5b9146fe4088ee939ebd59705904b5a8efa602d181c785699f0d3c575b24eb1245cb64d2b13ff8925b08af
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation-socket.io@npm:^0.74.0":
+  version: 0.74.0
+  resolution: "@opentelemetry/instrumentation-socket.io@npm:0.74.0"
+  dependencies:
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/810683b3403ee309f187bdf0e685c20de111db8725fe2fbd8bdf12babee68af74350937189db46a61a52dcd2a229a1a9a283281fa0e0e71cafb71c1c8fd9c295
   languageName: node
   linkType: hard
 
@@ -15181,39 +15304,41 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-undici@npm:^0.35.1":
-  version: 0.35.1
-  resolution: "@opentelemetry/instrumentation-undici@npm:0.35.1"
+"@opentelemetry/instrumentation-undici@npm:^0.37.0":
+  version: 0.37.0
+  resolution: "@opentelemetry/instrumentation-undici@npm:0.37.0"
   dependencies:
+    "@opentelemetry/api-config": "npm:^0.303.0"
     "@opentelemetry/core": "npm:^3.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
     "@opentelemetry/semantic-conventions": "npm:^1.24.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/1bc0bb21ef71f888ecbceb11a4763da9070eb1dbe5955e839d2548836023b40eac2dc5b05fe93b6cfd3b7bd8d519e05672fa7caa1771f88372af07af52a48399
+  checksum: 10c0/4c9653fb8a0391dede464ef94b242c2e1a888bb3ea64c137dec2a53b2c8840702588bafc679df07d0d1b9147e37a3edf79ef19e5bdf1181588da3feb70f2fff2
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-winston@npm:^0.70.0":
-  version: 0.70.0
-  resolution: "@opentelemetry/instrumentation-winston@npm:0.70.0"
+"@opentelemetry/instrumentation-winston@npm:^0.72.0":
+  version: 0.72.0
+  resolution: "@opentelemetry/instrumentation-winston@npm:0.72.0"
   dependencies:
-    "@opentelemetry/instrumentation": "npm:^0.301.0"
+    "@opentelemetry/instrumentation": "npm:^0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/5a31c59e32d39ef3e50a4dd82606bdc611fa6a2fedf13270d5f12cc3241d18e7ea71fea20c6ad2dd42b979b378366a86f2df20002d40e2cd677eb82a9feb3515
+  checksum: 10c0/035ed9da0c52590370cdc7162c50c1d3005d6e663c88b39d5336f4940973dc1c9a13be8d67faffd92e82e6003f2102b92d2f15474407e6521921000b99f7a386
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation@npm:0.301.2, @opentelemetry/instrumentation@npm:^0.301.0, @opentelemetry/instrumentation@npm:^0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/instrumentation@npm:0.301.2"
+"@opentelemetry/instrumentation@npm:0.303.0, @opentelemetry/instrumentation@npm:^0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/instrumentation@npm:0.303.0"
   dependencies:
+    "@opentelemetry/api-config": "npm:0.303.0"
     import-in-the-middle: "npm:^3.0.0"
     require-in-the-middle: "npm:^8.0.0"
   peerDependencies:
     "@opentelemetry/api": ">=1.10.0 <1.11.0"
-  checksum: 10c0/2130010b0e816d09f5736ebafbce5ecb03cdf63af1b2badc0c8e6a873efcab5cadcd79a3da08212863bcc4d33fa7e38d4ca984ee9504b57efc794d9ac7ea8b68
+  checksum: 10c0/5d3065551aa3b503573f169a2af7e8db7469d77f26f02f0f2ef2d017415f0608a1caf88d0721d96c884eb063730b9872213ed7efff0e70e63477d9aeb3ee34f3
   languageName: node
   linkType: hard
 
@@ -15230,18 +15355,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/otlp-exporter-base@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/otlp-exporter-base@npm:0.301.2"
-  dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
-  peerDependencies:
-    "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/e6a91b0dbb7462a887ca2f16a2a3886102846e27f9438ea1861a4a381de87635503df84a045f2ce9f22cd9064a874b77cc2919a12334f8049852636150781040
-  languageName: node
-  linkType: hard
-
 "@opentelemetry/otlp-exporter-base@npm:0.302.0, @opentelemetry/otlp-exporter-base@npm:^0.302.0":
   version: 0.302.0
   resolution: "@opentelemetry/otlp-exporter-base@npm:0.302.0"
@@ -15251,6 +15364,18 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
   checksum: 10c0/3457d993cc41bb42733614a49ce6e90240f95bb7b6db91ae51d8f3a9064fb9713ff16577fbd6f231e7da561c5d96c8f4d7d3cc1991c48e7d931141701d2b4e5f
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/otlp-exporter-base@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/otlp-exporter-base@npm:0.303.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/6a09099e444253fba4cf07fbf35f9ccf44c7a8f74e782ec24d283ba4dbc0197f9294d8fbdf1913284d41c03e704b5ffebeaa2d89004c4c40dce58a3744e12099
   languageName: node
   linkType: hard
 
@@ -15266,32 +15391,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/otlp-grpc-exporter-base@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/otlp-grpc-exporter-base@npm:0.301.2"
+"@opentelemetry/otlp-grpc-exporter-base@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/otlp-grpc-exporter-base@npm:0.303.0"
   dependencies:
     "@grpc/grpc-js": "npm:^1.14.5"
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-transformer": "npm:0.301.2"
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-transformer": "npm:0.303.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/3aa89f68d270808efa8fa161862627171fe5ca5e7e34b329164b11eea2d85dfa30d959e7430bcdd9a9ca5d489c14c37fe8093dd1e9756a2d03a82cbfb28791a4
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/otlp-transformer@npm:0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/otlp-transformer@npm:0.301.2"
-  dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/resources": "npm:3.1.1"
-    "@opentelemetry/sdk-logs": "npm:3.1.1"
-    "@opentelemetry/sdk-metrics": "npm:3.1.1"
-    "@opentelemetry/sdk-trace": "npm:3.1.1"
-  peerDependencies:
-    "@opentelemetry/api": ">=1.10.0 <1.11.0"
-  checksum: 10c0/8955ab5f445721e95a07bc0be24900d584925d0ab53225d3151caba2c523236c6ff6ed67894dbd0ca64baed40e6a4c7db8e39b32c16efe04921850ba52c207fa
+  checksum: 10c0/db6f4690f345943534706a64634035a7bd288b47072bb2096ecbc002dfa4a605f973db184755d5b703c935df9d3d6007432d7d5dfa9b970f6e97248b3b22f718
   languageName: node
   linkType: hard
 
@@ -15307,6 +15417,21 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ">=1.10.0 <1.11.0"
   checksum: 10c0/9ce8fa25748519791fb0beb54f83fac18d684c4d1aa924ada6f29d71c114fd07b5fbd13a01e6ce47694cba9c140d735b20ced2826bf93d36835c605c9c5339c6
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/otlp-transformer@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/otlp-transformer@npm:0.303.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/resources": "npm:3.2.0"
+    "@opentelemetry/sdk-logs": "npm:3.2.0"
+    "@opentelemetry/sdk-metrics": "npm:3.2.0"
+    "@opentelemetry/sdk-trace": "npm:3.2.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/9418199f0886c2d74d1a619b1fa5a7ed72edff3b629d07ec9cf6225f79c6492d4b767cc6f1d546386f3ce38c1467d5bcd834003e24c0de3cd256b561c53d6ed0
   languageName: node
   linkType: hard
 
@@ -15336,14 +15461,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/propagator-b3@npm:3.1.1, @opentelemetry/propagator-b3@npm:^3.1.1":
-  version: 3.1.1
-  resolution: "@opentelemetry/propagator-b3@npm:3.1.1"
+"@opentelemetry/propagator-b3@npm:3.2.0, @opentelemetry/propagator-b3@npm:^3.1.1":
+  version: 3.2.0
+  resolution: "@opentelemetry/propagator-b3@npm:3.2.0"
   dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
+    "@opentelemetry/core": "npm:3.2.0"
   peerDependencies:
     "@opentelemetry/api": ">=1.10.0 <1.11.0"
-  checksum: 10c0/28da06884a61b23fd9e4f00aab06f30721f6e45f825415830b19df07a0c753ec81f5a378188e5e787d4b4accd3ab3bb5ab2dfd621bfc1e1ce1cc063a671a3a8d
+  checksum: 10c0/2dc90e3bd2ba6de3550a0202d6f755af7193659f7660f7ffb266dcd2d601492853c85b2237194e6748e7875f239cb1f062faf1f2fdd9b2b71bf39b30067598cb
   languageName: node
   linkType: hard
 
@@ -15367,15 +15492,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/resource-detector-alibaba-cloud@npm:^0.40.0":
-  version: 0.40.0
-  resolution: "@opentelemetry/resource-detector-alibaba-cloud@npm:0.40.0"
+"@opentelemetry/resource-detector-alibaba-cloud@npm:^0.42.0":
+  version: 0.42.0
+  resolution: "@opentelemetry/resource-detector-alibaba-cloud@npm:0.42.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
     "@opentelemetry/resources": "npm:^3.0.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/88108f560623470c99875e9feb3f6bdca017cbc9c241ac2b6929d149e6a9bbb51e773c11d699be919b9a6fa7274255f9939772788b58b5f8d353c4cb9f4c98c2
+  checksum: 10c0/d7193762f1867bf54ee6cd39384d1ef8cd5d00b8f71ade192669ca79c98d3d6022cfb457c357bfee834778d362f54cfa7ce0b74ee6a975ec4173fce0ba8cd0a1
   languageName: node
   linkType: hard
 
@@ -15392,16 +15517,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/resource-detector-aws@npm:^3.1.0":
-  version: 3.1.0
-  resolution: "@opentelemetry/resource-detector-aws@npm:3.1.0"
+"@opentelemetry/resource-detector-aws@npm:^3.3.0":
+  version: 3.3.0
+  resolution: "@opentelemetry/resource-detector-aws@npm:3.3.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
     "@opentelemetry/resources": "npm:^3.0.0"
     "@opentelemetry/semantic-conventions": "npm:^1.27.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/41ad83c21475530eb393280841ee5414427801595a3c9f9409cc232b349aa4f046b0eafc2c1fd91c2edc47fb6a097b8f89fb88fac2ad77ea207485790a44e169
+  checksum: 10c0/7803f0c9caadea160f1506240d6b745c48da3bdf4ab4d5c86ca96a613dce5f1c1777b1178db7d112bb449b052f1706d381acf986c42d403c7e6ba212f8fc8409
   languageName: node
   linkType: hard
 
@@ -15418,28 +15543,28 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/resource-detector-azure@npm:^0.33.0":
-  version: 0.33.0
-  resolution: "@opentelemetry/resource-detector-azure@npm:0.33.0"
+"@opentelemetry/resource-detector-azure@npm:^0.35.0":
+  version: 0.35.0
+  resolution: "@opentelemetry/resource-detector-azure@npm:0.35.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
     "@opentelemetry/resources": "npm:^3.0.0"
     "@opentelemetry/semantic-conventions": "npm:^1.37.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/f21634caf4dc90dae45ef7fb64ad0cb6b06a6ecafc0181f2582032e643027911bbd19df2fa21443ba95e40b080b9e216e53be78c52b73bbdd235a72087682914
+  checksum: 10c0/ab84a8ca1082999e2d21fdb91a0d5038906aed860a49fa7667deefe50fb3c7db500a5a466ba251955b23d40b1a7f808a1998e627529f74b625b140f34be3149e
   languageName: node
   linkType: hard
 
-"@opentelemetry/resource-detector-container@npm:^0.9.1":
-  version: 0.9.1
-  resolution: "@opentelemetry/resource-detector-container@npm:0.9.1"
+"@opentelemetry/resource-detector-container@npm:^0.9.4":
+  version: 0.9.4
+  resolution: "@opentelemetry/resource-detector-container@npm:0.9.4"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
     "@opentelemetry/resources": "npm:^3.0.0"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/8384bf0d062052015831af7ffe30e3650eee1149422f858af9b1665bf8d53f92d73afdb9d2fdde94adf02d414bc86d341d37a8a2a70b6d3b1566e99996f81ea6
+  checksum: 10c0/fc72dc7abd0098afe1627709946ee5ddb46ee44a3629b6adfd98d16d7f92ecead273be75de4f5baf3840298a99f62a6e1ff2068d48a05d19accc1ed7c09d3dd9
   languageName: node
   linkType: hard
 
@@ -15457,16 +15582,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/resource-detector-gcp@npm:^0.60.0":
-  version: 0.60.0
-  resolution: "@opentelemetry/resource-detector-gcp@npm:0.60.0"
+"@opentelemetry/resource-detector-gcp@npm:^0.62.0":
+  version: 0.62.0
+  resolution: "@opentelemetry/resource-detector-gcp@npm:0.62.0"
   dependencies:
     "@opentelemetry/core": "npm:^3.0.0"
     "@opentelemetry/resources": "npm:^3.0.0"
-    gcp-metadata: "npm:^8.0.0"
+    gcp-metadata: "npm:^9.2.3"
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
-  checksum: 10c0/5e57355fcfd85552ec2eb87482d18195a97174b1e848217a004d1778bcc53649aac9ac0e8507fb404d8d3d17c5e05e28579be07cbbb58bce668b2c6149a0acdd
+  checksum: 10c0/0518df412b9d218bff95e1894fc81fed186eddd02fa76d14a7089bb06f5e4db31c0c17940db4b2cd07fdaa76e8b05acbcdc47a1686618ff7df3e1b8f03dcb49a
   languageName: node
   linkType: hard
 
@@ -15494,7 +15619,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/resources@npm:3.1.2, @opentelemetry/resources@npm:^3.0.0, @opentelemetry/resources@npm:^3.1.1":
+"@opentelemetry/resources@npm:3.1.2, @opentelemetry/resources@npm:^3.0.0":
   version: 3.1.2
   resolution: "@opentelemetry/resources@npm:3.1.2"
   dependencies:
@@ -15506,6 +15631,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/resources@npm:3.2.0, @opentelemetry/resources@npm:^3.2.0":
+  version: 3.2.0
+  resolution: "@opentelemetry/resources@npm:3.2.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/1ba42d4ef11ca49a1f6e0bfe71e87ccd88bcb76b8ee4dffedbddbfe4c44e0009845e027914e47f06670fa4a999dcb5de76d7b6e6d50d63336165c43ae0aeb48e
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/sampler-jaeger-remote@npm:^0.301.2":
   version: 0.301.2
   resolution: "@opentelemetry/sampler-jaeger-remote@npm:0.301.2"
@@ -15514,6 +15651,19 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.10.0
   checksum: 10c0/5ab2731afc20cf9a5f2662aee1503e72a58a1c7dde6851cfbfccf33154d185373519c55d7b923a93c9425b722a5462d601091130e7cf57f2b6aadbf0bda31834
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/sdk-config@npm:0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/sdk-config@npm:0.303.0"
+  dependencies:
+    "@opentelemetry/api-config": "npm:0.303.0"
+    "@opentelemetry/core": "npm:3.2.0"
+    yaml: "npm:^2.8.3"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/ff8b7cc77904faf3ec499f2271fe8ef1247cb28cee82b1a6aa8b30512de280b2208ac8f159315acad66d98e28c2521c6089799ed3a86a8d3392e25c8e9ff61f7
   languageName: node
   linkType: hard
 
@@ -15530,19 +15680,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/sdk-logs@npm:3.1.1, @opentelemetry/sdk-logs@npm:^3.1.1":
-  version: 3.1.1
-  resolution: "@opentelemetry/sdk-logs@npm:3.1.1"
-  dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/resources": "npm:3.1.1"
-    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
-  peerDependencies:
-    "@opentelemetry/api": ">=1.10.0 <1.11.0"
-  checksum: 10c0/c96d66056d365617efdf4afb4dfed3a28b5df99b8bc0080fe8981b79914f505ac19e9df746a5e378becb7fe2958ef5398a5bc1f78f4b4cd8ba3b9cdd6ddfa240
-  languageName: node
-  linkType: hard
-
 "@opentelemetry/sdk-logs@npm:3.1.2":
   version: 3.1.2
   resolution: "@opentelemetry/sdk-logs@npm:3.1.2"
@@ -15553,6 +15690,19 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ">=1.10.0 <1.11.0"
   checksum: 10c0/c72243606a9e891d6cb364bd8336de1446e3e2a4447da1a094bc2e20fbf7a1d09df3679eaeb7b54d230cd9eadb82c8d73bf8b8e24614e6710d2ce8e6f70990cf
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/sdk-logs@npm:3.2.0, @opentelemetry/sdk-logs@npm:^3.1.1, @opentelemetry/sdk-logs@npm:^3.2.0":
+  version: 3.2.0
+  resolution: "@opentelemetry/sdk-logs@npm:3.2.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/resources": "npm:3.2.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/9db3fb5197bc2625fe77f7e875b0104a7a8d7d0dc6c17f87b49cb81cea2cb18c489f6d7d5e569413f32d83b30d4ffb70b775119fced4d4432b3a95434eb8ff33
   languageName: node
   linkType: hard
 
@@ -15568,19 +15718,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/sdk-metrics@npm:3.1.1":
-  version: 3.1.1
-  resolution: "@opentelemetry/sdk-metrics@npm:3.1.1"
-  dependencies:
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/resources": "npm:3.1.1"
-  peerDependencies:
-    "@opentelemetry/api": ">=1.10.0 <1.11.0"
-  checksum: 10c0/dcab4b829c0e0813010f9342c31a1ea568bea7919b119d33e904325d4ac84b397afc5d19f04aab37131d152079798247e3c7a0760a19fda658eab6b9e1ae7a6d
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/sdk-metrics@npm:3.1.2, @opentelemetry/sdk-metrics@npm:^3.0.0, @opentelemetry/sdk-metrics@npm:^3.1.1":
+"@opentelemetry/sdk-metrics@npm:3.1.2, @opentelemetry/sdk-metrics@npm:^3.0.0":
   version: 3.1.2
   resolution: "@opentelemetry/sdk-metrics@npm:3.1.2"
   dependencies:
@@ -15592,36 +15730,49 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/sdk-node@npm:^0.301.0, @opentelemetry/sdk-node@npm:^0.301.2":
-  version: 0.301.2
-  resolution: "@opentelemetry/sdk-node@npm:0.301.2"
+"@opentelemetry/sdk-metrics@npm:3.2.0, @opentelemetry/sdk-metrics@npm:^3.1.1":
+  version: 3.2.0
+  resolution: "@opentelemetry/sdk-metrics@npm:3.2.0"
   dependencies:
-    "@opentelemetry/configuration": "npm:0.301.2"
-    "@opentelemetry/context-async-hooks": "npm:3.1.1"
-    "@opentelemetry/core": "npm:3.1.1"
-    "@opentelemetry/exporter-logs-otlp-grpc": "npm:0.301.2"
-    "@opentelemetry/exporter-logs-otlp-http": "npm:0.301.2"
-    "@opentelemetry/exporter-logs-otlp-proto": "npm:0.301.2"
-    "@opentelemetry/exporter-metrics-otlp-grpc": "npm:0.301.2"
-    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.301.2"
-    "@opentelemetry/exporter-metrics-otlp-proto": "npm:0.301.2"
-    "@opentelemetry/exporter-prometheus": "npm:0.301.2"
-    "@opentelemetry/exporter-trace-otlp-grpc": "npm:0.301.2"
-    "@opentelemetry/exporter-trace-otlp-http": "npm:0.301.2"
-    "@opentelemetry/exporter-trace-otlp-proto": "npm:0.301.2"
-    "@opentelemetry/exporter-zipkin": "npm:3.1.1"
-    "@opentelemetry/instrumentation": "npm:0.301.2"
-    "@opentelemetry/otlp-exporter-base": "npm:0.301.2"
-    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.301.2"
-    "@opentelemetry/propagator-b3": "npm:3.1.1"
-    "@opentelemetry/resources": "npm:3.1.1"
-    "@opentelemetry/sdk-logs": "npm:3.1.1"
-    "@opentelemetry/sdk-metrics": "npm:3.1.1"
-    "@opentelemetry/sdk-trace": "npm:3.1.1"
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/resources": "npm:3.2.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/6f4f3c0ef9ed439c9582515d450837a4e5043e9dfb4307ae4417a4deb8716d23fbe77c6d214e77d1dfe9f37ee729578f98537bf98260682e979d97aafb96671f
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/sdk-node@npm:^0.303.0":
+  version: 0.303.0
+  resolution: "@opentelemetry/sdk-node@npm:0.303.0"
+  dependencies:
+    "@opentelemetry/api-config": "npm:0.303.0"
+    "@opentelemetry/context-async-hooks": "npm:3.2.0"
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/exporter-logs-otlp-grpc": "npm:0.303.0"
+    "@opentelemetry/exporter-logs-otlp-http": "npm:0.303.0"
+    "@opentelemetry/exporter-logs-otlp-proto": "npm:0.303.0"
+    "@opentelemetry/exporter-metrics-otlp-grpc": "npm:0.303.0"
+    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.303.0"
+    "@opentelemetry/exporter-metrics-otlp-proto": "npm:0.303.0"
+    "@opentelemetry/exporter-prometheus": "npm:0.303.0"
+    "@opentelemetry/exporter-trace-otlp-grpc": "npm:0.303.0"
+    "@opentelemetry/exporter-trace-otlp-http": "npm:0.303.0"
+    "@opentelemetry/exporter-trace-otlp-proto": "npm:0.303.0"
+    "@opentelemetry/exporter-zipkin": "npm:3.2.0"
+    "@opentelemetry/instrumentation": "npm:0.303.0"
+    "@opentelemetry/otlp-exporter-base": "npm:0.303.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.303.0"
+    "@opentelemetry/propagator-b3": "npm:3.2.0"
+    "@opentelemetry/resources": "npm:3.2.0"
+    "@opentelemetry/sdk-config": "npm:0.303.0"
+    "@opentelemetry/sdk-logs": "npm:3.2.0"
+    "@opentelemetry/sdk-metrics": "npm:3.2.0"
+    "@opentelemetry/sdk-trace": "npm:3.2.0"
     "@opentelemetry/semantic-conventions": "npm:^1.29.0"
   peerDependencies:
     "@opentelemetry/api": ">=1.10.0 <1.11.0"
-  checksum: 10c0/4d5e0f87e6ec75a3db48be903a81a6e3aa725e684b41d43ec9778e4594b262234838f7e11e0e526235bd14c09165648509de701632b2949cebc3dc1ea5fccd36
+  checksum: 10c0/12f6fa145fd62e55bca6142ae350d7dd71ce0bd9685b9034c4567282d940d37ae38585865c63240a618e8a4a0b10cb8c33f19cb4a9f44f6fab47c60f8259ba8c
   languageName: node
   linkType: hard
 
@@ -15638,7 +15789,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/sdk-trace@npm:3.1.1, @opentelemetry/sdk-trace@npm:^3.1.1":
+"@opentelemetry/sdk-trace@npm:3.1.1":
   version: 3.1.1
   resolution: "@opentelemetry/sdk-trace@npm:3.1.1"
   dependencies:
@@ -15661,6 +15812,19 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ">=1.10.0 <1.11.0"
   checksum: 10c0/587d517d0fdfe88fc0b649d30c834e69d4ccc007002f6b4ba4b381923957f14f0d8e4c8a19eef5f17d539db1cace09c5315bb5e42a03ead9eb8d9292ba58db62
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/sdk-trace@npm:3.2.0, @opentelemetry/sdk-trace@npm:^3.1.1, @opentelemetry/sdk-trace@npm:^3.2.0":
+  version: 3.2.0
+  resolution: "@opentelemetry/sdk-trace@npm:3.2.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.2.0"
+    "@opentelemetry/resources": "npm:3.2.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/8a120c8b163eb1668b47e625502d6886b08fd8b3d2b186fd5f84d5b48e9150814ac201666d7c40124b2c1372b075d822caecc004a30bf7b110065c4507f9a604
   languageName: node
   linkType: hard
 
@@ -21802,6 +21966,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@whatwg-node/server@npm:^0.13.4":
+  version: 0.13.4
+  resolution: "@whatwg-node/server@npm:0.13.4"
+  dependencies:
+    "@envelop/instrumentation": "npm:^2.0.0"
+    "@whatwg-node/disposablestack": "npm:^0.1.0"
+    "@whatwg-node/fetch": "npm:^0.12.0"
+    "@whatwg-node/promise-helpers": "npm:^2.0.2"
+    tslib: "npm:^2.9.1"
+  checksum: 10c0/055e958c78fd6edb2b06534e4079ba7dbbba048c7cf88a8c9c1133978488dceab669b0974cd95179b40fdc1e7a43bb023b5cb21b4691fa5de94bbd4a0a99db97
+  languageName: node
+  linkType: hard
+
 "@wry/caches@npm:^1.0.0":
   version: 1.0.1
   resolution: "@wry/caches@npm:1.0.1"
@@ -27470,14 +27647,14 @@ __metadata:
     "@graphql-codegen/cli": "npm:8.0.0"
     "@graphql-codegen/typescript": "npm:7.0.2"
     "@graphql-codegen/typescript-resolvers": "npm:7.0.1"
-    "@graphql-hive/gateway": "npm:^3.3.0"
+    "@graphql-hive/gateway": "npm:^3.5.0"
     "@graphql-mesh/compose-cli": "npm:2.0.3"
-    "@graphql-yoga/plugin-apollo-inline-trace": "npm:4.2.0"
+    "@graphql-yoga/plugin-apollo-inline-trace": "npm:4.2.1"
     "@types/node": "npm:^26.6.12"
     concurrently: "npm:10.1.0"
     esbuild: "npm:^0.28.2"
     graphql: "npm:17.1.0"
-    graphql-yoga: "npm:^6.1.1"
+    graphql-yoga: "npm:^6.2.1"
     lru-cache: "patch:lru-cache@npm%3A11.2.6#~/.yarn/patches/lru-cache-npm-11.2.6-acb7d4323e.patch"
     tslib: "npm:2.9.1"
     tsx: "npm:^4.23.16"
@@ -28528,15 +28705,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"gaxios@npm:^7.0.0":
-  version: 7.1.3
-  resolution: "gaxios@npm:7.1.3"
+"gaxios@npm:^8.3.1":
+  version: 8.4.0
+  resolution: "gaxios@npm:8.4.0"
   dependencies:
     extend: "npm:^3.0.2"
     https-proxy-agent: "npm:^7.0.1"
     node-fetch: "npm:^3.3.2"
-    rimraf: "npm:^5.0.1"
-  checksum: 10c0/a4a1cdf9a392c0c22e9734a40dca5a77a2903f505b939a50f1e68e312458b1289b7993d2f72d011426e89657cae77a3aa9fc62fb140e8ba90a1faa31fdbde4d2
+  checksum: 10c0/0c38905a8603baab51ae8ecd002e92f3f065760659b42542baaa4c06a29c6aa7b1ef60471ece5e808773c8253ba3df1ce7d067e5944ddbffa52297e41ff71e5b
   languageName: node
   linkType: hard
 
@@ -28551,14 +28727,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"gcp-metadata@npm:^8.0.0":
-  version: 8.1.2
-  resolution: "gcp-metadata@npm:8.1.2"
+"gcp-metadata@npm:^9.2.3":
+  version: 9.3.0
+  resolution: "gcp-metadata@npm:9.3.0"
   dependencies:
-    gaxios: "npm:^7.0.0"
-    google-logging-utils: "npm:^1.0.0"
+    gaxios: "npm:^8.3.1"
+    google-logging-utils: "npm:^2.1.0"
     json-bigint: "npm:^1.0.0"
-  checksum: 10c0/15a61231a9410dc11c2828d2c9fdc8b0a939f1af746195c44edc6f2ffea0acab52cef3a7b9828069a36fd5d68bda730f7328a415fe42a01258f6e249dfba6908
+  checksum: 10c0/3d1784235a9f3dd57d10c6b27ca0124b179a7ac69eb1ff40a4b692a7c40d002faf85941b4d3555e95dc958b8a81efae938fa12df649fc0ac05b5b3a33a587282
   languageName: node
   linkType: hard
 
@@ -28818,7 +28994,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"glob@npm:^10.3.7, glob@npm:^10.4.1, glob@npm:^10.5.0":
+"glob@npm:^10.4.1, glob@npm:^10.5.0":
   version: 10.5.0
   resolution: "glob@npm:10.5.0"
   dependencies:
@@ -28998,10 +29174,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"google-logging-utils@npm:^1.0.0":
-  version: 1.1.3
-  resolution: "google-logging-utils@npm:1.1.3"
-  checksum: 10c0/e65201c7e96543bd1423b9324013736646b9eed60941e0bfa47b9bfd146d2f09cf3df1c99ca60b7d80a726075263ead049ee72de53372cb8458c3bc55c2c1e59
+"google-logging-utils@npm:^2.1.0":
+  version: 2.4.0
+  resolution: "google-logging-utils@npm:2.4.0"
+  checksum: 10c0/d64c3e5f27b973d544cfa79a517c1041067ee9ed5ea766b8e93dc9d524ce704a0f194fa9b5a053e1a1cb4dd4eb3bbed049ac0602a212c597f762691f82a805a4
   languageName: node
   linkType: hard
 
@@ -29326,7 +29502,7 @@ __metadata:
     "@changesets/changelog-github": "npm:2.0.1"
     "@changesets/cli": "patch:@changesets/cli@npm%3A3.2.0#~/.yarn/patches/@changesets-cli-npm-3.2.0-dfc11e0317.patch"
     "@eslint/eslintrc": "patch:@eslint/eslintrc@npm%3A3.3.3#~/.yarn/patches/@eslint-eslintrc-npm-3.3.3-8ccf6281a3.patch"
-    "@graphql-hive/router-runtime": "npm:2.1.3"
+    "@graphql-hive/router-runtime": "npm:2.1.5"
     "@graphql-mesh/config-schema": "workspace:*"
     "@opentelemetry/api": "npm:^1.10.0"
     "@repeaterjs/repeater": "npm:^3.1.0"
@@ -29512,7 +29688,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"graphql-ws@npm:^6.0.0, graphql-ws@npm:^6.4.1, graphql-ws@npm:^6.4.3":
+"graphql-ws@npm:^6.0.0, graphql-ws@npm:^6.4.1, graphql-ws@npm:^6.4.3, graphql-ws@npm:^6.5.0":
   version: 6.5.0
   resolution: "graphql-ws@npm:6.5.0"
   peerDependencies:
@@ -29553,7 +29729,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"graphql-yoga@npm:^6.0.0, graphql-yoga@npm:^6.1.1, graphql-yoga@npm:^6.2.0":
+"graphql-yoga@npm:^6.2.0":
   version: 6.2.0
   resolution: "graphql-yoga@npm:6.2.0"
   dependencies:
@@ -29572,6 +29748,28 @@ __metadata:
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
   checksum: 10c0/774c7cbbd3c2064381d4b6c178e42cdc446c2e9ab391b1a48e11342c1f760858f8338c539f9c79709f84f6e3069e4a18341f06234797d7207e2bb67d78257499
+  languageName: node
+  linkType: hard
+
+"graphql-yoga@npm:^6.2.1":
+  version: 6.2.1
+  resolution: "graphql-yoga@npm:6.2.1"
+  dependencies:
+    "@envelop/core": "npm:^6.0.2"
+    "@envelop/instrumentation": "npm:^2.0.1"
+    "@graphql-hive/logger": "npm:^1.1.1"
+    "@graphql-tools/executor": "npm:^4.1.2"
+    "@graphql-tools/schema": "npm:^11.0.0"
+    "@graphql-tools/utils": "npm:^13.1.1"
+    "@graphql-yoga/subscription": "npm:^6.0.0"
+    "@whatwg-node/fetch": "npm:^0.12.0"
+    "@whatwg-node/promise-helpers": "npm:^2.0.2"
+    "@whatwg-node/server": "npm:^0.13.4"
+    lru-cache: "npm:^10.0.0"
+    tslib: "npm:^2.8.1"
+  peerDependencies:
+    graphql: ^16.0.0 || ^17.0.0
+  checksum: 10c0/52d6e865f1ce3e142ce96210501f0eb1052368932b1f4d48c5d7966a5085ec5d3bc7664b949d8a5979931d1b4e473805261035ca44f7ce33ba8657f5cdc375aa
   languageName: node
   linkType: hard
 
@@ -36955,14 +37153,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"parse-duration@npm:^2.1.11":
-  version: 2.2.0
-  resolution: "parse-duration@npm:2.2.0"
-  checksum: 10c0/caf82bf380fabe35c213b84d45e606271c15b6b085a5540b367ec5916ae17834af7602c6202e6ce9030d6ed9fdb4d333e41e3e9718d513808818481f4b84773d
-  languageName: node
-  linkType: hard
-
-"parse-duration@npm:^2.3.0":
+"parse-duration@npm:^2.1.11, parse-duration@npm:^2.3.0":
   version: 2.3.0
   resolution: "parse-duration@npm:2.3.0"
   checksum: 10c0/0faffe0fc7cd8b9708d63dc2054a5e01c3d874952c8d0e18177ea819d36e26abe745ae7b0ce0665d5fac31ad26bd775e3a07c4dcc672510942cef131989b3d9c
@@ -40296,17 +40487,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rimraf@npm:^5.0.1":
-  version: 5.0.10
-  resolution: "rimraf@npm:5.0.10"
-  dependencies:
-    glob: "npm:^10.3.7"
-  bin:
-    rimraf: dist/esm/bin.mjs
-  checksum: 10c0/7da4fd0e15118ee05b918359462cfa1e7fe4b1228c7765195a45b55576e8c15b95db513b8466ec89129666f4af45ad978a3057a02139afba1a63512a2d9644cc
-  languageName: node
-  linkType: hard
-
 "rimraf@npm:^6.1.6":
   version: 6.1.6
   resolution: "rimraf@npm:6.1.6"
@@ -42368,12 +42548,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"systeminformation@npm:^5.31.6":
-  version: 5.33.18
-  resolution: "systeminformation@npm:5.33.18"
+"systeminformation@npm:^5.33.19":
+  version: 5.33.43
+  resolution: "systeminformation@npm:5.33.43"
   bin:
     systeminformation: lib/cli.js
-  checksum: 10c0/317afb50c83f9018f3a091a852d89cebb7f6bf84ac4c9c8c43232d5a77468491eed4eb42d41ef6da10360e5048fad2d246c14b1db1511ebde499c3648469e664
+  checksum: 10c0/1a9a9cc58f709595290ff52b7adb537c86c95e118f0ab0f536d782ba714a9a5628ca6b53b5aee076b8d125e0029397c2727743cf76b9dc71e3fc9ef3ab88d5c6
   conditions: (os=darwin | os=linux | os=win32 | os=freebsd | os=openbsd | os=netbsd | os=sunos | os=android)
   languageName: node
   linkType: hard

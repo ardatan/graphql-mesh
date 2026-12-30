@@ -3,10 +3,10 @@
   "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
-    "@graphql-hive/gateway": "^3.3.0",
+    "@graphql-hive/gateway": "^3.5.0",
     "@graphql-mesh/compose-cli": "^2.0.3",
     "@graphql-mesh/plugin-response-cache": "^0.108.2",
     "graphql": "17.1.0",
-    "graphql-yoga": "^6.1.1"
+    "graphql-yoga": "^6.2.1"
   }
 }

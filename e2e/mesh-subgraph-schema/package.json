@@ -6,6 +6,6 @@
     "@graphql-mesh/subgraph": "workspace:*",
     "@whatwg-node/fetch": "^0.12.1",
     "graphql": "17.1.0",
-    "graphql-yoga": "^6.1.1"
+    "graphql-yoga": "^6.2.1"
   }
 }
