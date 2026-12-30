@@ -1,6 +1,7 @@
 import {
   GraphQLError,
   isAbstractType,
+  isObjectType,
   locatedError,
   type FieldNode,
   type GraphQLObjectType,
@@ -80,6 +81,36 @@ export const EMPTY_OBJECT = Object.create(null);
 export const getActualFieldNodes = memoize1(function (fieldNode: FieldNode) {
   return [fieldNode];
 });
+
+/**
+ * Path of the object a merged type resolver is loading fields onto.
+ * A missing field is resolved with that field's info, whose path includes the field.
+ * Errors of the loaded fields are located on the parent object.
+ * The parent object may not carry `__typename`, so the merged type name is the
+ * reliable signal. A parent field is resolved with the parent type of that field,
+ * which is not the merged type.
+ */
+export function pathOfMergedObject(
+  mergedTypeName: string | undefined,
+  info: GraphQLResolveInfo,
+): GraphQLResolveInfo['path'] {
+  if (info.path?.prev == null || mergedTypeName == null || info.parentType == null) {
+    return info.path;
+  }
+  if (info.parentType.name === mergedTypeName) {
+    return info.path.prev;
+  }
+  const mergedType = info.schema.getType(mergedTypeName);
+  if (
+    mergedType != null &&
+    isObjectType(mergedType) &&
+    isAbstractType(info.parentType) &&
+    info.schema.isSubType(info.parentType, mergedType)
+  ) {
+    return info.path.prev;
+  }
+  return info.path;
+}
 
 export function mergeFields<TContext>(
   mergedTypeInfo: MergedTypeInfo,
@@ -251,7 +282,7 @@ function executeDelegationStage(
 ): MaybePromise<void> {
   const combinedErrors = object[UNPATHED_ERRORS_SYMBOL];
 
-  const path = pathToArray(info.path);
+  const path = pathToArray(pathOfMergedObject(mergedTypeInfo.typeName, info));
 
   const combinedFieldSubschemaMap = object[FIELD_SUBSCHEMA_MAP_SYMBOL];
 

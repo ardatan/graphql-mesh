@@ -42,7 +42,14 @@ export function checkResultAndHandleErrors<TContext extends Record<string, any>>
     info != null && info.path ? responsePathAsArray(info.path) : undefined,
     clientKeys == null
       ? onLocatedError
-      : error => toClientError(onLocatedError ? onLocatedError(error) : error, clientKeys),
+      : error => {
+          // Path-dependent handlers match the names the client used.
+          const clientError = toClientError(error, clientKeys);
+          return toClientError(
+            onLocatedError ? onLocatedError(clientError) : clientError,
+            clientKeys,
+          );
+        },
   );
 
   return resolveExternalValue(

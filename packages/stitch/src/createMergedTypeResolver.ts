@@ -8,6 +8,7 @@ import {
 import { batchDelegateToSchema } from '@graphql-tools/batch-delegate';
 import {
   delegateToSchema,
+  pathOfMergedObject,
   type MergedTypeConfig,
   type MergedTypeResolver,
   type MergedTypeResolverOptions,
@@ -16,6 +17,14 @@ import {
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { createSharedCacheKeyFn } from './backbone/representationIdentity.js';
 import { entryPointAppliesToParent } from './entryPointAppliesToParent.js';
+
+function infoForMergedObject(
+  mergedType: GraphQLOutputType,
+  info: GraphQLResolveInfo,
+): GraphQLResolveInfo {
+  const path = pathOfMergedObject(getNamedType(mergedType).name, info);
+  return path === info.path ? info : { ...info, path };
+}
 
 function getMergeOperation(
   info: GraphQLResolveInfo,
@@ -189,12 +198,15 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
+      // The resolver may be called with the missing field's info. Delegation
+      // loads fields onto the parent, so errors are located on that parent.
+      const delegationInfo = infoForMergedObject(type, info);
       // Classic merge keeps the upload scan: args / argsFromKeys / transforms
       // can still introduce uploads. Opt in via batchDelegateToSchema({ noFiles })
       // when the integration can vouch for the finalized request.
       return batchDelegateToSchema({
         schema: subschema,
-        operation: getMergeOperation(info, subschema, fieldName),
+        operation: getMergeOperation(delegationInfo, subschema, fieldName),
         fieldName,
         returnType: new GraphQLList(type),
         key,
@@ -202,7 +214,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         valuesFromResults,
         selectionSet,
         context,
-        info,
+        info: delegationInfo,
         skipTypeMerging,
         dataLoaderOptions: mergedTypeResolverOptions.dataLoaderOptions,
       });
@@ -220,15 +232,16 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
+      const delegationInfo = infoForMergedObject(type, info);
       return delegateToSchema({
         schema: subschema,
-        operation: getMergeOperation(info, subschema, fieldName),
+        operation: getMergeOperation(delegationInfo, subschema, fieldName),
         fieldName,
         returnType: type,
         args: args(originalResult),
         selectionSet,
         context,
-        info,
+        info: delegationInfo,
         skipTypeMerging,
       });
     };

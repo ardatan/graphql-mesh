@@ -262,10 +262,7 @@ export function defaultMergedResolver(
         },
       };
       return handleMaybePromise(
-        () =>
-          mergeFields(mergedTypeInfo, parent, sourceSubschema, context, getParentInfo(info), [
-            fieldNode,
-          ]),
+        () => mergeFields(mergedTypeInfo, parent, sourceSubschema, context, info, [fieldNode]),
         () => {
           if (!isMissingFieldValue(parent, responseKey)) {
             return handleResult(parent, responseKey, context, info);
@@ -346,14 +343,6 @@ export function defaultMergedResolver(
 }
 
 /**
- * The merged type resolvers load fields onto `parent`, and locate subgraph errors relative to
- * `info.path`. That has to be the path of the parent, not of the field that is missing on it.
- */
-function getParentInfo(info: GraphQLResolveInfo): GraphQLResolveInfo {
-  return info.path?.prev ? { ...info, path: info.path.prev } : info;
-}
-
-/**
  * Resolve a field that was skipped in the initial delegation (typically because
  * it lived under `@defer`).
  *
@@ -400,7 +389,7 @@ function resolveMissingFieldFromSourceSubschema(
         mergedTypeResolver(
           parent,
           context,
-          getParentInfo(info),
+          info,
           typedSubschema,
           selectionSet,
           undefined,

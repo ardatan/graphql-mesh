@@ -1175,4 +1175,93 @@ describe('forwarded @defer with aliases that take the name of a merge key', () =
       { message: 'No retirement data for p1', path: ['shelf', 'part', 'num'] },
     ]);
   });
+
+  it('gives onLocatedError the client name of an aliased field', async () => {
+    const { delegateToSchema } = await import('@graphql-tools/delegate');
+    const seen: Array<ReadonlyArray<string | number> | undefined> = [];
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          part: Part
+          partByNum(num: ID!): Part
+        }
+        type Part {
+          num: ID!
+          name: String
+          retired: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          part: () => ({ num: 'p1', name: 'Name p1' }),
+          partByNum: (_, { num }) => ({ num }),
+        },
+        Part: {
+          retired: () => {
+            throw new Error('No retirement data for p1');
+          },
+        },
+      },
+    });
+    const catalogSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          partByNum(num: ID!): Part
+        }
+        type Part {
+          num: ID!
+          name: String
+        }
+      `,
+      resolvers: {
+        Query: { partByNum: (_, { num }) => ({ num, name: `Name ${num}` }) },
+      },
+    });
+    const gateway = stitchSchemas({
+      subschemas: [
+        {
+          schema: source,
+          merge: {
+            Part: {
+              selectionSet: '{ num }',
+              resolve: (originalResult, context, info, subschema, selectionSet) =>
+                delegateToSchema({
+                  schema: subschema,
+                  operation: 'query',
+                  fieldName: 'partByNum',
+                  args: { num: originalResult.num },
+                  selectionSet,
+                  context,
+                  info,
+                  onLocatedError: error => {
+                    seen.push(error.path);
+                    return error;
+                  },
+                }),
+            },
+          },
+        },
+        {
+          schema: catalogSchema,
+          merge: {
+            Part: {
+              selectionSet: '{ num }',
+              fieldName: 'partByNum',
+              args: ({ num }) => ({ num }),
+            },
+          },
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema: gateway,
+      document: parse('{ part { name ... @defer { num: retired } } }'),
+    });
+    for await (const _value of result as AsyncIterable<unknown>) {
+      // Drain the deferred payloads so the merged resolver runs.
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.flat()).toContain('num');
+    expect(seen.flat()).not.toContain('__stitch_alias_num');
+  });
 });

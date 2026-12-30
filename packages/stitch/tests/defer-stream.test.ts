@@ -1175,6 +1175,71 @@ describe('Deferred selections that depend on fragments', () => {
     expect(mergeIncrementalResults(values)).toEqual({ data: { search: { cost: 'Cost p1' } } });
   });
 
+  it('passes the field path to a custom merged resolver for a deferred field', async () => {
+    const paths: Array<Array<string | number>> = [];
+    const store = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          part: Part
+        }
+        type Part {
+          id: ID!
+          name: String
+        }
+      `,
+      resolvers: { Query: { part: () => ({ id: '1', name: 'Name 1' }) } },
+    });
+    const catalog = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          partById(id: ID!): Part
+        }
+        type Part {
+          id: ID!
+          other: String
+        }
+      `,
+      resolvers: {
+        Query: { partById: (_, { id }) => ({ id, other: `Other ${id}` }) },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        store,
+        {
+          schema: catalog,
+          merge: {
+            Part: {
+              selectionSet: '{ id }',
+              fieldName: 'partById',
+              args: ({ id }) => ({ id }),
+              resolve: (originalResult, _context, info) => {
+                const path: Array<string | number> = [];
+                for (let node = info.path; node; node = node.prev) {
+                  path.unshift(node.key);
+                }
+                paths.push(path);
+                return { id: originalResult.id, other: path.join('.') };
+              },
+            },
+          },
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse('{ part { id ... @defer { other } } }'),
+    });
+    const values: ExecutionResult[] = [];
+    for await (const value of result as AsyncIterable<ExecutionResult>) {
+      values.push(value);
+    }
+    expect(paths).toContainEqual(['part', 'other']);
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: { part: { id: '1', other: 'part.other' } },
+    });
+  });
+
   it('keeps a fragment spread under each enclosing type condition', async () => {
     const store = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
