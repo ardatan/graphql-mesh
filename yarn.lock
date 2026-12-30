@@ -14157,7 +14157,7 @@ __metadata:
     json-machete: "npm:^0.98.2"
     pascal-case: "npm:3.1.2"
     qs: "npm:^6.17.2"
-    to-json-schema: "npm:^0.2.5"
+    to-json-schema: "npm:^0.2.7"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -14300,7 +14300,7 @@ __metadata:
     change-case: "npm:4.1.2"
     graphql: "npm:17.1.0"
     json-machete: "npm:^0.98.2"
-    to-json-schema: "npm:^0.2.5"
+    to-json-schema: "npm:^0.2.7"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -33146,7 +33146,7 @@ __metadata:
     "@types/json-pointer": "npm:1.0.34"
     cross-inspect: "npm:^1.0.1"
     json-pointer: "npm:^0.6.2"
-    to-json-schema: "npm:^0.2.5"
+    to-json-schema: "npm:^0.2.7"
     tslib: "npm:^2.9.1"
     url-join: "npm:^6.0.1"
   languageName: unknown
@@ -34029,13 +34029,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lodash.omit@npm:^4.5.0":
-  version: 4.18.0
-  resolution: "lodash.omit@npm:4.18.0"
-  checksum: 10c0/5b250068694494087e1e25f921d3e101a450935dc90a9e48fd9a25e3b1b8d4dd98c13fe0009c93ff355f4720ccaff26e6533697629f7c63c568fe4ae674413d4
-  languageName: node
-  linkType: hard
-
 "lodash.once@npm:^4.0.0":
   version: 4.1.1
   resolution: "lodash.once@npm:4.1.1"
@@ -34068,13 +34061,6 @@ __metadata:
   version: 4.5.0
   resolution: "lodash.uniq@npm:4.5.0"
   checksum: 10c0/262d400bb0952f112162a320cc4a75dea4f66078b9e7e3075ffbc9c6aa30b3e9df3cf20e7da7d566105e1ccf7804e4fbd7d804eee0b53de05d83f16ffbf41c5e
-  languageName: node
-  linkType: hard
-
-"lodash.without@npm:^4.4.0":
-  version: 4.4.0
-  resolution: "lodash.without@npm:4.4.0"
-  checksum: 10c0/8d87b5dea6ad0eb63a2b1e09db152fef1a5f7177ab4732f345f4623b1d7d0533e0cbe57bf47d9c4aae40a2c1af3f264b30da88d3e166ab28fcaecf0376d33d80
   languageName: node
   linkType: hard
 
@@ -42806,17 +42792,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"to-json-schema@npm:^0.2.5":
-  version: 0.2.5
-  resolution: "to-json-schema@npm:0.2.5"
+"to-json-schema@npm:^0.2.7":
+  version: 0.2.7
+  resolution: "to-json-schema@npm:0.2.7"
   dependencies:
     lodash.isequal: "npm:^4.5.0"
     lodash.keys: "npm:^4.2.0"
     lodash.merge: "npm:^4.6.2"
-    lodash.omit: "npm:^4.5.0"
-    lodash.without: "npm:^4.4.0"
     lodash.xor: "npm:^4.5.0"
-  checksum: 10c0/ab3866f5f6c06d2978fcb04ebebfda8f56238f15c422c94cea4bdcdb1d08b9afe69bd79afeedbaf58ea3f584df7719627f4c17d2baf32d3c74af2dd9cddb2272
+  checksum: 10c0/3beb366b87b51bc1d8a5cf1b0e1d2f85d3127a6636afc8561a2bf44841d2db39f967969c40c1fd72b95b7d5b6ac1e177b5ed9889a908201c1349938d32dd349c
   languageName: node
   linkType: hard
 
