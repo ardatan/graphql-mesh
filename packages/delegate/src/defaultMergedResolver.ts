@@ -32,6 +32,7 @@ import {
   handleResolverResult as handleResolverResultImport,
   isExternalObject as isExternalObjectImport,
   mergeFields as mergeFieldsImport,
+  withMergedObjectPath as withMergedObjectPathImport,
 } from './mergeFields.js';
 import { resolveExternalValue as resolveExternalValueImport } from './resolveExternalValue.js';
 import {
@@ -67,6 +68,7 @@ const getUnpathedErrors = getUnpathedErrorsImport;
 const handleResolverResult = handleResolverResultImport;
 const isExternalObject = isExternalObjectImport;
 const mergeFields = mergeFieldsImport;
+const withMergedObjectPath = withMergedObjectPathImport;
 const resolveExternalValue = resolveExternalValueImport;
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL: typeof FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT =
@@ -262,7 +264,17 @@ export function defaultMergedResolver(
         },
       };
       return handleMaybePromise(
-        () => mergeFields(mergedTypeInfo, parent, sourceSubschema, context, info, [fieldNode]),
+        () =>
+          mergeFields(
+            mergedTypeInfo,
+            parent,
+            sourceSubschema,
+            context,
+            info,
+            [fieldNode],
+            undefined,
+            true,
+          ),
         () => {
           if (!isMissingFieldValue(parent, responseKey)) {
             return handleResult(parent, responseKey, context, info);
@@ -389,7 +401,7 @@ function resolveMissingFieldFromSourceSubschema(
         mergedTypeResolver(
           parent,
           context,
-          info,
+          withMergedObjectPath(info, true),
           typedSubschema,
           selectionSet,
           undefined,

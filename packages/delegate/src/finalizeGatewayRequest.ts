@@ -1712,6 +1712,7 @@ function collectDeferredDependencySelections(
     }
   }
 
+  const visitedFragments = new Set<string>();
   function walk(nodes: readonly SelectionNode[]) {
     for (const node of nodes) {
       if (node.kind === Kind.FIELD) {
@@ -1729,6 +1730,10 @@ function collectDeferredDependencySelections(
       } else if (node.kind === Kind.FRAGMENT_SPREAD) {
         // Nested named spreads inside a deferred selection must contribute
         // the same @requires / key dependencies as inline fragments.
+        if (visitedFragments.has(node.name.value)) {
+          continue;
+        }
+        visitedFragments.add(node.name.value);
         const fragDef = delegationContext.info?.fragments?.[node.name.value];
         if (fragDef?.selectionSet?.selections) {
           walk(fragDef.selectionSet.selections);

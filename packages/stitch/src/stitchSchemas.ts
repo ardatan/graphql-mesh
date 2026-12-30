@@ -510,9 +510,6 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           if (!skipTypeMerging && info?.operation?.operation !== 'subscription') {
             return classicDefaultMergedResolver(parent, args, context, info);
           }
-          if (!skipTypeMerging && info.path?.prev != null && !hasUsableKey(responseKey)) {
-            return classicDefaultMergedResolver(parent, args, context, info);
-          }
           // Missing key: rethrow unpathed subgraph errors (shared-root non-null).
           // Otherwise fall through so subscription / local resolvers still run.
           const unpathed = getUnpathedErrors(parent);
@@ -527,6 +524,16 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           });
           if (match) {
             throw match;
+          }
+          // A nested subscription field whose stored key is missing is resolved
+          // like a deferred field, after a matching error has been kept.
+          if (
+            !skipTypeMerging &&
+            info?.operation?.operation === 'subscription' &&
+            info.path?.prev != null &&
+            !hasUsableKey(responseKey)
+          ) {
+            return classicDefaultMergedResolver(parent, args, context, info);
           }
         }
         return resolvePrevious(parent, args, context, info);
@@ -675,8 +682,8 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
           if (
             responseKey != null &&
             Object.prototype.hasOwnProperty.call(parent, responseKey) &&
-            parent[responseKey] != null &&
-            (isExternalObject(parent) || isPlanResolvedField(parent, responseKey))
+            (isPlanResolvedField(parent, responseKey) ||
+              (isExternalObject(parent) && parent[responseKey] != null))
           ) {
             return gatewayDefaultFieldResolver(parent, args, context, info);
           }

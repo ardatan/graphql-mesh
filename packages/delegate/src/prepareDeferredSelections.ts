@@ -188,7 +188,7 @@ export function prepareDeferredSelections(
     facts: ObjectFacts,
   ): SelectionNode[] | undefined {
     const deferred: ConditionedField[] = [];
-    walkFields([withoutDirectives(fragment)], [parentType], ({ field, types }) => {
+    walkFields([withoutDirectives(fragment)], parentType, [parentType], ({ field, types }) => {
       deferred.push({ field, types });
     });
 
@@ -346,7 +346,7 @@ export function prepareDeferredSelections(
       responseKeys: new Map(),
       hasImmediateData: false,
     };
-    walkFields(selectionSet.selections, [type], ({ field, types, deferred }) => {
+    walkFields(selectionSet.selections, type, [type], ({ field, types, deferred }) => {
       facts.responseKeys.set(field.alias?.value ?? field.name.value, field.name.value);
       if (!deferred) {
         facts.immediate.push({ field, types });
@@ -358,12 +358,12 @@ export function prepareDeferredSelections(
 
   function walkFields(
     selections: readonly SelectionNode[],
+    parentType: GraphQLNamedType,
     types: readonly GraphQLNamedType[],
     onField: (field: ConditionedField & { deferred: boolean }) => void,
     deferred = false,
     visitedFragments = new Set<string>(),
   ): void {
-    const type = types[types.length - 1]!;
     for (const selection of selections) {
       if (!shouldIncludeNode(includeVariableValues, selection)) {
         continue;
@@ -372,17 +372,22 @@ export function prepareDeferredSelections(
         onField({ field: selection, types, deferred });
         continue;
       }
-      const fragmentType = getFragmentType(selection, type);
+      // Untyped inline fragments use the parent type, not the last enclosing name.
+      const fragmentType = getFragmentType(selection, parentType);
       if (!fragmentType) {
         continue;
       }
       const nextDeferred = deferred || hasDeferDirective(selection.directives, variableValues);
+      // includesAllTypes only asks whether every enclosing type includes the
+      // object, so the same type does not need to appear twice.
+      const nextTypes = types.includes(fragmentType) ? types : [...types, fragmentType];
       if (selection.kind === Kind.FRAGMENT_SPREAD) {
         // Sibling spreads of one fragment expand the same fields when they
-        // share the deferred state and the enclosing type conditions. Visit
-        // each of those once, and stop a cycle on the same path.
-        const visitKey = `${selection.name.value}\0${nextDeferred ? '1' : '0'}\0${types
+        // share the deferred state and the enclosing type conditions. The
+        // unique type set also repeats on a cycle, so the walk stops.
+        const visitKey = `${selection.name.value}\0${nextDeferred ? '1' : '0'}\0${nextTypes
           .map(enclosing => enclosing.name)
+          .sort()
           .join(',')}\0${fragmentType.name}`;
         if (visitedFragments.has(visitKey)) {
           continue;
@@ -392,7 +397,8 @@ export function prepareDeferredSelections(
       walkFields(
         (selection.kind === Kind.FRAGMENT_SPREAD ? fragments[selection.name.value]! : selection)
           .selectionSet.selections,
-        [...types, fragmentType],
+        fragmentType,
+        nextTypes,
         onField,
         nextDeferred,
         visitedFragments,

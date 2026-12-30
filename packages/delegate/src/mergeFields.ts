@@ -1,7 +1,6 @@
 import {
   GraphQLError,
   isAbstractType,
-  isObjectType,
   locatedError,
   type FieldNode,
   type GraphQLObjectType,
@@ -82,34 +81,36 @@ export const getActualFieldNodes = memoize1(function (fieldNode: FieldNode) {
   return [fieldNode];
 });
 
+const MERGED_OBJECT_PATH = Symbol.for('graphql-tools.delegate.mergedObjectPath');
+
+/**
+ * Record the path of the object a merge is loading fields onto.
+ * `info.path` stays the path the resolver was called with.
+ * A missing field is resolved with that field's info, so the object path drops
+ * the field. An object field keeps its own path, including `Part.related: Part`.
+ */
+export function withMergedObjectPath(
+  info: GraphQLResolveInfo,
+  missingField: boolean,
+): GraphQLResolveInfo {
+  const path = missingField && info.path?.prev != null ? info.path.prev : info.path;
+  return { ...info, [MERGED_OBJECT_PATH]: path } as GraphQLResolveInfo;
+}
+
 /**
  * Path of the object a merged type resolver is loading fields onto.
- * A missing field is resolved with that field's info, whose path includes the field.
- * Errors of the loaded fields are located on the parent object.
- * The parent object may not carry `__typename`, so the merged type name is the
- * reliable signal. A parent field is resolved with the parent type of that field,
- * which is not the merged type.
+ * Callers mark that path with {@link withMergedObjectPath}. Without a mark,
+ * `info.path` is already the object path.
  */
 export function pathOfMergedObject(
-  mergedTypeName: string | undefined,
+  _mergedTypeName: string | undefined,
   info: GraphQLResolveInfo,
 ): GraphQLResolveInfo['path'] {
-  if (info.path?.prev == null || mergedTypeName == null || info.parentType == null) {
-    return info.path;
-  }
-  if (info.parentType.name === mergedTypeName) {
-    return info.path.prev;
-  }
-  const mergedType = info.schema.getType(mergedTypeName);
-  if (
-    mergedType != null &&
-    isObjectType(mergedType) &&
-    isAbstractType(info.parentType) &&
-    info.schema.isSubType(info.parentType, mergedType)
-  ) {
-    return info.path.prev;
-  }
-  return info.path;
+  return (
+    (info as GraphQLResolveInfo & { [MERGED_OBJECT_PATH]?: GraphQLResolveInfo['path'] })[
+      MERGED_OBJECT_PATH
+    ] ?? info.path
+  );
 }
 
 export function mergeFields<TContext>(
@@ -120,7 +121,9 @@ export function mergeFields<TContext>(
   info: GraphQLResolveInfo,
   fieldNodes = info.fieldNodes as FieldNode[],
   skipSubschema?: (subschema: Subschema) => boolean,
+  missingField = false,
 ): MaybePromise<any> {
+  info = withMergedObjectPath(info, missingField);
   const variableValues = getCoercedVariableValues(info.variableValues);
   const delegationMaps = mergedTypeInfo.delegationPlanBuilder(
     info.schema,
