@@ -87,6 +87,30 @@ function fragmentAppliesToType(
   return false;
 }
 
+function fragmentCanMatchType(
+  typeConditionName: string | undefined,
+  typeName: string,
+  schema: GraphQLSchema,
+): boolean {
+  if (fragmentAppliesToType(typeConditionName, typeName, schema)) {
+    return true;
+  }
+  if (!typeConditionName) {
+    return true;
+  }
+  const currentType = schema.getType(typeName);
+  const conditionType = schema.getType(typeConditionName);
+  if (!currentType || !conditionType || !isAbstractType(currentType)) {
+    return false;
+  }
+  return schema.getPossibleTypes(currentType).some(possible => {
+    if (possible.name === typeConditionName) {
+      return true;
+    }
+    return isAbstractType(conditionType) && schema.isSubType(conditionType, possible);
+  });
+}
+
 function narrowedTypeName(typeConditionName: string | undefined, typeName: string): string {
   return typeConditionName ?? typeName;
 }
@@ -137,7 +161,7 @@ function selectionCoversSelection(
       }
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
       const conditionName = sel.typeCondition?.name.value;
-      if (!fragmentAppliesToType(conditionName, typeName, schema)) {
+      if (!fragmentCanMatchType(conditionName, typeName, schema)) {
         continue;
       }
       if (
@@ -157,7 +181,7 @@ function selectionCoversSelection(
         return false;
       }
       const conditionName = fragment.typeCondition.name.value;
-      if (!fragmentAppliesToType(conditionName, typeName, schema)) {
+      if (!fragmentCanMatchType(conditionName, typeName, schema)) {
         continue;
       }
       if (

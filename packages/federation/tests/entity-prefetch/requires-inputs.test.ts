@@ -317,6 +317,108 @@ function nestedMakerSchemas() {
   };
 }
 
+function abstractMakerSchemas() {
+  return {
+    library: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+          type Book @key(fields: "id") {
+            id: ID!
+            maker: Maker
+            reviews: [Review]
+          }
+          interface Maker {
+            id: ID!
+          }
+          type Person implements Maker @key(fields: "id") {
+            id: ID!
+          }
+          type Review {
+            id: ID!
+            book: Book
+          }
+          type Query {
+            book: Book
+          }
+        `),
+        resolvers: {
+          Query: {
+            book: () => ({
+              id: 'b1',
+              maker: { __typename: 'Person', id: 'm1' },
+            }),
+          },
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({
+              id,
+              maker: { __typename: 'Person', id: 'm1' },
+            }),
+            reviews: () => [
+              { id: 'r1', book: { id: 'b1', maker: { __typename: 'Person', id: 'm1' } } },
+            ],
+          },
+          Person: {
+            __resolveReference: ({ id }: { id: string }) => ({ id }),
+          },
+          Maker: {
+            __resolveType: (obj: { __typename?: string }) => obj.__typename ?? 'Person',
+          },
+        },
+      },
+    ]),
+    catalog: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@external"])
+          extend type Person @key(fields: "id") {
+            id: ID! @external
+            name: String
+          }
+        `),
+        resolvers: {
+          Person: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, name: 'Paul' }),
+          },
+        },
+      },
+    ]),
+    shelves: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@external", "@requires"]
+            )
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            maker: Maker @external
+            shelf: String @requires(fields: "maker { ... on Person { name } }")
+          }
+          interface Maker {
+            id: ID!
+          }
+          type Person implements Maker @key(fields: "id") {
+            id: ID!
+            name: String @external
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: (ref: unknown) => ref,
+            shelf: (book: { maker?: { name?: string } }) => `shelf of ${book.maker?.name}`,
+          },
+          Maker: {
+            __resolveType: (obj: { __typename?: string }) => obj.__typename ?? 'Person',
+          },
+        },
+      },
+    ]),
+  };
+}
+
 function shipSchemas() {
   return {
     books: buildSubgraphSchema([
@@ -539,6 +641,39 @@ describe('@requires inputs for mixed-path entity prefetch', () => {
         maker: { id: 'm1' },
         shelf: 'shelf of Ada',
         reviews: [{ book: { shelf: 'shelf of Ada' } }],
+      },
+    });
+  });
+
+  it('does not skip a Person requires fragment when maker is an abstract type', async () => {
+    const { result } = await executeCounted(
+      abstractMakerSchemas(),
+      `{
+        book {
+          maker { ... on Person { id name } }
+          shelf
+          reviews {
+            book {
+              maker { ... on Person { id name } }
+              shelf
+            }
+          }
+        }
+      }`,
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      book: {
+        maker: { id: 'm1', name: 'Paul' },
+        shelf: 'shelf of Paul',
+        reviews: [
+          {
+            book: {
+              maker: { id: 'm1', name: 'Paul' },
+              shelf: 'shelf of Paul',
+            },
+          },
+        ],
       },
     });
   });
