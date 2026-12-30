@@ -9,6 +9,8 @@ import { restoreUnownedErrorSuffix } from './valuesFromResults.js';
 
 type GatewayPath = Array<string | number>;
 
+const NO_PARENTS: ReadonlyArray<Record<string, any>> = [];
+
 type BatchAliasParents = {
   aliasIndex: number;
   parents: ReadonlyArray<Record<string, any>>;
@@ -21,6 +23,7 @@ type BatchAliasParents = {
 export class BatchErrors {
   /** Keys whose whole entity failed and whose errors are already on the selected fields. */
   readonly failedKeys = new Set<number>();
+  private readonly parentsByKey = new Map<BatchAliasParents, Array<Array<Record<string, any>>>>();
   private readonly paths = new Map<BatchAliasParents, Map<Record<string, any>, GatewayPath[]>>();
 
   constructor(
@@ -56,12 +59,8 @@ export class BatchErrors {
         }
         const alias = this.aliases[member.aliasIndex]!;
         const suffix = restoreMergeFieldErrorPath(path.slice(2), alias.fieldAliasRestore);
-        for (let i = 0; i < member.parents.length; i++) {
-          if (member.parentKeyIndex[i] !== keyIndex - member.keyOffset) {
-            continue;
-          }
+        for (const parent of this.parentsOf(member, keyIndex - member.keyOffset)) {
           located = true;
-          const parent = member.parents[i]!;
           if (path.length === 2) {
             this.failedKeys.add(keyIndex);
             this.failParent(member, parent, error);
@@ -122,6 +121,24 @@ export class BatchErrors {
     this.ctx.errors.push(
       suffix == null ? error : relocatedError(error, [fieldName, rawIndex, ...suffix]),
     );
+  }
+
+  private parentsOf(
+    member: BatchAliasParents,
+    keyIndex: number,
+  ): ReadonlyArray<Record<string, any>> {
+    let byKey = this.parentsByKey.get(member);
+    if (byKey == null) {
+      byKey = [];
+      for (let i = 0; i < member.parents.length; i++) {
+        const index = member.parentKeyIndex[i]!;
+        if (index >= 0) {
+          (byKey[index] ??= []).push(member.parents[i]!);
+        }
+      }
+      this.parentsByKey.set(member, byKey);
+    }
+    return byKey[keyIndex] ?? NO_PARENTS;
   }
 
   private pathsOf(member: BatchAliasParents, parent: Record<string, any>): GatewayPath[] {
