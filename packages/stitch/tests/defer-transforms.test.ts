@@ -1,9 +1,11 @@
 import { setTimeout } from 'timers/promises';
 import {
+  buildSchema,
   GraphQLList,
   Kind,
   OperationTypeNode,
   parse,
+  printSchema,
   type GraphQLObjectType,
   type GraphQLSchema,
 } from 'graphql';
@@ -590,6 +592,63 @@ describe('transforms with @defer (gateway-owned)', () => {
       data: {
         product: { id: 'p1', label: 'label' },
       },
+    });
+  });
+
+  it('renamed types and keys when the whole selection is deferred', async () => {
+    const products = [
+      { id: '1', name: 'Bolt' },
+      { id: '2', name: 'Nut' },
+    ];
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          name: String
+        }
+        type Query {
+          products: [Product]
+          productsByIds(ids: [ID!]!): [Product]
+        }
+      `,
+      resolvers: {
+        Query: {
+          products: () => products,
+          productsByIds: (_root, { ids }) =>
+            ids.map((id: string) => products.find(product => product.id === id)),
+        },
+      },
+    });
+    const gatewaySchema = stitchSchemas({
+      subschemas: [
+        {
+          schema: buildSchema(printSchema(schema)),
+          executor: executorFromSchema(schema),
+          transforms: [
+            new RenameTypes(name => (name === 'Product' ? 'Item' : name)),
+            new RenameObjectFields((_typeName, fieldName) =>
+              fieldName === 'id' ? 'sku' : fieldName === 'name' ? 'title' : fieldName,
+            ),
+          ],
+          merge: {
+            Item: {
+              selectionSet: '{ sku }',
+              fieldName: 'productsByIds',
+              key: ({ sku }) => sku,
+              argsFromKeys: ids => ({ ids }),
+            },
+          },
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ products { ... @defer { title } } }'),
+    });
+    const { values } = await collectAll(result);
+    expect(values[0]).toEqual({ data: { products: [{}, {}] }, hasNext: true });
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: { products: [{ title: 'Bolt' }, { title: 'Nut' }] },
     });
   });
 });

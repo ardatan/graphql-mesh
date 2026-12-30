@@ -1,9 +1,11 @@
 import { GraphQLError, isNullableType } from 'graphql';
 import type { FieldNode, SelectionSetNode } from 'graphql';
-import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
+import {
+  OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  toClientPath,
+} from '@graphql-tools/delegate';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType, relocatedError } from '@graphql-tools/utils';
-import { toClientPath } from '../clientResponseKeys.js';
 import { stitchKeyFieldNameFromAlias } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, StitchLeafKeyNode } from '../types.js';
 import { leafKeysFromSelection } from './leafKeys.js';

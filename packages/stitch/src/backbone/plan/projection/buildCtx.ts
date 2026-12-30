@@ -1,5 +1,5 @@
 import type { FragmentDefinitionNode, GraphQLSchema } from 'graphql';
-import type { ClientResponseKeys } from '../../clientResponseKeys.js';
+import type { ClientResponseKeys } from '@graphql-tools/delegate';
 import type { ProjectionObjectPlan, ProjectionSel } from './types.js';
 
 export type ProjectionBuildCtx = {

@@ -19,6 +19,7 @@ import {
   createDefaultExecutor,
   mergeFields as mergeFieldsImport,
   OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT,
+  toClientPath,
 } from '@graphql-tools/delegate';
 import type { Subschema } from '@graphql-tools/delegate';
 import {
@@ -29,7 +30,6 @@ import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo as getStitchingInfoImport } from '../../getStitchingInfo.js';
-import { toClientPath } from '../clientResponseKeys.js';
 import { evaluateResolveToArgValue, templatesNeedFieldArgs } from '../plan/resolveTo/arg/index.js';
 import {
   applyResolveToJsonSelection,

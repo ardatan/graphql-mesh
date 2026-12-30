@@ -11,7 +11,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { useDeferStream } from '@graphql-yoga/plugin-defer-stream';
 import { AsyncDisposableStack } from '@whatwg-node/disposablestack';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
-import { assertAsyncIterable, composeLocalSchemasWithApollo } from './helpers';
+import { assertAsyncIterable, composeLocalSchemasWithApollo, createPartGateway } from './helpers';
 
 function mergeIncrementalResults(values: ExecutionResult[]) {
   const result: ExecutionResult = {};
@@ -447,6 +447,9 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
         Query: {
           menuItems: () => menuItems,
         },
+        MenuItem: {
+          __resolveReference: (ref: { id: string }) => menuItems.find(item => item.id === ref.id),
+        },
       },
     },
   ]);
@@ -556,6 +559,36 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
         ],
       },
     });
+  });
+
+  it.each([
+    [
+      'fields of the root subgraph',
+      '{ menuItems { ... @defer { name } } }',
+      [{ name: 'Item 1' }, { name: 'Item 2' }],
+    ],
+    [
+      'a field with @requires',
+      '{ menuItems { ... @defer { prepSequence { id } } } }',
+      [{ prepSequence: { id: 'seq-p1' } }, { prepSequence: { id: 'seq-p2' } }],
+    ],
+    [
+      'fields of both subgraphs in a named fragment',
+      '{ menuItems { ...F @defer } } fragment F on MenuItem { name prepSequence { id } }',
+      [
+        { name: 'Item 1', prepSequence: { id: 'seq-p1' } },
+        { name: 'Item 2', prepSequence: { id: 'seq-p2' } },
+      ],
+    ],
+  ])('resolves a selection that only defers %s', async (_name, query, menuItems) => {
+    const result = await normalizedExecutor({ schema, document: parse(query) });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(values[0]).toEqual({ data: { menuItems: [{}, {}] }, hasNext: true });
+    expect(mergeIncrementalResults(values)).toEqual({ data: { menuItems } });
   });
 
   it('entity-level @defer stays gateway-owned even when the owning subgraph has defer: true', async () => {
@@ -732,5 +765,69 @@ describe('Defer/Stream - scalar streaming via HTTP', () => {
         alphabet: letters,
       },
     });
+  });
+});
+
+describe('Defer / Stream with aliases that take the name of a field Mesh needs', () => {
+  it.each([
+    [
+      'a key, before a deferred field',
+      '{ part { num: label ... @defer { name } } }',
+      { part: { num: 'Label p1', name: 'Name p1 d1' } },
+    ],
+    [
+      'a key, from another subgraph',
+      '{ part { num: name ... @defer { cost } } }',
+      { part: { num: 'Name p1 d1', cost: 'Cost p1 10' } },
+    ],
+    [
+      'a key, in the deferred fragment',
+      '{ part { label ... @defer { num: name cost } } }',
+      { part: { label: 'Label p1', num: 'Name p1 d1', cost: 'Cost p1 10' } },
+    ],
+    [
+      'a key, when everything under the field is deferred',
+      '{ part { ... @defer { num: name cost } } }',
+      { part: { num: 'Name p1 d1', cost: 'Cost p1 10' } },
+    ],
+    [
+      'an alias, when everything under the field is deferred',
+      '{ part { ... @defer { num: label name } } }',
+      { part: { num: 'Label p1', name: 'Name p1 d1' } },
+    ],
+    [
+      'a nested key field',
+      '{ part { depot { code: city } ... @defer { name } } }',
+      { part: { depot: { code: 'City d1' }, name: 'Name p1 d1' } },
+    ],
+    [
+      'a @requires field',
+      '{ part { weight: label ... @defer { cost } } }',
+      { part: { weight: 'Label p1', cost: 'Cost p1 10' } },
+    ],
+    [
+      '__typename',
+      '{ part { __typename: label ... @defer { name } } }',
+      { part: { __typename: 'Label p1', name: 'Name p1 d1' } },
+    ],
+    [
+      'a key of streamed entities',
+      '{ parts @stream(initialCount: 1) { num: label name } }',
+      {
+        parts: [
+          { num: 'Label p1', name: 'Name p1 d1' },
+          { num: 'Label p2', name: 'Name p2 d2' },
+        ],
+      },
+    ],
+  ])('returns the client field for %s', async (_, query, data) => {
+    const { schema } = await createPartGateway();
+    const result = await normalizedExecutor({ schema, document: parse(query), contextValue: {} });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(mergeIncrementalResults(values)).toEqual({ data });
   });
 });

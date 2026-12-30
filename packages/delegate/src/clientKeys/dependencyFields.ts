@@ -9,7 +9,7 @@ import {
   type GraphQLSchema,
   type SelectionSetNode,
 } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
+import type { StitchingInfo } from '../types.js';
 
 /** Field name on a type -> every shape Stitching may select it in for its own use. */
 export type DependencyFieldsByName = ReadonlyMap<string, readonly FieldNode[]>;

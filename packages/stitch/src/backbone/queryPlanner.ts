@@ -3,9 +3,9 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
+import { findClientKeyClashes, isolateClientKeys } from '@graphql-tools/delegate';
 import { getStitchingInfo } from '../getStitchingInfo.js';
 import { emptyQueryPlanExecution } from './compileQueryPlan.js';
-import { findClientKeyClashes, isolateClientKeys } from './plan/alias/isolateClientKeys.js';
 import { buildCompleteQueryPlan } from './plan/complete/buildCompleteQueryPlan.js';
 import { variablesForcingSkipIncludePresent } from './plan/complete/runIfRoot.js';
 import { OVERRIDE_LABELS_CONTEXT_KEY } from './plan/constants.js';

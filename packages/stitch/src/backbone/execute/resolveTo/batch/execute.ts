@@ -1,8 +1,8 @@
 import { getArgumentValues, isInterfaceType, isObjectType, type GraphQLOutputType } from 'graphql';
 import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
+import { toClientPath } from '@graphql-tools/delegate';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { toClientPath } from '../../../clientResponseKeys.js';
 import {
   evaluateResolveToArgValue,
   templatesNeedFieldArgs,

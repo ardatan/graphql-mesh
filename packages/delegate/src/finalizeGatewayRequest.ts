@@ -1528,7 +1528,7 @@ function filterSelectionSet(
  * True when an active `@defer` is present (`if` omitted, true, or a variable
  * that is not explicitly false). `@defer(if: false)` is not deferred.
  */
-function hasDeferDirective(
+export function hasDeferDirective(
   directives: ReadonlyArray<DirectiveNode> | undefined,
   variableValues: Record<string, unknown> = {},
 ): boolean {
@@ -1612,7 +1612,7 @@ function isOperationRootType(
   );
 }
 
-function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
+export function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
   const config = delegationContext.subschemaConfig as { defer?: boolean } | undefined;
   return config?.defer === true;
 }
@@ -1712,6 +1712,7 @@ function collectDeferredDependencySelections(
     }
   }
 
+  const visitedFragments = new Set<string>();
   function walk(nodes: readonly SelectionNode[]) {
     for (const node of nodes) {
       if (node.kind === Kind.FIELD) {
@@ -1729,6 +1730,10 @@ function collectDeferredDependencySelections(
       } else if (node.kind === Kind.FRAGMENT_SPREAD) {
         // Nested named spreads inside a deferred selection must contribute
         // the same @requires / key dependencies as inline fragments.
+        if (visitedFragments.has(node.name.value)) {
+          continue;
+        }
+        visitedFragments.add(node.name.value);
         const fragDef = delegationContext.info?.fragments?.[node.name.value];
         if (fragDef?.selectionSet?.selections) {
           walk(fragDef.selectionSet.selections);

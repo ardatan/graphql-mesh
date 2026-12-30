@@ -13,6 +13,12 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { createDeferredPromise, handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
+import {
+  canReadByFieldName as canReadByFieldNameImport,
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  getStoredResponseKey as getStoredResponseKeyImport,
+  storedKeyOf as storedKeyOfImport,
+} from './clientKeys/delegatedClientKeys.js';
 import { getCoercedVariableValues } from './getCoercedVariableValues.js';
 import { handleOverrideByDelegation } from './handleOverrideByDelegation.js';
 import { getReceiver as getReceiverImport } from './IncrementalReceiver.js';
@@ -26,6 +32,7 @@ import {
   handleResolverResult as handleResolverResultImport,
   isExternalObject as isExternalObjectImport,
   mergeFields as mergeFieldsImport,
+  withMergedObjectPath as withMergedObjectPathImport,
 } from './mergeFields.js';
 import { resolveExternalValue as resolveExternalValueImport } from './resolveExternalValue.js';
 import {
@@ -49,6 +56,10 @@ import {
 } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const canReadByFieldName = canReadByFieldNameImport;
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const getStoredResponseKey = getStoredResponseKeyImport;
+const storedKeyOf = storedKeyOfImport;
 const getReceiver = getReceiverImport;
 const annotateExternalObject = annotateExternalObjectImport;
 const getActualFieldNodes = getActualFieldNodesImport;
@@ -57,6 +68,7 @@ const getUnpathedErrors = getUnpathedErrorsImport;
 const handleResolverResult = handleResolverResultImport;
 const isExternalObject = isExternalObjectImport;
 const mergeFields = mergeFieldsImport;
+const withMergedObjectPath = withMergedObjectPathImport;
 const resolveExternalValue = resolveExternalValueImport;
 
 const FIELD_SUBSCHEMA_MAP_SYMBOL: typeof FIELD_SUBSCHEMA_MAP_SYMBOL_IMPORT =
@@ -148,13 +160,13 @@ export function defaultMergedResolver(
     return null;
   }
 
-  const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
-
   // check to see if parent is not a proxied result, i.e. if parent resolver was manually overwritten
   // See https://github.com/ardatan/graphql-tools/issues/967
   if (!isExternalObject(parent)) {
     return defaultFieldResolver(parent, args, context, info);
   }
+
+  const responseKey = getStoredResponseKey(info);
 
   // Nested @stream under a defer-capable subgraph: yield items as
   // IncrementalReceiver fills list indices (initial payload may only have
@@ -232,7 +244,7 @@ export function defaultMergedResolver(
     // plain resolver data merged into an external object is keyed by the
     // literal field name; when the request aliases the field, resolve it the
     // way graphql-js default resolution would on a plain object
-    if (!isMissingFieldValue(parent, info.fieldName)) {
+    if (canReadByFieldName(info, responseKey) && !isMissingFieldValue(parent, info.fieldName)) {
       return defaultFieldResolver(parent, args, context, info);
     }
     const stitchingInfo = info.schema?.extensions?.stitchingInfo as StitchingInfo;
@@ -252,7 +264,17 @@ export function defaultMergedResolver(
         },
       };
       return handleMaybePromise(
-        () => mergeFields(mergedTypeInfo, parent, sourceSubschema, context, info, [fieldNode]),
+        () =>
+          mergeFields(
+            mergedTypeInfo,
+            parent,
+            sourceSubschema,
+            context,
+            info,
+            [fieldNode],
+            undefined,
+            true,
+          ),
         () => {
           if (!isMissingFieldValue(parent, responseKey)) {
             return handleResult(parent, responseKey, context, info);
@@ -348,7 +370,7 @@ function resolveMissingFieldFromSourceSubschema(
   subschema: GraphQLSchema | SubschemaConfig | Subschema,
   mergedTypeInfo?: MergedTypeInfo,
 ) {
-  const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
+  const responseKey = getStoredResponseKey(info);
   const typedSubschema = subschema as Subschema;
   const parentTypeName = parent.__typename || info.parentType.name;
 
@@ -379,7 +401,7 @@ function resolveMissingFieldFromSourceSubschema(
         mergedTypeResolver(
           parent,
           context,
-          info,
+          withMergedObjectPath(info, true),
           typedSubschema,
           selectionSet,
           undefined,
@@ -514,7 +536,7 @@ function resolveMissingFieldFromSourceSubschema(
         fieldOwner,
         Object.create(null),
       );
-      const innerInfo = { ...info, schema: originalSchema };
+      const innerInfo = withMergedObjectPath({ ...info, schema: originalSchema }, true);
       return handleMaybePromise(
         () =>
           ownerResolver(
@@ -940,9 +962,10 @@ function handleDeferredResolverResult<TContext extends Record<string, any>>(
     const parentTypeName = leftOverParent?.__typename || info.parentType.name;
     const resolvedKeys = new Set<string>();
     const requestedKeys = new Set<string>();
+    const clientKeys = getDelegatedClientKeys(info);
     for (const selection of selectionSet.selections) {
       if (selection.kind === Kind.FIELD) {
-        requestedKeys.add(selection.alias?.value ?? selection.name.value);
+        requestedKeys.add(storedKeyOf(selection, clientKeys));
       }
     }
     for (const [responseKey, deferred] of deferredFields) {

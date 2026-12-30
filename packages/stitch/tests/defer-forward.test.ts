@@ -1,8 +1,9 @@
 import { setTimeout } from 'timers/promises';
 import { parse, print } from 'graphql';
+import _ from 'lodash';
 import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
-import { isAsyncIterable } from '@graphql-tools/utils';
+import { isAsyncIterable, type ExecutionResult } from '@graphql-tools/utils';
 import { wrapSchema } from '@graphql-tools/wrap';
 import { stitchSchemas } from '../src/index.js';
 
@@ -444,6 +445,120 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
    * forward path without list noise; connection paths (`assets.edges.<i>.node`)
    * cover list merge + multi-patch hasNext under the reporter shape.
    */
+  describe('selections that are deferred completely', () => {
+    const products = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          name: String
+        }
+        type Query {
+          product: Product
+          productsByIds(ids: [ID!]!): [Product]
+        }
+        type Mutation {
+          updateProduct: Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          product: () => ({ id: '1', name: 'Bolt' }),
+          productsByIds: (_root, { ids }) => ids.map((id: string) => ({ id, name: 'Bolt' })),
+        },
+        Mutation: { updateProduct: () => ({ id: '1', name: 'Bolt' }) },
+      },
+    });
+    const prices = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          price: Int
+        }
+        type Query {
+          pricesByIds(ids: [ID!]!): [Product]
+        }
+      `,
+      resolvers: {
+        Query: { pricesByIds: (_root, { ids }) => ids.map((id: string) => ({ id, price: 10 })) },
+      },
+    });
+    const merge = (fieldName: string) => ({
+      Product: {
+        selectionSet: '{ id }',
+        fieldName,
+        key: ({ id }: { id: string }) => id,
+        argsFromKeys: (ids: readonly string[]) => ({ ids }),
+      },
+    });
+
+    it.each([
+      ['query', '{ product { ... @defer { name } } }', { product: { name: 'Bolt' } }],
+      [
+        'field of another subgraph',
+        '{ product { ... @defer { price } } }',
+        { product: { price: 10 } },
+      ],
+      [
+        'mutation',
+        'mutation { updateProduct { ... @defer { name } } }',
+        { updateProduct: { name: 'Bolt' } },
+      ],
+      [
+        'mutation with data for the first payload',
+        'mutation { updateProduct { id ... @defer { name } } }',
+        { updateProduct: { id: '1', name: 'Bolt' } },
+      ],
+    ])('%s', async (_name, query, expected) => {
+      const subgraphRequests: string[] = [];
+      const productsExecutor = executorFromSchema(products);
+      const schema = stitchSchemas({
+        subschemas: [
+          {
+            schema: products,
+            defer: true,
+            executor: request => {
+              subgraphRequests.push(print(request.document));
+              return productsExecutor(request);
+            },
+            merge: merge('productsByIds'),
+          },
+          { schema: prices, defer: true, merge: merge('pricesByIds') },
+        ],
+      });
+      const result = await normalizedExecutor({ schema, document: parse(query) });
+      const values: ExecutionResult[] = [];
+      for await (const value of result as AsyncIterable<ExecutionResult>) {
+        values.push(value);
+      }
+      expect(values[0]?.hasNext).toBe(true);
+      if (query.includes('updateProduct { ... @defer')) {
+        expect(values[0]?.data).toEqual({ updateProduct: {} });
+        expect(
+          values
+            .slice(1)
+            .some(value => value.incremental?.some(patch => patch.data?.name === 'Bolt')),
+        ).toBe(true);
+      }
+      if (query.includes('updateProduct { id ... @defer')) {
+        expect(values[0]?.data).toEqual({ updateProduct: { id: '1' } });
+        expect(
+          values
+            .slice(1)
+            .some(value => value.incremental?.some(patch => patch.data?.name === 'Bolt')),
+        ).toBe(true);
+      }
+      const data = {};
+      for (const value of values) {
+        _.merge(data, value.data);
+        for (const { data: patch, path = [] } of value.incremental ?? []) {
+          _.merge(path.length ? _.get(data, path) : data, patch);
+        }
+      }
+      expect(data).toEqual(expected);
+      expect(subgraphRequests).toHaveLength(1);
+    });
+  });
+
   describe('wrapSchema over stitch (merged field under connection path)', () => {
     function buildMergedObjectStitch() {
       const schema1 = makeExecutableSchema({
@@ -599,7 +714,7 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
         incremental?: Array<{
           data?: unknown;
           path?: Array<string | number>;
-          errors?: ReadonlyArray<{ message: string }>;
+          errors?: ReadonlyArray<{ message: string; path?: ReadonlyArray<string | number> }>;
         }>;
         hasNext?: boolean;
       }> = [];
@@ -694,6 +809,82 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
         ),
       ).toBe(true);
       expect(patchErrors(values)).toEqual([]);
+    });
+
+    it('keeps a nested-source subgraph error on the deferred field path', async () => {
+      const store = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            part: Part
+          }
+          type Part {
+            id: ID!
+          }
+        `,
+        resolvers: { Query: { part: () => ({ id: '1' }) } },
+      });
+      const catalog = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            partById(id: ID!): Part
+          }
+          type Part {
+            id: ID!
+            nick: String
+          }
+        `,
+        resolvers: {
+          Query: { partById: (_, { id }: { id: string }) => ({ id, nick: null }) },
+          Part: {
+            nick: () => {
+              throw new Error('nick failed');
+            },
+          },
+        },
+      });
+      const inner = stitchSchemas({
+        subschemas: [
+          store,
+          {
+            schema: catalog,
+            merge: {
+              Part: { selectionSet: '{ id }', fieldName: 'partById', args: ({ id }) => ({ id }) },
+            },
+          },
+        ],
+      });
+      const wrapped = wrapSchema({ schema: inner });
+      const prices = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            partById(id: ID!): Part
+          }
+          type Part {
+            id: ID!
+            price: Int
+          }
+        `,
+        resolvers: { Query: { partById: (_, { id }: { id: string }) => ({ id, price: 1 }) } },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          { schema: wrapped },
+          {
+            schema: prices,
+            merge: {
+              Part: { selectionSet: '{ id }', fieldName: 'partById', args: ({ id }) => ({ id }) },
+            },
+          },
+        ],
+      });
+      const result = await normalizedExecutor({
+        schema,
+        document: parse('{ part { id ... @defer { nick } } }'),
+      });
+      const values = await collect(result);
+      expect(
+        patchErrors(values).map(error => ({ message: error.message, path: error.path })),
+      ).toEqual([{ message: 'nick failed', path: ['part', 'nick'] }]);
     });
 
     it('without defer:true honours merge override for a deferred nonUnique field', async () => {
@@ -974,5 +1165,179 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
       ]);
       expect(patchErrors(values)).toEqual([]);
     });
+  });
+});
+
+describe('forwarded @defer with aliases that take the name of a merge key', () => {
+  const store = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        shelf: Shelf
+      }
+      type Shelf {
+        part: Part
+      }
+      type Part {
+        num: ID!
+        label: String
+        retired: String
+      }
+    `,
+    resolvers: {
+      Query: { shelf: () => ({ part: { num: 'p1' } }) },
+      Part: {
+        label: ({ num }) => setTimeout(1, `Label ${num}`),
+        retired: async ({ num }) => {
+          await setTimeout(1);
+          throw new Error(`No retirement data for ${num}`);
+        },
+      },
+    },
+  });
+  const catalog = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        partByNum(num: ID!): Part
+      }
+      type Part {
+        num: ID!
+        name: String
+      }
+    `,
+    resolvers: {
+      Query: { partByNum: (_, { num }) => ({ num, name: `Name ${num}` }) },
+    },
+  });
+  const schema = stitchSchemas({
+    subschemas: [
+      { schema: store, defer: true },
+      {
+        schema: catalog,
+        merge: {
+          Part: { selectionSet: '{ num }', fieldName: 'partByNum', args: ({ num }) => ({ num }) },
+        },
+      },
+    ],
+  });
+
+  async function patchesFor(query: string) {
+    const result = await normalizedExecutor({ schema, document: parse(query) });
+    const patches: any[] = [];
+    for await (const { incremental } of result as AsyncIterable<any>) {
+      patches.push(...(incremental ?? []));
+    }
+    return patches;
+  }
+
+  it('returns the client field from a patch', async () => {
+    expect(
+      await patchesFor('{ shelf { part { name ... @defer { num: label key: num } } } }'),
+    ).toEqual([{ path: ['shelf', 'part'], data: { num: 'Label p1', key: 'p1' } }]);
+  });
+
+  it('returns the client field below a deferred object', async () => {
+    expect(await patchesFor('{ shelf { __typename ... @defer { part { num: label } } } }')).toEqual(
+      [{ path: ['shelf'], data: { part: { num: 'Label p1' } } }],
+    );
+  });
+
+  it('reports an error in a patch under the name the client used', async () => {
+    const [patch, ...others] = await patchesFor(
+      '{ shelf { part { name ... @defer { num: retired } } } }',
+    );
+    expect(others).toEqual([]);
+    expect(patch).toMatchObject({ path: ['shelf', 'part'], data: { num: null } });
+    expect(patch.errors.map(({ message, path }: any) => ({ message, path }))).toEqual([
+      { message: 'No retirement data for p1', path: ['shelf', 'part', 'num'] },
+    ]);
+  });
+
+  it('gives onLocatedError the client name of an aliased field', async () => {
+    const { delegateToSchema } = await import('@graphql-tools/delegate');
+    const seen: Array<ReadonlyArray<string | number> | undefined> = [];
+    const source = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          part: Part
+          partByNum(num: ID!): Part
+        }
+        type Part {
+          num: ID!
+          name: String
+          retired: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          part: () => ({ num: 'p1', name: 'Name p1' }),
+          partByNum: (_, { num }) => ({ num }),
+        },
+        Part: {
+          retired: () => {
+            throw new Error('No retirement data for p1');
+          },
+        },
+      },
+    });
+    const catalogSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          partByNum(num: ID!): Part
+        }
+        type Part {
+          num: ID!
+          name: String
+        }
+      `,
+      resolvers: {
+        Query: { partByNum: (_, { num }) => ({ num, name: `Name ${num}` }) },
+      },
+    });
+    const gateway = stitchSchemas({
+      subschemas: [
+        {
+          schema: source,
+          merge: {
+            Part: {
+              selectionSet: '{ num }',
+              resolve: (originalResult, context, info, subschema, selectionSet) =>
+                delegateToSchema({
+                  schema: subschema,
+                  operation: 'query',
+                  fieldName: 'partByNum',
+                  args: { num: originalResult.num },
+                  selectionSet,
+                  context,
+                  info,
+                  onLocatedError: error => {
+                    seen.push(error.path);
+                    return error;
+                  },
+                }),
+            },
+          },
+        },
+        {
+          schema: catalogSchema,
+          merge: {
+            Part: {
+              selectionSet: '{ num }',
+              fieldName: 'partByNum',
+              args: ({ num }) => ({ num }),
+            },
+          },
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema: gateway,
+      document: parse('{ part { name ... @defer { num: retired } } }'),
+    });
+    for await (const _value of result as AsyncIterable<unknown>) {
+      // Drain the deferred payloads so the merged resolver runs.
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.flat()).toContain('num');
+    expect(seen.flat()).not.toContain('__stitch_alias_num');
   });
 });

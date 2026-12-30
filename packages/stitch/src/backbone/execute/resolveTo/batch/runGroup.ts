@@ -7,9 +7,9 @@ import {
   type GraphQLNamedType,
 } from 'graphql';
 import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
+import { toClientPath } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
-import { toClientPath } from '../../../clientResponseKeys.js';
 import {
   applyResolveToJsonSelection,
   resolveToJsonSourceArgsUsesBatch,

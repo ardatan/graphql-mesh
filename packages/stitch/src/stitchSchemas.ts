@@ -10,6 +10,7 @@ import {
   isSpecifiedDirective,
   isUnionType,
   Kind,
+  responsePathAsArray,
   specifiedDirectives,
   type DocumentNode,
   type GraphQLDirective,
@@ -19,10 +20,13 @@ import {
   type GraphQLTypeResolver,
 } from 'graphql';
 import {
+  canReadByFieldName as canReadByFieldNameImport,
   defaultMergedResolver as classicDefaultMergedResolverImport,
   getReceiver as getReceiverImport,
+  getStoredResponseKey as getStoredResponseKeyImport,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
+  isDelegatedOperation as isDelegatedOperationImport,
   isExternalObject as isExternalObjectImport,
   isSubschemaConfig,
   resolveExternalValue as resolveExternalValueImport,
@@ -36,7 +40,7 @@ import {
   assertResolversPresent,
   extendResolversFromInterfaces,
 } from '@graphql-tools/schema';
-import { inspect, type IResolvers } from '@graphql-tools/utils';
+import { inspect, relocatedError, type IResolvers } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { BackboneStatus, getBackboneStatus } from './backbone/backboneStatus.js';
 import { defaultMergedResolver as backboneDefaultMergedResolver } from './backbone/defaultMergedResolver.js';
@@ -62,7 +66,10 @@ import {
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
 const classicDefaultMergedResolver = classicDefaultMergedResolverImport;
+const canReadByFieldName = canReadByFieldNameImport;
 const getReceiver = getReceiverImport;
+const getStoredResponseKey = getStoredResponseKeyImport;
+const isDelegatedOperation = isDelegatedOperationImport;
 const getSubschema = getSubschemaImport;
 const getUnpathedErrors = getUnpathedErrorsImport;
 const isExternalObject = isExternalObjectImport;
@@ -356,36 +363,6 @@ function cloneResolverMap(resolverMap: IResolvers, schema: GraphQLSchema): IReso
  * key fields of a merged type; those get delegated to the owning subschema so
  * the rest of the fields resolve through regular type merging.
  */
-/** True when this resolve runs under classic execute (no stitch plan hydration). */
-function needsClassicTypeMerging(info: {
-  operation?: { operation?: string; selectionSet?: { selections: readonly any[] } };
-  fragments?: Record<string, { selectionSet?: { selections: readonly any[] } }>;
-}): boolean {
-  if (info?.operation?.operation === 'subscription') {
-    return true;
-  }
-  const stack = [...(info?.operation?.selectionSet?.selections ?? [])];
-  for (const frag of Object.values(info?.fragments ?? {})) {
-    if (frag?.selectionSet?.selections) {
-      stack.push(...frag.selectionSet.selections);
-    }
-  }
-  while (stack.length) {
-    const sel = stack.pop()!;
-    if (
-      sel?.directives?.some(
-        (d: { name: { value: string } }) => d.name.value === 'defer' || d.name.value === 'stream',
-      )
-    ) {
-      return true;
-    }
-    if (sel?.selectionSet?.selections) {
-      stack.push(...sel.selectionSet.selections);
-    }
-  }
-  return false;
-}
-
 /**
  * Prefer planner/runtime typename stamps when GraphQL.js completes an interface
  * or union. Client-owned `__typename: id` occupies the enumerable key, so the
@@ -476,8 +453,8 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
         // mergeFields for nested entity stubs (Comment.post → Post.title,
         // deferred author.name, etc.).
         if (parent != null && isExternalObject(parent)) {
-          const responseKey = info.fieldNodes[0]?.alias?.value ?? info.fieldName;
-          const skipTypeMerging = !needsClassicTypeMerging(info);
+          const responseKey = getStoredResponseKey(info);
+          const skipTypeMerging = !isDelegatedOperation(info);
           // Nested @stream under SubschemaConfig.defer: initial payload may
           // only include initialCount items. Classic DMR yields the rest via
           // IncrementalReceiver.streamList — must run even when the key is
@@ -514,7 +491,7 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
               skipTypeMerging,
             );
           }
-          if (hasUsableKey(info.fieldName)) {
+          if (hasUsableKey(info.fieldName) && canReadByFieldName(info, responseKey)) {
             return resolveExternalValue(
               parent[info.fieldName],
               getUnpathedErrors(parent),
@@ -528,32 +505,72 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           // Classic @defer/@stream: gateway-owned deferred selections are
           // omitted from the initial subgraph response, so the key is missing.
           // Classic DMR runs mergeFields / resolveMissingFieldFromSourceSubschema.
-          // Subscription must NOT take this path — missing keys fall through
-          // to local / previous resolvers (Comment.post → Post.title merge
-          // still runs above when the key is present).
+          // A subscription root stays on the previous resolver. A nested
+          // subscription field whose stored key is missing is resolved the
+          // same way, so a deferred alias is not read from the key property.
           if (!skipTypeMerging && info?.operation?.operation !== 'subscription') {
             return classicDefaultMergedResolver(parent, args, context, info);
           }
           // Missing key: rethrow unpathed subgraph errors (shared-root non-null).
           // Otherwise fall through so subscription / local resolvers still run.
           const unpathed = getUnpathedErrors(parent);
+          const clientPath = info.path ? responsePathAsArray(info.path) : [];
           const match = unpathed.find(error => {
             const path = error.path;
             if (!path?.length) {
               return true;
             }
+            // Compare the whole client path. The last name alone would treat
+            // an error on touched.label as an error on touched.related.label.
+            // Delegation drops a subscription root alias, so the stored path
+            // can still start with the subgraph field name.
+            const located = pathOnClientResponse(path, clientPath);
             return (
-              path[path.length - 1] === responseKey || path[path.length - 1] === info.fieldName
+              located.length === clientPath.length &&
+              located.every((segment, index) => segment === clientPath[index])
             );
           });
           if (match) {
-            throw match;
+            throw match.path?.length && clientPath.length
+              ? relocatedError(match, pathOnClientResponse(match.path, clientPath))
+              : match;
+          }
+          // A nested subscription field whose stored key is missing is resolved
+          // like a deferred field, after a matching error has been kept.
+          if (
+            !skipTypeMerging &&
+            info?.operation?.operation === 'subscription' &&
+            info.path?.prev != null &&
+            !hasUsableKey(responseKey)
+          ) {
+            return classicDefaultMergedResolver(parent, args, context, info);
           }
         }
         return resolvePrevious(parent, args, context, info);
       };
     }
   }
+}
+
+/**
+ * Map a stored subgraph error path onto the client path.
+ * Stitching drops the alias of a delegated subscription root, so the stored
+ * path starts with the subgraph field name. Nested aliases stay on the request,
+ * so the rest of the path already matches when the error belongs to this field.
+ */
+function pathOnClientResponse(
+  path: ReadonlyArray<string | number>,
+  clientPath: ReadonlyArray<string | number>,
+): ReadonlyArray<string | number> {
+  if (path.length !== clientPath.length || path.length === 0 || path[0] === clientPath[0]) {
+    return path;
+  }
+  for (let index = 1; index < path.length; index++) {
+    if (path[index] !== clientPath[index]) {
+      return path;
+    }
+  }
+  return [clientPath[0]!, ...path.slice(1)];
 }
 
 function addLocalFieldResolvers<TContext extends Record<string, any>>(
@@ -680,8 +697,9 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
           info != null &&
           getBackboneStatus(context) !== BackboneStatus.EXECUTING
         ) {
-          const responseKey =
-            typeof info.path?.key === 'string'
+          const responseKey = isExternalObject(parent)
+            ? getStoredResponseKey(info)
+            : typeof info.path?.key === 'string'
               ? info.path.key
               : typeof info.fieldName === 'string'
                 ? info.fieldName
@@ -695,7 +713,8 @@ function addLocalFieldResolvers<TContext extends Record<string, any>>(
           if (
             responseKey != null &&
             Object.prototype.hasOwnProperty.call(parent, responseKey) &&
-            (isExternalObject(parent) || isPlanResolvedField(parent, responseKey))
+            (isPlanResolvedField(parent, responseKey) ||
+              (isExternalObject(parent) && parent[responseKey] != null))
           ) {
             return gatewayDefaultFieldResolver(parent, args, context, info);
           }

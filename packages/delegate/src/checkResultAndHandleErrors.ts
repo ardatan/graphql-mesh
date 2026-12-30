@@ -5,10 +5,16 @@ import {
   type GraphQLResolveInfo,
 } from 'graphql';
 import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
+import {
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  toClientError as toClientErrorImport,
+} from './clientKeys/delegatedClientKeys.js';
 import { resolveExternalValue as resolveExternalValueImport } from './resolveExternalValue.js';
 import { type DelegationContext } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const toClientError = toClientErrorImport;
 const resolveExternalValue = resolveExternalValueImport;
 
 export function checkResultAndHandleErrors<TContext extends Record<string, any>>(
@@ -28,17 +34,29 @@ export function checkResultAndHandleErrors<TContext extends Record<string, any>>
     skipTypeMerging,
     onLocatedError,
   } = delegationContext;
+  const clientKeys = getDelegatedClientKeys(info);
 
   const { data, unpathedErrors } = mergeDataAndErrors(
     result.data == null ? undefined : result.data[responseKey],
     result.errors == null ? [] : result.errors,
     info != null && info.path ? responsePathAsArray(info.path) : undefined,
-    onLocatedError,
+    clientKeys == null
+      ? onLocatedError
+      : error => {
+          // Path-dependent handlers match the names the client used.
+          const clientError = toClientError(error, clientKeys);
+          return toClientError(
+            onLocatedError ? onLocatedError(clientError) : clientError,
+            clientKeys,
+          );
+        },
   );
 
   return resolveExternalValue(
     data,
-    unpathedErrors,
+    clientKeys == null
+      ? unpathedErrors
+      : unpathedErrors.map(error => toClientError(error, clientKeys)),
     subschema,
     context,
     info,

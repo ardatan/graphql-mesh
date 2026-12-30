@@ -9,8 +9,7 @@ import type {
   OperationTypeNode,
   SelectionSetNode,
 } from 'graphql';
-import type { Subschema } from '@graphql-tools/delegate';
-import type { ClientResponseKeys } from './clientResponseKeys.js';
+import type { ClientResponseKeys, Subschema } from '@graphql-tools/delegate';
 import type { EntityReuseStore } from './execute/entityReuse.js';
 import type { MergeFieldAliasRestore } from './mergeEntry.js';
 import type { ProjectionPlan } from './plan/projection/types.js';

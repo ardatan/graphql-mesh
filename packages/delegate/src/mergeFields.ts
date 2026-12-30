@@ -17,6 +17,10 @@ import {
   relocatedError as relocatedErrorImport,
 } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import {
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  storedKeyOf as storedKeyOfImport,
+} from './clientKeys/delegatedClientKeys.js';
 import { getCoercedVariableValues, getVariableValues } from './getCoercedVariableValues.js';
 import { setOwnProp } from './isPrototypePollutingKey.js';
 import { leftOverByDelegationPlan, PLAN_LEFT_OVER } from './leftOver.js';
@@ -28,6 +32,8 @@ import {
 } from './symbols.js';
 import { type ExternalObject, type MergedTypeInfo, type SubschemaConfig } from './types.js';
 
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const storedKeyOf = storedKeyOfImport;
 const collectFields = collectFieldsImport;
 const memoize1 = memoize1Import;
 const mergeDeep = mergeDeepImport;
@@ -75,6 +81,38 @@ export const getActualFieldNodes = memoize1(function (fieldNode: FieldNode) {
   return [fieldNode];
 });
 
+const MERGED_OBJECT_PATH = Symbol.for('graphql-tools.delegate.mergedObjectPath');
+
+/**
+ * Record the path of the object a merge is loading fields onto.
+ * `info.path` stays the path the resolver was called with.
+ * A missing field is resolved with that field's info, so the object path drops
+ * the field. An object field keeps its own path, including `Part.related: Part`.
+ */
+export function withMergedObjectPath(
+  info: GraphQLResolveInfo,
+  missingField: boolean,
+): GraphQLResolveInfo {
+  const path = missingField && info.path?.prev != null ? info.path.prev : info.path;
+  return { ...info, [MERGED_OBJECT_PATH]: path } as GraphQLResolveInfo;
+}
+
+/**
+ * Path of the object a merged type resolver is loading fields onto.
+ * Callers mark that path with {@link withMergedObjectPath}. Without a mark,
+ * `info.path` is already the object path.
+ */
+export function pathOfMergedObject(
+  _mergedTypeName: string | undefined,
+  info: GraphQLResolveInfo,
+): GraphQLResolveInfo['path'] {
+  return (
+    (info as GraphQLResolveInfo & { [MERGED_OBJECT_PATH]?: GraphQLResolveInfo['path'] })[
+      MERGED_OBJECT_PATH
+    ] ?? info.path
+  );
+}
+
 export function mergeFields<TContext>(
   mergedTypeInfo: MergedTypeInfo,
   object: any,
@@ -83,7 +121,9 @@ export function mergeFields<TContext>(
   info: GraphQLResolveInfo,
   fieldNodes = info.fieldNodes as FieldNode[],
   skipSubschema?: (subschema: Subschema) => boolean,
+  missingField = false,
 ): MaybePromise<any> {
+  info = withMergedObjectPath(info, missingField);
   const variableValues = getCoercedVariableValues(info.variableValues);
   const delegationMaps = mergedTypeInfo.delegationPlanBuilder(
     info.schema,
@@ -151,19 +191,21 @@ export function handleResolverResult(
       type,
       selectionSet,
     );
+    const clientKeys = getDelegatedClientKeys(info);
     const nullResult: Record<string, any> = {};
     for (const [responseKey, fieldNodes] of fields) {
       const combinedPath = [...path, responseKey];
+      const storedKey = storedKeyOf(fieldNodes[0]!, clientKeys);
       if (resolverResult instanceof GraphQLError) {
         if (resolverResult.message.includes('Cannot return null for non-nullable field')) {
-          nullResult[responseKey] = null;
+          nullResult[storedKey] = null;
         } else {
-          nullResult[responseKey] = relocatedError(resolverResult, combinedPath);
+          nullResult[storedKey] = relocatedError(resolverResult, combinedPath);
         }
       } else if (resolverResult instanceof Error) {
-        nullResult[responseKey] = locatedError(resolverResult, fieldNodes, combinedPath);
+        nullResult[storedKey] = locatedError(resolverResult, fieldNodes, combinedPath);
       } else {
-        nullResult[responseKey] = null;
+        nullResult[storedKey] = null;
       }
     }
     resolverResult = nullResult;
@@ -243,7 +285,7 @@ function executeDelegationStage(
 ): MaybePromise<void> {
   const combinedErrors = object[UNPATHED_ERRORS_SYMBOL];
 
-  const path = pathToArray(info.path);
+  const path = pathToArray(pathOfMergedObject(mergedTypeInfo.typeName, info));
 
   const combinedFieldSubschemaMap = object[FIELD_SUBSCHEMA_MAP_SYMBOL];
 
