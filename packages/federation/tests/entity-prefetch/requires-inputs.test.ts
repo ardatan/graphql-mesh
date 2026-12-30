@@ -255,12 +255,22 @@ function nestedMakerSchemas() {
             id: ID!
             book: Book
           }
+          type OtherMaker {
+            name: String
+          }
+          type Other {
+            maker: OtherMaker
+          }
           type Query {
             book: Book
+            other: Other
           }
         `),
         resolvers: {
-          Query: { book: () => ({ id: 'b1', maker: { id: 'm1' } }) },
+          Query: {
+            book: () => ({ id: 'b1', maker: { id: 'm1' } }),
+            other: () => ({ maker: { name: 'OtherAda' } }),
+          },
           Book: {
             __resolveReference: ({ id }: { id: string }) => ({ id, maker: { id: 'm1' } }),
             reviews: () => [{ id: 'r1', book: { id: 'b1', maker: { id: 'm1' } } }],
@@ -675,6 +685,72 @@ describe('@requires inputs for mixed-path entity prefetch', () => {
           },
         ],
       },
+    });
+  });
+
+  it('loads nested maker name before shelf when the book root is aliased', async () => {
+    const { result } = await executeCounted(
+      nestedMakerSchemas(),
+      `{ other: book { maker { id } shelf reviews { book { shelf } } } }`,
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      other: {
+        maker: { id: 'm1' },
+        shelf: 'shelf of Ada',
+        reviews: [{ book: { shelf: 'shelf of Ada' } }],
+      },
+    });
+  });
+
+  it('matches an aliased book root by response key when checking nested requires inputs', async () => {
+    const { result } = await executeCounted(
+      nestedMakerSchemas(),
+      `{
+        book: other { maker { name } }
+        other: book { shelf reviews { book { shelf } } }
+      }`,
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      book: { maker: { name: 'OtherAda' } },
+      other: {
+        shelf: 'shelf of Ada',
+        reviews: [{ book: { shelf: 'shelf of Ada' } }],
+      },
+    });
+  });
+
+  it('does not treat a grouped sibling maker name as covering book shelf requires', async () => {
+    const schemas = nestedMakerSchemas();
+    const withoutOther = await executeCounted(
+      schemas,
+      `{ book { maker { id } shelf reviews { book { shelf } } } }`,
+    );
+    expect(withoutOther.result.errors).toBeUndefined();
+    expect(withoutOther.result.data).toEqual({
+      book: {
+        maker: { id: 'm1' },
+        shelf: 'shelf of Ada',
+        reviews: [{ book: { shelf: 'shelf of Ada' } }],
+      },
+    });
+
+    const withOther = await executeCounted(
+      schemas,
+      `{
+        book { maker { id } shelf reviews { book { shelf } } }
+        other { maker { name } }
+      }`,
+    );
+    expect(withOther.result.errors).toBeUndefined();
+    expect(withOther.result.data).toEqual({
+      book: {
+        maker: { id: 'm1' },
+        shelf: 'shelf of Ada',
+        reviews: [{ book: { shelf: 'shelf of Ada' } }],
+      },
+      other: { maker: { name: 'OtherAda' } },
     });
   });
 });

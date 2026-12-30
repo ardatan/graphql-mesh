@@ -270,6 +270,10 @@ function selectionCoversField(
   return false;
 }
 
+function fieldResponseKey(field: FieldNode): string {
+  return field.alias?.value ?? field.name.value;
+}
+
 function rootFetchForPath(
   path: PathSegment[],
   dependsOn: readonly string[],
@@ -285,7 +289,7 @@ function rootFetchForPath(
       continue;
     }
     const fields = src.rootFields?.length ? src.rootFields : [src.rootField];
-    if (fields.some(field => field.name.value === rootName || field.alias?.value === rootName)) {
+    if (fields.some(field => fieldResponseKey(field) === rootName)) {
       return src;
     }
   }
@@ -305,9 +309,7 @@ function rootFieldSelectionForPath(
     : producer.rootField
       ? [producer.rootField]
       : [];
-  const match = fields.find(
-    field => field.name.value === rootName || field.alias?.value === rootName,
-  );
+  const match = fields.find(field => fieldResponseKey(field) === rootName);
   return match?.selectionSet;
 }
 
@@ -317,8 +319,23 @@ function nodeCoversRequiresField(
   fragments: Record<string, FragmentDefinitionNode>,
   typeName: string,
   schema: GraphQLSchema,
+  rootPaths: PathSegment[][],
 ): boolean {
   if (node.kind === 'Fetch') {
+    if (node.rootField) {
+      let matched = false;
+      for (const path of rootPaths) {
+        const selection = rootFieldSelectionForPath(node, path);
+        if (!selection) {
+          continue;
+        }
+        matched = true;
+        if (!selectionCoversField(selection, field, fragments, typeName, schema)) {
+          return false;
+        }
+      }
+      return matched;
+    }
     return selectionCoversField(node.selectionSet, field, fragments, typeName, schema);
   }
   if (node.kind === 'BatchFetch') {
@@ -494,6 +511,7 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
               planCtx.fragments,
               node.entityTypeName,
               planCtx.schema,
+              rootPaths,
             )
           ) {
             supplied = true;
