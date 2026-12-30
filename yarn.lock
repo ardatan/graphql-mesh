@@ -64,14 +64,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@apidevtools/json-schema-ref-parser@npm:^11.9.3":
-  version: 11.9.3
-  resolution: "@apidevtools/json-schema-ref-parser@npm:11.9.3"
+"@apidevtools/json-schema-ref-parser@npm:^16.0.2":
+  version: 16.1.8
+  resolution: "@apidevtools/json-schema-ref-parser@npm:16.1.8"
   dependencies:
-    "@jsdevtools/ono": "npm:^7.1.3"
-    "@types/json-schema": "npm:^7.0.15"
-    js-yaml: "npm:^4.1.0"
-  checksum: 10c0/5745813b3d964279f387677b7a903ba6634cdeaf879ff3a331a694392cbc923763f398506df190be114f2574b8b570baab3e367c2194bb35f50147ff6cf27d7a
+    js-yaml: "npm:^5.6.0"
+  peerDependencies:
+    "@types/json-schema": ^7.0.15
+  checksum: 10c0/0bc8aecd9a2c2a51c648a041501f681d42acc103a5ab3c5eee00ad4b54c5037503894bc28a23a09c916f434e2aea9700bd44c299baa34c523afa5832f9dfffd6
   languageName: node
   linkType: hard
 
@@ -1231,9 +1231,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@aws-sdk/credential-providers@npm:^3.1195.0":
-  version: 3.1195.0
-  resolution: "@aws-sdk/credential-providers@npm:3.1195.0"
+"@aws-sdk/credential-providers@npm:^3.1197.0":
+  version: 3.1197.0
+  resolution: "@aws-sdk/credential-providers@npm:3.1197.0"
   dependencies:
     "@aws-sdk/core": "npm:^3.982.2"
     "@aws-sdk/credential-provider-cognito-identity": "npm:^3.973.2"
@@ -1251,7 +1251,7 @@ __metadata:
     "@smithy/credential-provider-imds": "npm:^4.6.0"
     "@smithy/types": "npm:^4.21.0"
     tslib: "npm:^2.6.2"
-  checksum: 10c0/e72e0373f283f13e1d082206adbd494b8b2e8466bba31a17a18d811c7525f9151370fe9df62e0df91984b58051301ff816e30a0390762bc7183657361d72991f
+  checksum: 10c0/58b56bf4f96aecfea4bcccf8789ba978768e717763948dd19eae11269ab7580caeb83fa2615f6cd13e212370669e8e93bb0e871a083118cb6541b04d9ff47022
   languageName: node
   linkType: hard
 
@@ -4427,10 +4427,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@cloudflare/workers-types@npm:5.20261217.1":
-  version: 5.20261217.1
-  resolution: "@cloudflare/workers-types@npm:5.20261217.1"
-  checksum: 10c0/b9410d83b94cb9854a3a9fc41b2a3d95118e1cb419aa3d1078069937928b687ae7378d5d14ff880202f93d2022273635b9629e0190a55753c4674cf04e9fd165
+"@cloudflare/workers-types@npm:5.20261223.1":
+  version: 5.20261223.1
+  resolution: "@cloudflare/workers-types@npm:5.20261223.1"
+  checksum: 10c0/60a76c8545629ee8e5b7ee01ee61497e5f2f1e52144d2428f3dc9780878113800ed51ac49db0a5583ab25e38529b859548c0fdab3981de9194d18ac6fe19f4d1
   languageName: node
   linkType: hard
 
@@ -5697,7 +5697,7 @@ __metadata:
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     dockerode: "npm:^5.0.1"
-    glob: "npm:^15.0.13"
+    glob: "npm:^15.0.16"
     graphql: "npm:^17.1.0"
     tsx: "npm:^4.23.16"
   languageName: unknown
@@ -8576,7 +8576,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphql-mesh/cache-cfw-kv@workspace:packages/cache/cfw-kv"
   dependencies:
-    "@cloudflare/workers-types": "npm:5.20261217.1"
+    "@cloudflare/workers-types": "npm:5.20261223.1"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/types": "npm:^0.108.1"
     "@graphql-mesh/utils": "npm:^0.108.3"
@@ -8637,7 +8637,7 @@ __metadata:
   resolution: "@graphql-mesh/cache-redis@workspace:packages/cache/redis"
   dependencies:
     "@aws-crypto/sha256-js": "npm:^6.0.1"
-    "@aws-sdk/credential-providers": "npm:^3.1195.0"
+    "@aws-sdk/credential-providers": "npm:^3.1197.0"
     "@aws-sdk/util-format-url": "npm:^3.972.65"
     "@graphql-hive/logger": "npm:^2.0.0"
     "@graphql-mesh/cross-helpers": "npm:^0.4.19"
@@ -8787,7 +8787,7 @@ __metadata:
     "@types/json-schema": "npm:^7.0.15"
     "@types/yargs": "npm:^17.0.33"
     graphql: "npm:17.1.0"
-    json-schema-to-typescript: "npm:^16.0.0"
+    json-schema-to-typescript: "npm:^17.0.2"
     tslib: "npm:^2.9.1"
     yargs: "npm:^18.2.1"
   peerDependencies:
@@ -13173,13 +13173,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@jsdevtools/ono@npm:^7.1.3":
-  version: 7.1.3
-  resolution: "@jsdevtools/ono@npm:7.1.3"
-  checksum: 10c0/a9f7e3e8e3bc315a34959934a5e2f874c423cf4eae64377d3fc9de0400ed9f36cb5fd5ebce3300d2e8f4085f557c4a8b591427a583729a87841fda46e6c216b9
-  languageName: node
-  linkType: hard
-
 "@json-schema-tools/meta-schema@npm:^1.8.3":
   version: 1.8.3
   resolution: "@json-schema-tools/meta-schema@npm:1.8.3"
@@ -14164,7 +14157,7 @@ __metadata:
     json-machete: "npm:^0.98.2"
     pascal-case: "npm:3.1.2"
     qs: "npm:^6.17.2"
-    to-json-schema: "npm:^0.2.5"
+    to-json-schema: "npm:^0.2.7"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -14307,7 +14300,7 @@ __metadata:
     change-case: "npm:4.1.2"
     graphql: "npm:17.1.0"
     json-machete: "npm:^0.98.2"
-    to-json-schema: "npm:^0.2.5"
+    to-json-schema: "npm:^0.2.7"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -28879,13 +28872,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"glob@npm:^15.0.13":
-  version: 15.0.13
-  resolution: "glob@npm:15.0.13"
+"glob@npm:^15.0.16":
+  version: 15.0.16
+  resolution: "glob@npm:15.0.16"
   dependencies:
-    minimatch: "npm:^11.0.24"
-    path-scurry: "npm:^4.1.5"
-  checksum: 10c0/92e0167bd0907d72dd4247d832827aab94a4c8e5fcf86938732df6bc6eb3e00dd0667beb6f8db10da784c194222ee0b0ca25c90c42ef8aa90fbf5bebc7b96341
+    minimatch: "npm:^11.0.28"
+    path-scurry: "npm:^4.1.6"
+  checksum: 10c0/2c8337eb970e323bc573f88b982de5317231d8f3ed2654171fc2c776337c38ee4bea85632d69bc5ee128a12616926cb749822442a406a1c079276b720a6b0400
   languageName: node
   linkType: hard
 
@@ -33051,7 +33044,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"js-yaml@npm:^5.2.3, js-yaml@npm:^5.4.1":
+"js-yaml@npm:^5.4.1":
   version: 5.5.1
   resolution: "js-yaml@npm:5.5.1"
   dependencies:
@@ -33062,7 +33055,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"js-yaml@npm:^5.6.1":
+"js-yaml@npm:^5.6.0, js-yaml@npm:^5.6.1":
   version: 5.6.1
   resolution: "js-yaml@npm:5.6.1"
   dependencies:
@@ -33153,7 +33146,7 @@ __metadata:
     "@types/json-pointer": "npm:1.0.34"
     cross-inspect: "npm:^1.0.1"
     json-pointer: "npm:^0.6.2"
-    to-json-schema: "npm:^0.2.5"
+    to-json-schema: "npm:^0.2.7"
     tslib: "npm:^2.9.1"
     url-join: "npm:^6.0.1"
   languageName: unknown
@@ -33208,21 +33201,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"json-schema-to-typescript@npm:^16.0.0":
-  version: 16.0.0
-  resolution: "json-schema-to-typescript@npm:16.0.0"
+"json-schema-to-typescript@npm:^17.0.2":
+  version: 17.0.2
+  resolution: "json-schema-to-typescript@npm:17.0.2"
   dependencies:
-    "@apidevtools/json-schema-ref-parser": "npm:^11.9.3"
+    "@apidevtools/json-schema-ref-parser": "npm:^16.0.2"
     "@types/json-schema": "npm:^7.0.15"
     "@types/lodash": "npm:^4.17.25"
-    js-yaml: "npm:^5.2.3"
+    js-yaml: "npm:^5.4.1"
     lodash: "npm:^4.18.1"
     minimist: "npm:^1.2.8"
     prettier: "npm:^3.9.6"
     tinyglobby: "npm:^0.2.17"
   bin:
     json2ts: dist/src/cli.js
-  checksum: 10c0/a19f849774e5386de86fe97e6a0c1a25e275e4341c47109dc42a65e31d4bef981c782f03d43baa05c7bcd15d9176826c4438e408be9bde180ee947adde71171a
+  checksum: 10c0/dd07afce128093a877b3883eada717f0718bae740fd7a4c61fd0d63827e4a29b28cd6277ca1a69479e7d0bdaa3758a31ec9dc2b9d72dc95a869604eea31a8bb6
   languageName: node
   linkType: hard
 
@@ -34036,13 +34029,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lodash.omit@npm:^4.5.0":
-  version: 4.18.0
-  resolution: "lodash.omit@npm:4.18.0"
-  checksum: 10c0/5b250068694494087e1e25f921d3e101a450935dc90a9e48fd9a25e3b1b8d4dd98c13fe0009c93ff355f4720ccaff26e6533697629f7c63c568fe4ae674413d4
-  languageName: node
-  linkType: hard
-
 "lodash.once@npm:^4.0.0":
   version: 4.1.1
   resolution: "lodash.once@npm:4.1.1"
@@ -34075,13 +34061,6 @@ __metadata:
   version: 4.5.0
   resolution: "lodash.uniq@npm:4.5.0"
   checksum: 10c0/262d400bb0952f112162a320cc4a75dea4f66078b9e7e3075ffbc9c6aa30b3e9df3cf20e7da7d566105e1ccf7804e4fbd7d804eee0b53de05d83f16ffbf41c5e
-  languageName: node
-  linkType: hard
-
-"lodash.without@npm:^4.4.0":
-  version: 4.4.0
-  resolution: "lodash.without@npm:4.4.0"
-  checksum: 10c0/8d87b5dea6ad0eb63a2b1e09db152fef1a5f7177ab4732f345f4623b1d7d0533e0cbe57bf47d9c4aae40a2c1af3f264b30da88d3e166ab28fcaecf0376d33d80
   languageName: node
   linkType: hard
 
@@ -37240,7 +37219,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"path-scurry@npm:^4.1.5":
+"path-scurry@npm:^4.1.6":
   version: 4.1.8
   resolution: "path-scurry@npm:4.1.8"
   checksum: 10c0/58e32b961de73e458a6800828a868f3378c39908e2c697e92c5580b9d55c44b62946e838ba10e48b0aeab2f413ca43cadd5a4f70c7ac9489dc8bf2b7e72a9493
@@ -42813,17 +42792,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"to-json-schema@npm:^0.2.5":
-  version: 0.2.5
-  resolution: "to-json-schema@npm:0.2.5"
+"to-json-schema@npm:^0.2.7":
+  version: 0.2.7
+  resolution: "to-json-schema@npm:0.2.7"
   dependencies:
     lodash.isequal: "npm:^4.5.0"
     lodash.keys: "npm:^4.2.0"
     lodash.merge: "npm:^4.6.2"
-    lodash.omit: "npm:^4.5.0"
-    lodash.without: "npm:^4.4.0"
     lodash.xor: "npm:^4.5.0"
-  checksum: 10c0/ab3866f5f6c06d2978fcb04ebebfda8f56238f15c422c94cea4bdcdb1d08b9afe69bd79afeedbaf58ea3f584df7719627f4c17d2baf32d3c74af2dd9cddb2272
+  checksum: 10c0/3beb366b87b51bc1d8a5cf1b0e1d2f85d3127a6636afc8561a2bf44841d2db39f967969c40c1fd72b95b7d5b6ac1e177b5ed9889a908201c1349938d32dd349c
   languageName: node
   linkType: hard
 
