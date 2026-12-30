@@ -1,4 +1,4 @@
-import type { FieldNode } from 'graphql';
+import type { FieldNode, SelectionSetNode } from 'graphql';
 import type { MergedFieldConfig, StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import type { PathSegment, PlanDraftNode } from '../types.js';
 import type { PlanCtx } from './resolveTo/deps.js';
@@ -16,6 +16,13 @@ export type PlanCaches = {
   fetchMemo: WeakMap<EntityFetch, FetchPlanMemo>;
   dependsOn: WeakMap<EntityFetch, WeakMap<EntityFetch, boolean>>;
   reusedResponseNames?: ReadonlySet<string>;
+  requestSelections?: WeakMap<SelectionSetNode, RequestSelection[]>;
+};
+
+type RequestSelection = {
+  subschema: Subschema;
+  entityTypeName: string;
+  requested: SelectionSetNode;
 };
 
 type FetchPlanMemo = {
@@ -26,6 +33,8 @@ type FetchPlanMemo = {
   selectionSetKey?: string;
   selectedFieldNames?: Set<string>;
   nestedPathMergeSafe?: boolean;
+  /** Fetches with paths that this one waits for among `among`, found by an earlier stage. */
+  producers?: { among: ReadonlySet<EntityFetch>; producers: ReadonlySet<EntityFetch> };
 };
 
 type MergeFieldIndex = {
@@ -230,6 +239,52 @@ export function memoReusedResponseNames(
   compute: () => ReadonlySet<string>,
 ): ReadonlySet<string> {
   return (cachesOf(planCtx).reusedResponseNames ??= compute());
+}
+
+/** Keyed by the planned selection, which stays the same object when a fetch is copied. */
+export function memoRequestSelection(
+  planCtx: PlanCtx,
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  entityTypeName: string,
+  compute: () => SelectionSetNode,
+): SelectionSetNode {
+  const requestSelections = (cachesOf(planCtx).requestSelections ??= new WeakMap());
+  let entries = requestSelections.get(selectionSet);
+  if (!entries) {
+    entries = [];
+    requestSelections.set(selectionSet, entries);
+  }
+  let entry = entries.find(e => e.subschema === subschema && e.entityTypeName === entityTypeName);
+  if (!entry) {
+    entry = { subschema, entityTypeName, requested: compute() };
+    entries.push(entry);
+  }
+  return entry.requested;
+}
+
+export function knownRequestSelection(
+  planCtx: PlanCtx,
+  selectionSet: SelectionSetNode,
+  subschema: Subschema,
+  entityTypeName: string,
+): SelectionSetNode | undefined {
+  const entries = cachesOf(planCtx).requestSelections?.get(selectionSet);
+  return entries?.find(e => e.subschema === subschema && e.entityTypeName === entityTypeName)
+    ?.requested;
+}
+
+export function rememberProducers(
+  planCtx: PlanCtx,
+  fetch: EntityFetch,
+  among: ReadonlySet<EntityFetch>,
+  producers: readonly EntityFetch[],
+): void {
+  fetchMemo(planCtx, fetch).producers = { among, producers: new Set(producers) };
+}
+
+export function rememberedProducers(planCtx: PlanCtx, fetch: EntityFetch) {
+  return cachesOf(planCtx).fetchMemo.get(fetch)?.producers;
 }
 
 export function memoFetchDependsOn(

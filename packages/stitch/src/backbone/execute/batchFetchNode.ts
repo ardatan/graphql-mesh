@@ -15,6 +15,7 @@ import { parseResolveToArgPath } from '../plan/resolveTo/arg/index.js';
 import { evaluateRunIf } from '../runIf.js';
 import { parentWithStitchKeysAsFields } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, QueryPlanNode } from '../types.js';
+import { BatchErrors } from './batchErrors.js';
 import { collectEntitiesAtPath as collectEntitiesAtPathImport } from './entitiesAtPath.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import { prepareBatchRequest, readBatchResponse } from './entityLists.js';
@@ -38,7 +39,6 @@ import {
   entityResultForParent as entityResultForParentImport,
   trackSharedResults as trackSharedResultsImport,
 } from './sharedResults.js';
-import { remapBatchAliasErrors } from './valuesFromResults.js';
 import { ensureUsedVariableValues, mergeVariableName, pickClientVariables } from './variables.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
@@ -395,10 +395,11 @@ export function executeBatchFetchNode(
   );
   // Raw document unions every alias's selection; runIf only filters which
   // aliases contribute keys. Partial activity must use parallel Fetch so an
-  // inactive same-type alias is not selected (and cannot append errors).
+  // inactive same-type alias is not selected (and cannot append errors),
+  // unless the document has the conditions too.
   if (
     node.document &&
-    activeAliases.length === node.aliases.length &&
+    (activeAliases.length === node.aliases.length || node.documentHasRunIf) &&
     (allLeafOnly || mixedEntityTypes) &&
     activeAliases.every(alias => alias.dependencyRemapsByScope == null)
   ) {
@@ -533,20 +534,11 @@ export function executeBatchFetchNode(
             mergeEntry,
             allKeys,
           );
-          for (const {
-            errors,
-            fieldName: pathStart,
-            aliasIndices,
-            rawToKeyIndices,
-          } of errorGroups) {
-            remapBatchAliasErrors(
-              ctx,
-              errors,
-              pathStart,
-              aliasIndices?.map(i => prepared[i]!) ?? prepared,
-              node.aliases,
-              rawToKeyIndices,
-            );
+          let batchErrors = errorGroups.length
+            ? new BatchErrors(ctx, node.aliases, prepared)
+            : undefined;
+          for (const group of errorGroups) {
+            batchErrors!.add(group);
           }
           for (const prep of prepared) {
             if (!prep.keyCount || unanswered?.has(prep.aliasIndex)) {
@@ -567,11 +559,18 @@ export function executeBatchFetchNode(
               }
               const entity = entities[prep.keyOffset + ki];
               if (entity instanceof Error) {
-                ctx.errors.push(entity);
+                (batchErrors ??= new BatchErrors(ctx, node.aliases, prepared)).failParent(
+                  prep,
+                  prep.parents[i]!,
+                  entity,
+                );
                 continue;
               }
               const aliasMeta = node.aliases[prep.aliasIndex];
               if (entity == null || typeof entity !== 'object') {
+                if (batchErrors?.failedKeys.has(prep.keyOffset + ki)) {
+                  continue;
+                }
                 markNullEntityKeys(
                   prep.parents[i]!,
                   node.subschema,
@@ -603,7 +602,7 @@ export function executeBatchFetchNode(
           }
         },
         err => {
-          ctx.errors.push(
+          new BatchErrors(ctx, node.aliases, prepared).failAll(
             errorFromFetchThrow(err, node.subschema, node.aliases[0]?.alias ?? fieldName),
           );
         },

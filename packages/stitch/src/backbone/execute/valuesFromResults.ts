@@ -1,6 +1,4 @@
-import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import { restoreMergeFieldErrorPath, type MergeFieldAliasRestore } from '../mergeEntry.js';
-import type { BackboneExecutionContext } from '../types.js';
 
 /** Marks a row reference that the executor returned at several positions. */
 const REPEATED_RAW = -1;
@@ -101,12 +99,6 @@ export function applyValuesFromResultsOnce(
   return { entities: mapped, rawToKeyIndices };
 }
 
-type BatchAliasPrep = {
-  keyOffset: number;
-  keyCount: number;
-  aliasIndex: number;
-};
-
 /**
  * Client path for an error whose row has no known owner (null row, copied row).
  * Generated aliases carry their entity alias index, so at most one restore map
@@ -128,60 +120,4 @@ export function restoreUnownedErrorSuffix(
     found = restored;
   }
   return found;
-}
-
-/**
- * Remap compiled/raw BatchFetch errors after `valuesFromResults`. The subgraph
- * path index belongs to the raw list; restore maps follow request-key order.
- */
-export function remapBatchAliasErrors(
-  ctx: BackboneExecutionContext,
-  errors: NonNullable<ExecutionResult['errors']>,
-  fieldName: string,
-  prepared: readonly BatchAliasPrep[],
-  aliases: ReadonlyArray<{ fieldAliasRestore?: MergeFieldAliasRestore }>,
-  rawToKeyIndices: Map<number, number[]> | null,
-): void {
-  for (const error of errors) {
-    const path = error.path;
-    if (path?.length && path[0] === fieldName && typeof path[1] === 'number') {
-      const rawIdx = path[1];
-      const absKeyIndices =
-        rawToKeyIndices == null ? [rawIdx] : (rawToKeyIndices.get(rawIdx) ?? []);
-      if (absKeyIndices.length === 0) {
-        const suffix = restoreUnownedErrorSuffix(
-          path.slice(2),
-          prepared.map(prep => aliases[prep.aliasIndex]?.fieldAliasRestore),
-        );
-        ctx.errors.push(
-          suffix == null ? error : relocatedError(error, [fieldName, rawIdx, ...suffix]),
-        );
-        continue;
-      }
-      for (const absKeyIdx of absKeyIndices) {
-        let restore: MergeFieldAliasRestore | undefined;
-        for (const prep of prepared) {
-          if (absKeyIdx >= prep.keyOffset && absKeyIdx < prep.keyOffset + prep.keyCount) {
-            restore = aliases[prep.aliasIndex]?.fieldAliasRestore;
-            break;
-          }
-        }
-        if (restore) {
-          ctx.errors.push(
-            relocatedError(error, [
-              fieldName,
-              absKeyIdx,
-              ...restoreMergeFieldErrorPath(path.slice(2), restore),
-            ]),
-          );
-        } else if (absKeyIdx === rawIdx) {
-          ctx.errors.push(error);
-        } else {
-          ctx.errors.push(relocatedError(error, [fieldName, absKeyIdx, ...path.slice(2)]));
-        }
-      }
-      continue;
-    }
-    ctx.errors.push(error);
-  }
 }

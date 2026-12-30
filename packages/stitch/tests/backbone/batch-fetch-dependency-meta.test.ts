@@ -1,11 +1,15 @@
+import { parse, type OperationDefinitionNode } from 'graphql';
 import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import {
+  buildQueryPlan,
   collapseSameSubschemaEntityFetchesForTest,
   expandBatchFetchForTest,
   type PlanDraftNode,
 } from '../../src/backbone/index';
+import { dropCoveredEntityPaths } from '../../src/backbone/plan/optimize/dropCoveredPaths';
+import { getStitchingInfo } from '../../src/getStitchingInfo';
 import { stitchSchemas } from '../../src/stitchSchemas';
 
 describe('BatchFetch dependencies meta through expand + same-subschema collapse', () => {
@@ -337,5 +341,155 @@ describe('BatchFetch dependencies meta through expand + same-subschema collapse'
     expect(contextual.id).toBe('item');
     expect(contextual.completesIds).toEqual(['item']);
     expect(contextual.dependsOn).toEqual(['provider']);
+  });
+
+  it('plans two contextual entity types that share a merge field', () => {
+    const subgraph = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type A {
+          id: ID!
+          value(code: String): String
+        }
+        type B {
+          id: ID!
+          value(code: String): String
+        }
+        union Entity = A | B
+        type Host {
+          currency: String
+          a: A
+          b: B
+        }
+        type Query {
+          host: Host
+          entities(ids: [ID!]!): [Entity]
+        }
+      `,
+    });
+    const merge = {
+      selectionSet: '{ id }',
+      fieldName: 'entities',
+      key: ({ id }: { id: string }) => id,
+      argsFromKeys: (ids: readonly string[]) => ({ ids }),
+      fields: {
+        value: {
+          selectionSet: '{ id }',
+          computed: true,
+          contextArguments: [
+            { context: 'hostContext', name: 'code', type: 'String', selection: '{ currency }' },
+          ],
+        },
+      },
+    };
+    const schema = stitchSchemas({
+      subschemas: [{ schema: subgraph, merge: { A: merge, B: merge } }],
+      contextProviders: { hostContext: ['Host'] },
+    });
+    const document = parse('{ host { a { value } b { value } } }');
+    const { plan } = buildQueryPlan(schema, document.definitions[0] as OperationDefinitionNode, {});
+    const contextual = plan.nodes.flatMap(node =>
+      node.kind === 'Fetch' && node.contextArguments?.length ? [node.entityTypeName] : [],
+    );
+    expect(contextual.sort()).toEqual(['A', 'B']);
+  });
+});
+
+describe('a covered entity fetch above one with two entry points', () => {
+  const merge = (field: string) => ({
+    selectionSet: `{ ${field} }`,
+    fieldName: `by_${field}`,
+    key: (object: Record<string, string>) => object[field],
+    argsFromKeys: (ids: readonly string[]) => ({ ids }),
+  });
+  const lookups = 'by_id(ids: [ID!]!): [Item] by_sku(ids: [ID!]!): [Item]';
+  const schema = stitchSchemas({
+    subschemas: [
+      {
+        name: 'catalog',
+        schema: makeExecutableSchema({
+          typeDefs: `
+            type Query { root: Root ${lookups} }
+            type Root { id: ID! parent: Parent }
+            type Parent { id: ID! child: Item other: Item }
+            type Item { id: ID! sku: ID! marker: String }
+          `,
+        }),
+        merge: { Root: merge('id'), Parent: merge('id') },
+      },
+      {
+        name: 'social',
+        schema: makeExecutableSchema({
+          typeDefs: `
+            type Query { ${lookups} }
+            type Parent { id: ID! child: Item }
+            type Item { id: ID! marker: String }
+          `,
+        }),
+        merge: { Parent: merge('id') },
+      },
+      {
+        name: 'stock',
+        schema: makeExecutableSchema({
+          typeDefs: `
+            type Query { ${lookups} }
+            type Item { id: ID! sku: ID! value: String }
+          `,
+        }),
+        merge: { Item: { entryPoints: [merge('id'), merge('sku')] } },
+      },
+    ],
+  });
+  const stitchingInfo = getStitchingInfo(schema)!;
+  const subschemas = Object.fromEntries(
+    [...stitchingInfo.subschemaMap.values()].map(subschema => [subschema.name, subschema]),
+  );
+  const operation = parse('{ root { parent { child { marker value } other { id value } } } }')
+    .definitions[0] as OperationDefinitionNode;
+  const fetch = (
+    name: string,
+    entityTypeName: string,
+    selection: string,
+    flattenPaths: string[][],
+  ): PlanDraftNode => ({
+    kind: 'Fetch',
+    subschema: subschemas[name]!,
+    entityTypeName,
+    selectionSet: parseSelectionSet(selection),
+    flattenPaths,
+  });
+
+  it.each([
+    { key: '', kept: ['catalog', 'social', 'stock'] },
+    { key: 'id', kept: ['catalog', 'stock'] },
+    { key: 'sku', kept: ['catalog', 'stock'] },
+  ])('stays unless the covering fetch selects one entry point ($key)', ({ key, kept }) => {
+    const plan = dropCoveredEntityPaths(
+      {
+        kind: 'Sequence',
+        nodes: [
+          fetch('catalog', 'Root', `{ parent { child { marker ${key} } other { id } } }`, [
+            ['root'],
+          ]),
+          fetch('social', 'Parent', '{ child { marker id } }', [['root', 'parent']]),
+          fetch('stock', 'Item', '{ value id sku }', [
+            ['root', 'parent', 'child'],
+            ['root', 'parent', 'other'],
+          ]),
+        ],
+      },
+      {
+        schema,
+        stitchingInfo,
+        incompleteReasons: new Set(),
+        context: {},
+        planVars: {},
+        operation,
+        fragments: {},
+        fieldNodesByFieldOverlay: Object.create(null),
+        resolveToRssRemaps: new Map(),
+      },
+    );
+    const nodes = plan.kind === 'Sequence' ? plan.nodes : [plan];
+    expect(nodes.map(node => node.kind === 'Fetch' && node.subschema.name)).toEqual(kept);
   });
 });

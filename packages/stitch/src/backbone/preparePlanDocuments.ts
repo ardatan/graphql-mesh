@@ -31,6 +31,7 @@ import {
 } from './mergeEntry.js';
 import { assignEntityLists } from './plan/optimize/entityLists.js';
 import { getReusedResponseNames } from './plan/optimize/reusedResponseNames.js';
+import { knownRequestSelection, memoRequestSelection } from './plan/planCaches.js';
 import { fieldNamesFromProvidesSelectionSet } from './plan/provides.js';
 import { getNestedProvidesSelectionSet } from './plan/providesAndAvailability.js';
 import { planFieldNodesByField } from './plan/resolveTo/deps.js';
@@ -42,7 +43,8 @@ import {
   sharesFragments,
   withReferencedFragments,
 } from './referencedFragments.js';
-import type { PlanDraftNode, StitchBatchAlias } from './types.js';
+import { asRunIfDnf, isNeverRunIf, runIfKey } from './runIf.js';
+import type { PlanDraftNode, StitchBatchAlias, StitchRunIf, StitchRunIfClause } from './types.js';
 
 const TYPENAME_FIELD: FieldNode = {
   kind: Kind.FIELD,
@@ -1104,6 +1106,8 @@ export interface PreparePlanDocumentsOptions {
   stitchingInfo?: StitchingInfo;
   gatewaySchema?: GraphQLSchema;
   reusedResponseNames: () => ReadonlySet<string>;
+  /** Reuses request selections that earlier stages built. */
+  planCtx?: PlanCtx;
 }
 
 function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
@@ -1114,6 +1118,49 @@ function prepareOptionsFor(planCtx: PlanCtx): PreparePlanDocumentsOptions {
     stitchingInfo: planCtx.stitchingInfo,
     gatewaySchema: planCtx.schema,
     reusedResponseNames: () => getReusedResponseNames(planCtx),
+  };
+}
+
+/** `selectionSet` in one fragment for each group of conditions that turns it on. */
+function gateSelection(
+  selectionSet: SelectionSetNode,
+  runIf: StitchRunIf | undefined,
+): SelectionSetNode {
+  const groups = asRunIfDnf(runIf);
+  if (!groups) {
+    return selectionSet;
+  }
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: groups.flatMap(clauses => clauses.reduce(gateByClause, selectionSet).selections),
+  };
+}
+
+function gateByClause(
+  selectionSet: SelectionSetNode,
+  { variable, equals }: StitchRunIfClause,
+): SelectionSetNode {
+  return {
+    kind: Kind.SELECTION_SET,
+    selections: [
+      {
+        kind: Kind.INLINE_FRAGMENT,
+        directives: [
+          {
+            kind: Kind.DIRECTIVE,
+            name: { kind: Kind.NAME, value: equals ? 'include' : 'skip' },
+            arguments: [
+              {
+                kind: Kind.ARGUMENT,
+                name: { kind: Kind.NAME, value: 'if' },
+                value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: variable } },
+              },
+            ],
+          },
+        ],
+        selectionSet,
+      },
+    ],
   };
 }
 
@@ -1146,11 +1193,8 @@ export function entityFetchRequestSelection(
   entityTypeName: string,
   planCtx: PlanCtx,
 ): SelectionSetNode {
-  return requestedEntitySelection(
-    subschema,
-    selectionSet,
-    entityTypeName,
-    prepareOptionsFor(planCtx),
+  return memoRequestSelection(planCtx, selectionSet, subschema, entityTypeName, () =>
+    requestedEntitySelection(subschema, selectionSet, entityTypeName, prepareOptionsFor(planCtx)),
   );
 }
 
@@ -1160,14 +1204,27 @@ export function entityFetchRequestSelection(
  * PlanTransform-shaped: reads operation/fragments from {@link PlanCtx}.
  */
 export function preparePlanDocuments(root: PlanDraftNode, planCtx: PlanCtx): PlanDraftNode {
-  return preparePlanDocumentsWithOptions(root, prepareOptionsFor(planCtx));
+  return preparePlanDocumentsWithOptions(root, { ...prepareOptionsFor(planCtx), planCtx });
+}
+
+function documentSelection(
+  subschema: Subschema,
+  selectionSet: SelectionSetNode,
+  entityTypeName: string,
+  options: PreparePlanDocumentsOptions,
+): SelectionSetNode {
+  return (
+    (options.planCtx &&
+      knownRequestSelection(options.planCtx, selectionSet, subschema, entityTypeName)) ||
+    requestedEntitySelection(subschema, selectionSet, entityTypeName, options)
+  );
 }
 
 function preparePlanDocumentsWithOptions(
   root: PlanDraftNode,
   options: PreparePlanDocumentsOptions,
 ): PlanDraftNode {
-  const { operation, fragments, fieldNodesByField, stitchingInfo, gatewaySchema } = options;
+  const { operation, fragments, stitchingInfo } = options;
   if (root.kind === 'Sequence' || root.kind === 'Parallel') {
     return {
       kind: root.kind,
@@ -1241,7 +1298,7 @@ function preparePlanDocumentsWithOptions(
       };
     }
     const schema = targetSchema(root.subschema);
-    const filtered = requestedEntitySelection(
+    const filtered = documentSelection(
       root.subschema,
       root.selectionSet,
       root.entityTypeName,
@@ -1291,17 +1348,7 @@ function preparePlanDocumentsWithOptions(
     const schema = targetSchema(root.subschema);
     const filteredAliases = root.aliases.map(a => ({
       ...a,
-      selectionSet: flattenSameTypeSelections(
-        filterSelectionSetForSubschema(
-          a.selectionSet,
-          a.entityTypeName,
-          schema,
-          fragments,
-          fieldNodesByField,
-          providedLeafFilterFor(root.subschema, stitchingInfo, gatewaySchema),
-        ),
-        a.entityTypeName,
-      ),
+      selectionSet: documentSelection(root.subschema, a.selectionSet, a.entityTypeName, options),
     }));
     // One prebuilt doc only when every alias shares the same merge field + arg.
     const entries = filteredAliases.map(a =>
@@ -1353,6 +1400,11 @@ function preparePlanDocumentsWithOptions(
         };
       }
     }
+    // Aliases with their own condition carry it in the document, so one request also serves the
+    // others when it is off.
+    const gated =
+      root.aliases.some(a => a.runIf) && new Set(root.aliases.map(a => runIfKey(a.runIf))).size > 1;
+    const documentHasRunIf = gated && root.aliases.every(a => !isNeverRunIf(a.runIf));
     const built = canBatchDoc
       ? buildBatchedMergeDocument(
           schema,
@@ -1360,7 +1412,9 @@ function preparePlanDocumentsWithOptions(
           filteredAliases.map(a => ({
             alias: a.alias,
             entityTypeName: a.entityTypeName,
-            selectionSet: a.selectionSet,
+            selectionSet: documentHasRunIf
+              ? gateSelection(a.selectionSet, a.runIf)
+              : a.selectionSet,
           })),
           operation.name,
           operation,
@@ -1376,6 +1430,7 @@ function preparePlanDocumentsWithOptions(
     return {
       ...root,
       aliases,
+      ...(built && documentHasRunIf ? { documentHasRunIf } : {}),
       ...(built
         ? withReferencedFragments(
             built.document,

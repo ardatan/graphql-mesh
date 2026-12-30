@@ -658,6 +658,7 @@ export function executeFetchNode(
             field,
             skipKeys,
             field.selectionSet ? compileLeafKeySelection(field.selectionSet) : undefined,
+            ctx,
           ),
         );
       }
@@ -837,6 +838,7 @@ export function executeFetchNode(
             rootFieldNode,
             skipKeys,
             node.rootLeafKeySelection,
+            ctx,
           ),
         );
       }

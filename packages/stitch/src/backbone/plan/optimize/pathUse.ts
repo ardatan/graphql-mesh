@@ -28,7 +28,7 @@ function selectionReaches(selectionSet: SelectionSetNode, path: readonly PathSeg
 }
 
 /** Whether objects written at `base` with `selectionSet` can put an object at `path`. */
-function writesObjectAt(
+export function writesObjectAt(
   path: readonly PathSegment[],
   base: readonly PathSegment[],
   selectionSet: SelectionSetNode | undefined,

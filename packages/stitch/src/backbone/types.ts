@@ -170,6 +170,8 @@ export interface StitchContextArgument {
  */
 export interface StitchLeafKeyNode {
   key?: string;
+  /** `@skip`/`@include` conditions of this selection. */
+  gate?: StitchRunIf;
   typeCondition?: string;
   children?: StitchLeafKeyNode[];
 }
@@ -575,6 +577,8 @@ export type PlanDraftNode =
        * May differ from the GraphQL argument name on collision.
        */
       mergeVariableName?: string;
+      /** `document` skips the selection of each alias whose own `runIf` is off. */
+      documentHasRunIf?: boolean;
       /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];
