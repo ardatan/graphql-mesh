@@ -11,7 +11,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 
-/** Field name on a type -> every shape Mesh may select it in for its own use. */
+/** Field name on a type -> every shape Stitching may select it in for its own use. */
 export type DependencyFieldsByName = ReadonlyMap<string, readonly FieldNode[]>;
 
 export interface DependencyFieldIndex {
@@ -20,7 +20,7 @@ export interface DependencyFieldIndex {
   /** Names of all dependencies, on any type. */
   names: ReadonlySet<string>;
   /**
-   * Dependencies Mesh may add to an object of this type. For an interface or a
+   * Dependencies Stitching may add to an object of this type. For an interface or a
    * union, those of every possible type.
    */
   forType(type: GraphQLNamedType): DependencyFieldsByName;

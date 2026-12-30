@@ -1,4 +1,10 @@
-import { getArgumentValues, isInterfaceType, isObjectType, isTypeSubTypeOf } from 'graphql';
+import {
+  getArgumentValues,
+  GraphQLError,
+  isInterfaceType,
+  isObjectType,
+  isTypeSubTypeOf,
+} from 'graphql';
 import type { GraphQLInterfaceType, GraphQLObjectType, GraphQLSchema } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
@@ -219,8 +225,25 @@ export function executeIslandNode(
         },
         err => {
           for (const gatewayPath of gatewayPaths) {
+            const internalPath = [...gatewayPath, responseKey];
+            // The resolver saw `info.path` with the client's names. Match the
+            // thrown path against that, then store the error under the internal names.
+            const clientPath = toClientPath(internalPath, ctx.clientResponseKeys);
+            const thrown = errorFromIslandThrow(err, clientPath, node.fieldNode);
+            const thrownPath = thrown.path;
             ctx.errors.push(
-              errorFromIslandThrow(err, [...gatewayPath, responseKey], node.fieldNode),
+              thrownPath != null &&
+                thrownPath.length >= clientPath.length &&
+                clientPath.every((segment, index) => thrownPath[index] === segment)
+                ? new GraphQLError(thrown.message, {
+                    nodes: thrown.nodes,
+                    source: thrown.source,
+                    positions: thrown.positions,
+                    path: [...internalPath, ...thrownPath.slice(clientPath.length)],
+                    originalError: thrown.originalError,
+                    extensions: thrown.extensions,
+                  })
+                : thrown,
             );
           }
           defineDataProperty(parent, responseKey, null);

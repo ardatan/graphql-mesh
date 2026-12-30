@@ -142,7 +142,7 @@ describe('Aliased __typename', () => {
   });
 });
 
-describe('Aliases that take the name of a field Mesh needs', () => {
+describe('Aliases that take the name of a field Stitching needs', () => {
   type Part = { num: string; depot: { code: string }; weight?: number };
   const parts: Part[] = [
     { num: 'p1', depot: { code: 'd1' } },
@@ -479,6 +479,110 @@ describe('Aliases that take the name of a field Mesh needs', () => {
     });
     expect(result).toEqual({
       data: { shelf: { items: [{}, { __typename: 'Toy', id: 'Toy' }] } },
+    });
+  });
+
+  it('keeps both selections when a root fragment is also spread below a field', async () => {
+    const store = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+          type Query {
+            child: Query
+            details: Detail
+          }
+          type Detail @key(fields: "id") {
+            id: ID!
+          }
+        `),
+        resolvers: {
+          Query: {
+            child: () => ({}),
+            details: () => ({ id: 'd1' }),
+          },
+        },
+      },
+    ]);
+    const catalog = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+          type Query {
+            _unused: String
+          }
+          type Detail @key(fields: "id") {
+            id: ID!
+            left: String
+            right: String
+          }
+        `),
+        resolvers: {
+          Detail: {
+            __resolveReference: () => ({ id: 'd1', left: 'L', right: 'R' }),
+          },
+        },
+      },
+    ]);
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl: await composeLocalSchemasWithApollo([
+        { name: 'store', schema: store },
+        { name: 'catalog', schema: catalog },
+      ]),
+      onSubschemaConfig(subschemaConfig) {
+        subschemaConfig.executor = createDefaultExecutor(
+          subschemaConfig.name === 'STORE' ? store : catalog,
+        );
+      },
+    });
+    const spreadFirst = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          ...F
+          child {
+            ...F
+            id: details {
+              right
+            }
+          }
+        }
+        fragment F on Query {
+          id: details {
+            left
+          }
+        }
+      `),
+    });
+    expect(spreadFirst).toEqual({
+      data: {
+        id: { left: 'L' },
+        child: { id: { left: 'L', right: 'R' } },
+      },
+    });
+    const fieldFirst = await normalizedExecutor({
+      schema,
+      document: parse(/* GraphQL */ `
+        {
+          child {
+            id: details {
+              right
+            }
+            ...F
+          }
+          ...F
+        }
+        fragment F on Query {
+          id: details {
+            left
+          }
+        }
+      `),
+    });
+    expect(fieldFirst).toEqual({
+      data: {
+        id: { left: 'L' },
+        child: { id: { right: 'R', left: 'L' } },
+      },
     });
   });
 

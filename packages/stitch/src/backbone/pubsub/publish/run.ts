@@ -1,4 +1,17 @@
-import { Kind, type DocumentNode, type GraphQLError, type GraphQLSchema } from 'graphql';
+import {
+  getNamedType,
+  isCompositeType,
+  isListType,
+  isObjectType,
+  Kind,
+  type DocumentNode,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLError,
+  type GraphQLOutputType,
+  type GraphQLSchema,
+  type SelectionSetNode,
+} from 'graphql';
 import { type ExecutionRequest, type ExecutionResult } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import type { ClientResponseKeys } from '../../clientResponseKeys.js';
@@ -23,12 +36,8 @@ const pendingStitchPublishByEpoch = new WeakMap<object, PendingStitchPublish>();
 /** Context -> epoch for the execution that staged the pending publish. */
 const stitchPublishEpochByContext = new WeakMap<object, object>();
 
-/** Plain copy of the raw result, with the response names the client used. */
-function clonePlainPublishData(
-  value: unknown,
-  clientResponseKeys: ClientResponseKeys | undefined,
-  seen: WeakMap<object, unknown> = new WeakMap(),
-): unknown {
+/** Deep copy that does not rename keys. Used for scalars and for values with no field type. */
+function cloneOpaque(value: unknown, seen: WeakMap<object, unknown>): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
   }
@@ -40,7 +49,7 @@ function clonePlainPublishData(
     const out: unknown[] = new Array(value.length);
     seen.set(value, out);
     for (let i = 0; i < value.length; i++) {
-      out[i] = clonePlainPublishData(value[i], clientResponseKeys, seen);
+      out[i] = cloneOpaque(value[i], seen);
     }
     return out;
   }
@@ -51,24 +60,161 @@ function clonePlainPublishData(
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = Object.create(null);
   seen.set(value, out);
-  const write = (key: string, clientKey: string) =>
+  for (const key of Object.keys(record)) {
+    Object.defineProperty(out, key, {
+      value: cloneOpaque(record[key], seen),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return out;
+}
+
+function selectionFields(
+  schema: GraphQLSchema,
+  parentType: GraphQLOutputType,
+  selectionSet: SelectionSetNode | undefined,
+  fragments: Record<string, FragmentDefinitionNode>,
+): Map<string, FieldNode> {
+  const fields = new Map<string, FieldNode>();
+  const named = getNamedType(parentType);
+  if (!isCompositeType(named) || selectionSet == null) {
+    return fields;
+  }
+  const walk = (current: SelectionSetNode): void => {
+    for (const selection of current.selections) {
+      if (selection.kind === Kind.FIELD) {
+        const responseKey = selection.alias?.value ?? selection.name.value;
+        if (!fields.has(responseKey)) {
+          fields.set(responseKey, selection);
+        }
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        const condition = selection.typeCondition?.name.value;
+        if (
+          condition == null ||
+          condition === named.name ||
+          (isObjectType(named) === false && schema.getType(condition) != null)
+        ) {
+          walk(selection.selectionSet);
+        }
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments[selection.name.value];
+        if (fragment != null) {
+          walk(fragment.selectionSet);
+        }
+      }
+    }
+  };
+  walk(selectionSet);
+  return fields;
+}
+
+/**
+ * Plain copy of the raw result, with the response names the client used.
+ * Keys inside a scalar are left as they are: they are not response names.
+ */
+function clonePlainPublishData(
+  value: unknown,
+  type: GraphQLOutputType,
+  selectionSet: SelectionSetNode | undefined,
+  schema: GraphQLSchema,
+  fragments: Record<string, FragmentDefinitionNode>,
+  clientResponseKeys: ClientResponseKeys | undefined,
+  seen: WeakMap<object, unknown> = new WeakMap(),
+): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (isListType(type)) {
+    if (!Array.isArray(value)) {
+      return cloneOpaque(value, seen);
+    }
+    const cached = seen.get(value);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const out: unknown[] = new Array(value.length);
+    seen.set(value, out);
+    for (let i = 0; i < value.length; i++) {
+      out[i] = clonePlainPublishData(
+        value[i],
+        type.ofType,
+        selectionSet,
+        schema,
+        fragments,
+        clientResponseKeys,
+        seen,
+      );
+    }
+    return out;
+  }
+  const named = getNamedType(type);
+  if (!isCompositeType(named)) {
+    return cloneOpaque(value, seen);
+  }
+  const cached = seen.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  if (Array.isArray(value)) {
+    return cloneOpaque(value, seen);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto != null && proto !== Object.prototype) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const objectType = isObjectType(named)
+    ? named
+    : typeof record.__typename === 'string'
+      ? schema.getType(record.__typename)
+      : undefined;
+  const fields = selectionFields(
+    schema,
+    objectType != null && isObjectType(objectType) ? objectType : type,
+    selectionSet,
+    fragments,
+  );
+  const out: Record<string, unknown> = Object.create(null);
+  seen.set(value, out);
+  const write = (key: string, clientKey: string, next: unknown) =>
     Object.defineProperty(out, clientKey, {
-      value: clonePlainPublishData(record[key], clientResponseKeys, seen),
+      value: next,
       enumerable: true,
       configurable: true,
       writable: true,
     });
   const renamed: string[] = [];
+  const child = (key: string): unknown => {
+    const fieldNode = fields.get(key);
+    const field =
+      fieldNode != null && objectType != null && isObjectType(objectType)
+        ? objectType.getFields()[fieldNode.name.value]
+        : undefined;
+    if (field == null) {
+      return cloneOpaque(record[key], seen);
+    }
+    return clonePlainPublishData(
+      record[key],
+      field.type,
+      fieldNode?.selectionSet,
+      schema,
+      fragments,
+      clientResponseKeys,
+      seen,
+    );
+  };
   for (const key of Object.keys(record)) {
     if (clientResponseKeys?.has(key)) {
       renamed.push(key);
     } else {
-      write(key, key);
+      write(key, key, child(key));
     }
   }
-  // After the plain keys: a client field wins over the key Mesh added.
+  // After the plain keys: a client field wins over the key Stitching added.
   for (const key of renamed) {
-    write(key, clientResponseKeys!.get(key)!);
+    write(key, clientResponseKeys!.get(key)!, child(key));
   }
   return out;
 }
@@ -188,7 +334,14 @@ export function runQueryPlanPublish(
     stitchPublishEpochByContext.set(contextObj, epoch);
     pendingStitchPublishByEpoch.set(epoch, {
       publish,
-      rawData: clonePlainPublishData(ctx.data, ctx.clientResponseKeys) as Record<string, unknown>,
+      rawData: clonePlainPublishData(
+        ctx.data,
+        ctx.schema.getMutationType()!,
+        ctx.operation.selectionSet,
+        ctx.schema,
+        ctx.fragments,
+        ctx.clientResponseKeys,
+      ) as Record<string, unknown>,
       schema: ctx.schema,
       requestDocument: request.document,
       operationName: request.operationName,

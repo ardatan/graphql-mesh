@@ -2,9 +2,9 @@
 '@graphql-tools/stitch': patch
 ---
 
-Fix wrong values when a client alias has the name of a field Mesh needs for itself
+Fix wrong values when a client alias has the name of a field Stitching needs for itself
 
-For `{ item { id: title } }`, where `id` is the key of `Item` and another subgraph has `title`, Mesh
+For `{ item { id: title } }`, where `id` is the key of `Item` and another subgraph has `title`, Stitching
 returned the key instead of the title, without an error. In other queries the title was sent as the
 key. The same happened with an alias named like a `@requires` input, a part of a composite or nested
 key, or `__typename`.

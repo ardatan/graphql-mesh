@@ -75,7 +75,7 @@ export function copyExternalObjectAnnotations(
       configurable: true,
     });
   }
-  copyPlanResolvedFields(from, to);
+  copyPlanResolvedFields(from, to, clientResponseKeys);
 }
 
 /**

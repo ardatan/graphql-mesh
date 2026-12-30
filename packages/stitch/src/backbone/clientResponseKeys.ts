@@ -3,7 +3,7 @@ import { relocatedError } from '@graphql-tools/utils';
 
 /**
  * Internal response name -> response name in the client operation, for client
- * fields that Mesh fetches and stores under a name of its own.
+ * fields that Stitching fetches and stores under a name of its own.
  */
 export type ClientResponseKeys = ReadonlyMap<string, string>;
 

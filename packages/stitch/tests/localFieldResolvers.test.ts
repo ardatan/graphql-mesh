@@ -1,5 +1,7 @@
-import { graphql, parse, subscribe, type ExecutionResult } from 'graphql';
+import { graphql, GraphQLError, parse, subscribe, type ExecutionResult } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { getBackboneExecutorBySchema } from '../src/backbone/index.js';
+import { setStitchPublishResult } from '../src/backbone/pubsub/publish/plan.js';
 import { stitchSchemas } from '../src/stitchSchemas.js';
 
 const people: Record<string, any> = {
@@ -433,5 +435,227 @@ describe('local fields returning merged types', () => {
       data: { personById: { id: '1', name: 'Remote' } },
     });
     expect(personById).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('client aliases that take a name Stitching needs', () => {
+  it('runs a local resolver once when the field is selected under a key name', async () => {
+    let calls = 0;
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Item {
+                id: ID!
+                title: String
+              }
+              type Query {
+                item: Item
+              }
+            `,
+            resolvers: { Query: { item: () => ({ id: '1', title: 'Title' }) } },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Item {
+          label: String
+        }
+      `,
+      resolvers: {
+        Item: {
+          label: () => {
+            calls += 1;
+            return `Label ${calls}`;
+          },
+        },
+      },
+    });
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse('{ item { id: label title } }'),
+      context: {},
+    });
+    expect(result).toEqual({ data: { item: { id: 'Label 1', title: 'Title' } } });
+    expect(calls).toBe(1);
+  });
+
+  it('keeps the deeper path of an error thrown by a local resolver', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Item {
+                id: ID!
+                title: String
+              }
+              type Query {
+                item: Item
+              }
+            `,
+            resolvers: {
+              Query: { item: () => ({ id: '1', title: 'Title' }) },
+            },
+          }),
+        },
+      ],
+      typeDefs: /* GraphQL */ `
+        extend type Item {
+          note: String
+        }
+      `,
+      resolvers: {
+        Item: {
+          note: (parent, args, context, info) => {
+            void parent;
+            void args;
+            void context;
+            const path: Array<string | number> = [];
+            for (let node = info.path; node; node = node.prev) {
+              path.unshift(node.key);
+            }
+            throw new GraphQLError('missing name', { path: [...path, 'name'] });
+          },
+        },
+      },
+    });
+    const execute = getBackboneExecutorBySchema(schema);
+    const plain = (await execute({
+      document: parse('{ item { title other: note } }'),
+      context: {},
+    })) as ExecutionResult;
+    const aliased = (await execute({
+      document: parse('{ item { title id: note } }'),
+      context: {},
+    })) as ExecutionResult;
+
+    expect(plain.errors?.[0]?.path).toEqual(['item', 'other', 'name']);
+    expect(aliased.errors?.[0]?.path).toEqual(['item', 'id', 'name']);
+  });
+
+  it('treats input object fields in either order as the same selection', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              input Options {
+                a: Int
+                b: Int
+              }
+              type Detail {
+                left: String
+                right: String
+              }
+              type Item {
+                id: ID!
+                details(options: Options): Detail
+              }
+              type Query {
+                item: Item
+              }
+            `,
+            resolvers: {
+              Query: {
+                item: () => ({ id: '1', details: { left: 'L', right: 'R' } }),
+              },
+              Item: {
+                details: (item: { details: { left: string; right: string } }) => item.details,
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse(`{
+        item {
+          id: details(options: { a: 1, b: 2 }) { left }
+          id: details(options: { b: 2, a: 1 }) { right }
+        }
+      }`),
+      context: {},
+    });
+    expect(result).toEqual({ data: { item: { id: { left: 'L', right: 'R' } } } });
+  });
+
+  it('returns an execution error for a subscription when the schema has no subscription root', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse('subscription { ping }'),
+      context: {},
+    })) as ExecutionResult;
+    expect(result.data ?? null).toBeNull();
+    expect(result.errors?.length).toBeGreaterThan(0);
+  });
+
+  it('leaves keys inside a JSON scalar unchanged in published mutation data', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              directive @pubsubPublish(pubsubTopic: String!) on FIELD_DEFINITION
+              scalar JSON
+              type Item {
+                id: ID!
+                title: String
+                meta: JSON
+              }
+              type Query {
+                item: Item
+              }
+              type Mutation {
+                touch: Item @pubsubPublish(pubsubTopic: "touched")
+              }
+            `,
+            resolvers: {
+              Query: { item: () => ({ id: '1', title: 'Title', meta: {} }) },
+              Mutation: {
+                touch: () => ({
+                  id: '1',
+                  title: 'Title',
+                  meta: { __stitch_alias_id: 'payload', id: 'keep' },
+                }),
+              },
+              JSON: {
+                __serialize: (value: unknown) => value,
+                __parseValue: (value: unknown) => value,
+                __parseLiteral: () => null,
+              },
+            },
+          }),
+        },
+      ],
+    });
+    let raw: Record<string, unknown> | undefined;
+    const context = {};
+    setStitchPublishResult(context, args => {
+      raw = args.rawData;
+    });
+    const result = await getBackboneExecutorBySchema(schema)({
+      document: parse('mutation { touch { id: title meta } }'),
+      context,
+    });
+    expect(result).toEqual({
+      data: { touch: { id: 'Title', meta: { __stitch_alias_id: 'payload', id: 'keep' } } },
+    });
+    expect(raw).toMatchObject({
+      touch: { meta: { __stitch_alias_id: 'payload', id: 'keep' } },
+    });
   });
 });

@@ -10,6 +10,7 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
   type SelectionSetNode,
+  type ValueNode,
 } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
@@ -23,12 +24,17 @@ type Fragments = Record<string, FragmentDefinitionNode>;
 /** Client response names that hold another field than the dependency of that name. */
 export interface ClientKeyClashes {
   /**
-   * Response name -> clashing field -> the name Mesh uses instead. Two fields get
+   * Response name -> clashing field -> the name Stitching uses instead. Two fields get
    * two names, because the same entity can be selected in several places.
    */
   internalKeys: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** Fragments spread at the operation root. Their own fields keep their names. */
   rootFragments: ReadonlySet<string>;
+  /**
+   * Root fragments that are also spread below a field. Each such spread gets its
+   * own copy, because the fields inside are renamed there and not at the root.
+   */
+  nestedRootFragments: ReadonlyMap<string, string>;
   /** Internal name -> client name, for the projection and error paths. */
   clientResponseKeys: ClientResponseKeys;
 }
@@ -42,13 +48,30 @@ function hasOwnNameAsAlias(node: FieldNode): boolean {
   return node.alias != null && node.alias.value === node.name.value;
 }
 
+/** Input object fields in name order. GraphQL treats two orders as the same value. */
+function canonicalValue(value: ValueNode): string {
+  if (value.kind === Kind.OBJECT) {
+    const fields = [...value.fields].sort((left, right) =>
+      left.name.value < right.name.value ? -1 : left.name.value > right.name.value ? 1 : 0,
+    );
+    return `{${fields.map(field => `${field.name.value}: ${canonicalValue(field.value)}`).join(', ')}}`;
+  }
+  if (value.kind === Kind.LIST) {
+    return `[${value.values.map(canonicalValue).join(', ')}]`;
+  }
+  return print(value);
+}
+
 /** Selected field and its arguments, without the response name. */
 function fieldSignature(node: FieldNode): string {
   const args = node.arguments;
   if (!args?.length) {
     return node.name.value;
   }
-  return `${node.name.value}(${args.map(print).sort().join(',')})`;
+  return `${node.name.value}(${args
+    .map(arg => `${arg.name.value}: ${canonicalValue(arg.value)}`)
+    .sort()
+    .join(',')})`;
 }
 
 function collectRootFragments(selectionSet: SelectionSetNode, fragments: Fragments): Set<string> {
@@ -71,7 +94,7 @@ function collectRootFragments(selectionSet: SelectionSetNode, fragments: Fragmen
 }
 
 /**
- * Find client response names that Mesh also needs for itself on the same type,
+ * Find client response names that Stitching also needs for itself on the same type,
  * as in `{ book { id: title } }` where `id` is the key of `Book`. Two fields
  * cannot share a response name, so one of them has to move.
  *
@@ -150,6 +173,39 @@ export function findClientKeyClashes(
   };
 
   const rootFragments = collectRootFragments(operation.selectionSet, fragments);
+  const nestedRootFragments = new Map<string, string>();
+  const seenSpreads = new Set<string>();
+  const noteNestedRootFragments = (selectionSet: SelectionSetNode, belowField: boolean): void => {
+    for (const selection of selectionSet.selections) {
+      if (selection.kind === Kind.INLINE_FRAGMENT) {
+        noteNestedRootFragments(selection.selectionSet, belowField);
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const name = selection.name.value;
+        const seenKey = `${belowField ? '1' : '0'}:${name}`;
+        if (seenSpreads.has(seenKey)) {
+          continue;
+        }
+        seenSpreads.add(seenKey);
+        if (belowField && rootFragments.has(name) && !nestedRootFragments.has(name)) {
+          let copy = `${name}__stitch_nested`;
+          while (fragments[copy] != null || nestedRootFragments.has(copy)) {
+            copy += '_';
+          }
+          nestedRootFragments.set(name, copy);
+        }
+        const fragment = fragments[name];
+        if (fragment != null) {
+          noteNestedRootFragments(fragment.selectionSet, belowField);
+        }
+      } else if (selection.kind === Kind.FIELD && selection.selectionSet) {
+        noteNestedRootFragments(selection.selectionSet, true);
+      }
+    }
+  };
+  noteNestedRootFragments(operation.selectionSet, false);
+  for (const name in fragments) {
+    noteNestedRootFragments(fragments[name]!.selectionSet, !rootFragments.has(name));
+  }
   walk(operation.selectionSet, getDefinedRootType(schema, operation.operation), true);
   for (const name in fragments) {
     const fragment = fragments[name]!;
@@ -179,11 +235,11 @@ export function findClientKeyClashes(
     }
     internalKeys.set(responseKey, bySignature);
   }
-  return { internalKeys, rootFragments, clientResponseKeys };
+  return { internalKeys, rootFragments, nestedRootFragments, clientResponseKeys };
 }
 
 /**
- * Give every clashing client field its internal response name. Mesh then plans,
+ * Give every clashing client field its internal response name. Stitching then plans,
  * fetches and reads keys as if the client had picked a name of its own, and the
  * projection writes the client's name.
  */
@@ -220,6 +276,11 @@ export function isolateClientKeys(
         const nested = renameSelectionSet(selection.selectionSet, atRoot);
         renamed =
           nested === selection.selectionSet ? selection : { ...selection, selectionSet: nested };
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD && !atRoot) {
+        const copy = clashes.nestedRootFragments.get(selection.name.value);
+        if (copy != null) {
+          renamed = { ...selection, name: { kind: Kind.NAME, value: copy } };
+        }
       }
       changed ||= renamed !== selection;
       return renamed;
@@ -233,6 +294,14 @@ export function isolateClientKeys(
     const selectionSet = renameSelectionSet(fragment.selectionSet, clashes.rootFragments.has(name));
     renamedFragments[name] =
       selectionSet === fragment.selectionSet ? fragment : { ...fragment, selectionSet };
+    const copy = clashes.nestedRootFragments.get(name);
+    if (copy != null) {
+      renamedFragments[copy] = {
+        ...fragment,
+        name: { kind: Kind.NAME, value: copy },
+        selectionSet: renameSelectionSet(fragment.selectionSet, false),
+      };
+    }
   }
   return {
     operation: { ...operation, selectionSet: renameSelectionSet(operation.selectionSet, true) },
