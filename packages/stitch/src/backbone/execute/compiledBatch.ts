@@ -28,6 +28,7 @@ import {
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseNode,
 } from './entityReuse.js';
+import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import {
@@ -233,7 +234,7 @@ export function executeCompiledBatchFetch(
         mergeEntry,
         allKeys,
       );
-      const batchErrors = errorGroups.length
+      let batchErrors = errorGroups.length
         ? new BatchErrors(ctx, node.aliases, prepared)
         : undefined;
       for (const group of errorGroups) {
@@ -263,7 +264,7 @@ export function executeCompiledBatchFetch(
           }
           const entity = entities[prep.keyOffset + ki];
           if (entity instanceof Error) {
-            (batchErrors ?? new BatchErrors(ctx, node.aliases, prepared)).failParent(
+            (batchErrors ??= new BatchErrors(ctx, node.aliases, prepared)).failParent(
               prep,
               prep.parents[i]!,
               entity,
@@ -305,7 +306,9 @@ export function executeCompiledBatchFetch(
       }
     },
     err => {
-      new BatchErrors(ctx, node.aliases, prepared).failAll(err);
+      new BatchErrors(ctx, node.aliases, prepared).failAll(
+        errorFromFetchThrow(err, nodeSubschema, node.aliases[0]?.alias ?? fieldName),
+      );
     },
   );
 }

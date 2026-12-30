@@ -21,10 +21,11 @@ export function locateRootFieldErrors(
   /** Merge-key leaves to skip when expanding whole-root errors (keep `fail`, skip `id`). */
   skipLeafKeys: readonly string[] = [],
   leafSelection?: readonly StitchLeafKeyNode[],
+  ctx?: BackboneExecutionContext,
 ): GraphQLError[] {
-  const leafKeys = (leafSelection != null ? leafKeysFromSelection(leafSelection) : []).filter(
-    k => !skipLeafKeys.includes(k),
-  );
+  const leafKeys = (
+    leafSelection != null ? leafKeysFromSelection(leafSelection, undefined, undefined, ctx) : []
+  ).filter(k => !skipLeafKeys.includes(k));
   const expandWholeRootError = (gqlError: GraphQLError): GraphQLError[] => {
     // Shared-root Parallel / typeMerging: only expand onto payload leaves when
     // this node has merge keys (`skipLeafKeys`) — e.g. throw at `[userById]` →
@@ -447,7 +448,9 @@ export function pushMergeFailureErrors(
   leafSelection?: readonly StitchLeafKeyNode[],
 ): void {
   const leaves =
-    leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
+    leafSelection != null
+      ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName, ctx)
+      : [];
 
   let message: string;
   let originalError: Error | undefined;
@@ -595,7 +598,8 @@ export function emitSatisfiabilityIfUnresolvable(
     ((parent as any)[OBJECT_SUBSCHEMA_SYMBOL] as Subschema | undefined) ?? undefined;
   // Attribute to client fields only — skip injected merge-key leaves (`email`
   // for a `bio` node) so the path is `['user','bio']` not `['user','email']`.
-  const allLeaves = leafSelection != null ? leafKeysFromSelection(leafSelection) : [];
+  const allLeaves =
+    leafSelection != null ? leafKeysFromSelection(leafSelection, undefined, undefined, ctx) : [];
   const clientLeaves = allLeaves.filter(
     k => !keyFields.includes(k) && stitchKeyFieldNameFromAlias(k) == null,
   );

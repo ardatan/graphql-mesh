@@ -3823,6 +3823,47 @@ describe('CodeRabbit stitch regressions', () => {
         ]);
       });
 
+      it.each([
+        { name: 'compiled, thrown', raw: false, thrown: true },
+        { name: 'compiled, returned', raw: false, thrown: false },
+        { name: 'raw, thrown', raw: true, thrown: true },
+        { name: 'raw, returned', raw: true, thrown: false },
+      ])('leaves skipped fields out of batch failures ($name)', async ({ raw, thrown }) => {
+        const schema = mixedBatchSchemas({
+          valuesFromResults: sameRows,
+          executor: request => {
+            if (thrown) {
+              throw new Error('down');
+            }
+            return {
+              data: { _entities: null },
+              errors: [new GraphQLError('failed', { path: ['_entities'] })],
+            };
+          },
+        });
+        const product = raw ? 'note @include(if: $on)' : 'note';
+        const document = parse(
+          `query ($b: Boolean!${raw ? ', $on: Boolean!' : ''}) { users { note extra: note @include(if: $b) ... @include(if: $b) { more: note } } products { ${product} } }`,
+        );
+        for (const b of [false, true]) {
+          const result = (await getBackboneExecutorBySchema(schema)({
+            document,
+            variables: raw ? { b, on: true } : { b },
+            context: {},
+            info: { schema } as any,
+          })) as { errors?: GraphQLError[] };
+          const fields = b ? ['note', 'extra', 'more'] : ['note'];
+          expect(result.errors?.map(error => error.path)).toEqual([
+            ...[0, 1].flatMap(i => fields.map(field => ['users', i, field])),
+            ['products', 0, 'note'],
+            ['products', 1, 'note'],
+          ]);
+          if (thrown) {
+            expect(result.errors?.[0]?.extensions.code).toBe('DOWNSTREAM_SERVICE_ERROR');
+          }
+        }
+      });
+
       function remappedPaths(
         rows: any[],
         valuesFromResults: (rows: any[]) => any[],

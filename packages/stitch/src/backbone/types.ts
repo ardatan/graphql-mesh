@@ -170,6 +170,8 @@ export interface StitchContextArgument {
  */
 export interface StitchLeafKeyNode {
   key?: string;
+  /** `@skip`/`@include` conditions of this selection. */
+  gate?: StitchRunIf;
   typeCondition?: string;
   children?: StitchLeafKeyNode[];
 }

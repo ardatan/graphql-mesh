@@ -718,7 +718,9 @@ export function pushContextEntityError(
   const runtimeTypeName =
     typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
   const leaves =
-    leafSelection != null ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName) : [];
+    leafSelection != null
+      ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName, ctx)
+      : [];
   const expandOntoLeaves = (error: GraphQLError) => {
     if (leaves.length) {
       for (const leaf of leaves) {
@@ -784,7 +786,7 @@ export function pushMappedContextBatchErrors(
         typeof item.entity?.__typename === 'string' ? item.entity.__typename : undefined;
       const leaves =
         leafSelection != null
-          ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName)
+          ? leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName, ctx)
           : [];
       if (leaves.length) {
         for (const leaf of leaves) {
