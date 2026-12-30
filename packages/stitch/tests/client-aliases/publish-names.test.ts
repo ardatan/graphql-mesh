@@ -170,11 +170,13 @@ const publishCopySchema = buildSchema(/* GraphQL */ `
   type Side {
     detail: Detail
   }
+  scalar JSON
   type Item {
     left: Owner
     right: Owner
     leftSide: Side
     rightSide: Side
+    meta: JSON
   }
   type Query {
     item: Item
@@ -246,5 +248,18 @@ describe('published copy of a shared record', () => {
     });
     expect(copied.touch.rightSide.detail.id).toBe('T');
     expect(copied.touch.rightSide.detail.__stitch_key_id_0).toBe('d');
+  });
+
+  it('reuses one opaque copy when a scalar shares a child', () => {
+    const leaf = { n: 1 };
+    const copied = copyPublished('mutation { touch { meta } }', {
+      __typename: 'Mutation',
+      touch: {
+        __typename: 'Item',
+        meta: { left: leaf, right: leaf },
+      },
+    }) as { touch: { meta: { left: { n: number }; right: { n: number } } } };
+    expect(copied.touch.meta.left).toEqual({ n: 1 });
+    expect(copied.touch.meta.left).toBe(copied.touch.meta.right);
   });
 });

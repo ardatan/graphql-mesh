@@ -40,26 +40,32 @@ const pendingStitchPublishByEpoch = new WeakMap<object, PendingStitchPublish>();
 /** Context -> epoch for the execution that staged the pending publish. */
 const stitchPublishEpochByContext = new WeakMap<object, object>();
 
+/** Opaque copies stay memoized. Typed copies stay only while they are being built. */
+type CopyState = {
+  typed: WeakMap<object, unknown>;
+  opaque: WeakMap<object, unknown>;
+};
+
+function createCopyState(): CopyState {
+  return { typed: new WeakMap(), opaque: new WeakMap() };
+}
+
 /** Deep copy that does not rename keys. Used for scalars and for values with no field type. */
-function cloneOpaque(value: unknown, seen: WeakMap<object, unknown>): unknown {
+function cloneOpaque(value: unknown, state: CopyState): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
   }
-  const cached = seen.get(value);
+  const cached = state.opaque.get(value) ?? state.typed.get(value);
   if (cached !== undefined) {
     return cached;
   }
   if (Array.isArray(value)) {
     const out: unknown[] = new Array(value.length);
-    seen.set(value, out);
-    try {
-      for (let i = 0; i < value.length; i++) {
-        out[i] = cloneOpaque(value[i], seen);
-      }
-      return out;
-    } finally {
-      seen.delete(value);
+    state.opaque.set(value, out);
+    for (let i = 0; i < value.length; i++) {
+      out[i] = cloneOpaque(value[i], state);
     }
+    return out;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto != null && proto !== Object.prototype) {
@@ -67,20 +73,16 @@ function cloneOpaque(value: unknown, seen: WeakMap<object, unknown>): unknown {
   }
   const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = Object.create(null);
-  seen.set(value, out);
-  try {
-    for (const key of Object.keys(record)) {
-      Object.defineProperty(out, key, {
-        value: cloneOpaque(record[key], seen),
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    return out;
-  } finally {
-    seen.delete(value);
+  state.opaque.set(value, out);
+  for (const key of Object.keys(record)) {
+    Object.defineProperty(out, key, {
+      value: cloneOpaque(record[key], state),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
+  return out;
 }
 
 /** True when a fragment condition can apply to this object type. */
@@ -193,26 +195,26 @@ export function clonePlainPublishData(
   schema: GraphQLSchema,
   fragments: Record<string, FragmentDefinitionNode>,
   clientResponseKeys: ClientResponseKeys | undefined,
-  seen: WeakMap<object, unknown> = new WeakMap(),
+  state: CopyState = createCopyState(),
 ): unknown {
   if (value == null || typeof value !== 'object') {
     return value;
   }
   // No client field was renamed, so the copy does not need the selection.
   if (clientResponseKeys == null) {
-    return cloneOpaque(value, seen);
+    return cloneOpaque(value, state);
   }
   const nullable = getNullableType(type);
   if (isListType(nullable)) {
     if (!Array.isArray(value)) {
-      return cloneOpaque(value, seen);
+      return cloneOpaque(value, state);
     }
-    const cached = seen.get(value);
+    const cached = state.typed.get(value);
     if (cached !== undefined) {
       return cached;
     }
     const out: unknown[] = new Array(value.length);
-    seen.set(value, out);
+    state.typed.set(value, out);
     try {
       for (let i = 0; i < value.length; i++) {
         out[i] = clonePlainPublishData(
@@ -222,25 +224,25 @@ export function clonePlainPublishData(
           schema,
           fragments,
           clientResponseKeys,
-          seen,
+          state,
         );
       }
       return out;
     } finally {
-      seen.delete(value);
+      state.typed.delete(value);
     }
   }
   const named = getNamedType(type);
   if (!isCompositeType(named)) {
-    return cloneOpaque(value, seen);
+    return cloneOpaque(value, state);
   }
   // A finished copy is not reused: the next selection may need different names.
-  const cached = seen.get(value);
+  const cached = state.typed.get(value);
   if (cached !== undefined) {
     return cached;
   }
   if (Array.isArray(value)) {
-    return cloneOpaque(value, seen);
+    return cloneOpaque(value, state);
   }
   const proto = Object.getPrototypeOf(value);
   if (proto != null && proto !== Object.prototype) {
@@ -259,7 +261,7 @@ export function clonePlainPublishData(
     fragments,
   );
   const out: Record<string, unknown> = Object.create(null);
-  seen.set(value, out);
+  state.typed.set(value, out);
   const write = (clientKey: string, next: unknown) =>
     Object.defineProperty(out, clientKey, {
       value: next,
@@ -275,7 +277,7 @@ export function clonePlainPublishData(
         ? objectType.getFields()[fieldNode.name.value]
         : undefined;
     if (field == null || fieldNode == null) {
-      return cloneOpaque(record[key], seen);
+      return cloneOpaque(record[key], state);
     }
     return clonePlainPublishData(
       record[key],
@@ -284,7 +286,7 @@ export function clonePlainPublishData(
       schema,
       fragments,
       clientResponseKeys,
-      seen,
+      state,
     );
   };
   try {
@@ -304,7 +306,7 @@ export function clonePlainPublishData(
     }
     return out;
   } finally {
-    seen.delete(value);
+    state.typed.delete(value);
   }
 }
 
