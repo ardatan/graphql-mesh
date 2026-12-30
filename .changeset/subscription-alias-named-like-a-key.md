@@ -16,3 +16,6 @@ of a composite or nested key, or `__typename`, and in operations with `@defer` o
 Stitching now requests such a client field under an internal alias that starts with `__stitch_alias_`. The
 response and its error paths keep the name the client used. Other operations send the same subgraph
 requests as before.
+
+The same alias still returns the client field when the whole selection under the field is deferred, as in
+`{ part { ... @defer { num: name cost } } }`.

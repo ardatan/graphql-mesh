@@ -1059,6 +1059,18 @@ describe('Aliases that take the name of a merge key', () => {
       ).toEqual({ data: { part: { num: 'Label p1', name: 'Name p1', cost: 'Cost p1' } } });
     });
 
+    it('returns a deferred alias beside a selected field', async () => {
+      expect(
+        mergeIncrementalResults(await run('{ part { label ... @defer { num: name cost } } }')),
+      ).toEqual({ data: { part: { label: 'Label p1', num: 'Name p1', cost: 'Cost p1' } } });
+    });
+
+    it('returns a deferred field when the client does not select the key', async () => {
+      expect(mergeIncrementalResults(await run('{ part { label ... @defer { name } } }'))).toEqual({
+        data: { part: { label: 'Label p1', name: 'Name p1' } },
+      });
+    });
+
     it('returns the client field when everything under the field is deferred', async () => {
       expect(
         mergeIncrementalResults(await run('{ part { ... @defer { num: name cost } } }')),
