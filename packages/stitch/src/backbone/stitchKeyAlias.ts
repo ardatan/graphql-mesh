@@ -235,9 +235,21 @@ export function parentHasStitchedMergeKeyField(
  * hold a different field. Proxy so classic merge resolvers still write onto
  * the real parent.
  */
-export function parentWithStitchKeysAsFields(parent: Record<string, any>): Record<string, any> {
-  const map = (parent as Record<PropertyKey, unknown>)[STITCH_KEY_VALUES] as
-    StitchKeyMap | undefined;
+export function parentWithStitchKeysAsFields(
+  parent: Record<string, any>,
+  remaps?: Record<string, string>,
+): Record<string, any> {
+  let map = (parent as Record<PropertyKey, unknown>)[STITCH_KEY_VALUES] as StitchKeyMap | undefined;
+  if (remaps != null) {
+    const remapped: StitchKeyMap = Object.assign(Object.create(null), map);
+    for (const name in remaps) {
+      const alias = remaps[name]!;
+      if (parent[alias] !== undefined) {
+        remapped[name] = parent[alias];
+      }
+    }
+    map = remapped;
+  }
   if (map == null) {
     return parent;
   }
@@ -245,15 +257,19 @@ export function parentWithStitchKeysAsFields(parent: Record<string, any>): Recor
   if (!fields.length) {
     return parent;
   }
+  const values = map;
   return new Proxy(parent, {
     get(target, prop, receiver) {
-      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(map, prop)) {
-        return map[prop];
+      if (prop === STITCH_KEY_VALUES) {
+        return values;
+      }
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(values, prop)) {
+        return values[prop];
       }
       return Reflect.get(target, prop, receiver);
     },
     has(target, prop) {
-      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(map, prop)) {
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(values, prop)) {
         return true;
       }
       return Reflect.has(target, prop);

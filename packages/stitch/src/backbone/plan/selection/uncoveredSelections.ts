@@ -7,9 +7,11 @@ import type {
   InlineFragmentNode,
   SelectionNode,
 } from 'graphql';
+import { sharesFragments } from '../../referencedFragments.js';
 import { fieldNodeKey } from './fieldNodeKey.js';
 import { selectionSetOf } from './setBasics.js';
 import { skipIncludeGateKey } from './skipIncludeStamp.js';
+import { sharedUnplanned } from './unplannedSelections.js';
 
 export interface SelectionScope {
   schema: GraphQLSchema;
@@ -188,6 +190,9 @@ export function uncoveredSelections(
   if (!planned.length) {
     return [...wanted];
   }
+  if (sharesFragments(ctx.fragments)) {
+    return sharedUnplanned(wanted, planned, ctx.fragments);
+  }
   const haveByKey = byFieldKey(scopedFields(planned, typeName, ctx));
   const uncovered: Array<{ scopes: readonly InlineFragmentNode[]; fields: FieldNode[] }> = [];
   for (const want of scopedFields(wanted, typeName, ctx, [], outerGates)) {
@@ -231,6 +236,9 @@ export function completeSelections(
   typeName: string | undefined,
   ctx: SelectionScope,
 ): readonly SelectionNode[] {
+  if (sharesFragments(ctx.fragments)) {
+    return planned;
+  }
   const candidates = scopedFields(wanted, typeName, ctx).filter(w => w.field.selectionSet);
   if (!candidates.length) {
     return planned;

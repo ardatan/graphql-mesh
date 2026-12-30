@@ -43,7 +43,7 @@
     "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/promise-helpers": "^2.0.2",
-    "parse-duration": "^2.2.0",
+    "parse-duration": "^2.2.1",
     "picomatch": "^4.0.7",
     "tslib": "^2.9.1"
   },

@@ -49,7 +49,7 @@
     "@graphql-tools/utils": "^13.2.4",
     "@json-schema-tools/meta-schema": "^1.8.3",
     "@whatwg-node/fetch": "^0.12.1",
-    "ajv": "^8.20.0",
+    "ajv": "^8.21.0",
     "ajv-formats": "^3.0.1",
     "dset": "^3.1.4",
     "graphql-compose": "^9.3.1",
@@ -58,7 +58,7 @@
     "json-machete": "^0.98.2",
     "pascal-case": "3.1.2",
     "qs": "^6.17.2",
-    "to-json-schema": "^0.2.5",
+    "to-json-schema": "^0.2.7",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

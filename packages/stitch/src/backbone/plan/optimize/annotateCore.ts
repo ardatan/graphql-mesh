@@ -2,9 +2,10 @@ import { Kind } from 'graphql';
 import type { SelectionSetNode } from 'graphql';
 import { collectExecutableNodes } from '../../planDependencies.js';
 import type { PlanDraftNode } from '../../types.js';
+import { rememberedProducers } from '../planCaches.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { assignDepsOnly } from './annotateMore.js';
-import { fetchDependsOn } from './dependsOnCore.js';
+import { fetchDependsOn, possibleProducers } from './dependsOnCore.js';
 import { collectExecutableFetches } from './peelMore.js';
 import { unionSelectionSets } from './requiresMore.js';
 
@@ -247,13 +248,44 @@ export function annotateFetchDeps(root: PlanDraftNode, planCtx: PlanCtx): PlanDr
   const ids = fetches.map((_, i) => `f${i}`);
   const depIds: string[][] = fetches.map(() => []);
   const fragments = planCtx.fragments;
-  for (let i = 0; i < fetches.length; i++) {
-    for (let j = 0; j < fetches.length; j++) {
-      if (i === j) {
-        continue;
+  // For a few fetches, checking every pair costs less than building the index.
+  const indexOf = fetches.length > 12 ? new Map(fetches.map((fetch, i) => [fetch, i])) : undefined;
+  if (indexOf?.size === fetches.length) {
+    const candidatesOf = possibleProducers(fetches, planCtx, true);
+    for (let i = 0; i < fetches.length; i++) {
+      const later = fetches[i]!;
+      const found: number[] = [];
+      const known = rememberedProducers(planCtx, later);
+      for (const earlier of candidatesOf(later)) {
+        if (
+          earlier !== later &&
+          (known?.among.has(earlier)
+            ? known.producers.has(earlier)
+            : fetchDependsOn(planCtx.stitchingInfo, later, earlier, fragments, planCtx))
+        ) {
+          found.push(indexOf.get(earlier)!);
+        }
       }
-      if (fetchDependsOn(planCtx.stitchingInfo, fetches[i]!, fetches[j]!, fragments, planCtx)) {
+      found.sort((a, b) => a - b);
+      for (const j of found) {
         depIds[i]!.push(ids[j]!);
+      }
+    }
+  } else {
+    for (let i = 0; i < fetches.length; i++) {
+      const known = rememberedProducers(planCtx, fetches[i]!);
+      for (let j = 0; j < fetches.length; j++) {
+        if (i === j) {
+          continue;
+        }
+        const earlier = fetches[j]!;
+        if (
+          known?.among.has(earlier)
+            ? known.producers.has(earlier)
+            : fetchDependsOn(planCtx.stitchingInfo, fetches[i]!, earlier, fragments, planCtx)
+        ) {
+          depIds[i]!.push(ids[j]!);
+        }
       }
     }
   }

@@ -57,8 +57,13 @@ export function selectionProducesPathSuffix(
     if (suffix.length === 1) {
       return true;
     }
-    if (sel.selectionSet) {
-      return selectionProducesPathSuffix(sel.selectionSet, suffix.slice(1), fragments);
+    // Keep looking when this one does not lead further: the same field can be
+    // selected again with other nested fields, for example under a fragment.
+    if (
+      sel.selectionSet &&
+      selectionProducesPathSuffix(sel.selectionSet, suffix.slice(1), fragments)
+    ) {
+      return true;
     }
   }
   return false;

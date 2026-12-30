@@ -535,4 +535,235 @@ describe('merging using type merging with directives', () => {
       { id: '2' },
     ]);
   });
+
+  describe('keeps fields of an entity that reenters under another entity', () => {
+    const run = async (query: string) => {
+      const result = (await execute({
+        schema: stitchedSchema,
+        document: parse(query),
+      })) as ExecutionResult<any>;
+      expect(result.errors).toBeUndefined();
+      return result.data.topProducts[0].reviews[0].author;
+    };
+
+    test('Product.reviews under author.reviews.product', async () => {
+      const author = await run(/* GraphQL */ `
+        {
+          topProducts(first: 1) {
+            reviews {
+              author {
+                name
+                reviews {
+                  product {
+                    reviews {
+                      id
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      `);
+      expect(author).toEqual({
+        name: 'Ada Lovelace',
+        reviews: [
+          { product: { reviews: [{ id: '1' }, { id: '4' }] } },
+          { product: { reviews: [{ id: '2' }] } },
+        ],
+      });
+    });
+
+    test('with aliases on every reentered field', async () => {
+      const author = await run(/* GraphQL */ `
+        {
+          topProducts(first: 1) {
+            reviews {
+              author {
+                fullName: name
+                written: reviews {
+                  about: product {
+                    others: reviews {
+                      key: id
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      `);
+      expect(author).toEqual({
+        fullName: 'Ada Lovelace',
+        written: [
+          { about: { others: [{ key: '1' }, { key: '4' }] } },
+          { about: { others: [{ key: '2' }] } },
+        ],
+      });
+    });
+
+    test('with fields of other subgraphs beside and below the reentered field', async () => {
+      const author = await run(/* GraphQL */ `
+        {
+          topProducts(first: 1) {
+            reviews {
+              author {
+                name
+                reviews {
+                  product {
+                    price
+                    inStock
+                    reviews {
+                      id
+                      author {
+                        name
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      `);
+      expect(author.reviews).toEqual([
+        {
+          product: {
+            price: 899,
+            inStock: true,
+            reviews: [
+              { id: '1', author: { name: 'Ada Lovelace' } },
+              { id: '4', author: { name: 'Alan Turing' } },
+            ],
+          },
+        },
+        {
+          product: {
+            price: 1299,
+            inStock: false,
+            reviews: [{ id: '2', author: { name: 'Ada Lovelace' } }],
+          },
+        },
+      ]);
+    });
+
+    test('when the entities reenter more than once', async () => {
+      const author = await run(/* GraphQL */ `
+        {
+          topProducts(first: 1) {
+            reviews {
+              author {
+                name
+                reviews {
+                  product {
+                    reviews {
+                      author {
+                        name
+                        reviews {
+                          product {
+                            reviews {
+                              id
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      `);
+      const byAda = {
+        name: 'Ada Lovelace',
+        reviews: [
+          { product: { reviews: [{ id: '1' }, { id: '4' }] } },
+          { product: { reviews: [{ id: '2' }] } },
+        ],
+      };
+      const byAlan = {
+        name: 'Alan Turing',
+        reviews: [
+          { product: { reviews: [{ id: '3' }] } },
+          { product: { reviews: [{ id: '1' }, { id: '4' }] } },
+        ],
+      };
+      expect(author.reviews).toEqual([
+        { product: { reviews: [{ author: byAda }, { author: byAlan }] } },
+        { product: { reviews: [{ author: byAda }] } },
+      ]);
+    });
+  });
+
+  test('keeps the key of a nested entity that has both `@key` and `@merge`', async () => {
+    const subschema = (typeDefs: string, Query: Record<string, any>) => ({
+      schema: makeExecutableSchema({
+        typeDefs: [allStitchingDirectivesTypeDefs, typeDefs],
+        resolvers: { Query },
+      }),
+    });
+    const schema = stitchSchemas({
+      subschemaConfigTransforms: [stitchingDirectivesTransformer],
+      subschemas: [
+        subschema(
+          /* GraphQL */ `
+            type User @key(selectionSet: "{ id }") {
+              id: ID!
+              name: String
+            }
+            type Query {
+              users(ids: [ID!]!): [User]! @merge(keyField: "id")
+            }
+          `,
+          { users: (_: unknown, { ids }: { ids: string[] }) => ids.map(id => ({ id })) },
+        ),
+        subschema(
+          /* GraphQL */ `
+            type Product @key(selectionSet: "{ upc }") {
+              upc: ID!
+              name: String
+            }
+            type Query {
+              products(upcs: [ID!]!): [Product]! @merge(keyField: "upc")
+            }
+          `,
+          {
+            products: (_: unknown, { upcs }: { upcs: string[] }) =>
+              upcs.map(upc => ({ upc, name: `name of ${upc}` })),
+          },
+        ),
+        subschema(
+          /* GraphQL */ `
+            type Review {
+              product: Product
+            }
+            type User @key(selectionSet: "{ id }") {
+              id: ID!
+              reviews: [Review]
+            }
+            type Product @key(selectionSet: "{ upc }") {
+              upc: ID!
+              reviews: [Review]
+            }
+            type Query {
+              _users(ids: [ID!]!): [User]! @merge(keyField: "id")
+              _products(upcs: [ID!]!): [Product]! @merge(keyField: "upc")
+            }
+          `,
+          {
+            _users: (_: unknown, { ids }: { ids: string[] }) =>
+              ids.map(id => ({ id, reviews: [{ product: { upc: 'p1' } }] })),
+          },
+        ),
+      ],
+    });
+    const result = await execute({
+      schema,
+      document: parse('{ users(ids: ["u1"]) { reviews { product { name } } } }'),
+    });
+    expect(result).toEqual({
+      data: { users: [{ reviews: [{ product: { name: 'name of p1' } }] }] },
+    });
+  });
 });

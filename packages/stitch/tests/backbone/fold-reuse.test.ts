@@ -498,6 +498,67 @@ describe('same-path coalesce depends-on table', () => {
   });
 });
 
+describe('same-path coalesce with repeated paths', () => {
+  it('keeps the paths of a fetch when the other one lists a shared path more than once', () => {
+    const accounts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          name: String
+          city: String
+        }
+        type Query {
+          user(id: ID!): User
+        }
+      `,
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: accounts,
+          merge: {
+            User: { fieldName: 'user', selectionSet: '{ id }', args: ({ id }) => ({ id }) },
+          },
+        },
+      ],
+    });
+    const stitchingInfo = getStitchingInfo(schema)!;
+    const subschema = [...stitchingInfo.subschemaMap.values()][0]!;
+    const fetchUser = (selection: string, flattenPaths: string[][]): PlanDraftNode => ({
+      kind: 'Fetch',
+      subschema,
+      entityTypeName: 'User',
+      selectionSet: parseSelectionSet(selection),
+      flattenPaths,
+    });
+    const optimized = optimizeQueryPlanForTest(
+      {
+        kind: 'Sequence',
+        nodes: [
+          fetchUser('{ name }', [['author'], ['author'], ['author']]),
+          { ...fetchUser('{ id }', [['product']]), entityTypeName: 'Product' } as PlanDraftNode,
+          fetchUser('{ city }', [['author'], ['editor'], ['owner']]),
+        ],
+      },
+      schema,
+      stitchingInfo,
+    );
+    const cityPaths: string[] = [];
+    const collect = (node: PlanDraftNode): void => {
+      if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+        node.nodes.forEach(collect);
+      } else if (
+        node.kind === 'Fetch' &&
+        node.selectionSet.selections.some(s => s.kind === 'Field' && s.name.value === 'city')
+      ) {
+        cityPaths.push(...(node.flattenPaths ?? []).map(path => path.join('.')));
+      }
+    };
+    collect(optimized);
+    expect([...new Set(cityPaths)].sort()).toEqual(['author', 'editor', 'owner']);
+  });
+});
+
 describe('backbone aggressive BatchFetch + entityReuse', () => {
   function walkBatches(
     n: PlanDraftNode,
