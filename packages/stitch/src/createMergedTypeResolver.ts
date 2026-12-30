@@ -14,6 +14,7 @@ import {
   type Subschema,
 } from '@graphql-tools/delegate';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import { createSharedCacheKeyFn } from './backbone/representationIdentity.js';
 import { entryPointAppliesToParent } from './entryPointAppliesToParent.js';
 
 function getMergeOperation(
@@ -79,10 +80,27 @@ export function createMultiEntryMergedTypeResolver<TContext extends Record<strin
   if (entryPoints == null || entryPoints.length < 2) {
     return mergedTypeConfig.resolve ?? createMergedTypeResolver(mergedTypeConfig, mergedType);
   }
-  const prepared = entryPoints.map(ep => {
-    const overlay = overlayMergedTypeEntryPoint<TContext>(mergedTypeConfig, ep);
+  const overlays = entryPoints.map(ep =>
+    overlayMergedTypeEntryPoint<TContext>(mergedTypeConfig, ep),
+  );
+  const cacheKeyFnOf = (overlay: MergedTypeResolverOptions) =>
+    overlay.dataLoaderOptions?.cacheKeyFn;
+  const shared = createSharedCacheKeyFn(overlays.map(cacheKeyFnOf));
+  const prepared = overlays.map(entryPoint => {
+    const cacheKeyFn = cacheKeyFnOf(entryPoint);
+    // Entry points with the same field share one loader.
+    const sharesLoader = overlays.some(
+      other => other.fieldName === entryPoint.fieldName && cacheKeyFnOf(other) !== cacheKeyFn,
+    );
+    const overlay = sharesLoader
+      ? {
+          ...entryPoint,
+          dataLoaderOptions: { ...entryPoint.dataLoaderOptions, cacheKeyFn: shared.cacheKeyFn },
+        }
+      : entryPoint;
     return {
       entryPoint: overlay,
+      ownCacheKeyFn: sharesLoader ? cacheKeyFn : undefined,
       resolver: overlay.resolve ?? createMergedTypeResolver<TContext>(overlay, mergedType),
     };
   });
@@ -103,7 +121,7 @@ export function createMultiEntryMergedTypeResolver<TContext extends Record<strin
       if (i >= prepared.length) {
         return originalResult;
       }
-      const { entryPoint: ep, resolver } = prepared[i]!;
+      const { entryPoint: ep, ownCacheKeyFn, resolver } = prepared[i]!;
       if (resolver == null || !entryPointAppliesToParent(ep, originalResult)) {
         return tryAt(i + 1);
       }
@@ -126,6 +144,7 @@ export function createMultiEntryMergedTypeResolver<TContext extends Record<strin
           if (key == null) {
             return tryAt(i + 1);
           }
+          shared.rememberKey(key, ownCacheKeyFn);
           return resolver(
             originalResult,
             context,

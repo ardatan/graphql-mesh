@@ -1,22 +1,33 @@
 import { Kind, type SelectionSetNode } from 'graphql';
 import type { PlanDraftNode, StitchLeafKeyNode } from '../../types.js';
+import { gateFromDirectives } from '../projection/gates.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 
 export function compileLeafKeySelection(selectionSet: SelectionSetNode): StitchLeafKeyNode[] {
   const nodes: StitchLeafKeyNode[] = [];
   for (const sel of selectionSet.selections) {
-    if (sel.kind === Kind.FIELD) {
-      if (sel.name.value !== '__typename') {
-        nodes.push({ key: sel.alias?.value ?? sel.name.value });
-      }
+    const gate = sel.directives?.length ? gateFromDirectives(sel.directives) : undefined;
+    if (gate === 'omit') {
       continue;
     }
-    if (sel.kind === Kind.INLINE_FRAGMENT) {
-      nodes.push({
+    let node: StitchLeafKeyNode;
+    if (sel.kind === Kind.FIELD) {
+      if (sel.name.value === '__typename') {
+        continue;
+      }
+      node = { key: sel.alias?.value ?? sel.name.value };
+    } else if (sel.kind === Kind.INLINE_FRAGMENT) {
+      node = {
         typeCondition: sel.typeCondition?.name.value,
         children: compileLeafKeySelection(sel.selectionSet),
-      });
+      };
+    } else {
+      continue;
     }
+    if (gate) {
+      node.gate = gate;
+    }
+    nodes.push(node);
   }
   return nodes;
 }

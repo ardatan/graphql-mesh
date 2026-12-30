@@ -20,11 +20,9 @@ import {
 import { createDefaultExecutor, type StitchingInfo } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { parseSelectionSet, type ExecutionRequest } from '@graphql-tools/utils';
+import { BatchErrors } from '../../src/backbone/execute/batchErrors.js';
 import { mergeRootValues } from '../../src/backbone/execute/mergeResults.js';
-import {
-  applyValuesFromResultsOnce,
-  remapBatchAliasErrors,
-} from '../../src/backbone/execute/valuesFromResults.js';
+import { applyValuesFromResultsOnce } from '../../src/backbone/execute/valuesFromResults.js';
 import {
   buildQueryPlan,
   collectExecutableNodes,
@@ -875,7 +873,7 @@ describe('CodeRabbit stitch regressions', () => {
       expect(siblingVars?.[siblingBind!.name]).toBe('C');
     });
 
-    it('emits union reentry merge keys under member inline fragments', async () => {
+    it('emits union merge keys under member inline fragments', async () => {
       const { shallowEntityBoundarySelections } =
         await import('../../src/backbone/plan/entityBoundary.js');
       const schema = buildSchema(/* GraphQL */ `
@@ -946,15 +944,14 @@ describe('CodeRabbit stitch regressions', () => {
         planCtx,
         undefined,
         ['Author'],
-        { backEdgeParentType: 'Author', allowProvidesSideExpand: false },
       );
       const printed = print(shaped);
       expect(printed).toContain('... on Book');
       expect(printed).toContain('... on Magazine');
       // Keys survive under member fragments, not as bare union fields.
       expect(printed).toMatch(/works\s*\{\s*__typename/);
-      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+id/);
-      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+id/);
+      expect(printed).toMatch(/\.\.\. on Book\s*\{\s*__typename\s+title\s+id/);
+      expect(printed).toMatch(/\.\.\. on Magazine\s*\{\s*__typename\s+issue\s+id/);
       const works = shaped.selections.find(
         s => s.kind === Kind.FIELD && s.name.value === 'works',
       ) as FieldNode | undefined;
@@ -3791,7 +3788,8 @@ describe('CodeRabbit stitch regressions', () => {
         { name: 'raw, copied rows', raw: true, nullRow: false },
         { name: 'compiled, null row', raw: false, nullRow: true },
         { name: 'raw, null row', raw: true, nullRow: true },
-      ])('restores the client field name ($name)', async ({ raw, nullRow }) => {
+        { name: 'lean, copied rows', raw: false, nullRow: false, lean: true },
+      ])('restores the client field name ($name)', async ({ raw, nullRow, lean }) => {
         const schema = mixedBatchSchemas({
           valuesFromResults: nullRow ? sameRows : copyRows,
           executor: request => {
@@ -3818,9 +3816,52 @@ describe('CodeRabbit stitch regressions', () => {
           ),
           variables: raw ? { on: true } : {},
           context: {},
-          info: { schema } as any,
+          ...(lean ? {} : { info: { schema } as any }),
         })) as { errors?: GraphQLError[] };
-        expect(result.errors?.map(error => error.path)).toEqual([['_entities', 3, 'note']]);
+        expect(result.errors?.map(error => error.path)).toEqual([
+          nullRow ? ['products', 1, 'note'] : ['_entities', 3, 'note'],
+        ]);
+      });
+
+      it.each([
+        { name: 'compiled, thrown', raw: false, thrown: true },
+        { name: 'compiled, returned', raw: false, thrown: false },
+        { name: 'raw, thrown', raw: true, thrown: true },
+        { name: 'raw, returned', raw: true, thrown: false },
+      ])('leaves skipped fields out of batch failures ($name)', async ({ raw, thrown }) => {
+        const schema = mixedBatchSchemas({
+          valuesFromResults: sameRows,
+          executor: request => {
+            if (thrown) {
+              throw new Error('down');
+            }
+            return {
+              data: { _entities: null },
+              errors: [new GraphQLError('failed', { path: ['_entities'] })],
+            };
+          },
+        });
+        const product = raw ? 'note @include(if: $on)' : 'note';
+        const document = parse(
+          `query ($b: Boolean!${raw ? ', $on: Boolean!' : ''}) { users { note extra: note @include(if: $b) ... @include(if: $b) { more: note } } products { ${product} } }`,
+        );
+        for (const b of [false, true]) {
+          const result = (await getBackboneExecutorBySchema(schema)({
+            document,
+            variables: raw ? { b, on: true } : { b },
+            context: {},
+            info: { schema } as any,
+          })) as { errors?: GraphQLError[] };
+          const fields = b ? ['note', 'extra', 'more'] : ['note'];
+          expect(result.errors?.map(error => error.path)).toEqual([
+            ...[0, 1].flatMap(i => fields.map(field => ['users', i, field])),
+            ['products', 0, 'note'],
+            ['products', 1, 'note'],
+          ]);
+          if (thrown) {
+            expect(result.errors?.[0]?.extensions.code).toBe('DOWNSTREAM_SERVICE_ERROR');
+          }
+        }
       });
 
       function remappedPaths(
@@ -3830,33 +3871,54 @@ describe('CodeRabbit stitch regressions', () => {
       ) {
         const { rawToKeyIndices } = applyValuesFromResultsOnce(valuesFromResults, rows, rows, true);
         const errors: GraphQLError[] = [];
-        remapBatchAliasErrors(
-          { errors } as any,
-          errorIndices.map(i => new GraphQLError('failed', { path: ['_entities', i, 'note'] })),
-          '_entities',
-          [{ keyOffset: 0, keyCount: rows.length, aliasIndex: 0 }],
-          [{}],
+        const parents = rows.map(() => ({}));
+        const selectionSet = parseSelectionSet('{ note }');
+        new BatchErrors(
+          { errors, data: { items: parents } } as any,
+          [{ selectionSet, flattenPaths: [['items']] } as any],
+          [
+            {
+              aliasIndex: 0,
+              parents,
+              parentKeyIndex: parents.map((_, i) => i),
+              keyOffset: 0,
+              keyCount: parents.length,
+            },
+          ],
+        ).add({
+          errors: errorIndices.map(
+            i => new GraphQLError('failed', { path: ['_entities', i, 'note'] }),
+          ),
+          fieldName: '_entities',
           rawToKeyIndices,
-        );
+        });
         return errors.map(error => error.path);
       }
+
+      it('leaves a null row unowned when the remaining key holds a new object', () => {
+        const row = { id: 'b' };
+        expect(remappedPaths([null, row], () => [row, { ...row }], [0])).toEqual([
+          ['_entities', 0, 'note'],
+        ]);
+        expect(remappedPaths([null, row], () => [row, null], [0])).toEqual([['items', 1, 'note']]);
+      });
 
       it('reports the error for every key that consumes the failed row', () => {
         const [rowA, rowB] = [{ id: 'a' }, { id: 'b' }];
         expect(remappedPaths([rowA, rowB], () => [rowA, rowA], [0])).toEqual([
-          ['_entities', 0, 'note'],
-          ['_entities', 1, 'note'],
+          ['items', 0, 'note'],
+          ['items', 1, 'note'],
         ]);
       });
 
       it('does not spread an error across keys that share one row object', () => {
         const [row, other] = [{ id: 'a' }, { id: 'b' }];
-        expect(remappedPaths([row, row], sameRows, [1])).toEqual([['_entities', 1, 'note']]);
+        expect(remappedPaths([row, row], sameRows, [1])).toEqual([['items', 1, 'note']]);
         // Reordered in place: a repeated row has no known owner and keeps its
         // subgraph index, while the distinct row (raw 2) still maps to key 0.
         expect(remappedPaths([row, row, other], rows => rows.reverse(), [1, 2])).toEqual([
           ['_entities', 1, 'note'],
-          ['_entities', 0, 'note'],
+          ['items', 0, 'note'],
         ]);
       });
     });

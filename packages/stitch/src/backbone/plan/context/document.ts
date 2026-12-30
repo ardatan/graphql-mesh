@@ -14,8 +14,9 @@ import {
   getBatchedMergeEntry,
   inferMergeArgName,
 } from '../../mergeEntry.js';
+import { withReferencedFragments } from '../../referencedFragments.js';
 import type { PlanDraftNode } from '../../types.js';
-import { stampOperation, type PlanCtx } from '../resolveTo/deps.js';
+import { stampFragments, stampOperation, type PlanCtx } from '../resolveTo/deps.js';
 import { filterVariableDefinitions } from '../selection/usedVariables.js';
 import {
   addContextVariableDefinitions,
@@ -215,9 +216,21 @@ export function stampContextFetchDocuments(root: PlanDraftNode, planCtx: PlanCtx
       root.contextArguments?.length && root.entityTypeName
         ? stampContextFetchDocument(root, operation)
         : root;
-    return stamped.continue
-      ? { ...stamped, continue: stampContextFetchDocuments(stamped.continue, planCtx) }
-      : stamped;
+    const withFragments =
+      stamped !== root && stamped.document != null
+        ? {
+            ...stamped,
+            ...withReferencedFragments(
+              stamped.document,
+              stamped.variableNames,
+              planCtx.fragments,
+              operation.variableDefinitions,
+            ),
+          }
+        : stamped;
+    return withFragments.continue
+      ? { ...withFragments, continue: stampContextFetchDocuments(withFragments.continue, planCtx) }
+      : withFragments;
   }
   if (root.kind === 'BatchFetch' && root.continue) {
     return { ...root, continue: stampContextFetchDocuments(root.continue, planCtx) };

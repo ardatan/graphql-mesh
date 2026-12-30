@@ -66,6 +66,16 @@ export function flattenToFieldNodes(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
 ): FieldNode[] {
+  return flattenFields(selections, fragments, {});
+}
+
+type FlattenedFragments = { memo?: Map<string, FieldNode[]>; visiting?: Set<string> };
+
+function flattenFields(
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+  state: FlattenedFragments,
+): FieldNode[] {
   const fieldNodes: FieldNode[] = [];
   for (const selection of selections) {
     if (selection.kind === Kind.FIELD) {
@@ -73,20 +83,30 @@ export function flattenToFieldNodes(
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
       fieldNodes.push(
         ...stampSkipIncludeOntoFields(
-          flattenToFieldNodes(selection.selectionSet.selections, fragments),
+          flattenFields(selection.selectionSet.selections, fragments, state),
           selection.directives,
         ),
       );
     } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
       const fragment = fragments[selection.name.value];
-      if (fragment) {
-        fieldNodes.push(
-          ...stampSkipIncludeOntoFields(
-            flattenToFieldNodes(fragment.selectionSet.selections, fragments),
-            [...(fragment.directives ?? []), ...(selection.directives ?? [])],
-          ),
-        );
+      const memo = (state.memo ??= new Map());
+      const visiting = (state.visiting ??= new Set());
+      if (!fragment || visiting.has(selection.name.value)) {
+        continue;
       }
+      let flattened = memo.get(selection.name.value);
+      if (!flattened) {
+        visiting.add(selection.name.value);
+        flattened = flattenFields(fragment.selectionSet.selections, fragments, state);
+        visiting.delete(selection.name.value);
+        memo.set(selection.name.value, flattened);
+      }
+      fieldNodes.push(
+        ...stampSkipIncludeOntoFields(flattened, [
+          ...(fragment.directives ?? []),
+          ...(selection.directives ?? []),
+        ]),
+      );
     }
   }
   return fieldNodes;

@@ -156,6 +156,8 @@ const ESM_PACKAGES = [
   '@apollo/server',
   // rate-limit window parser (ESM-only from v2)
   'parse-duration',
+  // loads the native planner through `import()`, which Jest rejects unless Babel rewrites it
+  '@graphql-hive/router-runtime',
 ];
 
 const { maxWorkers, workerIdleMemoryLimit } = getJestResources();
@@ -182,6 +184,9 @@ const sharedProjectConfig = {
     // Hive audit package is dual-published; Jest needs the CJS entry (ESM pulls fets).
     '@graphql-hive/federation-gateway-audit':
       '<rootDir>/node_modules/@graphql-hive/federation-gateway-audit/dist/index.cjs',
+    // The ESM entry goes through Babel (see ESM_PACKAGES); the `.cjs` one does not.
+    '^@graphql-hive/router-runtime$':
+      '<rootDir>/node_modules/@graphql-hive/router-runtime/dist/index.js',
 
     '^graphql$': '<rootDir>/node_modules/graphql/index.js',
     '^lru-cache$': '<rootDir>/node_modules/lru-cache/dist/commonjs/index.js',

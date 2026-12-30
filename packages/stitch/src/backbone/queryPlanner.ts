@@ -15,6 +15,7 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { compileVariableCoercers } from './plan/variableCoercers.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
+import { shareFragmentsLike } from './referencedFragments.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';
@@ -65,24 +66,6 @@ export function buildQueryPlan(
   let planningOperation = preparedPublish.planningOperation;
   let planningFragments = preparedPublish.planningFragments;
 
-  // A client alias can take the name of a key Mesh needs on the same object.
-  // Such fields get an internal response name in everything the plan executes.
-  let executeOperation = operation;
-  let executeFragments = fragments;
-  const clashes = findClientKeyClashes(schema, stitchingInfo, operation, fragments);
-  if (clashes != null) {
-    ({ operation: executeOperation, fragments: executeFragments } = isolateClientKeys(
-      clashes,
-      operation,
-      fragments,
-    ));
-    ({ operation: planningOperation, fragments: planningFragments } =
-      preparedPublish.planningOperation === operation &&
-      preparedPublish.planningFragments === fragments
-        ? { operation: executeOperation, fragments: executeFragments }
-        : isolateClientKeys(clashes, planningOperation, planningFragments));
-  }
-
   // Subscription `@resolveTo(pubsubTopic:)` is planned as Subscription;
   // other subscription roots still fall back to schema execute in the executor.
 
@@ -93,7 +76,26 @@ export function buildQueryPlan(
   // Diagnostic bag stays outside try so catch can still return it.
   const incompleteReasons = new Set<string>();
   let planCtx: PlanCtx | undefined;
+  // A client alias can take the name of a key Stitching needs on the same object.
+  // Such fields get an internal response name in everything the plan executes.
+  let executeOperation = operation;
+  let executeFragments = fragments;
+  let clashes: ReturnType<typeof findClientKeyClashes>;
   try {
+    clashes = findClientKeyClashes(schema, stitchingInfo, operation, fragments);
+    if (clashes != null) {
+      ({ operation: executeOperation, fragments: executeFragments } = isolateClientKeys(
+        clashes,
+        operation,
+        fragments,
+      ));
+      ({ operation: planningOperation, fragments: planningFragments } =
+        preparedPublish.planningOperation === operation &&
+        preparedPublish.planningFragments === fragments
+          ? { operation: executeOperation, fragments: executeFragments }
+          : isolateClientKeys(clashes, planningOperation, planningFragments));
+    }
+    shareFragmentsLike(planningFragments, executeFragments);
     // Single PlanCtx fill for this plan build. Labels-only bag (not full request
     // context) for override handlers; empty Set = all labels off. planVars forces
     // @skip/@include present so every selection stays in the plan.
@@ -126,8 +128,13 @@ export function buildQueryPlan(
     // Node Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
     plan.operation = executeOperation;
-    plan.fragments = executeFragments;
     plan.clientResponseKeys = clashes?.clientResponseKeys;
+    // Planning may add filtered fragment definitions. Execute and projection
+    // must still find a spread that points at one of those definitions.
+    plan.fragments =
+      planCtx.fragments === executeFragments
+        ? executeFragments
+        : { ...executeFragments, ...planCtx.fragments };
     // Client operation is the source of truth for the dual-bag fast path.
     plan.hasClientVariables = hasClientVariables;
     if (!hasClientVariables) {

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parse, type GraphQLSchema } from 'graphql';
+import { buildSchema, parse, type GraphQLSchema } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
+import { createUnifiedGraphHandler } from '@graphql-hive/router-runtime';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import type { Executor } from '@graphql-tools/utils';
 import { getStitchedSchemaFromSupergraphSdl } from '../../../src/supergraph';
@@ -15,6 +16,7 @@ import {
   type PlanTrace,
   type TracedFetch,
 } from '../planning-large/mockServer';
+import { ROUTER_QP_ENTITY_REUSE } from '../routerQpOptions';
 
 const users = [
   { id: '1', name: 'Ada Lovelace', username: '@ada', birthday: '1815-12-10' },
@@ -51,6 +53,8 @@ function accountsSchema(): GraphQLSchema {
 export type SmallPlanningSchema = {
   supergraphSdl: string;
   schema: GraphQLSchema;
+  /** Same supergraph and subgraphs, planned and executed by Hive Router QP. */
+  routerExecutor: Executor;
   startTrace: (delayMs?: number) => void;
   stopTrace: () => TracedFetch[];
 };
@@ -94,9 +98,26 @@ export async function createSmallPlanningSchema(): Promise<SmallPlanningSchema> 
       }
     },
   });
+  const { executor: routerExecutor } = await createUnifiedGraphHandler({
+    entityReuse: ROUTER_QP_ENTITY_REUSE,
+  })({
+    unifiedGraph: buildSchema(supergraphSdl, { assumeValid: true, assumeValidSDL: true }),
+    getUnifiedGraphSDL: () => supergraphSdl,
+    onSubgraphExecute(subgraphName, request) {
+      const executor = executors.get(subgraphName.toLowerCase());
+      if (!executor) {
+        throw new Error(`Unknown subgraph ${subgraphName}`);
+      }
+      return executor(request);
+    },
+  });
+  if (!routerExecutor) {
+    throw new Error('Hive Router QP did not return an executor');
+  }
   return {
     supergraphSdl,
     schema,
+    routerExecutor,
     startTrace(nextDelayMs = 50) {
       delayMs = nextDelayMs;
       recorded = [];

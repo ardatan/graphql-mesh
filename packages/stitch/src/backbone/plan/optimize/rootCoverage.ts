@@ -28,7 +28,7 @@ export type RootProducer = {
 };
 
 /** A selection set and every directive an object must satisfy to have it. */
-type GatedSelection = { selectionSet: SelectionSetNode; gates: readonly string[] };
+export type GatedSelection = { selectionSet: SelectionSetNode; gates: readonly string[] };
 type GatedField = { field: FieldNode; gates: readonly string[] };
 
 const NO_GATES: readonly string[] = [];
@@ -45,47 +45,61 @@ function addGates(
   return directives?.length ? [...gates, ...directives.map(d => directivesGateKey([d]))] : gates;
 }
 
-function conditionMatches(
-  schema: GraphQLSchema,
-  condition: string | undefined,
-  type: GraphQLObjectType,
-): boolean {
-  if (condition == null || condition === type.name) {
-    return true;
-  }
-  const conditionType = schema.getType(condition);
-  return isAbstractType(conditionType) && schema.isSubType(conditionType, type);
-}
-
 /** Fields selected on `type`, or null when a fragment cannot be resolved here. */
-function fieldsOnType(
+export function fieldsOnType(
   schema: GraphQLSchema,
   selections: readonly GatedSelection[],
   type: GraphQLObjectType,
 ): GatedField[] | null {
   const fields: GatedField[] = [];
-  const visit = ({ selectionSet, gates }: GatedSelection): boolean =>
-    selectionSet.selections.every(sel => {
-      if (sel.kind === Kind.FIELD) {
-        fields.push({ field: sel, gates: addGates(gates, sel.directives) });
-        return true;
-      }
-      if (sel.kind === Kind.FRAGMENT_SPREAD) {
-        return false;
-      }
-      const condition = sel.typeCondition?.name.value;
-      if (condition != null && !schema.getType(condition)) {
-        return false;
-      }
-      return (
-        !conditionMatches(schema, condition, type) ||
-        visit({ selectionSet: sel.selectionSet, gates: addGates(gates, sel.directives) })
-      );
-    });
-  return selections.every(visit) ? fields : null;
+  for (const { selectionSet, gates } of selections) {
+    if (!addFieldsOnType(schema, selectionSet, gates, type, fields)) {
+      return null;
+    }
+  }
+  return fields;
 }
 
-function objectTypesOf(schema: GraphQLSchema, typeName: string): readonly GraphQLObjectType[] {
+function addFieldsOnType(
+  schema: GraphQLSchema,
+  selectionSet: SelectionSetNode,
+  gates: readonly string[],
+  type: GraphQLObjectType,
+  fields: GatedField[],
+): boolean {
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === Kind.FIELD) {
+      fields.push({ field: sel, gates: addGates(gates, sel.directives) });
+    } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      return false;
+    } else {
+      const condition = sel.typeCondition?.name.value;
+      if (condition != null) {
+        const conditionType = schema.getType(condition);
+        if (!conditionType) {
+          return false;
+        }
+        if (
+          condition !== type.name &&
+          (!isAbstractType(conditionType) || !schema.isSubType(conditionType, type))
+        ) {
+          continue;
+        }
+      }
+      if (
+        !addFieldsOnType(schema, sel.selectionSet, addGates(gates, sel.directives), type, fields)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function objectTypesOf(
+  schema: GraphQLSchema,
+  typeName: string,
+): readonly GraphQLObjectType[] {
   const type = schema.getType(typeName);
   if (isObjectType(type)) {
     return [type];
@@ -93,29 +107,60 @@ function objectTypesOf(schema: GraphQLSchema, typeName: string): readonly GraphQ
   return isAbstractType(type) ? schema.getPossibleTypes(type) : [];
 }
 
-function selectionsOf(fields: readonly GatedField[]): GatedSelection[] {
-  return fields.flatMap(({ field, gates }) =>
-    field.selectionSet ? [{ selectionSet: field.selectionSet, gates }] : [],
-  );
+export function selectionsOf(fields: readonly GatedField[]): GatedSelection[] {
+  const selections: GatedSelection[] = [];
+  for (const { field, gates } of fields) {
+    if (field.selectionSet) {
+      selections.push({ selectionSet: field.selectionSet, gates });
+    }
+  }
+  return selections;
 }
 
 /** `have` runs whenever `need` does, and carries every other directive it has. */
 function gatesCover(have: readonly string[], need: readonly string[]): boolean {
+  if (!have.length && !need.length) {
+    return true;
+  }
   return (
     have.every(gate => need.includes(gate)) &&
     need.every(gate => SKIP_INCLUDE_GATE.test(gate) || have.includes(gate))
   );
 }
 
+/** Whether two fields have the same {@link fieldNodeKey}. */
+export function sameField(a: FieldNode, b: FieldNode): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.name.value !== b.name.value || (a.alias?.value ?? '') !== (b.alias?.value ?? '')) {
+    return false;
+  }
+  return (!a.arguments?.length && !b.arguments?.length) || fieldNodeKey(a) === fieldNodeKey(b);
+}
+
+type CoverOptions = {
+  /** Finds fields that the subgraph schema lacks because `@provides` adds them. */
+  gatewaySchema?: GraphQLSchema;
+  /** Whether a leaf field that `have` lacks, on `type` at `path` below, comes from elsewhere. */
+  fetchedBelow?: (
+    path: readonly string[],
+    type: GraphQLObjectType,
+    leaf: GatedSelection,
+  ) => boolean;
+};
+
 /**
  * True when `have` returns every field `need` asks for on an object of `type`:
  * same response key, field, and arguments, whenever `need` is active.
  */
-function selectionCoversType(
+export function selectionCoversType(
   subschema: Subschema,
   have: readonly GatedSelection[],
   need: readonly GatedSelection[],
   type: GraphQLObjectType,
+  options: CoverOptions = {},
+  path: readonly string[] = [],
 ): boolean {
   const { schema } = subschema;
   const haveFields = fieldsOnType(schema, have, type);
@@ -124,29 +169,52 @@ function selectionCoversType(
     return false;
   }
   return needFields.every(({ field, gates }) => {
-    const key = fieldNodeKey(field);
-    const sources = haveFields.filter(
-      h => fieldNodeKey(h.field) === key && gatesCover(h.gates, gates),
-    );
-    if (!sources.length) {
-      return false;
+    let found = false;
+    for (const h of haveFields) {
+      if (sameField(h.field, field) && gatesCover(h.gates, gates)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return (
+        path.length > 0 &&
+        !field.selectionSet &&
+        !!options.fetchedBelow?.(path, type, {
+          selectionSet: { kind: Kind.SELECTION_SET, selections: [field] },
+          gates,
+        })
+      );
     }
     if (field.name.value === '__typename') {
       return true;
     }
     // These values depend on what the entity request sends with its keys.
     const mergeField = subschema.merge?.[type.name]?.fields?.[field.name.value];
-    const fieldDef = type.getFields()[field.name.value];
+    const ownField = type.getFields()[field.name.value];
+    const gatewayType = ownField ? undefined : options.gatewaySchema?.getType(type.name);
+    const fieldDef =
+      ownField ??
+      (isObjectType(gatewayType) ? gatewayType.getFields()[field.name.value] : undefined);
     if (!fieldDef || mergeField?.computed || mergeField?.contextArguments?.length) {
       return false;
     }
     if (!field.selectionSet) {
       return true;
     }
-    const haveNested = selectionsOf(sources);
+    const haveNested = selectionsOf(
+      haveFields.filter(h => sameField(h.field, field) && gatesCover(h.gates, gates)),
+    );
     const needNested = [{ selectionSet: field.selectionSet, gates }];
     return objectTypesOf(schema, getNamedType(fieldDef.type).name).every(nestedType =>
-      selectionCoversType(subschema, haveNested, needNested, nestedType),
+      selectionCoversType(
+        subschema,
+        haveNested,
+        needNested,
+        nestedType,
+        options,
+        options.fetchedBelow ? [...path, responseKeyOf(field)] : path,
+      ),
     );
   });
 }
@@ -233,7 +301,7 @@ export function rootFieldCoversFetch(
   return entityTypes.every(type => selectionCoversType(subschema, at.selections, needed, type));
 }
 
-function selectsKey(
+export function selectsKey(
   schema: GraphQLSchema,
   selections: readonly GatedSelection[],
   type: GraphQLObjectType,

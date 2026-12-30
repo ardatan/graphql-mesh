@@ -35,11 +35,31 @@ export interface StitchRunIfClause {
  */
 export type StitchRunIf = StitchRunIfClause[][];
 
+export interface StitchScopedDependencyRemaps {
+  path: readonly PathSegment[];
+  /** Concrete types required at a depth of {@link path}. Depth 1 is the root field value. */
+  guards: ReadonlyArray<{ depth: number; types: ReadonlySet<string> }>;
+  remaps: Record<string, string>;
+}
+
+/**
+ * One entity list of a BatchFetch that needs more than one. Each list is its
+ * own aliased merge field in the same request.
+ */
+export interface StitchEntityList {
+  /** Response alias of the merge field for this list. */
+  responseKey: string;
+  /** Variable that carries the entities of this list. */
+  variableName: string;
+  /** Members of `aliases` whose entities go into this list. */
+  aliasIndices: number[];
+}
+
 /**
  * One node inside a multi-type BatchFetch. The batched document uses a single
  * merge field (from MergedTypeConfig.fieldName) with inline fragments when
- * needed; `alias` is only a stable id for plan dumps / debugging (results are
- * sliced by key ranges).
+ * needed, or one per {@link StitchEntityList}; `alias` is only a stable id for
+ * plan dumps / debugging (results are sliced by key ranges).
  */
 export interface StitchBatchAlias {
   /** Stable id for this node (`_e0`, ...) - not a response field alias. */
@@ -48,7 +68,7 @@ export interface StitchBatchAlias {
   /** Subgraph-local selection (foreign fields stripped at plan time). */
   selectionSet: SelectionSetNode;
   flattenPaths: PathSegment[][];
-  /** Shared merge-arg variable name from argsFromKeys (e.g. `reps`). */
+  /** Merge-arg variable that carries this alias's entities (e.g. `reps`). */
   representationsVariable?: string;
   /**
    * Restore map when this alias's merge selection aliased conflicting fields.
@@ -68,6 +88,15 @@ export interface StitchBatchAlias {
   /** Leaf response keys compiled from {@link selectionSet}. */
   leafKeySelection?: StitchLeafKeyNode[];
   reuseSelection?: StitchReuseSelection;
+  /**
+   * One group per {@link flattenPaths} entry. Parents in different groups get separate copies of
+   * a shared entity result. An empty list copies it for every parent.
+   */
+  sharedResultGroups?: readonly number[];
+  /** Requirement names that merge callbacks read from an isolated alias. */
+  dependencyRemaps?: Record<string, string>;
+  /** Remaps that apply on one flatten path and for certain types along it. */
+  dependencyRemapsByScope?: readonly StitchScopedDependencyRemaps[];
   stitchKeyInjects?: StitchKeyInject[];
   /** Planner-marked private typename aliases compiled from {@link selectionSet}. */
   stitchTypenameInjects?: StitchTypenameInject[];
@@ -142,6 +171,8 @@ export interface StitchContextArgument {
  */
 export interface StitchLeafKeyNode {
   key?: string;
+  /** `@skip`/`@include` conditions of this selection. */
+  gate?: StitchRunIf;
   typeCondition?: string;
   children?: StitchLeafKeyNode[];
 }
@@ -254,6 +285,10 @@ export interface StitchReuseSelection {
   topKeys: string[];
   hasArguments: boolean;
   nodes: StitchReuseNode[];
+  /** True when reused nested objects must be copied, because other nodes write below them. */
+  copyNested?: boolean;
+  /** True when no response key of the selection is a property that objects inherit. */
+  plainKeys?: boolean;
 }
 
 export interface StitchKeyInject {
@@ -406,6 +441,15 @@ export type PlanDraftNode =
       /** Client selection the concrete node must cover before abstract suppression. */
       neededCoverage?: StitchCoverageNode[];
       reuseSelection?: StitchReuseSelection;
+      /**
+       * One group per {@link flattenPaths} entry. Parents in different groups get separate copies
+       * of a shared entity result. An empty list copies it for every parent.
+       */
+      sharedResultGroups?: readonly number[];
+      /** Requirement names that merge callbacks read from an isolated alias. */
+      dependencyRemaps?: Record<string, string>;
+      /** Remaps that apply on one flatten path and for certain types along it. */
+      dependencyRemapsByScope?: readonly StitchScopedDependencyRemaps[];
       stitchKeyInjects?: StitchKeyInject[];
       /** Planner-marked private typename aliases compiled from the node selection. */
       stitchTypenameInjects?: StitchTypenameInject[];
@@ -517,8 +561,13 @@ export type PlanDraftNode =
       subschema: Subschema;
       /** Multi-type / multi-selection nodes -> one subgraph HTTP call. */
       aliases: StitchBatchAlias[];
-      /** Prebuilt single merge-field document for one HTTP round-trip. */
+      /** Prebuilt merge document for one HTTP round-trip. */
       document?: DocumentNode;
+      /**
+       * Set when the members need separate entity lists, because their entities
+       * were loaded with different `@requires` inputs.
+       */
+      entityLists?: StitchEntityList[];
       /**
        * Client variable names used by {@link document} (not the merge arg).
        * Execute binds these from `variableValues` with `argsFromKeys`.
@@ -529,6 +578,8 @@ export type PlanDraftNode =
        * May differ from the GraphQL argument name on collision.
        */
       mergeVariableName?: string;
+      /** `document` skips the selection of each alias whose own `runIf` is off. */
+      documentHasRunIf?: boolean;
       /** Node-level gate (DNF); also checked before any alias work. */
       runIf?: StitchRunIf;
       reuseFrom?: string[];
