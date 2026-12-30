@@ -268,6 +268,43 @@ function rootFetchForPath(
   return undefined;
 }
 
+function rootFieldSelectionForPath(
+  producer: Extract<PlanDraftNode, { kind: 'Fetch' }>,
+  path: PathSegment[],
+): SelectionSetNode | undefined {
+  const rootName = path[0];
+  if (typeof rootName !== 'string') {
+    return undefined;
+  }
+  const fields = producer.rootFields?.length
+    ? producer.rootFields
+    : producer.rootField
+      ? [producer.rootField]
+      : [];
+  const match = fields.find(
+    field => field.name.value === rootName || field.alias?.value === rootName,
+  );
+  return match?.selectionSet;
+}
+
+function nodeCoversRequiresField(
+  node: PrefetchDepNode,
+  field: FieldNode,
+  fragments: Record<string, FragmentDefinitionNode>,
+  typeName: string,
+  schema: GraphQLSchema,
+): boolean {
+  if (node.kind === 'Fetch') {
+    return selectionCoversField(node.selectionSet, field, fragments, typeName, schema);
+  }
+  if (node.kind === 'BatchFetch') {
+    return node.aliases.some(alias =>
+      selectionCoversField(alias.selectionSet, field, fragments, typeName, schema),
+    );
+  }
+  return false;
+}
+
 /**
  * True when every prefetch root path already has the `@requires` inputs on the
  * root producer. Nested paths still wait on the full `dependsOn`.
@@ -293,8 +330,12 @@ function rootProducersSupplyRequires(
     if (!producer) {
       return false;
     }
+    const producerSelection = rootFieldSelectionForPath(producer, path);
+    if (!producerSelection) {
+      return false;
+    }
     for (const dep of requiredDeps) {
-      if (!selectionCoversField(producer.selectionSet, dep, fragments, entityTypeName, schema)) {
+      if (!selectionCoversField(producerSelection, dep, fragments, entityTypeName, schema)) {
         return false;
       }
     }
@@ -412,12 +453,25 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
         prefetchDeps.push(depId);
       }
     }
-    if (missingRequires.size) {
-      for (const name of missingRequires) {
+    if (requiredDeps.length && missingRequires.size) {
+      for (const dep of requiredDeps) {
+        if (dep.name.value === '__typename') {
+          continue;
+        }
         let supplied = false;
         for (const depId of prefetchDeps) {
           const src = byId.get(depId);
-          if (src && nodeSelectsAny(src, new Set([name]))) {
+          if (
+            src &&
+            node.entityTypeName &&
+            nodeCoversRequiresField(
+              src,
+              dep,
+              planCtx.fragments,
+              node.entityTypeName,
+              planCtx.schema,
+            )
+          ) {
             supplied = true;
             break;
           }
