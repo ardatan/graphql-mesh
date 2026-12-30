@@ -1,12 +1,31 @@
-import { createTenv, type Compose, type ServeRunner } from '@e2e/tenv';
+import { createTenv, type Compose, type ServeRunner, type Service } from '@e2e/tenv';
 import { ensureFhirSchema } from './ensure-fhir-schema';
 
-const { compose, serve } = createTenv(__dirname);
+const { compose, serve, service } = createTenv(__dirname);
 
-/** Live HAPI R4 base - compose reads `process.env.FHIR_BASE` from mesh.config. */
-const fhirEnv = {
-  FHIR_BASE: process.env.FHIR_BASE || 'https://hapi.fhir.org/baseR4',
-};
+const HAPI_FHIR_BASE = 'https://hapi.fhir.org/baseR4';
+/** Short probe so a hung HAPI 504 does not stall compose for a minute. */
+const HAPI_PROBE_TIMEOUT_MS = 5_000;
+
+/**
+ * True when the public HAPI R4 base answers with FHIR JSON.
+ * Timeouts, HTTP errors, HTML 504 pages, and non-FHIR bodies all count as down.
+ */
+async function hapiAnswersWithFhirJson(): Promise<boolean> {
+  try {
+    const res = await fetch(`${HAPI_FHIR_BASE}/metadata?_format=application/json`, {
+      signal: AbortSignal.timeout(HAPI_PROBE_TIMEOUT_MS),
+      headers: { accept: 'application/fhir+json, application/json' },
+    });
+    if (!res.ok) {
+      return false;
+    }
+    const body = (await res.json()) as { resourceType?: unknown };
+    return typeof body?.resourceType === 'string' && body.resourceType.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 const FHIR_R4_GENDERS = ['male', 'female', 'other', 'unknown'] as const;
 const FHIR_R4_OBSERVATION_STATUSES = [
@@ -45,11 +64,28 @@ function expectValidHumanNames(names: unknown) {
 
 jest.setTimeout(300_000);
 
+let fhirEnv: { FHIR_BASE: string };
+let fhirFixture: Service | undefined;
 let composition: Compose;
 
 beforeAll(async () => {
   await ensureFhirSchema();
-  composition = await compose({ output: 'graphql', env: fhirEnv });
+  const explicitBase = process.env.FHIR_BASE;
+  if (explicitBase) {
+    fhirEnv = { FHIR_BASE: explicitBase };
+  } else if (await hapiAnswersWithFhirJson()) {
+    fhirEnv = { FHIR_BASE: HAPI_FHIR_BASE };
+  } else {
+    fhirFixture = await service('fhir');
+    fhirEnv = {
+      FHIR_BASE: `http://${fhirFixture.hostname}:${fhirFixture.port}`,
+    };
+  }
+  composition = await compose({
+    output: 'graphql',
+    env: fhirEnv,
+    ...(fhirFixture ? { services: [fhirFixture] } : {}),
+  });
 }, 120_000);
 
 describe.each(['hive', 'apollo-router'] as ServeRunner[])('execute with %s', runner => {
