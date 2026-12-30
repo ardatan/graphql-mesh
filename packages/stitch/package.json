@@ -72,7 +72,7 @@
     "array-shuffle": "4.1.0",
     "dataloader": "^2.2.3",
     "graphql": "17.1.0",
-    "graphql-yoga": "^6.1.1",
+    "graphql-yoga": "^6.2.1",
     "rxjs": "^7.8.2"
   },
   "publishConfig": {
