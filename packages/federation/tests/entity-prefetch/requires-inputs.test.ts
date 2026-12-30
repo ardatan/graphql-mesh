@@ -81,6 +81,86 @@ function favoriteSchemas() {
   };
 }
 
+function sharedCodeSchemas() {
+  return {
+    library: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+          interface Media {
+            id: ID!
+          }
+          type Book implements Media @key(fields: "id") {
+            id: ID!
+            title: String
+            reviews: [Review]
+          }
+          type Movie implements Media @key(fields: "id") {
+            id: ID!
+            title: String
+            code: String
+          }
+          type Review {
+            id: ID!
+            book: Book
+          }
+          type Query {
+            favorite: Media
+          }
+        `),
+        resolvers: {
+          Query: { favorite: () => ({ __typename: 'Book', id: 'b1', title: 'Dune' }) },
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, title: 'Dune' }),
+            reviews: () => [{ id: 'r1', book: { id: 'b1' } }],
+          },
+          Movie: { code: () => 'M1' },
+          Media: { __resolveType: (obj: { __typename?: string }) => obj.__typename ?? 'Book' },
+        },
+      },
+    ]),
+    catalog: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@external"])
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            code: String
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, code: 'C1' }),
+          },
+        },
+      },
+    ]),
+    shelves: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@external", "@requires"]
+            )
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            code: String @external
+            shelf: String @requires(fields: "code")
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: (ref: unknown) => ref,
+            shelf: (book: { code?: string }) => `shelf of ${book.code}`,
+          },
+        },
+      },
+    ]),
+  };
+}
+
 function shipSchemas() {
   return {
     books: buildSubgraphSchema([
@@ -185,6 +265,46 @@ describe('@requires inputs for mixed-path entity prefetch', () => {
       },
     });
     expect(calls).toHaveLength(3);
+  });
+
+  it('does not treat a Movie field selection as supplying the same Book requires input', async () => {
+    const schemas = sharedCodeSchemas();
+    const inline = await executeCounted(
+      schemas,
+      `{ favorite { ... on Movie { code } ... on Book { shelf reviews { book { shelf } } } } }`,
+    );
+    expect(inline.result.errors).toBeUndefined();
+    expect(inline.result.data).toEqual({
+      favorite: {
+        shelf: 'shelf of C1',
+        reviews: [{ book: { shelf: 'shelf of C1' } }],
+      },
+    });
+    expect(inline.calls).toHaveLength(3);
+
+    const named = await executeCounted(
+      schemas,
+      `
+        query {
+          favorite {
+            ...MovieCode
+            ... on Book {
+              shelf
+              reviews { book { shelf } }
+            }
+          }
+        }
+        fragment MovieCode on Movie { code }
+      `,
+    );
+    expect(named.result.errors).toBeUndefined();
+    expect(named.result.data).toEqual({
+      favorite: {
+        shelf: 'shelf of C1',
+        reviews: [{ book: { shelf: 'shelf of C1' } }],
+      },
+    });
+    expect(named.calls).toHaveLength(3);
   });
 
   it('keeps shelf data and request counts when only the root book or only the nested book is selected', async () => {

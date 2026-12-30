@@ -1,4 +1,15 @@
-import { Kind, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import {
+  getNamedType,
+  isAbstractType,
+  isInterfaceType,
+  isObjectType,
+  isUnionType,
+  Kind,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLSchema,
+  type SelectionSetNode,
+} from 'graphql';
 import { collectExecutableNodes } from '../../planDependencies.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
@@ -57,10 +68,61 @@ function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): bool
   return false;
 }
 
+function fragmentAppliesToType(
+  typeConditionName: string | undefined,
+  typeName: string,
+  schema: GraphQLSchema,
+): boolean {
+  if (!typeConditionName || typeConditionName === typeName) {
+    return true;
+  }
+  const conditionType = schema.getType(typeConditionName);
+  const currentType = schema.getType(typeName);
+  if (!conditionType || !currentType) {
+    return false;
+  }
+  if (isAbstractType(conditionType) && isObjectType(currentType)) {
+    return schema.isSubType(conditionType, currentType);
+  }
+  return false;
+}
+
+function narrowedTypeName(typeConditionName: string | undefined, typeName: string): string {
+  return typeConditionName ?? typeName;
+}
+
+function fieldReturnTypeName(
+  schema: GraphQLSchema,
+  typeName: string,
+  fieldName: string,
+): string | undefined {
+  const type = schema.getType(typeName);
+  if (!type) {
+    return undefined;
+  }
+  if (isObjectType(type) || isInterfaceType(type)) {
+    const field = type.getFields()[fieldName];
+    if (field) {
+      return getNamedType(field.type).name;
+    }
+  }
+  if (isAbstractType(type) && (isInterfaceType(type) || isUnionType(type))) {
+    for (const possible of schema.getPossibleTypes(type)) {
+      const field = possible.getFields()[fieldName];
+      if (field) {
+        return getNamedType(field.type).name;
+      }
+    }
+  }
+  return undefined;
+}
+
 function selectionCoversSelection(
   have: SelectionSetNode | undefined,
   need: SelectionSetNode,
   fragments: Record<string, FragmentDefinitionNode>,
+  typeName: string,
+  schema: GraphQLSchema,
 ): boolean {
   if (!have) {
     return false;
@@ -70,16 +132,43 @@ function selectionCoversSelection(
       if (sel.name.value === '__typename') {
         continue;
       }
-      if (!selectionCoversField(have, sel, fragments)) {
+      if (!selectionCoversField(have, sel, fragments, typeName, schema)) {
         return false;
       }
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (!selectionCoversSelection(have, sel.selectionSet, fragments)) {
+      const conditionName = sel.typeCondition?.name.value;
+      if (!fragmentAppliesToType(conditionName, typeName, schema)) {
+        continue;
+      }
+      if (
+        !selectionCoversSelection(
+          have,
+          sel.selectionSet,
+          fragments,
+          narrowedTypeName(conditionName, typeName),
+          schema,
+        )
+      ) {
         return false;
       }
     } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
       const fragment = fragments[sel.name.value];
-      if (!fragment || !selectionCoversSelection(have, fragment.selectionSet, fragments)) {
+      if (!fragment) {
+        return false;
+      }
+      const conditionName = fragment.typeCondition.name.value;
+      if (!fragmentAppliesToType(conditionName, typeName, schema)) {
+        continue;
+      }
+      if (
+        !selectionCoversSelection(
+          have,
+          fragment.selectionSet,
+          fragments,
+          narrowedTypeName(conditionName, typeName),
+          schema,
+        )
+      ) {
         return false;
       }
     }
@@ -91,29 +180,65 @@ function selectionCoversField(
   selectionSet: SelectionSetNode,
   field: FieldNode,
   fragments: Record<string, FragmentDefinitionNode>,
+  typeName: string,
+  schema: GraphQLSchema,
 ): boolean {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD && sel.name.value === field.name.value) {
       if (!field.selectionSet) {
         return true;
       }
+      const nestedTypeName = fieldReturnTypeName(schema, typeName, field.name.value) ?? typeName;
       if (
         sel.selectionSet &&
-        selectionCoversSelection(sel.selectionSet, field.selectionSet, fragments)
+        selectionCoversSelection(
+          sel.selectionSet,
+          field.selectionSet,
+          fragments,
+          nestedTypeName,
+          schema,
+        )
       ) {
         return true;
       }
       continue;
     }
     if (sel.kind === Kind.INLINE_FRAGMENT) {
-      if (selectionCoversField(sel.selectionSet, field, fragments)) {
+      const conditionName = sel.typeCondition?.name.value;
+      if (!fragmentAppliesToType(conditionName, typeName, schema)) {
+        continue;
+      }
+      if (
+        selectionCoversField(
+          sel.selectionSet,
+          field,
+          fragments,
+          narrowedTypeName(conditionName, typeName),
+          schema,
+        )
+      ) {
         return true;
       }
       continue;
     }
     if (sel.kind === Kind.FRAGMENT_SPREAD) {
       const fragment = fragments[sel.name.value];
-      if (fragment && selectionCoversField(fragment.selectionSet, field, fragments)) {
+      if (!fragment) {
+        continue;
+      }
+      const conditionName = fragment.typeCondition.name.value;
+      if (!fragmentAppliesToType(conditionName, typeName, schema)) {
+        continue;
+      }
+      if (
+        selectionCoversField(
+          fragment.selectionSet,
+          field,
+          fragments,
+          narrowedTypeName(conditionName, typeName),
+          schema,
+        )
+      ) {
         return true;
       }
     }
@@ -153,12 +278,14 @@ function rootProducersSupplyRequires(
   requiredDeps: FieldNode[],
   byId: Map<string, PrefetchDepNode>,
   fragments: Record<string, FragmentDefinitionNode>,
+  schema: GraphQLSchema,
 ): boolean {
   if (!requiredDeps.length) {
     return true;
   }
   const dependsOn = node.dependsOn;
-  if (dependsOn == null) {
+  const entityTypeName = node.entityTypeName;
+  if (dependsOn == null || !entityTypeName) {
     return false;
   }
   for (const path of rootPaths) {
@@ -167,7 +294,7 @@ function rootProducersSupplyRequires(
       return false;
     }
     for (const dep of requiredDeps) {
-      if (!selectionCoversField(producer.selectionSet, dep, fragments)) {
+      if (!selectionCoversField(producer.selectionSet, dep, fragments, entityTypeName, schema)) {
         return false;
       }
     }
@@ -245,7 +372,14 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
     const missingRequires = new Set<string>();
     if (
       requiredDeps.length &&
-      !rootProducersSupplyRequires(node, rootPaths, requiredDeps, byId, planCtx.fragments)
+      !rootProducersSupplyRequires(
+        node,
+        rootPaths,
+        requiredDeps,
+        byId,
+        planCtx.fragments,
+        planCtx.schema,
+      )
     ) {
       for (const dep of requiredDeps) {
         if (dep.name.value !== '__typename') {
