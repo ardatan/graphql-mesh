@@ -11,6 +11,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { getDefinedRootType } from '@graphql-tools/utils';
+import type { ClientResponseKeys } from '../../clientResponseKeys.js';
 import type { StitchRunIf } from '../../types.js';
 import { buildChildPlans } from './buildChildren.js';
 import type { ProjectionBuildCtx } from './buildCtx.js';
@@ -192,7 +193,7 @@ function buildFieldSel(
   gate: StitchRunIf | 'omit' | undefined,
 ): ProjectionSel {
   const fieldName = fieldNode.name.value;
-  const responseKey = fieldNode.alias?.value ?? fieldName;
+  const sourceKey = fieldNode.alias?.value ?? fieldName;
   const field = fieldName === '__typename' ? null : objectType.getFields()[fieldName];
   const meta =
     fieldName === '__typename'
@@ -209,7 +210,8 @@ function buildFieldSel(
   const sel: Extract<ProjectionSel, { kind: 'field' }> = {
     kind: 'field',
     gate: asSelGate(gate),
-    responseKey,
+    responseKey: ctx.clientResponseKeys?.get(sourceKey) ?? sourceKey,
+    sourceKey,
     fieldName,
     fieldNode,
     meta,
@@ -229,11 +231,13 @@ export function buildRootProjectionPlan(
   // OperationTypeNode enum (not string) — required for graphql@16 types.
   operation: { operation: OperationTypeNode; selectionSet: SelectionSetNode },
   fragments: Record<string, FragmentDefinitionNode>,
+  clientResponseKeys?: ClientResponseKeys,
 ): ProjectionObjectPlan {
   const rootType = getDefinedRootType(schema, operation.operation);
   const ctx: ProjectionBuildCtx = {
     schema,
     fragments,
+    clientResponseKeys,
     objectPlanCache: new Map(),
     building: new Set(),
     fragmentBodyCache: new Map(),

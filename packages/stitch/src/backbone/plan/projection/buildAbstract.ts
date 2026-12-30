@@ -81,7 +81,7 @@ function buildAbstractField(
   gate: StitchRunIf | 'omit' | undefined,
 ): ProjectionSel {
   const fieldName = selection.name.value;
-  const responseKey = selection.alias?.value ?? fieldName;
+  const sourceKey = selection.alias?.value ?? fieldName;
   const field = fieldName === '__typename' ? null : abstractFields[fieldName];
   const meta =
     fieldName === '__typename'
@@ -100,7 +100,8 @@ function buildAbstractField(
   const sel: Extract<ProjectionSel, { kind: 'field' }> = {
     kind: 'field',
     gate: asSelGate(gate),
-    responseKey,
+    responseKey: ctx.clientResponseKeys?.get(sourceKey) ?? sourceKey,
+    sourceKey,
     fieldName,
     fieldNode: selection,
     meta,

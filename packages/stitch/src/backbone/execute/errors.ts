@@ -3,6 +3,7 @@ import type { FieldNode, SelectionSetNode } from 'graphql';
 import { OBJECT_SUBSCHEMA_SYMBOL as OBJECT_SUBSCHEMA_SYMBOL_IMPORT } from '@graphql-tools/delegate';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType, relocatedError } from '@graphql-tools/utils';
+import { toClientPath } from '../clientResponseKeys.js';
 import { stitchKeyFieldNameFromAlias } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, PathSegment, StitchLeafKeyNode } from '../types.js';
 import { leafKeysFromSelection } from './leafKeys.js';
@@ -609,9 +610,9 @@ export function emitSatisfiabilityIfUnresolvable(
     ctx.errors.push(
       new GraphQLError(
         buildSatisfiabilityErrorMessage({
-          path,
+          path: toClientPath(path, ctx.clientResponseKeys),
           parentTypeName: entityTypeName,
-          fieldName: leaf,
+          fieldName: ctx.clientResponseKeys?.get(leaf) ?? leaf,
           sourceSubschema,
           targetSubschema: nodeSubschema,
           keyFields,

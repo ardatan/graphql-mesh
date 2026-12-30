@@ -109,7 +109,9 @@ function fragmentAppliesToValue(
   }
   const runtimeName = readRuntimeTypename(obj);
   if (typeof runtimeName !== 'string') {
-    return false;
+    // Nothing asked for the type of this object. The private keys below it are
+    // only there if the subgraph returned them, so reading them is safe.
+    return true;
   }
   if (runtimeName === typeCondition) {
     return true;

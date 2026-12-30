@@ -7,6 +7,7 @@ import type {
   GraphQLOutputType,
   GraphQLSchema,
 } from 'graphql';
+import type { ClientResponseKeys } from '../../clientResponseKeys.js';
 import type { StitchRunIf } from '../../types.js';
 
 /** Named-type classification stamped at plan time (avoids execute `isXType`). */
@@ -51,7 +52,10 @@ export type ProjectionSel =
       kind: 'field';
       /** Path `@skip`/`@include` as runIf; missing means always. */
       gate?: StitchRunIf;
+      /** Name the client gets. */
       responseKey: string;
+      /** Name the value is stored under during execute. */
+      sourceKey: string;
       fieldName: string;
       fieldNode: FieldNode;
       meta: ProjectionFieldTypeMeta;
@@ -97,6 +101,7 @@ export type ProjectionObjectPlan = {
 /** One response key after CollectFields merge (stable or runtime-collected). */
 export type ProjectionCollectedField = {
   responseKey: string;
+  sourceKey: string;
   fieldName: string;
   fieldNodes: FieldNode[];
   meta: ProjectionFieldTypeMeta;
@@ -108,4 +113,5 @@ export type ProjectionCollectedField = {
 export type ProjectionPlan = {
   schema: GraphQLSchema;
   root: ProjectionObjectPlan;
+  clientResponseKeys?: ClientResponseKeys;
 };

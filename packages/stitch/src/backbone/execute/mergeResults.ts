@@ -18,6 +18,7 @@ import {
   mergeDeep as mergeDeepImport,
 } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
+import { withClientErrorPaths } from '../clientResponseKeys.js';
 import { projectDataToOperation } from '../project/projectData.js';
 import { STITCH_KEY_VALUES } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
@@ -339,7 +340,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
       return key == null || data[key as string] == null;
     });
     if (clientErrors.length) {
-      result.errors = clientErrors as any;
+      result.errors = withClientErrorPaths(clientErrors, ctx.clientResponseKeys) as any;
     }
   }
   // Client projection runs here with the same variable bag execute used.

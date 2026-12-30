@@ -220,7 +220,9 @@ export function projectDataToOperation(
     // nested nullability; only the direct executor owns final wire errors.
     enforceNonNullMisses: !preserveLocalRootLeaves,
     wireMode,
-    inPlaceWire: wireMode && inPlaceWireProjection,
+    // An object can be visited twice when one entity is in the result twice. The
+    // second visit would not find the internal names the first one replaced.
+    inPlaceWire: wireMode && inPlaceWireProjection && projection.clientResponseKeys == null,
   };
 
   let outcome = projectOnce(walkCtx, data, preserveLocalRootLeaves, false);

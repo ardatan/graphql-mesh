@@ -1,5 +1,6 @@
-import { graphql, parse, subscribe, type ExecutionResult } from 'graphql';
+import { graphql, GraphQLError, parse, subscribe, type ExecutionResult } from 'graphql';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { getBackboneExecutorBySchema } from '../src/backbone/index.js';
 import { stitchSchemas } from '../src/stitchSchemas.js';
 
 const people: Record<string, any> = {
@@ -433,5 +434,28 @@ describe('local fields returning merged types', () => {
       data: { personById: { id: '1', name: 'Remote' } },
     });
     expect(personById).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns an execution error for a subscription when the schema has no subscription root', async () => {
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: makeExecutableSchema({
+            typeDefs: /* GraphQL */ `
+              type Query {
+                ping: String
+              }
+            `,
+            resolvers: { Query: { ping: () => 'pong' } },
+          }),
+        },
+      ],
+    });
+    const result = (await getBackboneExecutorBySchema(schema)({
+      document: parse('subscription { ping }'),
+      context: {},
+    })) as ExecutionResult;
+    expect(result.data ?? null).toBeNull();
+    expect(result.errors?.length).toBeGreaterThan(0);
   });
 });

@@ -9,6 +9,7 @@ import {
 import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { toClientPath } from '../../../clientResponseKeys.js';
 import {
   applyResolveToJsonSelection,
   resolveToJsonSourceArgsUsesBatch,
@@ -135,7 +136,9 @@ export function runResolveToBatchGroup({
 
   const firstParentIdx = parentIndices[0]!;
   const firstPrimaryPath = parentsWithPaths[firstParentIdx]!.gatewayPaths[0] ?? [];
-  const infoPath = responsePathFromSegments([...firstPrimaryPath, responseKey]);
+  const infoPath = responsePathFromSegments(
+    toClientPath([...firstPrimaryPath, responseKey], ctx.clientResponseKeys),
+  );
   const info = {
     schema: ctx.schema,
     parentType: getDefinedRootType(ctx.schema, ctx.operation.operation),

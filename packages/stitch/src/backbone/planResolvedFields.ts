@@ -24,16 +24,24 @@ export function isPlanResolvedField(parent: object, responseKey: string): boolea
   return keys?.has(responseKey) === true;
 }
 
-/** Copy plan-resolved key stamps across projection (only keys present on `to`). */
-export function copyPlanResolvedFields(from: object, to: object): void {
+/**
+ * Copy plan-resolved key stamps across projection (only keys present on `to`).
+ * `clientResponseKeys` maps an internal name on `from` to the name `to` uses.
+ */
+export function copyPlanResolvedFields(
+  from: object,
+  to: object,
+  clientResponseKeys?: ReadonlyMap<string, string>,
+): void {
   if (!(PLAN_RESOLVED_KEYS in from)) {
     return;
   }
   const src = (from as any)[PLAN_RESOLVED_KEYS] as Set<string>;
   const next = new Set<string>();
   for (const k of src) {
-    if (Object.prototype.hasOwnProperty.call(to, k)) {
-      next.add(k);
+    const key = clientResponseKeys?.get(k) ?? k;
+    if (Object.prototype.hasOwnProperty.call(to, key)) {
+      next.add(key);
     }
   }
   if (!next.size) {

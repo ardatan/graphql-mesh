@@ -10,6 +10,7 @@ import type {
   SelectionSetNode,
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
+import type { ClientResponseKeys } from './clientResponseKeys.js';
 import type { EntityReuseStore } from './execute/entityReuse.js';
 import type { MergeFieldAliasRestore } from './mergeEntry.js';
 import type { ProjectionPlan } from './plan/projection/types.js';
@@ -870,6 +871,11 @@ export interface QueryPlan {
    */
   projection?: ProjectionPlan;
   /**
+   * Set when the plan stores client fields under internal response names.
+   * {@link operation} and {@link fragments} then use the internal names too.
+   */
+  clientResponseKeys?: ClientResponseKeys;
+  /**
    * True when wire projection may mutate execute objects in place.
    * Stamped with the plan so execute does not walk the plan root again.
    */
@@ -986,6 +992,8 @@ export interface BackboneExecutionContext {
    * activeConcreteNode reads this list instead of a plan tree.
    */
   concreteNodes?: readonly QueryPlanNode[];
+  /** From {@link QueryPlan.clientResponseKeys}. */
+  clientResponseKeys?: ClientResponseKeys;
   /** Plan-time mutation root fields for publish suppression. */
   publishRootFields?: StitchPublishRootField[];
   finalizeRootFields?: StitchFinalizeRootField[];
