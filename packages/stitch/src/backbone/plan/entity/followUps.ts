@@ -30,13 +30,14 @@ import {
   restampAlternativeSkipInclude,
   withParentSkipInclude,
 } from '../selection/fieldGates/occurrences.js';
+import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { runIfForRestampedForeignFetch } from '../selection/gatedWrapMerge.js';
 import { mergeFieldNodesByResponseKey } from '../selection/mergeFieldNodes.js';
 import { restampSkipIncludeFromOriginals } from '../selection/mergeKeyInject.js';
-import { flattenToFieldNodes } from '../selection/runIfGates.js';
+import { flattenToFieldNodes, unwrapUntypedFragments } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf } from '../selection/setBasics.js';
 import { stripSkipIncludeDeep } from '../selection/skipIncludeDeep.js';
-import { unplannedSelections } from '../selection/unplannedSelections.js';
+import { completeSelections, uncoveredSelections } from '../selection/uncoveredSelections.js';
 
 export function planMergedTypeFollowUps(
   typeName: string,
@@ -208,14 +209,46 @@ export function planMergedTypeFollowUps(
   const plannedNested = new Map<string, SelectionNode[]>();
   const nestedKey = (nodeType: string, path: Array<string | number>): string =>
     `${nodeType}::${path.join('\0')}`;
-  const unplannedNested = <T extends SelectionNode>(key: string, selections: readonly T[]): T[] => {
+  const unplannedNested = <T extends SelectionNode>(
+    nodeType: string,
+    key: string,
+    selections: readonly T[],
+  ): T[] => {
     const planned = plannedNested.get(key);
     return planned
-      ? (unplannedSelections(selections, planned, fragments) as T[])
+      ? (uncoveredSelections(selections, planned, nodeType, planCtx) as T[])
       : selections.filter(sel => sel.kind !== Kind.FIELD || sel.name.value !== '__typename');
   };
   const markNested = (key: string, selections: readonly SelectionNode[]): void => {
     plannedNested.set(key, [...(plannedNested.get(key) ?? []), ...selections]);
+  };
+  // A delegation map only keeps the part of a nested field that the source lacks,
+  // and can leave out what another subgraph resolves: `reviews { item { title } }`
+  // for `reviews { item { title ... on Book { stock } } }`. Complete `item` here, or
+  // its selection would be split over two rounds of fetches. Siblings of `item`
+  // stay with the client-field pass, which waits for fewer fetches.
+  const clientFieldsByKey = new Map<string, FieldNode[]>();
+  for (const fieldNode of fieldNodes) {
+    const key = fieldNodeKey(fieldNode);
+    clientFieldsByKey.set(key, [...(clientFieldsByKey.get(key) ?? []), fieldNode]);
+  }
+  const withClientSelections = (fieldNode: FieldNode): FieldNode => {
+    const field = (schema.getType(typeName) as GraphQLObjectType).getFields()[fieldNode.name.value];
+    if (!fieldNode.selectionSet || !field) {
+      return fieldNode;
+    }
+    const { selections } = fieldNode.selectionSet;
+    const completed = completeSelections(
+      selections,
+      (clientFieldsByKey.get(fieldNodeKey(fieldNode)) ?? []).flatMap(
+        f => f.selectionSet?.selections ?? [],
+      ),
+      getNamedType(field.type).name,
+      planCtx,
+    );
+    return completed === selections
+      ? fieldNode
+      : { ...fieldNode, selectionSet: selectionSetOf(completed) };
   };
   // Leaf fields a producer node already returns under a nested merged path
   // (same-subgraph `parent { name slug }`, or `@provides` externals such as
@@ -274,7 +307,8 @@ export function planMergedTypeFollowUps(
       return;
     }
     const uniqueOwner = mergedTypeInfo.uniqueFields;
-    for (const fieldNode of fields) {
+    for (const producedField of fields) {
+      const fieldNode = producedBy ? withClientSelections(producedField) : producedField;
       if (fieldNode.name.value === '__typename') {
         continue;
       }
@@ -342,20 +376,21 @@ export function planMergedTypeFollowUps(
           const absKey = nestedKey(namedReturn.name, childPath);
           const interfaceFields: FieldNode[] = [];
           const concreteFragments: SelectionNode[] = [];
-          const toPlan = unplannedNested(absKey, fieldNode.selectionSet.selections);
+          const toPlan = unplannedNested(
+            namedReturn.name,
+            absKey,
+            fieldNode.selectionSet.selections,
+          );
           if (plannedNested.has(absKey) && !toPlan.length) {
             continue;
           }
-          for (const sel of toPlan) {
+          for (const sel of unwrapUntypedFragments(toPlan, fragments)) {
             if (sel.kind === Kind.FIELD) {
               if (sel.name.value !== '__typename') {
                 interfaceFields.push(sel);
               }
             } else if (sel.kind === Kind.INLINE_FRAGMENT) {
               const cond = sel.typeCondition?.name.value;
-              if (!cond) {
-                continue;
-              }
               const nested = flattenToFieldNodes(sel.selectionSet.selections, fragments).filter(
                 fn => fn.name.value !== '__typename',
               );
@@ -432,7 +467,7 @@ export function planMergedTypeFollowUps(
             fragments,
             schema,
           );
-          const toPlan = unplannedNested(key, forConcrete);
+          const toPlan = unplannedNested(concrete.name, key, forConcrete);
           if (!toPlan.length) {
             continue;
           }
@@ -483,7 +518,7 @@ export function planMergedTypeFollowUps(
         continue;
       }
       const key = nestedKey(childTypeName, childPath);
-      const nestedToPlan = unplannedNested(key, nestedFieldNodes);
+      const nestedToPlan = unplannedNested(childTypeName, key, nestedFieldNodes);
       if (!nestedToPlan.length) {
         continue;
       }
@@ -500,7 +535,8 @@ export function planMergedTypeFollowUps(
           producer,
           fieldNode.name.value,
           childTypeName,
-          nestedToPlan,
+          // Only what this producer was asked for, not the client's additions.
+          flattenToFieldNodes(producedField.selectionSet!.selections, fragments),
         );
         if (served.size) {
           const prev = servedByProducer.get(key);

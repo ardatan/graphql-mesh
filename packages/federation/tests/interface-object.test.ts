@@ -1,10 +1,14 @@
-import { GraphQLSchema, parse, print } from 'graphql';
+import { parse, print, type GraphQLSchema } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import type { ExecutionRequest } from '@graphql-tools/utils';
 import { getStitchedSchemaFromLocalSchemas } from './getStitchedSchemaFromLocalSchemas';
 
-async function execute(localSchemas: Record<string, GraphQLSchema>, query: string) {
+async function execute(
+  localSchemas: Record<string, GraphQLSchema>,
+  query: string,
+  variableValues?: Record<string, unknown>,
+) {
   const subgraphCalls: { subgraph: string; query: string; variables?: any }[] = [];
   const schema = await getStitchedSchemaFromLocalSchemas({
     localSchemas,
@@ -20,6 +24,7 @@ async function execute(localSchemas: Record<string, GraphQLSchema>, query: strin
   const result = await normalizedExecutor({
     schema,
     document: parse(query),
+    variableValues,
   });
   return { result, subgraphCalls };
 }
@@ -384,6 +389,88 @@ describe('@interfaceObject', () => {
           },
         },
       });
+    }
+  });
+
+  it.each([
+    'name ... @include(if: $on) { extra }',
+    'name ... @include(if: $on) { ... on Leaf { extra } }',
+    'name ... @include(if: $on) { ...LeafFields }',
+    'name ... { ... @include(if: $on) { extra } }',
+  ])('resolves fields from inline fragments without a type condition: %s', async selection => {
+    const owners = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.6"
+              import: ["@key", "@interfaceObject"]
+            )
+
+          type Node @key(fields: "id", resolvable: false) @interfaceObject {
+            id: ID!
+          }
+
+          type Owner @key(fields: "id") {
+            id: ID!
+            node: Node
+          }
+
+          type Query {
+            ownersPing: String
+          }
+        `),
+        resolvers: { Owner: { node: () => ({ id: 'leaf1' }) } },
+      },
+    ]);
+    const nodes = buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema @link(url: "https://specs.apollo.dev/federation/v2.6", import: ["@key"])
+
+          interface Node @key(fields: "id") {
+            id: ID!
+            name: String
+            extra: String
+          }
+
+          type Leaf implements Node @key(fields: "id") {
+            id: ID!
+            name: String
+            extra: String
+          }
+
+          type Owner @key(fields: "id") {
+            id: ID!
+          }
+
+          type Query {
+            owner: Owner
+          }
+        `),
+        resolvers: {
+          Query: { owner: () => ({ id: 'owner1' }) },
+          Node: {
+            __resolveReference: ({ id }: { id: string }) => ({
+              __typename: 'Leaf',
+              id,
+              name: `name-${id}`,
+              extra: `extra-${id}`,
+            }),
+          },
+        },
+      },
+    ]);
+    const query = /* GraphQL */ `
+      query ($on: Boolean!) { owner { node { ${selection} } } }
+      ${selection.includes('...LeafFields') ? 'fragment LeafFields on Leaf { extra }' : ''}
+    `;
+    for (const on of [true, false]) {
+      const { result, subgraphCalls } = await execute({ owners, nodes }, query, { on });
+      expect(result).toEqual({
+        data: { owner: { node: { name: 'name-leaf1', ...(on && { extra: 'extra-leaf1' }) } } },
+      });
+      expect(subgraphCalls).toHaveLength(3);
     }
   });
 });

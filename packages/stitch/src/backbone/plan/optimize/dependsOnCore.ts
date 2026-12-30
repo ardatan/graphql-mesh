@@ -35,6 +35,7 @@ import {
   pathIsPrefix,
   pathsEqual,
   pathsHaveNesting,
+  uniqueFlattenPaths,
 } from './paths.js';
 import {
   collectSelectedFieldNames,
@@ -121,11 +122,7 @@ export function tryUnionEntityFetches(
   if (!typeKey || fetches.some(f => entityTypeKey(f) !== typeKey)) {
     return null;
   }
-  const pathMap = new Map<string, PathSegment[]>();
-  for (const p of fetches.flatMap(fetchFlattenPaths)) {
-    pathMap.set(p.join('\0'), p);
-  }
-  const paths = [...pathMap.values()];
+  const paths = uniqueFlattenPaths(fetches);
   if (!paths.length || (!nestedPaths && pathsHaveNesting(paths))) {
     return null;
   }
