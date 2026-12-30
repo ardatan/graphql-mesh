@@ -714,7 +714,7 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
         incremental?: Array<{
           data?: unknown;
           path?: Array<string | number>;
-          errors?: ReadonlyArray<{ message: string }>;
+          errors?: ReadonlyArray<{ message: string; path?: ReadonlyArray<string | number> }>;
         }>;
         hasNext?: boolean;
       }> = [];
@@ -809,6 +809,82 @@ describe('SubschemaConfig.defer - forward @defer to subgraph', () => {
         ),
       ).toBe(true);
       expect(patchErrors(values)).toEqual([]);
+    });
+
+    it('keeps a nested-source subgraph error on the deferred field path', async () => {
+      const store = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            part: Part
+          }
+          type Part {
+            id: ID!
+          }
+        `,
+        resolvers: { Query: { part: () => ({ id: '1' }) } },
+      });
+      const catalog = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            partById(id: ID!): Part
+          }
+          type Part {
+            id: ID!
+            nick: String
+          }
+        `,
+        resolvers: {
+          Query: { partById: (_, { id }: { id: string }) => ({ id, nick: null }) },
+          Part: {
+            nick: () => {
+              throw new Error('nick failed');
+            },
+          },
+        },
+      });
+      const inner = stitchSchemas({
+        subschemas: [
+          store,
+          {
+            schema: catalog,
+            merge: {
+              Part: { selectionSet: '{ id }', fieldName: 'partById', args: ({ id }) => ({ id }) },
+            },
+          },
+        ],
+      });
+      const wrapped = wrapSchema({ schema: inner });
+      const prices = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            partById(id: ID!): Part
+          }
+          type Part {
+            id: ID!
+            price: Int
+          }
+        `,
+        resolvers: { Query: { partById: (_, { id }: { id: string }) => ({ id, price: 1 }) } },
+      });
+      const schema = stitchSchemas({
+        subschemas: [
+          { schema: wrapped },
+          {
+            schema: prices,
+            merge: {
+              Part: { selectionSet: '{ id }', fieldName: 'partById', args: ({ id }) => ({ id }) },
+            },
+          },
+        ],
+      });
+      const result = await normalizedExecutor({
+        schema,
+        document: parse('{ part { id ... @defer { nick } } }'),
+      });
+      const values = await collect(result);
+      expect(
+        patchErrors(values).map(error => ({ message: error.message, path: error.path })),
+      ).toEqual([{ message: 'nick failed', path: ['part', 'nick'] }]);
     });
 
     it('without defer:true honours merge override for a deferred nonUnique field', async () => {

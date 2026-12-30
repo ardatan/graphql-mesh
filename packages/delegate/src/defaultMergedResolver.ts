@@ -536,7 +536,7 @@ function resolveMissingFieldFromSourceSubschema(
         fieldOwner,
         Object.create(null),
       );
-      const innerInfo = { ...info, schema: originalSchema };
+      const innerInfo = withMergedObjectPath({ ...info, schema: originalSchema }, true);
       return handleMaybePromise(
         () =>
           ownerResolver(

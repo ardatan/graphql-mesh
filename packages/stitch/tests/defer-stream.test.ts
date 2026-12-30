@@ -1193,6 +1193,99 @@ describe('Aliases that take the name of a merge key', () => {
       [{ message: 'label failed', path: ['partTouched', 'label'] }],
     );
   });
+
+  it('does not reuse a subscription error for the same field on another object', async () => {
+    const relatedStore = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          partTouched: Part
+        }
+        type Subscription {
+          partTouched: Part
+        }
+        type Part {
+          num: ID!
+          label: String
+          related: Part
+        }
+      `,
+      resolvers: {
+        Query: { partTouched: () => ({ num: 'p1', related: { num: 'p2' } }) },
+        Subscription: {
+          partTouched: {
+            async *subscribe() {
+              yield { partTouched: { num: 'p1', related: { num: 'p2' } } };
+            },
+          },
+        },
+        Part: { label: ({ num }) => `Label ${num}` },
+      },
+    });
+    const executor = createDefaultExecutor(relatedStore);
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: relatedStore,
+          executor: async request => {
+            const result = await executor(request);
+            if (!isAsyncIterable(result)) {
+              return result;
+            }
+            return (async function* () {
+              for await (const payload of result) {
+                const touched = (payload as ExecutionResult).data?.partTouched as
+                  { num: string; related?: { num: string } } | undefined;
+                if (touched == null) {
+                  yield payload;
+                  continue;
+                }
+                yield {
+                  data: {
+                    partTouched: { num: touched.num, related: touched.related },
+                  },
+                  errors: [{ message: 'label failed', path: ['partTouched', 'label'] }],
+                } as unknown as ExecutionResult;
+              }
+            })();
+          },
+        },
+        {
+          schema: catalog,
+          merge: {
+            Part: {
+              selectionSet: '{ num }',
+              fieldName: 'partByNum',
+              args: ({ num }: { num: string }) => ({ num }),
+            },
+          },
+        },
+      ],
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(
+        'subscription { partTouched { num label name related { num ... @defer { label } } } }',
+      ),
+    });
+    if (!isAsyncIterable(result)) {
+      throw new Error(`Expected several results, got ${inspect(result)}`);
+    }
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value as ExecutionResult);
+    }
+    expect(values[0]?.errors?.map(error => ({ message: error.message, path: error.path }))).toEqual(
+      [{ message: 'label failed', path: ['partTouched', 'label'] }],
+    );
+    expect(mergeIncrementalResults(values).data).toEqual({
+      partTouched: {
+        num: 'p1',
+        label: null,
+        name: 'Name p1',
+        related: { num: 'p2', label: 'Label p2' },
+      },
+    });
+  });
 });
 
 describe('Deferred selections that depend on fragments', () => {

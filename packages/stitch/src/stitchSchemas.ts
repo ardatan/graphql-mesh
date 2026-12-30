@@ -10,6 +10,7 @@ import {
   isSpecifiedDirective,
   isUnionType,
   Kind,
+  responsePathAsArray,
   specifiedDirectives,
   type DocumentNode,
   type GraphQLDirective,
@@ -518,8 +519,12 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
             if (!path?.length) {
               return true;
             }
+            // Compare the whole client path. The last name alone would treat
+            // an error on touched.label as an error on touched.related.label.
+            const clientPath = info.path ? responsePathAsArray(info.path) : [];
             return (
-              path[path.length - 1] === info.path?.key || path[path.length - 1] === info.fieldName
+              path.length === clientPath.length &&
+              path.every((segment, index) => segment === clientPath[index])
             );
           });
           if (match) {
