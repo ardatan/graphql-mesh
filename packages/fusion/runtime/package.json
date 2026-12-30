@@ -72,7 +72,7 @@
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "change-case": "^4.1.2",
-    "graphql-yoga": "^6.1.1",
+    "graphql-yoga": "^6.2.1",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

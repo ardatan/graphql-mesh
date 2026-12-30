@@ -68,7 +68,7 @@
     "@types/extract-files": "13.0.2",
     "@whatwg-node/disposablestack": "^0.1.0",
     "graphql": "17.1.0",
-    "graphql-yoga": "^6.1.1"
+    "graphql-yoga": "^6.2.1"
   },
   "publishConfig": {
     "access": "public",
