@@ -1,13 +1,16 @@
 import {
   getNamedType,
+  getNullableType,
   isCompositeType,
   isListType,
   isObjectType,
+  isTypeSubTypeOf,
   Kind,
   type DocumentNode,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLError,
+  type GraphQLNamedType,
   type GraphQLOutputType,
   type GraphQLSchema,
   type SelectionSetNode,
@@ -71,6 +74,41 @@ function cloneOpaque(value: unknown, seen: WeakMap<object, unknown>): unknown {
   return out;
 }
 
+/** True when a fragment condition can apply to this object type. */
+function fragmentConditionApplies(
+  schema: GraphQLSchema,
+  named: GraphQLNamedType,
+  condition: string | undefined,
+): boolean {
+  if (condition == null || condition === named.name) {
+    return true;
+  }
+  const conditionType = schema.getType(condition);
+  if (conditionType == null) {
+    return false;
+  }
+  return (
+    isTypeSubTypeOf(schema, named, conditionType) || isTypeSubTypeOf(schema, conditionType, named)
+  );
+}
+
+/** Later selections of the same response name add their child fields. */
+function mergeFieldSelection(existing: FieldNode, next: FieldNode): FieldNode {
+  if (next.selectionSet == null) {
+    return existing;
+  }
+  if (existing.selectionSet == null) {
+    return next;
+  }
+  return {
+    ...existing,
+    selectionSet: {
+      kind: Kind.SELECTION_SET,
+      selections: [...existing.selectionSet.selections, ...next.selectionSet.selections],
+    },
+  };
+}
+
 function selectionFields(
   schema: GraphQLSchema,
   parentType: GraphQLOutputType,
@@ -82,24 +120,27 @@ function selectionFields(
   if (!isCompositeType(named) || selectionSet == null) {
     return fields;
   }
+  const visited = new Set<string>();
   const walk = (current: SelectionSetNode): void => {
     for (const selection of current.selections) {
       if (selection.kind === Kind.FIELD) {
         const responseKey = selection.alias?.value ?? selection.name.value;
-        if (!fields.has(responseKey)) {
-          fields.set(responseKey, selection);
-        }
+        const existing = fields.get(responseKey);
+        fields.set(
+          responseKey,
+          existing == null ? selection : mergeFieldSelection(existing, selection),
+        );
       } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-        const condition = selection.typeCondition?.name.value;
-        if (
-          condition == null ||
-          condition === named.name ||
-          (isObjectType(named) === false && schema.getType(condition) != null)
-        ) {
+        if (fragmentConditionApplies(schema, named, selection.typeCondition?.name.value)) {
           walk(selection.selectionSet);
         }
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
-        const fragment = fragments[selection.name.value];
+        const name = selection.name.value;
+        if (visited.has(name)) {
+          continue;
+        }
+        visited.add(name);
+        const fragment = fragments[name];
         if (fragment != null) {
           walk(fragment.selectionSet);
         }
@@ -126,7 +167,12 @@ function clonePlainPublishData(
   if (value == null || typeof value !== 'object') {
     return value;
   }
-  if (isListType(type)) {
+  // No client field was renamed, so the copy does not need the selection.
+  if (clientResponseKeys == null) {
+    return cloneOpaque(value, seen);
+  }
+  const nullable = getNullableType(type);
+  if (isListType(nullable)) {
     if (!Array.isArray(value)) {
       return cloneOpaque(value, seen);
     }
@@ -139,7 +185,7 @@ function clonePlainPublishData(
     for (let i = 0; i < value.length; i++) {
       out[i] = clonePlainPublishData(
         value[i],
-        type.ofType,
+        nullable.ofType,
         selectionSet,
         schema,
         fragments,
@@ -178,7 +224,7 @@ function clonePlainPublishData(
   );
   const out: Record<string, unknown> = Object.create(null);
   seen.set(value, out);
-  const write = (key: string, clientKey: string, next: unknown) =>
+  const write = (clientKey: string, next: unknown) =>
     Object.defineProperty(out, clientKey, {
       value: next,
       enumerable: true,
@@ -192,13 +238,13 @@ function clonePlainPublishData(
       fieldNode != null && objectType != null && isObjectType(objectType)
         ? objectType.getFields()[fieldNode.name.value]
         : undefined;
-    if (field == null) {
+    if (field == null || fieldNode == null) {
       return cloneOpaque(record[key], seen);
     }
     return clonePlainPublishData(
       record[key],
       field.type,
-      fieldNode?.selectionSet,
+      fieldNode.selectionSet,
       schema,
       fragments,
       clientResponseKeys,
@@ -209,12 +255,12 @@ function clonePlainPublishData(
     if (clientResponseKeys?.has(key)) {
       renamed.push(key);
     } else {
-      write(key, key, child(key));
+      write(key, child(key));
     }
   }
   // After the plain keys: a client field wins over the key Stitching added.
   for (const key of renamed) {
-    write(key, clientResponseKeys!.get(key)!, child(key));
+    write(clientResponseKeys!.get(key)!, child(key));
   }
   return out;
 }
