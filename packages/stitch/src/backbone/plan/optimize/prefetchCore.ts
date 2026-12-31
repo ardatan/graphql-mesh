@@ -323,18 +323,13 @@ function nodeCoversRequiresField(
 ): boolean {
   if (node.kind === 'Fetch') {
     if (node.rootField) {
-      let matched = false;
       for (const path of rootPaths) {
         const selection = rootFieldSelectionForPath(node, path);
-        if (!selection) {
-          continue;
-        }
-        matched = true;
-        if (!selectionCoversField(selection, field, fragments, typeName, schema)) {
+        if (!selection || !selectionCoversField(selection, field, fragments, typeName, schema)) {
           return false;
         }
       }
-      return matched;
+      return true;
     }
     return selectionCoversField(node.selectionSet, field, fragments, typeName, schema);
   }

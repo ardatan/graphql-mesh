@@ -327,6 +327,129 @@ function nestedMakerSchemas() {
   };
 }
 
+function splitRootMakerSchemas() {
+  return {
+    library: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@shareable"])
+          type Book @key(fields: "id") {
+            id: ID!
+            maker: Maker @shareable
+            reviews: [Review] @shareable
+          }
+          type Maker @key(fields: "id") {
+            id: ID!
+          }
+          type Review {
+            id: ID! @shareable
+            book: Book @shareable
+          }
+          type Query {
+            book: Book
+          }
+        `),
+        resolvers: {
+          Query: { book: () => ({ id: 'b1', maker: { id: 'm1' } }) },
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id, maker: { id: 'm1' } }),
+            reviews: () => [{ id: 'r1', book: { id: 'b1', maker: { id: 'm1' } } }],
+          },
+          Maker: { __resolveReference: ({ id }: { id: string }) => ({ id }) },
+        },
+      },
+    ]),
+    featured: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@shareable"])
+          type Book @key(fields: "id") {
+            id: ID!
+            maker: Maker @shareable
+            reviews: [Review] @shareable
+          }
+          type Maker @key(fields: "id") {
+            id: ID!
+            name: String @shareable
+          }
+          type Review {
+            id: ID! @shareable
+            book: Book @shareable
+          }
+          type Query {
+            book2: Book
+          }
+        `),
+        resolvers: {
+          Query: {
+            book2: () => ({
+              id: 'b2',
+              maker: { id: 'm2', name: 'Bea' },
+              reviews: [{ id: 'r2', book: { id: 'b2', maker: { id: 'm2', name: 'Bea' } } }],
+            }),
+          },
+          Book: {
+            __resolveReference: ({ id }: { id: string }) => ({ id }),
+            reviews: () => [{ id: 'r2', book: { id: 'b2', maker: { id: 'm2', name: 'Bea' } } }],
+          },
+          Maker: { __resolveReference: ({ id }: { id: string }) => ({ id }) },
+        },
+      },
+    ]),
+    catalog: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@external", "@shareable"]
+            )
+          extend type Maker @key(fields: "id") {
+            id: ID! @external
+            name: String @shareable
+          }
+        `),
+        resolvers: {
+          Maker: {
+            __resolveReference: ({ id }: { id: string }) => ({
+              id,
+              name: id === 'm2' ? 'Bea' : 'Ada',
+            }),
+          },
+        },
+      },
+    ]),
+    shelves: buildSubgraphSchema([
+      {
+        typeDefs: parse(/* GraphQL */ `
+          extend schema
+            @link(
+              url: "https://specs.apollo.dev/federation/v2.3"
+              import: ["@key", "@external", "@requires"]
+            )
+          extend type Book @key(fields: "id") {
+            id: ID! @external
+            maker: Maker @external
+            shelf: String @requires(fields: "maker { name }")
+          }
+          extend type Maker @key(fields: "id") {
+            id: ID! @external
+            name: String @external
+          }
+        `),
+        resolvers: {
+          Book: {
+            __resolveReference: (ref: unknown) => ref,
+            shelf: (book: { maker?: { name?: string } }) => `shelf of ${book.maker?.name}`,
+          },
+        },
+      },
+    ]),
+  };
+}
+
 function abstractMakerSchemas() {
   return {
     library: buildSubgraphSchema([
@@ -752,5 +875,32 @@ describe('@requires inputs for mixed-path entity prefetch', () => {
       },
       other: { maker: { name: 'OtherAda' } },
     });
+  });
+
+  it('does not treat maker name on one root producer as covering another root path', async () => {
+    const { result, calls } = await executeCounted(
+      splitRootMakerSchemas(),
+      `{
+        book { maker { id } shelf reviews { book { shelf } } }
+        book2 { maker { name } shelf reviews { book { shelf } } }
+      }`,
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      book: {
+        maker: { id: 'm1' },
+        shelf: 'shelf of Ada',
+        reviews: [{ book: { shelf: 'shelf of Ada' } }],
+      },
+      book2: {
+        maker: { name: 'Bea' },
+        shelf: 'shelf of Bea',
+        reviews: [{ book: { shelf: 'shelf of Bea' } }],
+      },
+    });
+    const catalogAt = calls.indexOf('catalog');
+    const shelvesAt = calls.indexOf('shelves');
+    expect(catalogAt).toBeGreaterThanOrEqual(0);
+    expect(shelvesAt).toBeGreaterThan(catalogAt);
   });
 });
