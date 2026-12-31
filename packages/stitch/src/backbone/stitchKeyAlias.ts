@@ -40,17 +40,29 @@ export function isPlannerStitchKeyField(alias: string | undefined, fieldName: st
   return alias != null && stitchKeyFieldNameFromAlias(alias) === fieldName;
 }
 
-/** Mark a FieldNode as a planner-allocated `__stitch_key_*` inject. */
-export function markPlannerStitchKeyInject(field: FieldNode): FieldNode {
-  (field as FieldNode & { [PLANNER_STITCH_KEY_INJECT]?: true })[PLANNER_STITCH_KEY_INJECT] = true;
+type MarkedField = FieldNode & { [PLANNER_STITCH_KEY_INJECT]?: true | string };
+
+/**
+ * Mark a FieldNode as a planner-allocated `__stitch_key_*` inject. `expectedName`
+ * is the response name merge callbacks read, when it differs from the field name.
+ */
+export function markPlannerStitchKeyInject(field: FieldNode, expectedName?: string): FieldNode {
+  (field as MarkedField)[PLANNER_STITCH_KEY_INJECT] =
+    expectedName != null && expectedName !== field.name.value ? expectedName : true;
   return field;
 }
 
 export function isMarkedPlannerStitchKeyInject(field: FieldNode): boolean {
-  return (
-    (field as FieldNode & { [PLANNER_STITCH_KEY_INJECT]?: true })[PLANNER_STITCH_KEY_INJECT] ===
-    true
-  );
+  return (field as MarkedField)[PLANNER_STITCH_KEY_INJECT] != null;
+}
+
+/** Response name under which merge callbacks read the value of `field`. */
+export function mergeKeyResponseName(field: FieldNode): string {
+  const mark = (field as MarkedField)[PLANNER_STITCH_KEY_INJECT];
+  if (mark != null) {
+    return mark === true ? field.name.value : mark;
+  }
+  return field.alias?.value ?? field.name.value;
 }
 
 type StitchKeyMap = Record<string, unknown>;
@@ -177,7 +189,7 @@ export function stampStitchKeyAliases(
       // Only planner-marked injects — never infer from `__stitch_key_*` shape alone
       // (client may reuse that alias on the same field name with different args).
       if (isMarkedPlannerStitchKeyInject(sel) && responseKey in obj) {
-        stitchKeyMapOf(obj)[sel.name.value] = obj[responseKey];
+        stitchKeyMapOf(obj)[mergeKeyResponseName(sel)] = obj[responseKey];
       }
       if (sel.selectionSet != null && obj[responseKey] != null) {
         stampStitchKeyAliases(obj[responseKey], sel.selectionSet, fragments, schema, seen);

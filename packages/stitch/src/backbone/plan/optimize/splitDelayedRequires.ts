@@ -1,8 +1,9 @@
 import { collectExecutableNodes } from '../../planDependencies.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import type { PlanDraftNode, StitchBatchAlias } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { collectMergeKeyResponseNames } from '../selection/mergeKeys.js';
 import { collectRequiresDeps } from './dependsOnCore.js';
-import { collectSelectedFieldNames } from './requires.js';
 
 type HopNode = Extract<PlanDraftNode, { kind: 'Fetch' | 'BatchFetch' }>;
 
@@ -120,7 +121,7 @@ function aliasProvidesRequired(
   if (alias.entityTypeName !== consumerType || !required.size) {
     return false;
   }
-  const selected = collectSelectedFieldNames(alias.selectionSet);
+  const selected = collectMergeKeyResponseNames(alias.selectionSet);
   for (const name of required) {
     if (selected.has(name)) {
       return true;
@@ -173,7 +174,7 @@ function rewriteDependsOn(
             planCtx,
           )) {
             if (dep.name.value !== '__typename') {
-              required.add(dep.name.value);
+              required.add(mergeKeyResponseName(dep));
             }
           }
           if (!required.size) {

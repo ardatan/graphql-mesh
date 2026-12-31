@@ -5,10 +5,12 @@ import {
   parseContextSelectionPath,
   pathSegmentMatchesContextKey,
 } from '../../contextArguments.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
-import { memoFetchFlattenPaths, memoSelectedFieldNames } from '../planCaches.js';
+import { memoFetchFlattenPaths, memoMergeKeyResponseNames } from '../planCaches.js';
 import { resolveToWriteNeededParentPaths } from '../resolveTo/config.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { collectMergeKeyResponseNames } from '../selection/mergeKeys.js';
 import { addKeyPathsFromContextPath, keySelectionSetsForSubschema } from './dependsOnHelpers.js';
 import { entityTypeKey } from './fetchKeys.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
@@ -132,10 +134,10 @@ export function nestedEntityKeyDependsOn(
   const earlierPaths = flattenPathsFor(earlier, planCtx);
   const provided = new Set(
     planCtx
-      ? memoSelectedFieldNames(planCtx, earlier, () =>
-          collectSelectedFieldNames(earlier.selectionSet),
+      ? memoMergeKeyResponseNames(planCtx, earlier, () =>
+          collectMergeKeyResponseNames(earlier.selectionSet),
         )
-      : collectSelectedFieldNames(earlier.selectionSet),
+      : collectMergeKeyResponseNames(earlier.selectionSet),
   );
   provided.delete('__typename');
   if (!provided.size) {
@@ -166,7 +168,7 @@ export function nestedEntityKeyDependsOn(
             if (i === suffix.length - 1) {
               // earlier is at this key field - need any nested key leaf it provides.
               if (!sel.selectionSet) {
-                if (provided.has(sel.name.value)) {
+                if (provided.has(mergeKeyResponseName(sel))) {
                   return true;
                 }
                 break;
@@ -175,7 +177,7 @@ export function nestedEntityKeyDependsOn(
                 if (
                   leaf.kind === Kind.FIELD &&
                   leaf.name.value !== '__typename' &&
-                  provided.has(leaf.name.value)
+                  provided.has(mergeKeyResponseName(leaf))
                 ) {
                   return true;
                 }
@@ -312,7 +314,7 @@ export function entityKeyDependsOn(
   for (const keySel of keySelectionSetsForSubschema(merged, later.subschema)) {
     for (const sel of keySel.selections) {
       if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-        keyFields.add(sel.name.value);
+        keyFields.add(mergeKeyResponseName(sel));
       }
     }
   }
@@ -320,13 +322,15 @@ export function entityKeyDependsOn(
     return false;
   }
   const provided = planCtx
-    ? memoSelectedFieldNames(planCtx, earlier, () =>
-        collectSelectedFieldNames(earlier.selectionSet),
+    ? memoMergeKeyResponseNames(planCtx, earlier, () =>
+        collectMergeKeyResponseNames(earlier.selectionSet),
       )
-    : collectSelectedFieldNames(earlier.selectionSet);
+    : collectMergeKeyResponseNames(earlier.selectionSet);
   const laterSelects = planCtx
-    ? memoSelectedFieldNames(planCtx, later, () => collectSelectedFieldNames(later.selectionSet))
-    : collectSelectedFieldNames(later.selectionSet);
+    ? memoMergeKeyResponseNames(planCtx, later, () =>
+        collectMergeKeyResponseNames(later.selectionSet),
+      )
+    : collectMergeKeyResponseNames(later.selectionSet);
   for (const k of keyFields) {
     if (!provided.has(k)) {
       continue;

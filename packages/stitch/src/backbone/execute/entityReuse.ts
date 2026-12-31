@@ -460,6 +460,18 @@ export function batchedKeyIdentity(
   return representationIdentity(key, cacheKeyFn);
 }
 
+/** Response names selected by a merge `selectionSet` string, without `__typename`. */
+export function mergeSelectionResponseNames(selectionSet: string): string[] {
+  // An alias is the response name the key is stored under.
+  const keyed = selectionSet.includes(':')
+    ? selectionSet.replace(/\([^)]*\)/g, ' ').replace(/([A-Za-z_]\w*)\s*:\s*[A-Za-z_]\w*/g, '$1')
+    : selectionSet;
+  return keyed
+    .replace(/[{}]/g, ' ')
+    .split(/\s+/)
+    .filter(part => part && part !== '__typename');
+}
+
 /**
  * Merge-key field names for an entity on a node subschema (selectionSet keys).
  * Always retained in the reuse snapshot even when the field def has args.
@@ -482,10 +494,8 @@ export function entityMergeKeyFieldNames(
   if (mergeConfig?.selectionSet != null) {
     const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
     if (typeof ss === 'string') {
-      for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
-        if (part && part !== '__typename') {
-          names.add(part);
-        }
+      for (const part of mergeSelectionResponseNames(ss)) {
+        names.add(part);
       }
     }
   }
@@ -736,6 +746,7 @@ function singleKeyFieldFromMerge(nodeSubschema: Subschema, entityTypeName: strin
         selections: Array<{
           kind: string;
           name?: { value: string };
+          alias?: { value: string };
           arguments?: readonly unknown[];
         }>;
       }
@@ -746,7 +757,7 @@ function singleKeyFieldFromMerge(nodeSubschema: Subschema, entityTypeName: strin
           byType.set(entityTypeName, null);
           return null;
         }
-        fields.push(sel.name.value);
+        fields.push(sel.alias?.value ?? sel.name.value);
       }
     }
     if (fields.length === 1 && fields[0]) {

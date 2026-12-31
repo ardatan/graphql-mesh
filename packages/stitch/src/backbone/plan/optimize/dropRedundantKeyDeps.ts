@@ -2,13 +2,17 @@ import { Kind, type SelectionSetNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { collectExecutableNodes } from '../../planDependencies.js';
 import { entityFetchRequestSelection } from '../../preparePlanDocuments.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import {
+  collectMergeKeyResponseNames,
+  collectTopLevelMergeKeyResponseNames,
+} from '../selection/mergeKeys.js';
 import { collectRequiresDeps, contextProviderDependsOn } from './dependsOnCore.js';
 import { keySelectionSetsForSubschema, selectionProducesPathSuffix } from './dependsOnHelpers.js';
 import { resolveToArgsDependsOn } from './dependsOnMore.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
-import { collectSelectedFieldNames, collectTopLevelFieldNames } from './requires.js';
 
 type EntityFetch = Extract<PlanDraftNode, { kind: 'Fetch' }>;
 
@@ -100,7 +104,7 @@ function selectionSatisfiesKeys(
   if (!selectionSet) {
     return false;
   }
-  const provided = collectTopLevelFieldNames(selectionSet);
+  const provided = collectTopLevelMergeKeyResponseNames(selectionSet);
   return keySets.some(fields => fields.every(field => provided.has(field)));
 }
 
@@ -211,9 +215,9 @@ function earlierProvidesRequiredField(
     return false;
   }
   const keys = new Set(keySets.flat());
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
+  const provided = collectMergeKeyResponseNames(earlier.selectionSet);
   for (const dep of required) {
-    const name = dep.name.value;
+    const name = mergeKeyResponseName(dep);
     if (name === '__typename' || keys.has(name)) {
       continue;
     }

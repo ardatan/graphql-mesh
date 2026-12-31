@@ -26,7 +26,7 @@ import {
 import type { MergedTypeEntryPoint, Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { createSharedCacheKeyFn } from './representationIdentity.js';
-import { readStitchedMergeKeyField } from './stitchKeyAlias.js';
+import { mergeKeyResponseName, readStitchedMergeKeyField } from './stitchKeyAlias.js';
 
 export type BatchedMergeEntry = {
   fieldName: string;
@@ -56,7 +56,7 @@ export function entryPointAppliesToParent(
     if (sel.kind !== Kind.FIELD || sel.name.value === '__typename') {
       continue;
     }
-    if (readStitchedMergeKeyField(parent, sel.name.value) === undefined) {
+    if (readStitchedMergeKeyField(parent, mergeKeyResponseName(sel)) === undefined) {
       return false;
     }
   }

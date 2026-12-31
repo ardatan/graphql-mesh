@@ -66,6 +66,7 @@ import {
 import {
   beginEntityReuseNode,
   entityReuseAllowed,
+  mergeSelectionResponseNames,
   registerReuseProducer,
   rememberEntityForReuse,
   representationHash,
@@ -645,13 +646,7 @@ export function executeFetchNode(
         const returnTypeName = fieldDef ? getNamedType(fieldDef.type).name : undefined;
         const mergeSel =
           returnTypeName != null ? node.subschema.merge?.[returnTypeName]?.selectionSet : undefined;
-        const skipKeys =
-          typeof mergeSel === 'string'
-            ? mergeSel
-                .replace(/[{}]/g, ' ')
-                .split(/\s+/)
-                .filter(k => k && k !== '__typename')
-            : [];
+        const skipKeys = typeof mergeSel === 'string' ? mergeSelectionResponseNames(mergeSel) : [];
         ctx.errors.push(
           ...locateRootFieldErrors(
             errors as GraphQLError[],
@@ -825,13 +820,7 @@ export function executeFetchNode(
         const returnTypeName = fieldDef ? getNamedType(fieldDef.type).name : undefined;
         const mergeSel =
           returnTypeName != null ? node.subschema.merge?.[returnTypeName]?.selectionSet : undefined;
-        const skipKeys =
-          typeof mergeSel === 'string'
-            ? mergeSel
-                .replace(/[{}]/g, ' ')
-                .split(/\s+/)
-                .filter(k => k && k !== '__typename')
-            : [];
+        const skipKeys = typeof mergeSel === 'string' ? mergeSelectionResponseNames(mergeSel) : [];
         ctx.errors.push(
           ...locateRootFieldErrors(
             errors as GraphQLError[],

@@ -4,16 +4,19 @@ import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { memoize1 } from '@graphql-tools/utils';
 import { selectionHasContextArguments } from '../../contextArguments.js';
 import { orRunIf } from '../../runIf.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import {
   memoFetchDependsOn,
   memoFetchFlattenPaths,
+  memoMergeKeyResponseNames,
   memoRequiresDeps,
   memoSelectedFieldNames,
   memoSelectionSetKey,
   rememberProducers,
 } from '../planCaches.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { collectMergeKeyResponseNames } from '../selection/mergeKeys.js';
 import { selectionSafeForNestedPathMerge } from './batchShape.js';
 import {
   contextProviderPathPrefix,
@@ -96,11 +99,12 @@ export function requiresArgsCompatible(
     ...collectRequiresDeps(stitchingInfo, b, planCtx),
   ]) {
     const args = fieldArgsKey(dep);
-    const prev = byName.get(dep.name.value);
+    const name = mergeKeyResponseName(dep);
+    const prev = byName.get(name);
     if (prev != null && prev !== args) {
       return false;
     }
-    byName.set(dep.name.value, args);
+    byName.set(name, args);
   }
   return true;
 }
@@ -570,7 +574,7 @@ function fetchDependsOnUncached(
   if (!reqDeps.length) {
     return false;
   }
-  const reqNames = new Set(reqDeps.map(d => d.name.value));
+  const reqNames = new Set(reqDeps.map(mergeKeyResponseName));
 
   // Nested requires provider: earlier sits under later's path
   // (Post@feed needs Author@feed.author for byNovice @requires author { … }).
@@ -588,10 +592,10 @@ function fetchDependsOnUncached(
 
   const provided = new Set(
     planCtx
-      ? memoSelectedFieldNames(planCtx, earlier, () =>
-          collectSelectedFieldNames(earlier.selectionSet),
+      ? memoMergeKeyResponseNames(planCtx, earlier, () =>
+          collectMergeKeyResponseNames(earlier.selectionSet),
         )
-      : collectSelectedFieldNames(earlier.selectionSet),
+      : collectMergeKeyResponseNames(earlier.selectionSet),
   );
   provided.delete('__typename');
   let providesNeeded = false;

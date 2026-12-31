@@ -11,7 +11,7 @@ import {
 } from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { entityFetchRequestSelection } from '../../preparePlanDocuments.js';
-import { isMarkedPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import type { PathSegment, QueryPlanNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
@@ -308,10 +308,7 @@ export function selectsKey(
   key: string,
 ): boolean {
   return !!fieldsOnType(schema, selections, type)?.some(
-    ({ field, gates }) =>
-      field.name.value === key &&
-      gates.length === 0 &&
-      (!field.alias || field.alias.value === key || isMarkedPlannerStitchKeyInject(field)),
+    ({ field, gates }) => gates.length === 0 && mergeKeyResponseName(field) === key,
   );
 }
 
