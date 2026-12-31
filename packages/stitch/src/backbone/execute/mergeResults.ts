@@ -1,8 +1,8 @@
 import {
   getNamedType,
-  GraphQLError,
   isInterfaceType,
   isObjectType,
+  type GraphQLError,
   type GraphQLOutputType,
   type GraphQLSchema,
 } from 'graphql';
@@ -22,7 +22,7 @@ import type { ExecutionResult } from '@graphql-tools/utils';
 import { projectDataToOperation } from '../project/projectData.js';
 import { STITCH_KEY_VALUES } from '../stitchKeyAlias.js';
 import type { BackboneExecutionContext, StitchKeyInject, StitchTypenameInject } from '../types.js';
-import { liftEmbeddedFieldErrors } from './errors.js';
+import { errorFromEmbeddedLeaf, liftEmbeddedFieldErrors } from './errors.js';
 import { leanMergeEntityIntoParent as leanMergeEntityIntoParentImport } from './leanWire.js';
 import {
   copyRuntimeTypenameMeta,
@@ -278,21 +278,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     for (const key of Object.keys(data)) {
       const rootValue = data[key];
       if (rootValue instanceof Error) {
-        lifted.push(
-          rootValue instanceof GraphQLError
-            ? new GraphQLError(rootValue.message, {
-                originalError: rootValue.originalError ?? rootValue,
-                nodes: rootValue.nodes,
-                source: rootValue.source,
-                positions: rootValue.positions,
-                path: [key],
-                extensions: rootValue.extensions,
-              })
-            : new GraphQLError(rootValue.message, {
-                originalError: rootValue,
-                path: [key],
-              }),
-        );
+        lifted.push(errorFromEmbeddedLeaf(rootValue, [key]));
         data[key] = null;
       } else {
         liftEmbeddedFieldErrors(rootValue, [key], lifted);

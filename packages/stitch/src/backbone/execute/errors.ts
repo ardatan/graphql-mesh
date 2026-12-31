@@ -186,21 +186,42 @@ export function errorPathSuffixUnder(
  * the returned object tree. Classic graphql-js completion reports those; the
  * backbone projects them to `null` without touching `ctx.errors`. Lift them out
  * so nested Island errors (Booking.error under Property.bookings) surface.
+ *
+ * A non-null failure can sit on a parent: the leaf is found at `store`, while
+ * the error still carries `store.orders`. Keep that deeper path when it starts
+ * with the position where the leaf was found. Alias remapping later rewrites
+ * internal names on the kept path.
  */
-function errorFromEmbeddedLeaf(error: Error, path: Array<string | number>): GraphQLError {
+function pathOfLiftedEmbeddedError(
+  error: Error,
+  foundAt: Array<string | number>,
+): Array<string | number> {
+  const original = error instanceof GraphQLError ? error.path : undefined;
+  if (
+    original != null &&
+    original.length > foundAt.length &&
+    foundAt.every((segment, index) => original[index] === segment)
+  ) {
+    return original.slice() as Array<string | number>;
+  }
+  return foundAt;
+}
+
+export function errorFromEmbeddedLeaf(error: Error, path: Array<string | number>): GraphQLError {
+  const liftedPath = pathOfLiftedEmbeddedError(error, path);
   if (error instanceof GraphQLError) {
     return new GraphQLError(error.message, {
       originalError: error.originalError ?? error,
       nodes: error.nodes,
       source: error.source,
       positions: error.positions,
-      path,
+      path: liftedPath,
       extensions: error.extensions,
     });
   }
   return new GraphQLError(error.message, {
     originalError: error,
-    path,
+    path: liftedPath,
   });
 }
 
