@@ -460,16 +460,170 @@ export function batchedKeyIdentity(
   return representationIdentity(key, cacheKeyFn);
 }
 
+function isSelectionNameStart(code: number): boolean {
+  return code === 95 || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isSelectionNameChar(code: number): boolean {
+  return isSelectionNameStart(code) || (code >= 48 && code <= 57);
+}
+
 /** Response names selected by a merge `selectionSet` string, without `__typename`. */
 export function mergeSelectionResponseNames(selectionSet: string): string[] {
-  // An alias is the response name the key is stored under.
-  const keyed = selectionSet.includes(':')
-    ? selectionSet.replace(/\([^)]*\)/g, ' ').replace(/([A-Za-z_]\w*)\s*:\s*[A-Za-z_]\w*/g, '$1')
-    : selectionSet;
-  return keyed
-    .replace(/[{}]/g, ' ')
-    .split(/\s+/)
-    .filter(part => part && part !== '__typename');
+  // An alias is the response name the key is stored under. Walk the string once
+  // so a long run of `(` cannot make argument stripping backtrack.
+  const names: string[] = [];
+  const n = selectionSet.length;
+  let i = 0;
+
+  const skipIgnored = (): void => {
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (
+        code === 9 ||
+        code === 10 ||
+        code === 13 ||
+        code === 32 ||
+        code === 44 ||
+        code === 123 ||
+        code === 125
+      ) {
+        i++;
+        continue;
+      }
+      if (code === 35) {
+        i++;
+        while (i < n) {
+          const comment = selectionSet.charCodeAt(i);
+          if (comment === 10 || comment === 13) {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      break;
+    }
+  };
+
+  const readName = (): string | undefined => {
+    if (i >= n || !isSelectionNameStart(selectionSet.charCodeAt(i))) {
+      return undefined;
+    }
+    const start = i;
+    i++;
+    while (i < n && isSelectionNameChar(selectionSet.charCodeAt(i))) {
+      i++;
+    }
+    return selectionSet.slice(start, i);
+  };
+
+  const skipString = (): void => {
+    if (
+      selectionSet.charCodeAt(i) === 34 &&
+      selectionSet.charCodeAt(i + 1) === 34 &&
+      selectionSet.charCodeAt(i + 2) === 34
+    ) {
+      i += 3;
+      while (i < n) {
+        if (
+          selectionSet.charCodeAt(i) === 34 &&
+          selectionSet.charCodeAt(i + 1) === 34 &&
+          selectionSet.charCodeAt(i + 2) === 34
+        ) {
+          i += 3;
+          return;
+        }
+        i++;
+      }
+      return;
+    }
+    i++;
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (code === 92) {
+        i += 2;
+        continue;
+      }
+      i++;
+      if (code === 34) {
+        return;
+      }
+    }
+  };
+
+  const skipGroup = (open: number, close: number): void => {
+    let depth = 0;
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (code === 34) {
+        skipString();
+        continue;
+      }
+      if (code === 35) {
+        i++;
+        while (i < n) {
+          const comment = selectionSet.charCodeAt(i);
+          if (comment === 10 || comment === 13) {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (code === open) {
+        depth++;
+        i++;
+        continue;
+      }
+      if (code === close) {
+        depth--;
+        i++;
+        if (depth <= 0) {
+          return;
+        }
+        continue;
+      }
+      i++;
+    }
+  };
+
+  while (i < n) {
+    skipIgnored();
+    if (i >= n) {
+      break;
+    }
+    if (selectionSet.charCodeAt(i) === 64) {
+      i++;
+      skipIgnored();
+      readName();
+      skipIgnored();
+      if (i < n && selectionSet.charCodeAt(i) === 40) {
+        skipGroup(40, 41);
+      }
+      continue;
+    }
+    const name = readName();
+    if (name == null) {
+      i++;
+      continue;
+    }
+    skipIgnored();
+    const responseName = name;
+    if (i < n && selectionSet.charCodeAt(i) === 58) {
+      i++;
+      skipIgnored();
+      readName();
+      skipIgnored();
+    }
+    if (i < n && selectionSet.charCodeAt(i) === 40) {
+      skipGroup(40, 41);
+    }
+    if (responseName !== '__typename') {
+      names.push(responseName);
+    }
+  }
+  return names;
 }
 
 /**
