@@ -20,7 +20,7 @@
 <div align="center">
 
 [![npm version](https://badge.fury.io/js/%40graphql-mesh%2Fcompose-cli.svg)](https://badge.fury.io/js/%40graphql-mesh%2Fcompose-cli)
-![CI](https://github.com/ardatan/graphql-mesh/workflows/test/badge.svg)
+![CI](https://github.com/ardatan/graphql-mesh/actions/workflows/tests.yml/badge.svg)
 [![Discord Chat](https://img.shields.io/discord/625400653321076807)](https://discord.gg/jJYhCs6ju)
 [![code style: prettier](https://img.shields.io/badge/code_style-prettier-ff69b4.svg?style=flat-square)](https://github.com/prettier/prettier)
 
@@ -80,6 +80,6 @@ adapted from the [Contributor Covenant](https://www.contributor-covenant.org/).
 
 ### License
 
-[![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg?maxAge=2592000)](https://raw.githubusercontent.com/apollostack/apollo-ios/master/LICENSE)
+[![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg?maxAge=2592000)](https://github.com/ardatan/graphql-mesh/blob/master/LICENSE)
 
 MIT
