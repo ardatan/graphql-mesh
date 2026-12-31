@@ -235,6 +235,7 @@ describe('Aliases that take the name of a field Stitching needs', () => {
             name: String @shareable
             weight: Int
             maker: Maker
+            note(lang: String!): String
             recalled: String
           }
           type Maker {
@@ -255,6 +256,7 @@ describe('Aliases that take the name of a field Stitching needs', () => {
             name: (part: Part) => `Name ${part.num} ${part.depot.code}`,
             weight: (part: Part) => Number(part.num.slice(1)) * 10,
             maker: (part: Part) => ({ place: { country: `Country ${part.num}` } }),
+            note: (part: Part, { lang }: { lang: string }) => `Note ${part.num} ${lang}`,
             recalled: (part: Part) => {
               throw new Error(`No recall data for ${part.num}`);
             },
@@ -586,11 +588,131 @@ describe('Aliases that take the name of a field Stitching needs', () => {
     });
   });
 
+  it.each([
+    [
+      'an alias and a plain field',
+      '{ part { label: name } parts { label } }',
+      { part: { label: 'Name p1 d1' }, parts: [{ label: 'Label p1' }, { label: 'Label p2' }] },
+    ],
+    [
+      'two aliases',
+      '{ parts { x: cost } part { x: name } }',
+      { parts: [{ x: 'Cost p1 10' }, { x: 'Cost p2 20' }], part: { x: 'Name p1 d1' } },
+    ],
+    [
+      'three aliases',
+      '{ part { x: label } parts { x: name } shelf { part { x: cost } } }',
+      {
+        part: { x: 'Label p1' },
+        parts: [{ x: 'Name p1 d1' }, { x: 'Name p2 d2' }],
+        shelf: { part: { x: 'Cost p1 10' } },
+      },
+    ],
+    [
+      'other arguments',
+      '{ part { note(lang: "en") } parts { note(lang: "de") } }',
+      { part: { note: 'Note p1 en' }, parts: [{ note: 'Note p1 de' }, { note: 'Note p2 de' }] },
+    ],
+    [
+      'fields of an object without a key',
+      '{ part { cost depot { x: city } } parts { cost depot { x: code } } }',
+      {
+        part: { cost: 'Cost p1 10', depot: { x: 'City d1' } },
+        parts: [
+          { cost: 'Cost p1 10', depot: { x: 'd1' } },
+          { cost: 'Cost p2 20', depot: { x: 'd2' } },
+        ],
+      },
+    ],
+    [
+      'an interface and one of its types',
+      '{ item { ... on Book { x: title } } items { x: id } }',
+      { item: { x: 'Title b1' }, items: [{ x: 'b1' }, { x: 't1' }] },
+    ],
+    [
+      'named fragments',
+      '{ shelf { part { ...A } parts { ...B } } } fragment A on Part { x: name } fragment B on Part { x: label }',
+      { shelf: { part: { x: 'Name p1 d1' }, parts: [{ x: 'Label p1' }, { x: 'Label p2' }] } },
+    ],
+  ])('keeps one response name apart in two places for %s', async (_, query, data) => {
+    expect(await run(query)).toEqual({ data });
+    const execute = getBackboneExecutorBySchema(supergraph);
+    expect(await execute({ document: parse(query), context: {} })).toEqual({ data });
+  });
+
   it('sends as many requests as for any other alias', async () => {
     await run('{ parts { num: name weight: cost } }');
     const clashing = requests.length;
     requests = [];
     await run('{ parts { first: name second: cost } }');
     expect(clashing).toBe(requests.length);
+  });
+
+  it('sends as many requests as for two aliases when one name is in two places', async () => {
+    await run('{ part { x: name } parts { x: label } }');
+    const shared = requests.length;
+    requests = [];
+    await run('{ part { x: name } parts { y: label } }');
+    expect(shared).toBe(requests.length);
+  });
+
+  it('keeps a shared response name in the requests when no object can have both fields', async () => {
+    expect(await run('{ part { x: label } item { x: title } }')).toEqual({
+      data: { part: { x: 'Label p1' }, item: { x: 'Title b1' } },
+    });
+    expect(requests.join()).not.toContain('__stitch_alias_');
+  });
+
+  it.each([
+    ['__type', '{ part { x: name } __type(name: "Part") { x: name } }'],
+    ['__schema', '{ part { x: name } __schema { x: queryType { name } } }'],
+    [
+      'a fragment on __Type',
+      '{ part { x: name } __type(name: "Part") { ...F } } fragment F on __Type { x: name }',
+    ],
+  ])('keeps the client names of introspection fields for %s', async (_, query) => {
+    const result = await run(query);
+    expect(result.errors).toBeUndefined();
+    expect(JSON.stringify(result.data)).not.toContain('__stitch_alias_');
+    if (query.includes('__schema')) {
+      expect(result.data).toMatchObject({ __schema: { x: { name: 'Query' } } });
+    } else {
+      expect(result.data).toMatchObject({ __type: { x: 'Part' } });
+    }
+  });
+
+  it('keeps both values when one response name is also an introspection alias', async () => {
+    expect(
+      await run(
+        '{ parts { label: name } part { label: cost } __type(name: "Part") { label: name } }',
+      ),
+    ).toEqual({
+      data: {
+        parts: [{ label: 'Name p1 d1' }, { label: 'Name p2 d2' }],
+        part: { label: 'Cost p1 10' },
+        __type: { label: 'Part' },
+      },
+    });
+  });
+
+  it.each([
+    [
+      'a direct __type field',
+      '{ part { label: cost } parts { label: name } __type(name: "Part") { label: name } }',
+      'label',
+    ],
+    [
+      'a fragment on __Type',
+      '{ part { x: cost } parts { x: name } __type(name: "Part") { ...F } } fragment F on __Type { x: name }',
+      'x',
+    ],
+  ])('keeps a renamed introspection alias for %s', async (_, query, alias) => {
+    expect(await run(query)).toEqual({
+      data: {
+        part: { [alias]: 'Cost p1 10' },
+        parts: [{ [alias]: 'Name p1 d1' }, { [alias]: 'Name p2 d2' }],
+        __type: { [alias]: 'Part' },
+      },
+    });
   });
 });

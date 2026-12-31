@@ -820,6 +820,33 @@ describe('Defer / Stream with aliases that take the name of a field Mesh needs',
         ],
       },
     ],
+    [
+      'one response name in two places',
+      '{ part { x: label ... @defer { name } } parts { x: name } }',
+      {
+        part: { x: 'Label p1', name: 'Name p1 d1' },
+        parts: [{ x: 'Name p1 d1' }, { x: 'Name p2 d2' }],
+      },
+    ],
+    [
+      'one response name in two places, one of them deferred',
+      '{ parts { label: name } part { cost ... @defer { label } } }',
+      {
+        parts: [{ label: 'Name p1 d1' }, { label: 'Name p2 d2' }],
+        part: { cost: 'Cost p1 10', label: 'Label p1' },
+      },
+    ],
+    [
+      'one response name in two places, one of them streamed',
+      '{ part { x: name } parts @stream(initialCount: 1) { x: label cost } }',
+      {
+        part: { x: 'Name p1 d1' },
+        parts: [
+          { x: 'Label p1', cost: 'Cost p1 10' },
+          { x: 'Label p2', cost: 'Cost p2 20' },
+        ],
+      },
+    ],
   ])('returns the client field for %s', async (_, query, data) => {
     const { schema } = await createPartGateway();
     const result = await normalizedExecutor({ schema, document: parse(query), contextValue: {} });

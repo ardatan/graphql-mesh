@@ -16,6 +16,7 @@ import { getDefinedRootType } from '@graphql-tools/utils';
 import type { StitchingInfo } from '../types.js';
 import type { ClientResponseKeys } from './clientResponseKeys.js';
 import { getDependencyFieldIndex } from './dependencyFields.js';
+import { addFieldUse, fieldsToRename, type FieldUsesByKey } from './reusedKeys.js';
 
 export const CLIENT_KEY_ALIAS_PREFIX = '__stitch_alias_';
 
@@ -74,6 +75,15 @@ export function fieldSignature(node: FieldNode): string {
     .join(',')})`;
 }
 
+/** `__schema` and `__type` are answered by introspection, which copies the names it was given. */
+function isIntrospectionField(node: FieldNode): boolean {
+  return node.name.value === '__schema' || node.name.value === '__type';
+}
+
+function isIntrospectionType(typeName: string): boolean {
+  return typeName.startsWith('__');
+}
+
 function collectRootFragments(selectionSet: SelectionSetNode, fragments: Fragments): Set<string> {
   const names = new Set<string>();
   const walk = (current: SelectionSetNode): void => {
@@ -96,7 +106,8 @@ function collectRootFragments(selectionSet: SelectionSetNode, fragments: Fragmen
 /**
  * Find client response names that Stitching also needs for itself on the same type,
  * as in `{ book { id: title } }` where `id` is the key of `Book`. Two fields
- * cannot share a response name, so one of them has to move.
+ * cannot share a response name, so one of them has to move. The same goes for a
+ * name that stands for two fields of one entity, see {@link fieldsToRename}.
  *
  * Returns undefined when nothing has to change, which leaves the operation as it is.
  */
@@ -109,6 +120,7 @@ export function findClientKeyClashes(
   const dependencies = getDependencyFieldIndex(schema, stitchingInfo);
   const signaturesByKey = new Map<string, Set<string>>();
   const usedKeys = new Set<string>();
+  const usesByKey: FieldUsesByKey = new Map();
   let hasOwnNameAlias = false;
 
   const takesDependencyName = (
@@ -133,6 +145,27 @@ export function findClientKeyClashes(
     );
   };
 
+  const seenIntrospectionFragments = new Set<string>();
+  const noteIntrospectionKeys = (selectionSet: SelectionSetNode): void => {
+    for (const selection of selectionSet.selections) {
+      if (selection.kind === Kind.FIELD) {
+        usedKeys.add(responseKeyOf(selection));
+        if (selection.selectionSet) {
+          noteIntrospectionKeys(selection.selectionSet);
+        }
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        noteIntrospectionKeys(selection.selectionSet);
+      } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const name = selection.name.value;
+        const fragment = fragments[name];
+        if (fragment != null && !seenIntrospectionFragments.has(name)) {
+          seenIntrospectionFragments.add(name);
+          noteIntrospectionKeys(fragment.selectionSet);
+        }
+      }
+    }
+  };
+
   const walk = (
     selectionSet: SelectionSetNode,
     parentType: GraphQLNamedType | undefined,
@@ -153,7 +186,16 @@ export function findClientKeyClashes(
       }
       const responseKey = responseKeyOf(selection);
       usedKeys.add(responseKey);
+      if (isIntrospectionField(selection)) {
+        if (selection.selectionSet) {
+          noteIntrospectionKeys(selection.selectionSet);
+        }
+        continue;
+      }
       hasOwnNameAlias ||= !atRoot && hasOwnNameAsAlias(selection);
+      if (!atRoot) {
+        addFieldUse(usesByKey, responseKey, selection, parentType);
+      }
       if (!atRoot && takesDependencyName(selection, responseKey, parentType)) {
         let signatures = signaturesByKey.get(responseKey);
         if (signatures == null) {
@@ -209,11 +251,24 @@ export function findClientKeyClashes(
   walk(operation.selectionSet, getDefinedRootType(schema, operation.operation), true);
   for (const name in fragments) {
     const fragment = fragments[name]!;
+    if (isIntrospectionType(fragment.typeCondition.name.value)) {
+      noteIntrospectionKeys(fragment.selectionSet);
+      continue;
+    }
     walk(
       fragment.selectionSet,
       schema.getType(fragment.typeCondition.name.value),
       rootFragments.has(name),
     );
+  }
+  for (const [responseKey, uses] of usesByKey) {
+    // Aliases that take the name of a dependency are all renamed already.
+    const renamed = signaturesByKey.has(responseKey)
+      ? []
+      : fieldsToRename(schema, responseKey, uses);
+    if (renamed.length > 0) {
+      signaturesByKey.set(responseKey, new Set(renamed.map(fieldSignature)));
+    }
   }
   if (signaturesByKey.size === 0 && !hasOwnNameAlias) {
     return undefined;
@@ -249,14 +304,20 @@ export function isolateClientKeys(
   fragments: Fragments,
 ): { operation: OperationDefinitionNode; fragments: Fragments } {
   const renameField = (node: FieldNode, atRoot: boolean): FieldNode => {
-    const selectionSet = node.selectionSet && renameSelectionSet(node.selectionSet, false);
-    const internalKey = atRoot
-      ? undefined
-      : clashes.internalKeys.get(responseKeyOf(node))?.get(fieldSignature(node));
+    // Introspection copies its result as it is, so its fields keep the names the client used.
+    const selectionSet =
+      node.selectionSet &&
+      (isIntrospectionField(node)
+        ? node.selectionSet
+        : renameSelectionSet(node.selectionSet, false));
+    const internalKey =
+      atRoot || isIntrospectionField(node)
+        ? undefined
+        : clashes.internalKeys.get(responseKeyOf(node))?.get(fieldSignature(node));
     let alias = node.alias;
     if (internalKey != null) {
       alias = { kind: Kind.NAME, value: internalKey };
-    } else if (!atRoot && hasOwnNameAsAlias(node)) {
+    } else if (!atRoot && !isIntrospectionField(node) && hasOwnNameAsAlias(node)) {
       alias = undefined;
     }
     return alias === node.alias && selectionSet === node.selectionSet
@@ -291,6 +352,10 @@ export function isolateClientKeys(
   const renamedFragments: Fragments = Object.create(null);
   for (const name in fragments) {
     const fragment = fragments[name]!;
+    if (isIntrospectionType(fragment.typeCondition.name.value)) {
+      renamedFragments[name] = fragment;
+      continue;
+    }
     const selectionSet = renameSelectionSet(fragment.selectionSet, clashes.rootFragments.has(name));
     renamedFragments[name] =
       selectionSet === fragment.selectionSet ? fragment : { ...fragment, selectionSet };
