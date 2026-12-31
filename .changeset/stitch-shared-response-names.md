@@ -12,4 +12,4 @@ its places by response name, so it did not send the request for `bio`. The same 
 aliases, such as `x: title` and `x: isbn`, and with fields inside an object of the entity.
 
 Each of these fields now keeps its own value. Some of these queries send a request that was skipped
-by mistake before.
+by mistake before. Introspection fields keep the names the client used.

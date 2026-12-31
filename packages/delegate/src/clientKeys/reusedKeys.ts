@@ -29,12 +29,12 @@ export function addFieldUse(
 }
 
 /** True when both fields can be selected on the same object. */
-function canShareObject(schema: GraphQLSchema, a: FieldUse, b: FieldUse): boolean {
-  return (
-    !isCompositeType(a.parentType) ||
-    !isCompositeType(b.parentType) ||
-    doTypesOverlap(schema, a.parentType, b.parentType)
-  );
+function canShareObject(
+  schema: GraphQLSchema,
+  a: GraphQLNamedType | undefined,
+  b: GraphQLNamedType | undefined,
+): boolean {
+  return !isCompositeType(a) || !isCompositeType(b) || doTypesOverlap(schema, a, b);
 }
 
 /**
@@ -58,14 +58,30 @@ export function fieldsToRename(
   const keptName = uses.some(({ node }) => node.name.value === responseKey)
     ? responseKey
     : firstName;
+  // The rename of a use depends only on its parent type and field name.
+  const groups = new Map<string, FieldUse>();
+  for (const use of uses) {
+    const key = `${use.parentType?.name ?? ''}\0${use.node.name.value}`;
+    if (!groups.has(key)) {
+      groups.set(key, use);
+    }
+  }
+  const renamedGroups = new Set<string>();
+  for (const [key, use] of groups) {
+    if (use.node.name.value === keptName) {
+      continue;
+    }
+    for (const other of groups.values()) {
+      if (
+        other.node.name.value !== use.node.name.value &&
+        canShareObject(schema, use.parentType, other.parentType)
+      ) {
+        renamedGroups.add(key);
+        break;
+      }
+    }
+  }
   return uses
-    .filter(
-      use =>
-        use.node.name.value !== keptName &&
-        uses.some(
-          other =>
-            other.node.name.value !== use.node.name.value && canShareObject(schema, use, other),
-        ),
-    )
+    .filter(use => renamedGroups.has(`${use.parentType?.name ?? ''}\0${use.node.name.value}`))
     .map(({ node }) => node);
 }

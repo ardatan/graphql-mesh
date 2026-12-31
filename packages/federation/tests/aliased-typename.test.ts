@@ -662,4 +662,36 @@ describe('Aliases that take the name of a field Stitching needs', () => {
     });
     expect(requests.join()).not.toContain('__stitch_alias_');
   });
+
+  it.each([
+    ['__type', '{ part { x: name } __type(name: "Part") { x: name } }'],
+    ['__schema', '{ part { x: name } __schema { x: queryType { name } } }'],
+    [
+      'a fragment on __Type',
+      '{ part { x: name } __type(name: "Part") { ...F } } fragment F on __Type { x: name }',
+    ],
+  ])('keeps the client names of introspection fields for %s', async (_, query) => {
+    const result = await run(query);
+    expect(result.errors).toBeUndefined();
+    expect(JSON.stringify(result.data)).not.toContain('__stitch_alias_');
+    if (query.includes('__schema')) {
+      expect(result.data).toMatchObject({ __schema: { x: { name: 'Query' } } });
+    } else {
+      expect(result.data).toMatchObject({ __type: { x: 'Part' } });
+    }
+  });
+
+  it('keeps both values when one response name is also an introspection alias', async () => {
+    expect(
+      await run(
+        '{ parts { label: name } part { label: cost } __type(name: "Part") { label: name } }',
+      ),
+    ).toEqual({
+      data: {
+        parts: [{ label: 'Name p1 d1' }, { label: 'Name p2 d2' }],
+        part: { label: 'Cost p1 10' },
+        __type: { label: 'Part' },
+      },
+    });
+  });
 });
