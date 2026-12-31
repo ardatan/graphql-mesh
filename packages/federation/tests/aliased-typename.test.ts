@@ -694,4 +694,25 @@ describe('Aliases that take the name of a field Stitching needs', () => {
       },
     });
   });
+
+  it.each([
+    [
+      'a direct __type field',
+      '{ part { label: cost } parts { label: name } __type(name: "Part") { label: name } }',
+      'label',
+    ],
+    [
+      'a fragment on __Type',
+      '{ part { x: cost } parts { x: name } __type(name: "Part") { ...F } } fragment F on __Type { x: name }',
+      'x',
+    ],
+  ])('keeps a renamed introspection alias for %s', async (_, query, alias) => {
+    expect(await run(query)).toEqual({
+      data: {
+        part: { [alias]: 'Cost p1 10' },
+        parts: [{ [alias]: 'Name p1 d1' }, { [alias]: 'Name p2 d2' }],
+        __type: { [alias]: 'Part' },
+      },
+    });
+  });
 });
