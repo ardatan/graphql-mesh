@@ -41,4 +41,35 @@ describe('inventory entity prefetch', () => {
     expect(calls.filter(c => c.startsWith('inventory')).length).toBe(1);
     expect(calls.length).toBe(4);
   });
+
+  it('keeps shippingEstimate data when the root products fetch already has price and weight', async () => {
+    const calls: string[] = [];
+    const stitched = await getStitchedSchemaFromLocalSchemas({
+      localSchemas: { accounts, inventory, products, reviews },
+      onSubgraphExecute(name, req) {
+        calls.push(`${name}:${print(req.document).includes('_entities') ? 'ent' : 'root'}`);
+      },
+    });
+    const query = /* GraphQL */ `
+      {
+        topProducts {
+          shippingEstimate
+          reviews {
+            product {
+              shippingEstimate
+            }
+          }
+        }
+      }
+    `;
+    const result: any = await normalizedExecutor({
+      schema: stitched,
+      document: parse(query),
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data.topProducts[0].shippingEstimate).toBe(50);
+    expect(result.data.topProducts[0].reviews[0].product.shippingEstimate).toBe(50);
+    expect(calls.filter(c => c.startsWith('inventory')).length).toBe(1);
+    expect(calls.length).toBe(3);
+  });
 });
