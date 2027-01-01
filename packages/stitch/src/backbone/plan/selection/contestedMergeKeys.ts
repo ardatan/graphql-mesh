@@ -1,4 +1,12 @@
-import { getNamedType, isObjectType, Kind, type FieldNode, type SelectionSetNode } from 'graphql';
+import {
+  getNamedType,
+  isAbstractType,
+  isInterfaceType,
+  isObjectType,
+  Kind,
+  type FieldNode,
+  type SelectionSetNode,
+} from 'graphql';
 import type { Subschema } from '@graphql-tools/delegate';
 import { getDefinedRootType } from '@graphql-tools/utils';
 import {
@@ -26,7 +34,7 @@ function contestedKeys(planCtx: PlanCtx, typeName: string): Map<string, Set<stri
     return cached;
   }
   const fieldsByResponse = new Map<string, Set<string>>();
-  for (const key of mergeKeyFieldNodesForType(typeName, planCtx.schema, planCtx.stitchingInfo)) {
+  const addKey = (key: FieldNode) => {
     const responseName = mergeKeyResponseName(key);
     let fields = fieldsByResponse.get(responseName);
     if (fields == null) {
@@ -34,6 +42,32 @@ function contestedKeys(planCtx: PlanCtx, typeName: string): Map<string, Set<stri
       fieldsByResponse.set(responseName, fields);
     }
     fields.add(key.name.value);
+  };
+  for (const key of mergeKeyFieldNodesForType(typeName, planCtx.schema, planCtx.stitchingInfo)) {
+    addKey(key);
+  }
+  // Multi entry-point configs store keys only in entryPointSelectionSets.
+  const addEntryPointKeys = (name: string) => {
+    const info = planCtx.stitchingInfo.mergedTypes[name];
+    if (info?.entryPointSelectionSets == null) {
+      return;
+    }
+    for (const selectionSets of info.entryPointSelectionSets.values()) {
+      for (const selectionSet of selectionSets) {
+        for (const sel of selectionSet.selections) {
+          if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
+            addKey(sel);
+          }
+        }
+      }
+    }
+  };
+  addEntryPointKeys(typeName);
+  const type = planCtx.schema.getType(typeName);
+  if (type != null && isAbstractType(type)) {
+    for (const possible of planCtx.schema.getPossibleTypes(type)) {
+      addEntryPointKeys(possible.name);
+    }
   }
   const contested = new Map<string, Set<string>>();
   for (const [responseName, fields] of fieldsByResponse) {
@@ -59,7 +93,9 @@ function visitFields(
       if (sel.selectionSet != null) {
         const parent = schema.getType(typeName);
         const fieldDef =
-          parent != null && isObjectType(parent) ? parent.getFields()[sel.name.value] : undefined;
+          parent != null && (isObjectType(parent) || isInterfaceType(parent))
+            ? parent.getFields()[sel.name.value]
+            : undefined;
         const childType = fieldDef != null ? getNamedType(fieldDef.type).name : typeName;
         visitFields(sel.selectionSet, childType, planCtx, seen, onField);
       }

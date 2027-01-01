@@ -15,5 +15,6 @@ response name of a key, as in `{ order { customer { id: referrerId balance } } }
 the client's value and still loads the object with the right key.
 
 Two merge configs can also use the same response name for different fields, such as `{ id }` and
-`{ id: sku }`. Each key callback reads its own field. A nested key alias is not treated as a
+`{ id: sku }`. Each key callback reads its own field, including when the key comes from an entry
+point or the object is selected through an interface. A nested key alias is not treated as a
 top-level field when Stitching places a root fetch error.

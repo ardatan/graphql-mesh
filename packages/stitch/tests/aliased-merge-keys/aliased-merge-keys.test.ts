@@ -155,4 +155,98 @@ describe('aliased merge keys', () => {
     expect(onlySku.data).toEqual({ product: { bySkuValue: 'sku1' } });
     expect(both.data).toEqual({ product: { byIdValue: 'id1', bySkuValue: 'sku1' } });
   });
+
+  it('keeps an entry-point key from overwriting another response name', async () => {
+    const catalog = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          product: Product
+        }
+        type Product {
+          id: ID!
+          sku: ID!
+        }
+      `,
+      resolvers: { Query: { product: () => ({ id: 'id1', sku: 'sku1' }) } },
+    });
+    const byId = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          products(ids: [ID!]!): [Product]
+        }
+        type Product {
+          id: ID!
+          byIdValue: String
+        }
+      `,
+      resolvers: {
+        Query: { products: (_: unknown, { ids }: { ids: string[] }) => ids.map(id => ({ id })) },
+        Product: { byIdValue: (product: { id: string }) => product.id },
+      },
+    });
+    const bySku = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          productsBySku(ids: [ID!]!): [Product]
+        }
+        type Product {
+          id: ID!
+          sku: ID!
+          bySkuValue: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          productsBySku: (_: unknown, { ids }: { ids: string[] }) => ids.map(id => ({ id })),
+        },
+        Product: { bySkuValue: (product: { id: string }) => product.id },
+      },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: catalog },
+        {
+          schema: byId,
+          merge: {
+            Product: {
+              selectionSet: '{ id }',
+              fieldName: 'products',
+              key: ({ id }: { id: string }) => id,
+              argsFromKeys: (ids: readonly unknown[]) => ({ ids }),
+            },
+          },
+        },
+        {
+          schema: bySku,
+          merge: {
+            Product: {
+              entryPoints: [
+                {
+                  selectionSet: '{ id: sku }',
+                  fieldName: 'productsBySku',
+                  key: ({ id }: { id: string }) => id,
+                  argsFromKeys: (ids: readonly unknown[]) => ({ ids }),
+                },
+                {
+                  selectionSet: '{ sku }',
+                  fieldName: 'productsBySku',
+                  key: ({ sku }: { sku: string }) => sku,
+                  argsFromKeys: (ids: readonly unknown[]) => ({ ids }),
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    const onlyId = await graphql({ schema, source: '{ product { byIdValue } }' });
+    const onlySku = await graphql({ schema, source: '{ product { bySkuValue } }' });
+    const both = await graphql({ schema, source: '{ product { byIdValue bySkuValue } }' });
+    expect(onlyId.errors).toBeUndefined();
+    expect(onlySku.errors).toBeUndefined();
+    expect(both.errors).toBeUndefined();
+    expect(onlyId.data).toEqual({ product: { byIdValue: 'id1' } });
+    expect(onlySku.data).toEqual({ product: { bySkuValue: 'sku1' } });
+    expect(both.data).toEqual({ product: { byIdValue: 'id1', bySkuValue: 'sku1' } });
+  });
 });
