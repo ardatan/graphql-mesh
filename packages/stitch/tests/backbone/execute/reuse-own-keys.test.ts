@@ -30,6 +30,14 @@ describe('merge selection response names', () => {
     ]);
     expect(mergeSelectionResponseNames('{ id(region: "eu") }')).toEqual(['id']);
     expect(mergeSelectionResponseNames('{ __typename id }')).toEqual(['id']);
+    expect(mergeSelectionResponseNames('{ mergeKey\uFEFF: id }')).toEqual(['mergeKey']);
+    expect(mergeSelectionRootResponseNames('{ mergeKey\uFEFF: id }')).toEqual(['mergeKey']);
+    expect(
+      mergeSelectionResponseNames(String.raw`{ id(region: """before \""" after""") next }`),
+    ).toEqual(['id', 'next']);
+    expect(
+      mergeSelectionRootResponseNames(String.raw`{ id(region: """before \""" after""") next }`),
+    ).toEqual(['id', 'next']);
   });
 
   it('finishes a long run of opening parentheses', () => {

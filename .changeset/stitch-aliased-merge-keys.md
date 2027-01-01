@@ -17,4 +17,5 @@ the client's value and still loads the object with the right key.
 Two merge configs can also use the same response name for different fields, such as `{ id }` and
 `{ id: sku }`. Each key callback reads its own field, including when the key comes from an entry
 point or the object is selected through an interface. A nested key alias is not treated as a
-top-level field when Stitching places a root fetch error.
+top-level field when Stitching places a root fetch error. The selection scanner ignores a BOM and
+keeps a field that follows an escaped block-string quote.

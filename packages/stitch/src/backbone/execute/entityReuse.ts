@@ -489,7 +489,8 @@ export function mergeSelectionResponseNames(selectionSet: string): string[] {
         code === 32 ||
         code === 44 ||
         code === 123 ||
-        code === 125
+        code === 125 ||
+        code === 0xfeff
       ) {
         i++;
         continue;
@@ -529,6 +530,16 @@ export function mergeSelectionResponseNames(selectionSet: string): string[] {
     ) {
       i += 3;
       while (i < n) {
+        // `\"""` is an escaped quote, not the end of the block string.
+        if (
+          selectionSet.charCodeAt(i) === 92 &&
+          selectionSet.charCodeAt(i + 1) === 34 &&
+          selectionSet.charCodeAt(i + 2) === 34 &&
+          selectionSet.charCodeAt(i + 3) === 34
+        ) {
+          i += 4;
+          continue;
+        }
         if (
           selectionSet.charCodeAt(i) === 34 &&
           selectionSet.charCodeAt(i + 1) === 34 &&
@@ -641,7 +652,14 @@ export function mergeSelectionRootResponseNames(selectionSet: string): string[] 
   const skipTrivia = (): void => {
     while (i < n) {
       const code = selectionSet.charCodeAt(i);
-      if (code === 9 || code === 10 || code === 13 || code === 32 || code === 44) {
+      if (
+        code === 9 ||
+        code === 10 ||
+        code === 13 ||
+        code === 32 ||
+        code === 44 ||
+        code === 0xfeff
+      ) {
         i++;
         continue;
       }
@@ -680,6 +698,16 @@ export function mergeSelectionRootResponseNames(selectionSet: string): string[] 
     ) {
       i += 3;
       while (i < n) {
+        // `\"""` is an escaped quote, not the end of the block string.
+        if (
+          selectionSet.charCodeAt(i) === 92 &&
+          selectionSet.charCodeAt(i + 1) === 34 &&
+          selectionSet.charCodeAt(i + 2) === 34 &&
+          selectionSet.charCodeAt(i + 3) === 34
+        ) {
+          i += 4;
+          continue;
+        }
         if (
           selectionSet.charCodeAt(i) === 34 &&
           selectionSet.charCodeAt(i + 1) === 34 &&
