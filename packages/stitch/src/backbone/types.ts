@@ -294,6 +294,8 @@ export interface StitchKeyInject {
   responseKey: string;
   fieldName: string;
   inject: boolean;
+  /** Inject stays on its alias; the owning fetch remaps the name its callback reads. */
+  scoped?: boolean;
   typeCondition?: string;
   children?: StitchKeyInject[];
 }

@@ -1,5 +1,9 @@
 import { Kind, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
-import { isMarkedPlannerStitchKeyInject, mergeKeyResponseName } from '../../stitchKeyAlias.js';
+import {
+  isMarkedPlannerStitchKeyInject,
+  isScopedStitchKeyInject,
+  mergeKeyResponseName,
+} from '../../stitchKeyAlias.js';
 import type { PlanDraftNode, StitchKeyInject } from '../../types.js';
 import { stampFragments, type PlanCtx } from '../resolveTo/deps.js';
 
@@ -42,6 +46,7 @@ function compileInjects(
         responseKey: sel.alias?.value ?? sel.name.value,
         fieldName: mergeKeyResponseName(sel),
         inject: isMarkedPlannerStitchKeyInject(sel),
+        scoped: isScopedStitchKeyInject(sel) || undefined,
         children: sel.selectionSet ? compileInjects(sel.selectionSet, fragments, seen) : undefined,
       });
       continue;

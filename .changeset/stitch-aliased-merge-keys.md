@@ -13,3 +13,7 @@ The same applies to aliased inputs of computed fields, aliased composite keys su
 `{ store: depot { ref: code } }`, and interfaces. When the client selects another field under the
 response name of a key, as in `{ order { customer { id: referrerId balance } } }`, Stitching keeps
 the client's value and still loads the object with the right key.
+
+Two merge configs can also use the same response name for different fields, such as `{ id }` and
+`{ id: sku }`. Each key callback reads its own field. A nested key alias is not treated as a
+top-level field when Stitching places a root fetch error.

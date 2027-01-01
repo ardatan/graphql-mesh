@@ -23,6 +23,13 @@ export const STITCH_KEY_VALUES = Symbol.for('@graphql-tools/stitch.stitchKeyValu
  */
 export const PLANNER_STITCH_KEY_INJECT = Symbol.for('@graphql-tools/stitch.plannerStitchKeyInject');
 
+/**
+ * Set on a planner inject whose expected response name is also the response
+ * name of a different merge key. The shared stamp must not publish that value:
+ * each merge callback reads it through its own fetch remap.
+ */
+export const PLANNER_STITCH_KEY_SCOPED = Symbol.for('@graphql-tools/stitch.plannerStitchKeyScoped');
+
 /** `__stitch_key_upc_0` → `upc` */
 const STITCH_KEY_ALIAS_RE = /^__stitch_key_(.+)_(\d+)$/;
 
@@ -40,7 +47,10 @@ export function isPlannerStitchKeyField(alias: string | undefined, fieldName: st
   return alias != null && stitchKeyFieldNameFromAlias(alias) === fieldName;
 }
 
-type MarkedField = FieldNode & { [PLANNER_STITCH_KEY_INJECT]?: true | string };
+type MarkedField = FieldNode & {
+  [PLANNER_STITCH_KEY_INJECT]?: true | string;
+  [PLANNER_STITCH_KEY_SCOPED]?: true;
+};
 
 /**
  * Mark a FieldNode as a planner-allocated `__stitch_key_*` inject. `expectedName`
@@ -54,6 +64,16 @@ export function markPlannerStitchKeyInject(field: FieldNode, expectedName?: stri
 
 export function isMarkedPlannerStitchKeyInject(field: FieldNode): boolean {
   return (field as MarkedField)[PLANNER_STITCH_KEY_INJECT] != null;
+}
+
+/** Keep this inject out of the shared stitch-key map. */
+export function markScopedStitchKeyInject(field: FieldNode): FieldNode {
+  (field as MarkedField)[PLANNER_STITCH_KEY_SCOPED] = true;
+  return field;
+}
+
+export function isScopedStitchKeyInject(field: FieldNode): boolean {
+  return (field as MarkedField)[PLANNER_STITCH_KEY_SCOPED] === true;
 }
 
 /** Response name under which merge callbacks read the value of `field`. */
@@ -188,7 +208,11 @@ export function stampStitchKeyAliases(
       const responseKey = sel.alias?.value ?? sel.name.value;
       // Only planner-marked injects — never infer from `__stitch_key_*` shape alone
       // (client may reuse that alias on the same field name with different args).
-      if (isMarkedPlannerStitchKeyInject(sel) && responseKey in obj) {
+      if (
+        isMarkedPlannerStitchKeyInject(sel) &&
+        !isScopedStitchKeyInject(sel) &&
+        responseKey in obj
+      ) {
         stitchKeyMapOf(obj)[mergeKeyResponseName(sel)] = obj[responseKey];
       }
       if (sel.selectionSet != null && obj[responseKey] != null) {

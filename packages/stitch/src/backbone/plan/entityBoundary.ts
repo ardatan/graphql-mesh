@@ -82,7 +82,9 @@ export function mergeKeyFieldNodesForType(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
 ): FieldNode[] {
-  const byResponseName = new Map<string, FieldNode>();
+  // Same response name on different fields (`id` and `id: sku`) stays two keys.
+  // Each merge callback reads its own field, so collapsing them drops one key.
+  const byKey = new Map<string, FieldNode>();
   const addFrom = (name: string) => {
     const info = stitchingInfo.mergedTypes[name];
     if (!info) return;
@@ -92,11 +94,12 @@ export function mergeKeyFieldNodesForType(
           continue;
         }
         const responseName = mergeKeyResponseName(k);
-        const existing = byResponseName.get(responseName);
+        const mapKey = `${k.name.value}\0${responseName}`;
+        const existing = byKey.get(mapKey);
         if (!existing) {
-          byResponseName.set(responseName, k);
+          byKey.set(mapKey, k);
         } else if (k.selectionSet || existing.selectionSet) {
-          byResponseName.set(responseName, mergeFieldNodes(existing, k));
+          byKey.set(mapKey, mergeFieldNodes(existing, k));
         }
       }
     }
@@ -108,7 +111,7 @@ export function mergeKeyFieldNodesForType(
       addFrom(pt.name);
     }
   }
-  return [...byResponseName.values()];
+  return [...byKey.values()];
 }
 
 /**
