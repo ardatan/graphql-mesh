@@ -14,7 +14,9 @@ import {
   type StitchRunIf,
 } from '../../src/backbone/index';
 import { getBatchedMergeEntry } from '../../src/backbone/mergeEntry';
+import { tryAbsorbFetches } from '../../src/backbone/plan/optimize/dependsOnCore';
 import { CoalesceDepends } from '../../src/backbone/plan/optimize/packCoalesce';
+import { mergeMultiPathFetches } from '../../src/backbone/plan/optimize/peelMore';
 import {
   getRepresentationIdentity,
   representationIdentity,
@@ -493,6 +495,67 @@ describe('same-path coalesce depends-on table', () => {
     ]);
     expect(depends.dependsOn(later, fetches[1]!)).toBe(true);
     expect(check).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('same-path coalesce with repeated paths', () => {
+  it('keeps the paths of a fetch when the other one lists a shared path more than once', () => {
+    const accounts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          name: String
+          city: String
+        }
+        type Query {
+          user(id: ID!): User
+        }
+      `,
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          schema: accounts,
+          merge: {
+            User: { fieldName: 'user', selectionSet: '{ id }', args: ({ id }) => ({ id }) },
+          },
+        },
+      ],
+    });
+    const stitchingInfo = getStitchingInfo(schema)!;
+    const subschema = [...stitchingInfo.subschemaMap.values()][0]!;
+    const fetchUser = (selection: string, flattenPaths: string[][]): PlanDraftNode => ({
+      kind: 'Fetch',
+      subschema,
+      entityTypeName: 'User',
+      selectionSet: parseSelectionSet(selection),
+      flattenPaths,
+    });
+    const optimized = optimizeQueryPlanForTest(
+      {
+        kind: 'Sequence',
+        nodes: [
+          fetchUser('{ name }', [['author'], ['author'], ['author']]),
+          { ...fetchUser('{ id }', [['product']]), entityTypeName: 'Product' } as PlanDraftNode,
+          fetchUser('{ city }', [['author'], ['editor'], ['owner']]),
+        ],
+      },
+      schema,
+      stitchingInfo,
+    );
+    const cityPaths: string[] = [];
+    const collect = (node: PlanDraftNode): void => {
+      if (node.kind === 'Sequence' || node.kind === 'Parallel') {
+        node.nodes.forEach(collect);
+      } else if (
+        node.kind === 'Fetch' &&
+        node.selectionSet.selections.some(s => s.kind === 'Field' && s.name.value === 'city')
+      ) {
+        cityPaths.push(...(node.flattenPaths ?? []).map(path => path.join('.')));
+      }
+    };
+    collect(optimized);
+    expect([...new Set(cityPaths)].sort()).toEqual(['author', 'editor', 'owner']);
   });
 });
 
@@ -1913,6 +1976,64 @@ describe('backbone aggressive BatchFetch + entityReuse', () => {
     walkEntity(optimized, entity);
     expect(entity.length).toBe(2);
     expect(new Set(entity.map(f => f.subschema)).size).toBe(2);
+  });
+
+  it('keeps the other path when an entity Fetch is absorbed by one merged from two Fetches at the same path', () => {
+    const inventory = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Product {
+          id: ID!
+          stock: Int
+          shelf: String
+        }
+        type Query {
+          _product(id: ID!): Product
+        }
+      `,
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        {
+          name: 'inventory',
+          schema: inventory,
+          executor: createDefaultExecutor(inventory),
+          merge: {
+            Product: {
+              fieldName: '_product',
+              selectionSet: '{ id }',
+              args: (o: { id: string }) => ({ id: o.id }),
+            },
+          },
+          batch: true,
+        },
+      ],
+    });
+    const stitchingInfo = getStitchingInfo(schema)!;
+    const [subschema] = stitchingInfo.subschemaMap.values();
+    const fetchAt = (
+      selectionSet: string,
+      ...flattenPaths: string[][]
+    ): Extract<PlanDraftNode, { kind: 'Fetch' }> => ({
+      kind: 'Fetch',
+      subschema: subschema!,
+      entityTypeName: 'Product',
+      selectionSet: parseSelectionSet(selectionSet),
+      flattenPaths,
+    });
+
+    const merged = mergeMultiPathFetches([
+      fetchAt('{ stock }', ['topProducts']),
+      fetchAt('{ stock }', ['topProducts']),
+    ]);
+    const absorbed = tryAbsorbFetches(
+      stitchingInfo,
+      merged,
+      fetchAt('{ shelf }', ['topProducts'], ['featured']),
+      [],
+      { schema, stitchingInfo, fragments: {} } as Parameters<typeof tryAbsorbFetches>[4],
+    );
+    expect(absorbed?.earlier?.flattenPaths).toEqual([['topProducts']]);
+    expect(absorbed?.later?.flattenPaths).toEqual([['featured']]);
   });
 
   it('optimizer keeps otherwise identical entity Fetches with distinct runIf gates', () => {

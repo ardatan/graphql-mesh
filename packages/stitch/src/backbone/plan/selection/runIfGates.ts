@@ -66,6 +66,16 @@ export function flattenToFieldNodes(
   selections: readonly SelectionNode[],
   fragments: Record<string, FragmentDefinitionNode>,
 ): FieldNode[] {
+  return flattenFields(selections, fragments, {});
+}
+
+type FlattenedFragments = { memo?: Map<string, FieldNode[]>; visiting?: Set<string> };
+
+function flattenFields(
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+  state: FlattenedFragments,
+): FieldNode[] {
   const fieldNodes: FieldNode[] = [];
   for (const selection of selections) {
     if (selection.kind === Kind.FIELD) {
@@ -73,21 +83,70 @@ export function flattenToFieldNodes(
     } else if (selection.kind === Kind.INLINE_FRAGMENT) {
       fieldNodes.push(
         ...stampSkipIncludeOntoFields(
-          flattenToFieldNodes(selection.selectionSet.selections, fragments),
+          flattenFields(selection.selectionSet.selections, fragments, state),
           selection.directives,
         ),
       );
     } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
       const fragment = fragments[selection.name.value];
-      if (fragment) {
-        fieldNodes.push(
-          ...stampSkipIncludeOntoFields(
-            flattenToFieldNodes(fragment.selectionSet.selections, fragments),
-            [...(fragment.directives ?? []), ...(selection.directives ?? [])],
-          ),
-        );
+      const memo = (state.memo ??= new Map());
+      const visiting = (state.visiting ??= new Set());
+      if (!fragment || visiting.has(selection.name.value)) {
+        continue;
       }
+      let flattened = memo.get(selection.name.value);
+      if (!flattened) {
+        visiting.add(selection.name.value);
+        flattened = flattenFields(fragment.selectionSet.selections, fragments, state);
+        visiting.delete(selection.name.value);
+        memo.set(selection.name.value, flattened);
+      }
+      fieldNodes.push(
+        ...stampSkipIncludeOntoFields(flattened, [
+          ...(fragment.directives ?? []),
+          ...(selection.directives ?? []),
+        ]),
+      );
     }
   }
   return fieldNodes;
+}
+
+/**
+ * Replace each inline fragment without a type condition by its selections, which
+ * keep its `@skip` / `@include`. Unlike {@link flattenToFieldNodes}, type
+ * conditions inside it stay.
+ */
+export function unwrapUntypedFragments(
+  selections: readonly SelectionNode[],
+  fragments: Record<string, FragmentDefinitionNode>,
+): SelectionNode[] {
+  return selections.flatMap(selection => {
+    if (selection.kind !== Kind.INLINE_FRAGMENT || selection.typeCondition) {
+      return [selection];
+    }
+    const inner = unwrapUntypedFragments(selection.selectionSet.selections, fragments);
+    if (!selection.directives?.length) {
+      return inner;
+    }
+    return inner.flatMap((sel): SelectionNode[] => {
+      if (sel.kind === Kind.FIELD) {
+        return stampSkipIncludeOntoFields([sel], selection.directives);
+      }
+      const typed = sel.kind === Kind.FRAGMENT_SPREAD ? fragments[sel.name.value] : sel;
+      return typed
+        ? [
+            {
+              kind: Kind.INLINE_FRAGMENT,
+              typeCondition: typed.typeCondition,
+              directives: sel.directives,
+              selectionSet: {
+                kind: Kind.SELECTION_SET,
+                selections: [{ ...selection, selectionSet: typed.selectionSet }],
+              },
+            },
+          ]
+        : [];
+    });
+  });
 }

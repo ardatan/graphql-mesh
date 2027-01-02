@@ -71,15 +71,15 @@
   "devDependencies": {
     "@apollo/gateway": "^2.14.5",
     "@apollo/server": "patch:@apollo/server@npm%3A6.0.0#~/.yarn/patches/@apollo-server-npm-6.0.0-b9fa7cd3e8.patch",
-    "@apollo/subgraph": "^2.17.1",
+    "@apollo/subgraph": "^2.17.2",
     "@graphql-hive/federation-gateway-audit": "0.0.3",
     "@graphql-mesh/utils": "workspace:*",
     "@graphql-tools/mock": "^10.1.6",
-    "@graphql-yoga/plugin-defer-stream": "^4.2.0",
+    "@graphql-yoga/plugin-defer-stream": "^4.2.1",
     "@theguild/federation-composition": "^0.30.0",
     "@types/lodash": "4.17.28",
     "graphql": "17.1.0",
-    "graphql-yoga": "^6.1.1"
+    "graphql-yoga": "^6.2.1"
   },
   "publishConfig": {
     "access": "public",

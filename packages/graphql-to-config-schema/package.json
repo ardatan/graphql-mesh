@@ -46,7 +46,7 @@
     "@graphql-tools/load": "^9.1.5",
     "@graphql-tools/url-loader": "^10.2.0",
     "@graphql-tools/utils": "^13.2.4",
-    "json-schema-to-typescript": "^16.0.0",
+    "json-schema-to-typescript": "^17.0.2",
     "tslib": "^2.9.1",
     "yargs": "^18.2.1"
   },

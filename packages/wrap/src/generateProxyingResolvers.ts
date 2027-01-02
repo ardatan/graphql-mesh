@@ -1,6 +1,7 @@
 import type { GraphQLFieldResolver } from 'graphql';
 import {
   delegateToSchema,
+  getStoredResponseKey as getStoredResponseKeyImport,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
   isExternalObject as isExternalObjectImport,
@@ -11,6 +12,7 @@ import {
 import { getRootTypeMap } from '@graphql-tools/utils';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getStoredResponseKey = getStoredResponseKeyImport;
 const getSubschema = getSubschemaImport;
 const getUnpathedErrors = getUnpathedErrorsImport;
 const isExternalObject = isExternalObjectImport;
@@ -66,10 +68,9 @@ function createPossiblyNestedProxyingResolver<TContext extends Record<string, an
 ): GraphQLFieldResolver<any, TContext, any> {
   return function possiblyNestedProxyingResolver(parent, args, context, info) {
     if (parent != null) {
-      const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
-
       // Check to see if the parent contains a proxied result
       if (isExternalObject(parent)) {
+        const responseKey = getStoredResponseKey(info);
         const unpathedErrors = getUnpathedErrors(parent);
         const subschema = getSubschema(parent, responseKey);
 

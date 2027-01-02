@@ -1,19 +1,28 @@
 import { Kind } from 'graphql';
 import type { FieldNode, FragmentDefinitionNode } from 'graphql';
-import type { StitchingInfo } from '@graphql-tools/delegate';
+import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
+import { memoize1 } from '@graphql-tools/utils';
 import { selectionHasContextArguments } from '../../contextArguments.js';
 import { orRunIf } from '../../runIf.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import {
   memoFetchDependsOn,
   memoFetchFlattenPaths,
+  memoMergeKeyResponseNames,
   memoRequiresDeps,
   memoSelectedFieldNames,
   memoSelectionSetKey,
+  rememberProducers,
 } from '../planCaches.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import { collectMergeKeyResponseNames } from '../selection/mergeKeys.js';
 import { selectionSafeForNestedPathMerge } from './batchShape.js';
-import { contextProviderPathPrefix, selectionProducesPathSuffix } from './dependsOnHelpers.js';
+import {
+  contextProviderPathPrefix,
+  keySelectionSetsForSubschema,
+  selectionProducesPathSuffix,
+} from './dependsOnHelpers.js';
 import {
   collectContextNeeds,
   earlierProvidesContextAtProvider,
@@ -29,6 +38,7 @@ import {
   pathIsPrefix,
   pathsEqual,
   pathsHaveNesting,
+  uniqueFlattenPaths,
 } from './paths.js';
 import {
   collectSelectedFieldNames,
@@ -41,6 +51,7 @@ import {
   selectionsCompatibleForUnion,
   unionSelectionSets,
 } from './requiresMore.js';
+import { collectReusedNameUses, getReusedResponseNames } from './reusedResponseNames.js';
 
 /**
  * Collect @requires deps for every field in a Fetch selection. Used both for
@@ -56,16 +67,13 @@ export function collectRequiresDeps(
       return [];
     }
     const deps: FieldNode[] = [];
-    for (const sel of fetch.selectionSet.selections) {
-      if (sel.kind !== Kind.FIELD) {
-        continue;
-      }
+    for (const name of collectSelectedFieldNames(fetch.selectionSet)) {
       deps.push(
         ...requiresDepsForField(
           stitchingInfo,
           fetch.subschema,
           fetch.entityTypeName,
-          sel.name.value,
+          name,
           planCtx,
         ),
       );
@@ -91,11 +99,12 @@ export function requiresArgsCompatible(
     ...collectRequiresDeps(stitchingInfo, b, planCtx),
   ]) {
     const args = fieldArgsKey(dep);
-    const prev = byName.get(dep.name.value);
+    const name = mergeKeyResponseName(dep);
+    const prev = byName.get(name);
     if (prev != null && prev !== args) {
       return false;
     }
-    byName.set(dep.name.value, args);
+    byName.set(name, args);
   }
   return true;
 }
@@ -108,6 +117,7 @@ export function tryUnionEntityFetches(
   stitchingInfo: StitchingInfo,
   fetches: Array<Extract<PlanDraftNode, { kind: 'Fetch' }>>,
   planCtx?: PlanCtx,
+  { nestedPaths = false }: { nestedPaths?: boolean } = {},
 ): Extract<PlanDraftNode, { kind: 'Fetch' }> | null {
   if (fetches.length < 2) {
     return null;
@@ -116,12 +126,8 @@ export function tryUnionEntityFetches(
   if (!typeKey || fetches.some(f => entityTypeKey(f) !== typeKey)) {
     return null;
   }
-  const pathMap = new Map<string, PathSegment[]>();
-  for (const p of fetches.flatMap(fetchFlattenPaths)) {
-    pathMap.set(p.join('\0'), p);
-  }
-  const paths = [...pathMap.values()];
-  if (!paths.length || pathsHaveNesting(paths)) {
+  const paths = uniqueFlattenPaths(fetches);
+  if (!paths.length || (!nestedPaths && pathsHaveNesting(paths))) {
     return null;
   }
   // Do not union different field sets across different flatten paths when any
@@ -145,6 +151,26 @@ export function tryUnionEntityFetches(
   }
   if (pathKeys.size > 1 && fetchesWithRequires > 0) {
     return null;
+  }
+  // The union writes every field to every path. A response name that another
+  // path uses for a different field must stay out of that path.
+  const reusedNames =
+    pathKeys.size > 1 && planCtx != null ? getReusedResponseNames(planCtx) : undefined;
+  if (reusedNames?.size) {
+    const usesByFetch = fetches.map(f => {
+      const uses = new Set<string>();
+      collectReusedNameUses(
+        f.subschema.transformedSchema ?? f.subschema.schema,
+        f.entityTypeName!,
+        f.selectionSet.selections,
+        reusedNames,
+        uses,
+      );
+      return [...uses].sort().join('\0');
+    });
+    if (new Set(usesByFetch).size > 1) {
+      return null;
+    }
   }
   for (let i = 0; i < fetches.length; i++) {
     for (let j = i + 1; j < fetches.length; j++) {
@@ -245,6 +271,222 @@ export function fetchDependsOn(
   return compute();
 }
 
+type FetchNode = Extract<PlanDraftNode, { kind: 'Fetch' }>;
+type PathNode = {
+  parent?: PathNode;
+  children: Map<PathSegment, PathNode>;
+  fetches: FetchNode[];
+};
+
+const contextSchemas = new WeakMap<StitchingInfo, ReadonlySet<Subschema> | null>();
+
+/** The subschemas known to have no `@fromContext` fields, or null when one has some. */
+function withoutContext(stitchingInfo: StitchingInfo): ReadonlySet<Subschema> | null {
+  let found = contextSchemas.get(stitchingInfo);
+  if (found === undefined) {
+    const subschemas = new Set(stitchingInfo.subschemaMap.values());
+    found = subschemas;
+    for (const subschema of subschemas) {
+      for (const type of Object.values(subschema.merge ?? {})) {
+        for (const field of Object.values(type.fields ?? {})) {
+          if (field.contextArguments?.length) {
+            found = null;
+          }
+        }
+      }
+    }
+    contextSchemas.set(stitchingInfo, found);
+  }
+  return found;
+}
+
+/**
+ * The fetches among `fetches` that a fetch can wait for. Others have paths that do not meet its
+ * own. Without `withRoots`, fetches that have no paths are left out.
+ */
+export function possibleProducers(
+  fetches: readonly FetchNode[],
+  planCtx: PlanCtx,
+  withRoots: boolean,
+): (fetch: FetchNode) => Iterable<FetchNode> {
+  const { stitchingInfo } = planCtx;
+  const top: PathNode = { children: new Map(), fetches: [] };
+  const always: FetchNode[] = [];
+  const roots = new Map<PathSegment, FetchNode[]>();
+  const nodesOf = new Map<FetchNode, PathNode[]>();
+  const noContext = withoutContext(stitchingInfo);
+  for (const fetch of fetches) {
+    const paths = fetch.flattenPaths;
+    if (!paths?.length) {
+      if (withRoots && fetch.rootField) {
+        const key = fetch.rootField.alias?.value ?? fetch.rootField.name.value;
+        const list = roots.get(key);
+        if (list) {
+          list.push(fetch);
+        } else {
+          roots.set(key, [fetch]);
+        }
+      }
+      continue;
+    }
+    if (fetch.rootField) {
+      always.push(fetch);
+      continue;
+    }
+    const nodes: PathNode[] = [];
+    for (const path of paths) {
+      let node = top;
+      for (const segment of path) {
+        let child = node.children.get(segment);
+        if (!child) {
+          child = { parent: node, children: new Map(), fetches: [] };
+          node.children.set(segment, child);
+        }
+        node = child;
+      }
+      node.fetches.push(fetch);
+      nodes.push(node);
+    }
+    nodesOf.set(fetch, nodes);
+  }
+  const addBelow = (node: PathNode, out: Set<FetchNode>): void => {
+    for (const fetch of node.fetches) {
+      out.add(fetch);
+    }
+    for (const child of node.children.values()) {
+      addBelow(child, out);
+    }
+  };
+  /** The fields below `fetch` through which it can wait for a fetch there. Null for any field. */
+  const fieldsBelow = (fetch: FetchNode): Set<string> | null => {
+    if (fetch.resolveToWrite) {
+      return null;
+    }
+    const fields = new Set<string>();
+    if (!fetch.entityTypeName) {
+      return fields;
+    }
+    for (const dep of collectRequiresDeps(stitchingInfo, fetch, planCtx)) {
+      if (dep.name.value !== '__typename') {
+        fields.add(dep.alias?.value ?? dep.name.value);
+      }
+    }
+    for (const keys of keySelectionSetsForSubschema(
+      stitchingInfo.mergedTypes[fetch.entityTypeName],
+      fetch.subschema,
+    )) {
+      for (const sel of keys.selections) {
+        if (sel.kind === Kind.FIELD) {
+          fields.add(sel.name.value);
+          if (sel.alias) {
+            fields.add(sel.alias.value);
+          }
+        }
+      }
+    }
+    return fields;
+  };
+  return fetch => {
+    const paths = fetch.flattenPaths;
+    if (!paths?.length) {
+      return [];
+    }
+    const nodes = nodesOf.get(fetch);
+    if (
+      !nodes ||
+      (!noContext?.has(fetch.subschema) &&
+        fetch.entityTypeName &&
+        fetch.selectionSet &&
+        selectionHasContextArguments(
+          stitchingInfo,
+          fetch.subschema,
+          fetch.entityTypeName,
+          fetch.selectionSet,
+          planCtx,
+        ))
+    ) {
+      return fetches;
+    }
+    const out = new Set(always);
+    if (roots.size) {
+      for (const path of paths) {
+        const list = roots.get(path[0]!);
+        if (list) {
+          for (const root of list) {
+            out.add(root);
+          }
+        }
+      }
+    }
+    let below: Set<string> | null | undefined;
+    for (const node of nodes) {
+      for (const other of node.fetches) {
+        out.add(other);
+      }
+      if (node.children.size) {
+        if (below === undefined) {
+          below = fieldsBelow(fetch);
+        }
+        if (!below) {
+          for (const child of node.children.values()) {
+            addBelow(child, out);
+          }
+        } else if (below.size) {
+          for (const [segment, child] of node.children) {
+            if (below.has(String(segment))) {
+              addBelow(child, out);
+            }
+          }
+        }
+      }
+      for (let above = node.parent; above; above = above.parent) {
+        for (const other of above.fetches) {
+          out.add(other);
+        }
+      }
+    }
+    return out;
+  };
+}
+
+/** Finds every one of `fetches` with paths that a fetch waits for, directly or through others. */
+export function waitsAmong(
+  fetches: readonly FetchNode[],
+  planCtx: PlanCtx,
+): (fetch: FetchNode) => ReadonlySet<PlanDraftNode> {
+  // A fetch without paths waits for nothing, so it cannot lead to another one.
+  const candidatesOf = possibleProducers(fetches, planCtx, false);
+  let among: Set<FetchNode> | undefined;
+  const producersOf = memoize1((fetch: FetchNode) => {
+    const producers: FetchNode[] = [];
+    for (const other of candidatesOf(fetch)) {
+      if (
+        other !== fetch &&
+        fetchDependsOn(planCtx.stitchingInfo, fetch, other, undefined, planCtx)
+      ) {
+        producers.push(other);
+      }
+    }
+    rememberProducers(
+      planCtx,
+      fetch,
+      (among ??= new Set(fetches.filter(f => f.flattenPaths?.length))),
+      producers,
+    );
+    return producers;
+  });
+  return memoize1(fetch => {
+    // A set grows while it is iterated.
+    const waits = new Set(producersOf(fetch));
+    for (const other of waits) {
+      for (const producer of producersOf(other)) {
+        waits.add(producer);
+      }
+    }
+    return waits;
+  });
+}
+
 function fetchDependsOnUncached(
   stitchingInfo: StitchingInfo,
   later: Extract<PlanDraftNode, { kind: 'Fetch' }>,
@@ -332,7 +574,7 @@ function fetchDependsOnUncached(
   if (!reqDeps.length) {
     return false;
   }
-  const reqNames = new Set(reqDeps.map(d => d.name.value));
+  const reqNames = new Set(reqDeps.map(mergeKeyResponseName));
 
   // Nested requires provider: earlier sits under later's path
   // (Post@feed needs Author@feed.author for byNovice @requires author { … }).
@@ -350,10 +592,10 @@ function fetchDependsOnUncached(
 
   const provided = new Set(
     planCtx
-      ? memoSelectedFieldNames(planCtx, earlier, () =>
-          collectSelectedFieldNames(earlier.selectionSet),
+      ? memoMergeKeyResponseNames(planCtx, earlier, () =>
+          collectMergeKeyResponseNames(earlier.selectionSet),
         )
-      : collectSelectedFieldNames(earlier.selectionSet),
+      : collectMergeKeyResponseNames(earlier.selectionSet),
   );
   provided.delete('__typename');
   let providesNeeded = false;
@@ -541,7 +783,9 @@ export function tryAbsorbFetches(
   }
   const commonKeys = new Set(common.map(p => p.join('\0')));
   const aFullyInCommon = common.length === aPaths.length;
-  const bFullyInCommon = common.length === bPaths.length;
+  // A path can be listed more than once, so equal lengths do not mean equal paths.
+  const bFullyInCommon =
+    common.length === bPaths.length && bPaths.every(p => commonKeys.has(p.join('\0')));
   if (!aFullyInCommon && !bFullyInCommon) {
     return null;
   }

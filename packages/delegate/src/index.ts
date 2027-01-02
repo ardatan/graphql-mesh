@@ -20,3 +20,15 @@ export * from './getGraphQLResolveInfo.js';
 export { setOwnProp } from './isPrototypePollutingKey.js';
 export * from './handleOverrideByDelegation.js';
 export * from './IncrementalReceiver.js';
+export * from './clientKeys/clientResponseKeys.js';
+export {
+  findClientKeyClashes,
+  isolateClientKeys,
+  type ClientKeyClashes,
+} from './clientKeys/isolateClientKeys.js';
+export {
+  canReadByFieldName,
+  getStoredKeysCacheKey,
+  getStoredResponseKey,
+  isDelegatedOperation,
+} from './clientKeys/delegatedClientKeys.js';

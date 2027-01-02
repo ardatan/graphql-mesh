@@ -1,5 +1,6 @@
 import { parse } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
+import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { ExecutionResult, Executor } from '@graphql-tools/utils';
 import {
@@ -745,5 +746,44 @@ describe('backbone correctness: subschema rootValue on raw fetches', () => {
     expect((result.data as any)?.post?.author?.email).toBe('u1@x.com');
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.some(r => r === rootValue)).toBe(true);
+  });
+});
+
+describe('backbone correctness: plan-resolved null', () => {
+  it('reuses a plan-resolved null without calling the local resolver again', async () => {
+    let calls = 0;
+    const remote = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          part: Part
+        }
+        type Part {
+          id: ID!
+        }
+      `,
+      resolvers: { Query: { part: () => ({ id: '1' }) } },
+    });
+    const schema = stitchSchemas({
+      subschemas: [{ schema: remote, executor: createDefaultExecutor(remote) }],
+      typeDefs: /* GraphQL */ `
+        extend type Part {
+          label: String
+        }
+      `,
+      resolvers: {
+        Part: {
+          label: () => {
+            calls += 1;
+            return calls === 1 ? null : 'second';
+          },
+        },
+      },
+    });
+    const result = await normalizedExecutor({
+      schema,
+      document: parse('{ part { id label } }'),
+    });
+    expect(calls).toBe(1);
+    expect(result).toEqual({ data: { part: { id: '1', label: null } } });
   });
 });

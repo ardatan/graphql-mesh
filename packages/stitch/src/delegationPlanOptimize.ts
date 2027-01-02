@@ -255,11 +255,11 @@ function requiresArgsCompatibleForMaps(
         sel.name.value,
       )) {
         const args = fieldArgsKey(dep);
-        const prev = byName.get(dep.name.value);
+        const prev = byName.get(fieldResponseKey(dep));
         if (prev != null && prev !== args) {
           return false;
         }
-        byName.set(dep.name.value, args);
+        byName.set(fieldResponseKey(dep), args);
       }
     }
   }

@@ -3,11 +3,11 @@
   "author": "Arda TANRIKULU <ardatanrikulu@gmail.com>",
   "private": true,
   "dependencies": {
-    "@apollo/subgraph": "^2.17.1",
-    "@graphql-hive/gateway": "^3.3.0",
-    "@graphql-yoga/plugin-defer-stream": "^4.2.0",
+    "@apollo/subgraph": "^2.17.2",
+    "@graphql-hive/gateway": "^3.5.0",
+    "@graphql-yoga/plugin-defer-stream": "^4.2.1",
     "graphql": "^17.1.0",
-    "graphql-yoga": "^6.1.1",
+    "graphql-yoga": "^6.2.1",
     "meros": "^1.3.2"
   }
 }

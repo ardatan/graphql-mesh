@@ -219,8 +219,9 @@ export function representationKeyParts(
   parent: Record<string, any>,
   nodeSubschema: Subschema,
   entityTypeName: string,
+  remaps?: Record<string, string>,
 ): RepresentationKeyParts | null {
-  const keyedParent = parentWithStitchKeysAsFields(parent);
+  const keyedParent = parentWithStitchKeysAsFields(parent, remaps);
   const entry = getBatchedMergeEntry(nodeSubschema, entityTypeName);
   if (entry) {
     // Always go through entry.key — a key callback may map parent.sku → {id},
@@ -309,8 +310,9 @@ export function representationHash(
   entityTypeName: string,
   /** Context value tuple identity; required for contextual nodes. */
   contextIdentity?: string | null,
+  remaps?: Record<string, string>,
 ): string | null {
-  const parts = representationKeyParts(parent, nodeSubschema, entityTypeName);
+  const parts = representationKeyParts(parent, nodeSubschema, entityTypeName, remaps);
   if (parts == null) {
     return null;
   }
@@ -323,8 +325,9 @@ function representationLeaf(
   nodeSubschema: Subschema,
   entityTypeName: string,
   contextIdentity?: string | null,
+  remaps?: Record<string, string>,
 ): string | null {
-  const parts = representationKeyParts(parent, nodeSubschema, entityTypeName);
+  const parts = representationKeyParts(parent, nodeSubschema, entityTypeName, remaps);
   if (parts == null) {
     return null;
   }
@@ -460,6 +463,411 @@ export function batchedKeyIdentity(
   return representationIdentity(key, cacheKeyFn);
 }
 
+function isSelectionNameStart(code: number): boolean {
+  return code === 95 || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isSelectionNameChar(code: number): boolean {
+  return isSelectionNameStart(code) || (code >= 48 && code <= 57);
+}
+
+/** Response names selected by a merge `selectionSet` string, without `__typename`. */
+export function mergeSelectionResponseNames(selectionSet: string): string[] {
+  // An alias is the response name the key is stored under. Walk the string once
+  // so a long run of `(` cannot make argument stripping backtrack.
+  const names: string[] = [];
+  const n = selectionSet.length;
+  let i = 0;
+
+  const skipIgnored = (): void => {
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (
+        code === 9 ||
+        code === 10 ||
+        code === 13 ||
+        code === 32 ||
+        code === 44 ||
+        code === 123 ||
+        code === 125 ||
+        code === 0xfeff
+      ) {
+        i++;
+        continue;
+      }
+      if (code === 35) {
+        i++;
+        while (i < n) {
+          const comment = selectionSet.charCodeAt(i);
+          if (comment === 10 || comment === 13) {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      break;
+    }
+  };
+
+  const readName = (): string | undefined => {
+    if (i >= n || !isSelectionNameStart(selectionSet.charCodeAt(i))) {
+      return undefined;
+    }
+    const start = i;
+    i++;
+    while (i < n && isSelectionNameChar(selectionSet.charCodeAt(i))) {
+      i++;
+    }
+    return selectionSet.slice(start, i);
+  };
+
+  const skipString = (): void => {
+    if (
+      selectionSet.charCodeAt(i) === 34 &&
+      selectionSet.charCodeAt(i + 1) === 34 &&
+      selectionSet.charCodeAt(i + 2) === 34
+    ) {
+      i += 3;
+      while (i < n) {
+        // `\"""` is an escaped quote, not the end of the block string.
+        if (
+          selectionSet.charCodeAt(i) === 92 &&
+          selectionSet.charCodeAt(i + 1) === 34 &&
+          selectionSet.charCodeAt(i + 2) === 34 &&
+          selectionSet.charCodeAt(i + 3) === 34
+        ) {
+          i += 4;
+          continue;
+        }
+        if (
+          selectionSet.charCodeAt(i) === 34 &&
+          selectionSet.charCodeAt(i + 1) === 34 &&
+          selectionSet.charCodeAt(i + 2) === 34
+        ) {
+          i += 3;
+          return;
+        }
+        i++;
+      }
+      return;
+    }
+    i++;
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (code === 92) {
+        i += 2;
+        continue;
+      }
+      i++;
+      if (code === 34) {
+        return;
+      }
+    }
+  };
+
+  const skipGroup = (open: number, close: number): void => {
+    let depth = 0;
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (code === 34) {
+        skipString();
+        continue;
+      }
+      if (code === 35) {
+        i++;
+        while (i < n) {
+          const comment = selectionSet.charCodeAt(i);
+          if (comment === 10 || comment === 13) {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (code === open) {
+        depth++;
+        i++;
+        continue;
+      }
+      if (code === close) {
+        depth--;
+        i++;
+        if (depth <= 0) {
+          return;
+        }
+        continue;
+      }
+      i++;
+    }
+  };
+
+  while (i < n) {
+    skipIgnored();
+    if (i >= n) {
+      break;
+    }
+    if (selectionSet.charCodeAt(i) === 64) {
+      i++;
+      skipIgnored();
+      readName();
+      skipIgnored();
+      if (i < n && selectionSet.charCodeAt(i) === 40) {
+        skipGroup(40, 41);
+      }
+      continue;
+    }
+    const name = readName();
+    if (name == null) {
+      i++;
+      continue;
+    }
+    skipIgnored();
+    const responseName = name;
+    if (i < n && selectionSet.charCodeAt(i) === 58) {
+      i++;
+      skipIgnored();
+      readName();
+      skipIgnored();
+    }
+    if (i < n && selectionSet.charCodeAt(i) === 40) {
+      skipGroup(40, 41);
+    }
+    if (responseName !== '__typename') {
+      names.push(responseName);
+    }
+  }
+  return names;
+}
+
+/**
+ * Root response names of a merge `selectionSet`. Nested field names and aliases
+ * stay out: `locateRootFieldErrors` compares top-level client response names.
+ */
+export function mergeSelectionRootResponseNames(selectionSet: string): string[] {
+  const names: string[] = [];
+  const n = selectionSet.length;
+  let i = 0;
+
+  const skipTrivia = (): void => {
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (
+        code === 9 ||
+        code === 10 ||
+        code === 13 ||
+        code === 32 ||
+        code === 44 ||
+        code === 0xfeff
+      ) {
+        i++;
+        continue;
+      }
+      if (code === 35) {
+        i++;
+        while (i < n) {
+          const comment = selectionSet.charCodeAt(i);
+          if (comment === 10 || comment === 13) {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      break;
+    }
+  };
+
+  const readName = (): string | undefined => {
+    if (i >= n || !isSelectionNameStart(selectionSet.charCodeAt(i))) {
+      return undefined;
+    }
+    const start = i;
+    i++;
+    while (i < n && isSelectionNameChar(selectionSet.charCodeAt(i))) {
+      i++;
+    }
+    return selectionSet.slice(start, i);
+  };
+
+  const skipString = (): void => {
+    if (
+      selectionSet.charCodeAt(i) === 34 &&
+      selectionSet.charCodeAt(i + 1) === 34 &&
+      selectionSet.charCodeAt(i + 2) === 34
+    ) {
+      i += 3;
+      while (i < n) {
+        // `\"""` is an escaped quote, not the end of the block string.
+        if (
+          selectionSet.charCodeAt(i) === 92 &&
+          selectionSet.charCodeAt(i + 1) === 34 &&
+          selectionSet.charCodeAt(i + 2) === 34 &&
+          selectionSet.charCodeAt(i + 3) === 34
+        ) {
+          i += 4;
+          continue;
+        }
+        if (
+          selectionSet.charCodeAt(i) === 34 &&
+          selectionSet.charCodeAt(i + 1) === 34 &&
+          selectionSet.charCodeAt(i + 2) === 34
+        ) {
+          i += 3;
+          return;
+        }
+        i++;
+      }
+      return;
+    }
+    i++;
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (code === 92) {
+        i += 2;
+        continue;
+      }
+      i++;
+      if (code === 34) {
+        return;
+      }
+    }
+  };
+
+  const skipGroup = (open: number, close: number): void => {
+    let depth = 0;
+    while (i < n) {
+      const code = selectionSet.charCodeAt(i);
+      if (code === 34) {
+        skipString();
+        continue;
+      }
+      if (code === 35) {
+        i++;
+        while (i < n) {
+          const comment = selectionSet.charCodeAt(i);
+          if (comment === 10 || comment === 13) {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (code === open) {
+        depth++;
+        i++;
+        continue;
+      }
+      if (code === close) {
+        depth--;
+        i++;
+        if (depth <= 0) {
+          return;
+        }
+        continue;
+      }
+      i++;
+    }
+  };
+
+  const skipDirective = (): void => {
+    if (i < n && selectionSet.charCodeAt(i) === 64) {
+      i++;
+      skipTrivia();
+      readName();
+      skipTrivia();
+      if (i < n && selectionSet.charCodeAt(i) === 40) {
+        skipGroup(40, 41);
+      }
+    }
+  };
+
+  const readRoot = (stopAtBrace: boolean): void => {
+    while (i < n) {
+      skipTrivia();
+      if (i >= n) {
+        return;
+      }
+      const code = selectionSet.charCodeAt(i);
+      if (code === 125) {
+        if (stopAtBrace) {
+          i++;
+        }
+        return;
+      }
+      if (code === 123) {
+        i++;
+        readRoot(true);
+        continue;
+      }
+      if (code === 64) {
+        skipDirective();
+        continue;
+      }
+      if (
+        code === 46 &&
+        selectionSet.charCodeAt(i + 1) === 46 &&
+        selectionSet.charCodeAt(i + 2) === 46
+      ) {
+        i += 3;
+        skipTrivia();
+        const spread = readName();
+        skipTrivia();
+        if (spread === 'on') {
+          skipTrivia();
+          readName();
+          skipTrivia();
+        }
+        for (;;) {
+          skipTrivia();
+          if (i >= n || selectionSet.charCodeAt(i) !== 64) {
+            break;
+          }
+          skipDirective();
+        }
+        if (i < n && selectionSet.charCodeAt(i) === 123) {
+          i++;
+          readRoot(true);
+        }
+        continue;
+      }
+      const name = readName();
+      if (name == null) {
+        i++;
+        continue;
+      }
+      skipTrivia();
+      const responseName = name;
+      if (i < n && selectionSet.charCodeAt(i) === 58) {
+        i++;
+        skipTrivia();
+        readName();
+        skipTrivia();
+      }
+      if (i < n && selectionSet.charCodeAt(i) === 40) {
+        skipGroup(40, 41);
+        skipTrivia();
+      }
+      for (;;) {
+        skipTrivia();
+        if (i >= n || selectionSet.charCodeAt(i) !== 64) {
+          break;
+        }
+        skipDirective();
+      }
+      if (responseName !== '__typename') {
+        names.push(responseName);
+      }
+      if (i < n && selectionSet.charCodeAt(i) === 123) {
+        skipGroup(123, 125);
+      }
+    }
+  };
+
+  readRoot(false);
+  return names;
+}
+
 /**
  * Merge-key field names for an entity on a node subschema (selectionSet keys).
  * Always retained in the reuse snapshot even when the field def has args.
@@ -482,10 +890,8 @@ export function entityMergeKeyFieldNames(
   if (mergeConfig?.selectionSet != null) {
     const ss = typeof mergeConfig.selectionSet === 'string' ? mergeConfig.selectionSet : undefined;
     if (typeof ss === 'string') {
-      for (const part of ss.replace(/[{}]/g, ' ').split(/\s+/)) {
-        if (part && part !== '__typename') {
-          names.add(part);
-        }
+      for (const part of mergeSelectionResponseNames(ss)) {
+        names.add(part);
       }
     }
   }
@@ -736,6 +1142,7 @@ function singleKeyFieldFromMerge(nodeSubschema: Subschema, entityTypeName: strin
         selections: Array<{
           kind: string;
           name?: { value: string };
+          alias?: { value: string };
           arguments?: readonly unknown[];
         }>;
       }
@@ -746,7 +1153,7 @@ function singleKeyFieldFromMerge(nodeSubschema: Subschema, entityTypeName: strin
           byType.set(entityTypeName, null);
           return null;
         }
-        fields.push(sel.name.value);
+        fields.push(sel.alias?.value ?? sel.name.value);
       }
     }
     if (fields.length === 1 && fields[0]) {
@@ -831,6 +1238,7 @@ export function tryReuseFromPlanSources(
   reuseSelection: StitchReuseSelection | undefined,
   nodeSubschema: Subschema,
   entityTypeName: string,
+  remaps?: Record<string, string>,
 ): boolean {
   if (!reuseFrom?.length || reuseSelection == null) {
     return false;

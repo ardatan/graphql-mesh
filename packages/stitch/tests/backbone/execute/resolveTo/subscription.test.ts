@@ -2672,6 +2672,19 @@ describe('backbone @resolveTo(pubsubTopic)', () => {
       return next.value as ExecutionResult;
     }
 
+    it.each([
+      ['{ id: name key: id }', { id: 'EventDesk', key: '7' }],
+      ['{ id: name author { name } }', { id: 'EventDesk', author: { name: 'Author-a-7' } }],
+    ])('returns the client field when it takes the key name: %s', async (selection, newProduct) => {
+      const event = await firstEvent(
+        makeNestedLocalSchema({ mergeProduct: true }),
+        `subscription { newProduct ${selection} }`,
+        'new_product',
+        { id: '7', name: 'EventDesk' },
+      );
+      expect(event).toEqual({ data: { newProduct } });
+    });
+
     it('resolves nested @resolveTo on a non-merged subscription payload', async () => {
       const event = await firstEvent(
         makeNestedLocalSchema(),

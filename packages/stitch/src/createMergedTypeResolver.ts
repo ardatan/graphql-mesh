@@ -8,13 +8,23 @@ import {
 import { batchDelegateToSchema } from '@graphql-tools/batch-delegate';
 import {
   delegateToSchema,
+  pathOfMergedObject,
   type MergedTypeConfig,
   type MergedTypeResolver,
   type MergedTypeResolverOptions,
   type Subschema,
 } from '@graphql-tools/delegate';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
+import { createSharedCacheKeyFn } from './backbone/representationIdentity.js';
 import { entryPointAppliesToParent } from './entryPointAppliesToParent.js';
+
+function infoForMergedObject(
+  mergedType: GraphQLOutputType,
+  info: GraphQLResolveInfo,
+): GraphQLResolveInfo {
+  const path = pathOfMergedObject(getNamedType(mergedType).name, info);
+  return path === info.path ? info : { ...info, path };
+}
 
 function getMergeOperation(
   info: GraphQLResolveInfo,
@@ -79,10 +89,27 @@ export function createMultiEntryMergedTypeResolver<TContext extends Record<strin
   if (entryPoints == null || entryPoints.length < 2) {
     return mergedTypeConfig.resolve ?? createMergedTypeResolver(mergedTypeConfig, mergedType);
   }
-  const prepared = entryPoints.map(ep => {
-    const overlay = overlayMergedTypeEntryPoint<TContext>(mergedTypeConfig, ep);
+  const overlays = entryPoints.map(ep =>
+    overlayMergedTypeEntryPoint<TContext>(mergedTypeConfig, ep),
+  );
+  const cacheKeyFnOf = (overlay: MergedTypeResolverOptions) =>
+    overlay.dataLoaderOptions?.cacheKeyFn;
+  const shared = createSharedCacheKeyFn(overlays.map(cacheKeyFnOf));
+  const prepared = overlays.map(entryPoint => {
+    const cacheKeyFn = cacheKeyFnOf(entryPoint);
+    // Entry points with the same field share one loader.
+    const sharesLoader = overlays.some(
+      other => other.fieldName === entryPoint.fieldName && cacheKeyFnOf(other) !== cacheKeyFn,
+    );
+    const overlay = sharesLoader
+      ? {
+          ...entryPoint,
+          dataLoaderOptions: { ...entryPoint.dataLoaderOptions, cacheKeyFn: shared.cacheKeyFn },
+        }
+      : entryPoint;
     return {
       entryPoint: overlay,
+      ownCacheKeyFn: sharesLoader ? cacheKeyFn : undefined,
       resolver: overlay.resolve ?? createMergedTypeResolver<TContext>(overlay, mergedType),
     };
   });
@@ -103,7 +130,7 @@ export function createMultiEntryMergedTypeResolver<TContext extends Record<strin
       if (i >= prepared.length) {
         return originalResult;
       }
-      const { entryPoint: ep, resolver } = prepared[i]!;
+      const { entryPoint: ep, ownCacheKeyFn, resolver } = prepared[i]!;
       if (resolver == null || !entryPointAppliesToParent(ep, originalResult)) {
         return tryAt(i + 1);
       }
@@ -126,6 +153,7 @@ export function createMultiEntryMergedTypeResolver<TContext extends Record<strin
           if (key == null) {
             return tryAt(i + 1);
           }
+          shared.rememberKey(key, ownCacheKeyFn);
           return resolver(
             originalResult,
             context,
@@ -170,12 +198,15 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
+      // The resolver may be called with the missing field's info. Delegation
+      // loads fields onto the parent, so errors are located on that parent.
+      const delegationInfo = infoForMergedObject(type, info);
       // Classic merge keeps the upload scan: args / argsFromKeys / transforms
       // can still introduce uploads. Opt in via batchDelegateToSchema({ noFiles })
       // when the integration can vouch for the finalized request.
       return batchDelegateToSchema({
         schema: subschema,
-        operation: getMergeOperation(info, subschema, fieldName),
+        operation: getMergeOperation(delegationInfo, subschema, fieldName),
         fieldName,
         returnType: new GraphQLList(type),
         key,
@@ -183,7 +214,7 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
         valuesFromResults,
         selectionSet,
         context,
-        info,
+        info: delegationInfo,
         skipTypeMerging,
         dataLoaderOptions: mergedTypeResolverOptions.dataLoaderOptions,
       });
@@ -201,15 +232,16 @@ export function createMergedTypeResolver<TContext extends Record<string, any> = 
       type = getType(info),
       skipTypeMerging = true,
     ) {
+      const delegationInfo = infoForMergedObject(type, info);
       return delegateToSchema({
         schema: subschema,
-        operation: getMergeOperation(info, subschema, fieldName),
+        operation: getMergeOperation(delegationInfo, subschema, fieldName),
         fieldName,
         returnType: type,
         args: args(originalResult),
         selectionSet,
         context,
-        info,
+        info: delegationInfo,
         skipTypeMerging,
       });
     };

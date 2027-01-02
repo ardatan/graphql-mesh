@@ -1,8 +1,17 @@
 import type { ExecutionRequest, ExecutionResult } from '@graphql-tools/utils';
 import { checkResultAndHandleErrors } from './checkResultAndHandleErrors.js';
+import {
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  isolateDelegatedDocument as isolateDelegatedDocumentImport,
+} from './clientKeys/delegatedClientKeys.js';
 import { finalizeGatewayRequest } from './finalizeGatewayRequest.js';
+import { prepareDeferredSelections } from './prepareDeferredSelections.js';
 import { prepareGatewayDocument } from './prepareGatewayDocument.js';
 import { type DelegationContext, type Transform } from './types.js';
+
+// Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const isolateDelegatedDocument = isolateDelegatedDocumentImport;
 
 interface Transformation<TContext> {
   transform: Transform<any, TContext>;
@@ -28,9 +37,17 @@ export class Transformer<TContext extends Record<string, any> = Record<string, a
   }
 
   public transformRequest(originalRequest: ExecutionRequest): ExecutionRequest {
+    const clientKeys = getDelegatedClientKeys(this.delegationContext.info);
+    const document =
+      clientKeys == null
+        ? originalRequest.document
+        : isolateDelegatedDocument(originalRequest.document, clientKeys);
     let request = {
       ...originalRequest,
-      document: prepareGatewayDocument(originalRequest.document, this.delegationContext),
+      document: prepareGatewayDocument(
+        prepareDeferredSelections(document, this.delegationContext),
+        this.delegationContext,
+      ),
     };
 
     for (const transformation of this.transformations) {

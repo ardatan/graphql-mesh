@@ -15,11 +15,11 @@
     "start": "node bundle.js"
   },
   "dependencies": {
-    "@graphql-hive/gateway": "^3.3.0",
-    "@graphql-yoga/plugin-apollo-inline-trace": "4.2.0",
+    "@graphql-hive/gateway": "^3.5.0",
+    "@graphql-yoga/plugin-apollo-inline-trace": "4.2.1",
     "concurrently": "10.1.0",
     "graphql": "17.1.0",
-    "graphql-yoga": "^6.1.1",
+    "graphql-yoga": "^6.2.1",
     "tslib": "2.9.1",
     "tsx": "^4.23.16"
   },

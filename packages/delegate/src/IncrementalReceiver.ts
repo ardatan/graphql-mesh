@@ -1,6 +1,13 @@
 import { GraphQLError, responsePathAsArray, type GraphQLResolveInfo } from 'graphql';
 import { isDangerousObjectKey, type ExecutionResult } from '@graphql-tools/utils';
 import { createDeferredPromise, fakePromise } from '@whatwg-node/promise-helpers';
+import {
+  getDelegatedClientKeys as getDelegatedClientKeysImport,
+  getStoredResponseKey as getStoredResponseKeyImport,
+  toClientError as toClientErrorImport,
+  toStoredPath as toStoredPathImport,
+} from './clientKeys/delegatedClientKeys.js';
+import type { ClientKeyClashes } from './clientKeys/isolateClientKeys.js';
 import { setOwnProp } from './isPrototypePollutingKey.js';
 import {
   annotateExternalObject as annotateExternalObjectImport,
@@ -10,6 +17,10 @@ import { RECEIVER_SYMBOL as RECEIVER_SYMBOL_IMPORT } from './symbols.js';
 import { type DelegationContext } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const getDelegatedClientKeys = getDelegatedClientKeysImport;
+const getStoredResponseKey = getStoredResponseKeyImport;
+const toClientError = toClientErrorImport;
+const toStoredPath = toStoredPathImport;
 const annotateExternalObject = annotateExternalObjectImport;
 const isExternalObject = isExternalObjectImport;
 const RECEIVER_SYMBOL = RECEIVER_SYMBOL_IMPORT;
@@ -202,9 +213,17 @@ export class IncrementalReceiver {
    * waits break when batch-delegate splits a list-of-lists result.
    */
   request(info: GraphQLResolveInfo): Promise<any> {
-    const fullPath = responsePathAsArray(info.path);
-    const relPath = fullPath.slice(this.initialPathLength);
+    const relPath = this.storedPath(info);
     return this.waitForPath(relPath);
+  }
+
+  /** Path of `info`'s field below the root object, as the subgraph response has it. */
+  private storedPath(info: GraphQLResolveInfo): ReadonlyArray<string | number> {
+    const relPath = responsePathAsArray(info.path).slice(this.initialPathLength);
+    const clientKeys = getDelegatedClientKeys(info);
+    return clientKeys == null
+      ? relPath
+      : toStoredPath(this.rootObject, relPath, getStoredResponseKey(info), clientKeys);
   }
 
   /**
@@ -231,8 +250,7 @@ export class IncrementalReceiver {
    * AsyncIterable path).
    */
   async *streamList(info: GraphQLResolveInfo): AsyncGenerator<any> {
-    const fullPath = responsePathAsArray(info.path);
-    const relPath = fullPath.slice(this.initialPathLength);
+    const relPath = this.storedPath(info);
     let index = 0;
 
     while (true) {
@@ -346,7 +364,13 @@ export class IncrementalReceiver {
     }
 
     if (patch.data != null && typeof patch.data === 'object') {
-      const data = mapPatchDataWithErrors(patch.data, patch.errors, relPath, this.fieldName);
+      const data = mapPatchDataWithErrors(
+        patch.data,
+        patch.errors,
+        relPath,
+        this.fieldName,
+        getDelegatedClientKeys(this.delegationContext.info),
+      );
       this.mergeInto(this.rootObject, relPath, data);
       return;
     }
@@ -354,7 +378,7 @@ export class IncrementalReceiver {
     // Error-only patch (no data): resolve waiters under this path with the
     // first error as a field value (GraphQL-tools Error-as-value pattern).
     if (patch.errors?.length) {
-      const error = patch.errors[0] as GraphQLError;
+      const error = this.toClientError(patch.errors[0] as GraphQLError);
       const key = pathKey(relPath);
       if (key) {
         this.notify(key, error);
@@ -379,7 +403,7 @@ export class IncrementalReceiver {
     relPath: ReadonlyArray<string | number>,
     errors: NonNullable<ExecutionResult['errors']>,
   ): void {
-    const error = errors[0] as GraphQLError;
+    const error = this.toClientError(errors[0] as GraphQLError);
     const parentsToNotify = new Set<Record<string, any>>();
 
     if (relPath.length === 0) {
@@ -412,7 +436,7 @@ export class IncrementalReceiver {
       const parent = getAtPath(this.rootObject, errRel.slice(0, -1));
       if (parent != null && typeof parent === 'object' && !Array.isArray(parent)) {
         const key = String(errRel[errRel.length - 1]);
-        this.notifyField(parent, key, err);
+        this.notifyField(parent, key, this.toClientError(err as GraphQLError));
       }
     }
 
@@ -424,6 +448,10 @@ export class IncrementalReceiver {
         this.fieldWaiters.splice(i, 1);
       }
     }
+  }
+
+  private toClientError(error: GraphQLError): GraphQLError {
+    return toClientError(error, getDelegatedClientKeys(this.delegationContext.info));
   }
 
   private mergeInto(
@@ -659,7 +687,8 @@ function mapPatchDataWithErrors(
   data: Record<string, any>,
   errors: ExecutionResult['errors'] | undefined,
   relPath: ReadonlyArray<string | number>,
-  fieldName?: string,
+  fieldName: string | undefined,
+  clientKeys: ClientKeyClashes | null,
 ): Record<string, any> {
   if (!errors?.length) {
     return data;
@@ -693,7 +722,7 @@ function mapPatchDataWithErrors(
         Object.prototype.hasOwnProperty.call(cursor, leafKey) &&
         cursor[leafKey as string] == null
       ) {
-        setOwnProp(cursor, leafKey, error);
+        setOwnProp(cursor, leafKey, toClientError(error as GraphQLError, clientKeys));
       }
     }
   }

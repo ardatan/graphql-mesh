@@ -43,8 +43,8 @@
     "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/promise-helpers": "^2.0.2",
-    "@whatwg-node/server": "^0.13.3",
-    "graphql-yoga": "^6.1.1",
+    "@whatwg-node/server": "^0.13.4",
+    "graphql-yoga": "^6.2.1",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

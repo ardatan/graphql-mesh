@@ -55,6 +55,29 @@ export function planParentEntityNestedNode(
   return null;
 }
 
+/**
+ * Object keys (`depot { code }`) an entity Fetch needs on a field the client
+ * selects with other sub-fields (`depot { zone }`). Leaf keys are added with the
+ * other merge keys; these share the client field, so they are merged into it.
+ */
+export function objectKeysOnClientField(
+  stitchingInfo: StitchingInfo,
+  entityTypeName: string,
+  target: Subschema,
+  fieldName: string,
+): FieldNode[] {
+  const mergedTypeInfo = stitchingInfo.mergedTypes[entityTypeName];
+  return [
+    mergedTypeInfo?.selectionSets.get(target),
+    ...(mergedTypeInfo?.entryPointSelectionSets?.get(target) ?? []),
+  ].flatMap(keys =>
+    (keys?.selections ?? []).filter(
+      (key): key is FieldNode =>
+        key.kind === Kind.FIELD && key.selectionSet != null && key.name.value === fieldName,
+    ),
+  );
+}
+
 /** Strip bridge selections to fields the Fetch's subschema can actually query. */
 export function filterBridgesForRootFetch(
   node: PlanDraftNode,

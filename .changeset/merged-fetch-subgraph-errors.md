@@ -5,7 +5,7 @@
 
 Report subgraph errors from merged entity fetches
 
-When a stitched schema ran through a normal `execute`, errors from an entity request that serves two
+When Stitching ran a schema through a normal `execute`, errors from an entity request that serves two
 or more types were dropped. In `{ user { score } product { rank } }`, a failing `score` resolver gave
 `score: null` and no error, or only a generic non-null error.
 

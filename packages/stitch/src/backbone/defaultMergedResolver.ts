@@ -6,6 +6,7 @@ import {
   type GraphQLResolveInfo,
 } from 'graphql';
 import {
+  getStoredResponseKey as getStoredResponseKeyImport,
   getSubschema as getSubschemaImport,
   getUnpathedErrors as getUnpathedErrorsImport,
   isExternalObject as isExternalObjectImport,
@@ -18,6 +19,7 @@ import { BackboneStatus, getBackboneStatus } from './backboneStatus.js';
 import { CLIENT_OWNED_TYPENAME_VALUE } from './execute/runtimeTypename.js';
 
 // Capture live ESM bindings once (vitest export-getter tax).
+const getStoredResponseKey = getStoredResponseKeyImport;
 const getSubschema = getSubschemaImport;
 const getUnpathedErrors = getUnpathedErrorsImport;
 const isExternalObject = isExternalObjectImport;
@@ -88,7 +90,7 @@ function readParentField(
     return defaultFieldResolver(parent, args, context, info);
   }
 
-  const responseKey = info.fieldNodes[0]!.alias?.value ?? info.fieldName;
+  const responseKey = getStoredResponseKey(info);
 
   if (
     responseKey === '__typename' &&

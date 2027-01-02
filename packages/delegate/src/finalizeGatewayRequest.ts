@@ -1,4 +1,5 @@
 import {
+  doTypesOverlap,
   getNamedType,
   GraphQLError,
   isAbstractType,
@@ -9,11 +10,13 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  print,
   visit,
   visitWithTypeInfo,
   type ASTNode,
   type DirectiveNode,
   type DocumentNode,
+  type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLNamedType,
   type GraphQLObjectType,
@@ -24,14 +27,12 @@ import {
   type SelectionNode,
   type SelectionSetNode,
   type TypeInfo,
-  type ValueNode,
   type VariableDefinitionNode,
 } from 'graphql';
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import {
   getDefinedRootType,
   implementsAbstractType,
-  memoize1,
   memoize2,
   type ASTVisitorKeyMap,
   type ExecutionRequest,
@@ -70,6 +71,7 @@ function finalizeGatewayDocument<TContext>(
     }
   }
 
+  const getProvidedSelections = createProvidedSelectionsGetter(originalDocument, delegationContext);
   let fragmentSet = Object.create(null);
   let selectionCnt = 0;
 
@@ -88,6 +90,7 @@ function finalizeGatewayDocument<TContext>(
       onOverlappingAliases,
       delegationContext,
       validFragments,
+      getProvidedSelections,
     );
 
     usedFragments = union(usedFragments, operationUsedFragments);
@@ -104,6 +107,7 @@ function finalizeGatewayDocument<TContext>(
       usedFragments,
       onOverlappingAliases,
       delegationContext,
+      getProvidedSelections,
     );
     const operationOrFragmentVariables = union(operationUsedVariables, collectedUsedVariables);
     usedVariables = union(usedVariables, operationOrFragmentVariables);
@@ -113,10 +117,11 @@ function finalizeGatewayDocument<TContext>(
 
     const variableDefinitions: VariableDefinitionNode[] = [];
 
+    const variableDefsByName = new Map(
+      operation.variableDefinitions?.map(varDef => [varDef.variable.name.value, varDef]),
+    );
     for (const variableName of operationOrFragmentVariables) {
-      const variableDef = operation.variableDefinitions?.find(
-        varDef => varDef.variable.name.value === variableName,
-      );
+      const variableDef = variableDefsByName.get(variableName);
       if (variableDef != null) {
         variableDefinitions.push(variableDef);
       }
@@ -171,137 +176,8 @@ function finalizeGatewayDocument<TContext>(
     definitions: [...newOperations, ...newFragments],
   };
 
-  const stitchingInfo = delegationContext.info?.schema?.extensions?.stitchingInfo as StitchingInfo;
-  // Skip the (relatively expensive) `@provides` traversal entirely when the
-  // current subschema has no provided selections configured. This avoids
-  // walking the entire document twice on every delegation for non-federated
-  // subgraphs or subgraphs that do not participate in `@provides`.
-  // Variables newly referenced by @provides-injected selections (if any).
-  let providesInjectedVariables: string[] | undefined;
-  if (
-    stitchingInfo != null &&
-    subschemaHasProvidedSelections(stitchingInfo, delegationContext.subschema as Subschema)
-  ) {
-    // Capture the user's original selection sets keyed by path so that we can
-    // restrict the `@provides` injection below to only the fields the client
-    // actually requested. Without this, every field listed in `@provides` would
-    // be sent to the providing subgraph even when the client never asked for it.
-    const {
-      selectionSetsByPath: originalFieldSelectionSetsByPath,
-      fragments: originalFragmentsByName,
-    } = collectFieldSelectionSetsByPath(originalDocument);
-    const typeInfo = getTypeInfo(targetSchema);
-    const pathStack: string[] = [];
-    // Per-selection-set sibling counters used to disambiguate untyped or
-    // repeated inline fragments (e.g. `... { ... }` siblings) so that path
-    // keys built during the visit match the keys produced by
-    // `collectFieldSelectionSetsByPath` exactly.
-    const inlineFragmentCounterStack: Array<Map<string, number>> = [];
-    newDocument = visit(
-      newDocument,
-      visitWithTypeInfo(typeInfo, {
-        [Kind.SELECTION_SET]: {
-          enter() {
-            inlineFragmentCounterStack.push(new Map());
-          },
-          leave() {
-            inlineFragmentCounterStack.pop();
-          },
-        },
-        [Kind.OPERATION_DEFINITION]: {
-          enter(node) {
-            pathStack.push(`op:${node.operation}:${node.name?.value ?? ''}`);
-          },
-          leave() {
-            pathStack.pop();
-          },
-        },
-        [Kind.FRAGMENT_DEFINITION]: {
-          enter(node) {
-            pathStack.push(`frag:${node.name.value}`);
-          },
-          leave() {
-            pathStack.pop();
-          },
-        },
-        [Kind.INLINE_FRAGMENT]: {
-          enter(node) {
-            // The inline fragment's own SelectionSet has not been entered yet,
-            // so the top of the stack still belongs to the enclosing selection
-            // set whose siblings we need to disambiguate.
-            pathStack.push(
-              nextInlineFragmentPathSegment(
-                node,
-                inlineFragmentCounterStack[inlineFragmentCounterStack.length - 1],
-              ),
-            );
-          },
-          leave() {
-            pathStack.pop();
-          },
-        },
-        [Kind.FIELD]: {
-          enter(fieldNode) {
-            pathStack.push(fieldNode.alias?.value ?? fieldNode.name.value);
-          },
-          leave(fieldNode) {
-            try {
-              const parentType = typeInfo.getParentType();
-              if (!parentType) {
-                return undefined;
-              }
-              const typeConfig = stitchingInfo?.mergedTypes?.[parentType.name];
-              const providedSelectionsByField = getProvidedSelectionsByField(
-                typeConfig,
-                delegationContext.subschema as Subschema,
-              );
-              const providedSelection = providedSelectionsByField?.[fieldNode.name.value];
-              if (!providedSelection) {
-                return undefined;
-              }
-              const originalSelectionSet = lookupOriginalSelectionSet(
-                pathStack,
-                fieldNode,
-                originalFieldSelectionSetsByPath,
-              );
-              const requestedProvidedSelections = intersectProvidedSelections(
-                providedSelection.selections,
-                originalSelectionSet,
-                originalFragmentsByName,
-              );
-              if (!requestedProvidedSelections.length) {
-                return undefined;
-              }
-              // Collect vars from injected selections only (avoid a second full visit).
-              const injectedVars = collectVariableNamesFromSelections(requestedProvidedSelections);
-              if (injectedVars.length) {
-                providesInjectedVariables = providesInjectedVariables
-                  ? union(providesInjectedVariables, injectedVars)
-                  : injectedVars;
-              }
-              return {
-                ...fieldNode,
-                selectionSet: {
-                  kind: Kind.SELECTION_SET,
-                  selections: [
-                    ...requestedProvidedSelections,
-                    ...(fieldNode.selectionSet?.selections ?? []),
-                  ],
-                },
-              };
-            } finally {
-              pathStack.pop();
-            }
-          },
-        },
-      }),
-    );
-  }
-
   // strip dangling fragment spreads that point to fragments that were dropped
-  // because all their fields are @external in the target subgraph. this must
-  // run after the @provides injection so that provided fields are already
-  // inlined before the now-empty spreads are removed.
+  // because all their fields are @external in the target subgraph.
   if (hasDroppedFragments) {
     const ops = newDocument.definitions.filter(
       (d): d is OperationDefinitionNode => d.kind === Kind.OPERATION_DEFINITION,
@@ -314,13 +190,6 @@ function finalizeGatewayDocument<TContext>(
       kind: Kind.DOCUMENT,
       definitions: [...cleaned.operations, ...cleaned.fragments],
     };
-  }
-
-  // Sync operation variableDefinitions only when @provides injected selections
-  // that reference variables not already collected on the first pass.
-  if (providesInjectedVariables?.length) {
-    usedVariables = union(usedVariables, providesInjectedVariables);
-    newDocument = syncOperationVariableDefinitions(newDocument, operations, usedVariables);
   }
 
   return {
@@ -464,182 +333,8 @@ function removeDeadFragmentSpreads(
   return { operations: cleanedOps, fragments: currentFrags };
 }
 
-/** Collect variable names from a selection list (arguments + directives), no full visit. */
-function collectVariableNamesFromSelections(selections: readonly SelectionNode[]): string[] {
-  const used: string[] = [];
-  const seen = new Set<string>();
-  function add(name: string) {
-    if (!seen.has(name)) {
-      seen.add(name);
-      used.push(name);
-    }
-  }
-  function walkValue(value: ValueNode) {
-    if (value.kind === Kind.VARIABLE) {
-      add(value.name.value);
-    } else if (value.kind === Kind.LIST) {
-      for (const v of value.values) walkValue(v);
-    } else if (value.kind === Kind.OBJECT) {
-      for (const f of value.fields) walkValue(f.value);
-    }
-  }
-  function walkDirectives(directives: readonly DirectiveNode[] | undefined) {
-    if (directives == null) return;
-    for (const d of directives) {
-      if (d.arguments) {
-        for (const arg of d.arguments) walkValue(arg.value);
-      }
-    }
-  }
-  function walk(sels: readonly SelectionNode[]) {
-    for (const sel of sels) {
-      walkDirectives(sel.directives);
-      if (sel.kind === Kind.FIELD) {
-        if (sel.arguments) {
-          for (const arg of sel.arguments) walkValue(arg.value);
-        }
-        if (sel.selectionSet) walk(sel.selectionSet.selections);
-      } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-        walk(sel.selectionSet.selections);
-      }
-      // Fragment spreads: directives only (body lives in fragment defs).
-    }
-  }
-  walk(selections);
-  return used;
-}
-
-/**
- * Rebuild each operation's variableDefinitions from the original operations'
- * definitions for every variable still referenced after @provides injection.
- */
-function syncOperationVariableDefinitions(
-  document: DocumentNode,
-  originalOperations: OperationDefinitionNode[],
-  usedVariables: string[],
-): DocumentNode {
-  const usedSet = new Set(usedVariables);
-  const originalByKey = new Map<string, OperationDefinitionNode>();
-  for (const op of originalOperations) {
-    originalByKey.set(`${op.operation}:${op.name?.value ?? ''}`, op);
-  }
-  return {
-    ...document,
-    definitions: document.definitions.map(def => {
-      if (def.kind !== Kind.OPERATION_DEFINITION) {
-        return def;
-      }
-      const original = originalByKey.get(`${def.operation}:${def.name?.value ?? ''}`);
-      const sourceDefs = original?.variableDefinitions ?? def.variableDefinitions ?? [];
-      const variableDefinitions = sourceDefs.filter(varDef =>
-        usedSet.has(varDef.variable.name.value),
-      );
-      return {
-        ...def,
-        variableDefinitions,
-      };
-    }),
-  };
-}
-
 function isTypeNameField(selection: SelectionNode): boolean {
   return selection.kind === Kind.FIELD && !selection.alias && selection.name.value === '__typename';
-}
-
-function collectFieldSelectionSetsByPathImpl(document: DocumentNode): {
-  selectionSetsByPath: Map<string, SelectionSetNode>;
-  fragments: Map<string, FragmentDefinitionNode>;
-} {
-  const selectionSetsByPath = new Map<string, SelectionSetNode>();
-  const fragments = new Map<string, FragmentDefinitionNode>();
-  for (const def of document.definitions) {
-    if (def.kind === Kind.FRAGMENT_DEFINITION) {
-      fragments.set(def.name.value, def);
-    }
-  }
-  const pathStack: string[] = [];
-  // Per-selection-set sibling counters used to disambiguate untyped or repeated
-  // inline fragments (e.g. `... { a } ... { b }`) so each sibling produces a
-  // unique path key.
-  const inlineFragmentCounterStack: Array<Map<string, number>> = [];
-  visit(document, {
-    [Kind.SELECTION_SET]: {
-      enter() {
-        inlineFragmentCounterStack.push(new Map());
-      },
-      leave() {
-        inlineFragmentCounterStack.pop();
-      },
-    },
-    [Kind.OPERATION_DEFINITION]: {
-      enter(node) {
-        pathStack.push(`op:${node.operation}:${node.name?.value ?? ''}`);
-      },
-      leave() {
-        pathStack.pop();
-      },
-    },
-    [Kind.FRAGMENT_DEFINITION]: {
-      enter(node) {
-        pathStack.push(`frag:${node.name.value}`);
-      },
-      leave() {
-        pathStack.pop();
-      },
-    },
-    [Kind.INLINE_FRAGMENT]: {
-      enter(node) {
-        pathStack.push(
-          nextInlineFragmentPathSegment(
-            node,
-            inlineFragmentCounterStack[inlineFragmentCounterStack.length - 1],
-          ),
-        );
-      },
-      leave() {
-        pathStack.pop();
-      },
-    },
-    [Kind.FIELD]: {
-      enter(node) {
-        pathStack.push(node.alias?.value ?? node.name.value);
-        if (node.selectionSet) {
-          selectionSetsByPath.set(pathStack.join('>'), node.selectionSet);
-          if (node.alias) {
-            // Also index the selection set by the response key built from the
-            // field name. Some downstream transforms (e.g. the nullable/non
-            // nullable alias handling) inject synthetic aliases that the
-            // visit-time path stack would fail to find otherwise.
-            const namePath = [...pathStack.slice(0, -1), node.name.value].join('>');
-            if (!selectionSetsByPath.has(namePath)) {
-              selectionSetsByPath.set(namePath, node.selectionSet);
-            }
-          }
-        }
-      },
-      leave() {
-        pathStack.pop();
-      },
-    },
-  });
-  return { selectionSetsByPath, fragments };
-}
-
-// Memoized so the original document is only walked once across the lifetime of
-// a request even if multiple subschemas ask for the same lookup map.
-const collectFieldSelectionSetsByPath = memoize1(collectFieldSelectionSetsByPathImpl);
-
-function nextInlineFragmentPathSegment(
-  node: { typeCondition?: { name: { value: string } } | undefined | null },
-  counter: Map<string, number> | undefined,
-): string {
-  const typeName = node.typeCondition?.name.value ?? '';
-  if (!counter) {
-    return `inline:${typeName}:0`;
-  }
-  const idx = counter.get(typeName) ?? 0;
-  counter.set(typeName, idx + 1);
-  return `inline:${typeName}:${idx}`;
 }
 
 /**
@@ -691,57 +386,61 @@ function subschemaHasProvidedSelectionsImpl(
 // (schema, subschema) pair instead of per delegation.
 const subschemaHasProvidedSelections = memoize2(subschemaHasProvidedSelectionsImpl);
 
-/** Drop inline-fragment sibling indices so filtered docs still match originals. */
-function normalizeProvidesPath(path: string): string {
-  return path.replace(/inline:([^:>]+):\d+/g, 'inline:$1');
-}
+/**
+ * The part of a field's selection set that the subgraph returns only through
+ * `@provides`, so its schema does not have it and the filter would drop it.
+ */
+type GetProvidedSelections = (
+  parentTypeName: string,
+  fieldNode: FieldNode,
+) => readonly SelectionNode[];
 
-function lookupOriginalSelectionSet(
-  pathStack: string[],
-  fieldNode: { name: { value: string }; alias?: { value: string } | undefined },
-  selectionSetsByPath: Map<string, SelectionSetNode>,
-): SelectionSetNode | undefined {
-  const key = pathStack.join('>');
-  const exact = selectionSetsByPath.get(key);
-  if (exact) {
-    return exact;
+function createProvidedSelectionsGetter(
+  document: DocumentNode,
+  delegationContext: DelegationContext<any>,
+): GetProvidedSelections | undefined {
+  const stitchingInfo = delegationContext.info?.schema?.extensions?.stitchingInfo as
+    StitchingInfo | undefined;
+  const subschema = delegationContext.subschema as Subschema;
+  if (stitchingInfo == null || !subschemaHasProvidedSelections(stitchingInfo, subschema)) {
+    return undefined;
   }
-  // Fallback: downstream transforms may rewrite the alias (for example to
-  // `_nullable_<fieldName>` when reconciling overlapping nullable / non-null
-  // selections). The collection step also indexes those selection sets under
-  // the field's name so we can recover them here.
-  if (fieldNode.alias) {
-    const fallback = [...pathStack.slice(0, -1), fieldNode.name.value].join('>');
-    const byName = selectionSetsByPath.get(fallback);
-    if (byName) {
-      return byName;
+  const { targetSchema } = delegationContext;
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of document.definitions) {
+    if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments.set(definition.name.value, definition);
     }
   }
-  // Filtering may drop an earlier sibling inline fragment, shifting indices
-  // (`inline:Product:1` in the original map vs `inline:Product:0` on the
-  // rewritten document). Match on type name only so `@provides` still injects.
-  // When several siblings normalize to the same path, refuse the ambiguous
-  // match so we do not inject fields from an excluded fragment.
-  const normalized = normalizeProvidesPath(key);
-  if (normalized !== key) {
-    let match: SelectionSetNode | undefined;
-    for (const [path, ss] of selectionSetsByPath) {
-      if (normalizeProvidesPath(path) !== normalized) {
-        continue;
-      }
-      if (match !== undefined && match !== ss) {
-        return undefined;
-      }
-      match = ss;
+  return (parentTypeName, fieldNode) => {
+    const provided = getProvidedSelectionsByField(
+      stitchingInfo.mergedTypes?.[parentTypeName],
+      subschema,
+    )?.[fieldNode.name.value];
+    if (!provided) {
+      return [];
     }
-    return match;
-  }
-  return undefined;
+    const parentType = targetSchema.getType(parentTypeName);
+    const field =
+      isObjectType(parentType) || isInterfaceType(parentType)
+        ? parentType.getFields()[fieldNode.name.value]
+        : undefined;
+    return removeUnusableSelections(
+      intersectProvidedSelections(
+        provided.selections,
+        fieldNode.selectionSet,
+        fragments,
+        targetSchema,
+      ),
+      field && getNamedType(field.type).name,
+      delegationContext,
+    );
+  };
 }
 
 /**
  * Returns the subset of `@provides` selections that the client actually
- * requested at this path. `@provides` only allows the providing subgraph to
+ * requested here. `@provides` only allows the providing subgraph to
  * resolve the listed fields; it does NOT mean the gateway should fetch all of
  * them on every visit. We therefore intersect with the original (pre-filter)
  * selection set so that fields the client never asked for are not pulled in.
@@ -755,6 +454,7 @@ function intersectProvidedSelections(
   providedSelections: readonly SelectionNode[],
   originalSelectionSet: SelectionSetNode | undefined,
   fragments: Map<string, FragmentDefinitionNode>,
+  schema: GraphQLSchema,
 ): SelectionNode[] {
   if (!originalSelectionSet) {
     return [];
@@ -778,8 +478,152 @@ function intersectProvidedSelections(
     new Set<string>(),
     new Set<string>(),
     result,
+    { schema, types: undefined, typeName: undefined, branches: new Map() },
   );
   return [...result, ...otherProvided];
+}
+
+/**
+ * Drops fields that an override routes to another subgraph, and fragments that
+ * can never match. Planning turns `... on Item { ... on Toy { id } }` into one
+ * fragment for each type of `Item`, which leaves `... on Book { ... on Toy { id } }`.
+ * The same holds for a fragment on a type that the subgraph does not have.
+ * A subgraph rejects the whole request because of that. The gateway handles
+ * `@defer` and `@stream` itself for a subgraph that did not opt in, so the
+ * fields are requested without them.
+ */
+function removeUnusableSelections(
+  selections: readonly SelectionNode[],
+  parentTypeName: string | undefined,
+  delegationContext: DelegationContext<any>,
+): readonly SelectionNode[] {
+  const { targetSchema } = delegationContext;
+  const parentType = parentTypeName ? targetSchema.getType(parentTypeName) : undefined;
+  return selections.flatMap<SelectionNode>(selection => {
+    if (
+      selection.kind === Kind.FIELD &&
+      parentTypeName &&
+      isOverridden(delegationContext, parentTypeName, selection.name.value)
+    ) {
+      return [];
+    }
+    if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      return selection;
+    }
+    const directives = shouldForwardDefer(delegationContext)
+      ? selection.directives
+      : selection.directives?.filter(
+          ({ name }) => name.value !== 'defer' && name.value !== 'stream',
+        );
+    if (!selection.selectionSet) {
+      return { ...selection, directives };
+    }
+    let typeName: string | undefined;
+    if (selection.kind === Kind.FIELD) {
+      const field =
+        isObjectType(parentType) || isInterfaceType(parentType)
+          ? parentType.getFields()[selection.name.value]
+          : undefined;
+      typeName = field && getNamedType(field.type).name;
+    } else {
+      typeName = selection.typeCondition?.name.value ?? parentTypeName;
+      const type = typeName ? targetSchema.getType(typeName) : undefined;
+      if (selection.typeCondition && type == null) {
+        return [];
+      }
+      if (
+        isCompositeType(parentType) &&
+        isCompositeType(type) &&
+        !doTypesOverlap(targetSchema, parentType, type)
+      ) {
+        return [];
+      }
+    }
+    const inner = removeUnusableSelections(
+      selection.selectionSet.selections,
+      typeName,
+      delegationContext,
+    );
+    return inner.length
+      ? {
+          ...selection,
+          directives,
+          selectionSet: { ...selection.selectionSet, selections: inner },
+        }
+      : [];
+  });
+}
+
+/** Whether an override routes this field to another subgraph for the current request. */
+function isOverridden(
+  { context, info, subschemaConfig }: DelegationContext<any>,
+  parentTypeName: string,
+  fieldName: string,
+): boolean {
+  const override = subschemaConfig?.merge?.[parentTypeName]?.fields?.[fieldName]?.override;
+  return (
+    override != null &&
+    context != null &&
+    info != null &&
+    !handleOverrideByDelegation(info, context, override)
+  );
+}
+
+/** The type branch that provided fields are being collected for. */
+type ProvidedFragmentScope = {
+  schema: GraphQLSchema;
+  /** The object types this branch applies to, when a fragment condition limits them. */
+  types: ReadonlySet<string> | undefined;
+  /** The type condition of the wrapper around this branch. */
+  typeName: string | undefined;
+  /** The branch for each type condition of the named fragments selected here. */
+  branches: Map<
+    string,
+    {
+      scope: ProvidedFragmentScope;
+      fields: Set<string>;
+      seen: Set<string>;
+      selections: SelectionNode[];
+    }
+  >;
+};
+
+function objectTypesOf(schema: GraphQLSchema, typeName: string): Set<string> {
+  const type = schema.getType(typeName);
+  return new Set(
+    isAbstractType(type) ? schema.getPossibleTypes(type).map(({ name }) => name) : [typeName],
+  );
+}
+
+function narrowScope(
+  scope: ProvidedFragmentScope,
+  typeName: string | undefined,
+): ProvidedFragmentScope {
+  let types = scope.types;
+  if (typeName != null) {
+    const own = objectTypesOf(scope.schema, typeName);
+    types = types == null ? own : new Set([...own].filter(name => types!.has(name)));
+  }
+  return {
+    schema: scope.schema,
+    types,
+    typeName: typeName ?? scope.typeName,
+    branches: new Map(),
+  };
+}
+
+/** Whether the fields of a fragment on `typeName` can be selected inside a wrapper on `outer`. */
+function fitsInside(schema: GraphQLSchema, typeName: string, outer: string | undefined): boolean {
+  if (typeName === outer) {
+    return true;
+  }
+  const type = schema.getType(typeName);
+  const outerType = outer == null ? undefined : schema.getType(outer);
+  return (
+    isAbstractType(type) &&
+    (isObjectType(outerType) || isInterfaceType(outerType)) &&
+    schema.isSubType(type, outerType)
+  );
 }
 
 function collectMatchingOriginalSelections(
@@ -789,6 +633,7 @@ function collectMatchingOriginalSelections(
   seenFieldNames: Set<string>,
   seenFragmentNames: Set<string>,
   result: SelectionNode[],
+  scope: ProvidedFragmentScope,
 ): void {
   for (const sel of selectionSet.selections) {
     if (sel.kind === Kind.FIELD) {
@@ -796,16 +641,24 @@ function collectMatchingOriginalSelections(
       if (!provided) {
         continue;
       }
-      const dedupKey = sel.alias?.value ?? sel.name.value;
-      if (seenFieldNames.has(dedupKey)) {
-        continue;
+      // The same leaf under other directives, and the same field with other
+      // sub-selections, are not duplicates.
+      if (!sel.selectionSet) {
+        const dedupKey = [
+          sel.alias?.value ?? sel.name.value,
+          ...(sel.directives ?? []).map(directive => print(directive)),
+        ].join(' ');
+        if (seenFieldNames.has(dedupKey)) {
+          continue;
+        }
+        seenFieldNames.add(dedupKey);
       }
-      seenFieldNames.add(dedupKey);
       if (provided.selectionSet && sel.selectionSet) {
         const nested = intersectProvidedSelections(
           provided.selectionSet.selections,
           sel.selectionSet,
           fragments,
+          scope.schema,
         );
         if (!nested.length) {
           continue;
@@ -837,6 +690,7 @@ function collectMatchingOriginalSelections(
           new Set<string>(),
           new Set<string>(),
           inner,
+          narrowScope(scope, sel.typeCondition?.name.value),
         );
         if (inner.length === 0) {
           continue;
@@ -860,6 +714,7 @@ function collectMatchingOriginalSelections(
           seenFieldNames,
           seenFragmentNames,
           result,
+          scope,
         );
       }
     } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
@@ -881,6 +736,7 @@ function collectMatchingOriginalSelections(
           new Set<string>(),
           new Set<string>(),
           inner,
+          narrowScope(scope, fragmentDef.typeCondition.name.value),
         );
         if (inner.length === 0) {
           continue;
@@ -899,33 +755,128 @@ function collectMatchingOriginalSelections(
         // Always retain the fragment's type condition as an inline fragment so
         // provided fields are requested only on the applicable concrete type,
         // even when the spread carries no directives.
-        if (seenFragmentNames.has(sel.name.value)) {
+        const name = sel.name.value;
+        if (seenFragmentNames.has(name)) {
           continue;
         }
-        seenFragmentNames.add(sel.name.value);
-        const inner: SelectionNode[] = [];
+        seenFragmentNames.add(name);
+        const typeName = fragmentDef.typeCondition.name.value;
+        const branch = narrowScope(scope, typeName);
+        const types = branch.types!;
+        if (!types.size && scope.types?.size) {
+          continue;
+        }
+        if (
+          scope.types != null &&
+          types.size === scope.types.size &&
+          fitsInside(scope.schema, typeName, scope.typeName)
+        ) {
+          // The fragment does not narrow the types around it, so its fields join those.
+          collectMatchingOriginalSelections(
+            fragmentDef.selectionSet,
+            providedFieldsByName,
+            fragments,
+            seenFieldNames,
+            seenFragmentNames,
+            result,
+            scope,
+          );
+          continue;
+        }
+        // Fragments on the same type share one branch.
+        const key = typeName;
+        let shared = scope.branches.get(key);
+        if (shared == null) {
+          shared = { scope: branch, fields: new Set(), seen: new Set(), selections: [] };
+          scope.branches.set(key, shared);
+        }
+        if (shared.seen.has(name)) {
+          continue;
+        }
+        shared.seen.add(name);
+        const wasEmpty = !shared.selections.length;
         collectMatchingOriginalSelections(
           fragmentDef.selectionSet,
           providedFieldsByName,
           fragments,
-          new Set<string>(),
-          new Set<string>(),
-          inner,
+          shared.fields,
+          shared.seen,
+          shared.selections,
+          shared.scope,
         );
-        if (inner.length === 0) {
-          continue;
+        if (wasEmpty && shared.selections.length) {
+          result.push({
+            kind: Kind.INLINE_FRAGMENT,
+            typeCondition: fragmentDef.typeCondition,
+            selectionSet: { kind: Kind.SELECTION_SET, selections: shared.selections },
+          });
         }
-        result.push({
-          kind: Kind.INLINE_FRAGMENT,
-          typeCondition: fragmentDef.typeCondition,
-          selectionSet: {
-            kind: Kind.SELECTION_SET,
-            selections: inner,
-          },
-        });
       }
     }
   }
+}
+
+/**
+ * True when a fragment that always applies to `typeName` selects `__typename`. Fragments lose
+ * their own `__typename`, so the selection set around them has to ask for it.
+ */
+function fragmentsSelectTypename(
+  selections: readonly SelectionNode[],
+  typeName: string,
+  /** Results by type and fragment, so that each level does not read all levels below it again. */
+  known: Map<string, Map<SelectionSetNode, boolean>>,
+): boolean {
+  const fragments = alwaysAppliedFragments(selections, typeName);
+  if (fragments == null) {
+    return false;
+  }
+  let knownForType = known.get(typeName);
+  if (knownForType == null) {
+    knownForType = new Map();
+    known.set(typeName, knownForType);
+  }
+  // A list instead of recursion, because deep nesting would overflow the call stack.
+  const pending = [...fragments];
+  while (pending.length) {
+    const fragment = pending[pending.length - 1]!;
+    if (knownForType.has(fragment)) {
+      pending.pop();
+      continue;
+    }
+    if (fragment.selections.some(isTypeNameField)) {
+      knownForType.set(fragment, true);
+      continue;
+    }
+    const nested = alwaysAppliedFragments(fragment.selections, typeName) ?? [];
+    const unknown = nested.filter(selectionSet => !knownForType.has(selectionSet));
+    if (unknown.length) {
+      for (const selectionSet of unknown) {
+        pending.push(selectionSet);
+      }
+    } else {
+      knownForType.set(
+        fragment,
+        nested.some(selectionSet => knownForType.get(selectionSet)),
+      );
+    }
+  }
+  return fragments.some(selectionSet => knownForType.get(selectionSet));
+}
+
+function alwaysAppliedFragments(
+  selections: readonly SelectionNode[],
+  typeName: string,
+): SelectionSetNode[] | undefined {
+  let fragments: SelectionSetNode[] | undefined;
+  for (const selection of selections) {
+    if (
+      selection.kind === Kind.INLINE_FRAGMENT &&
+      (selection.typeCondition == null || selection.typeCondition.name.value === typeName)
+    ) {
+      (fragments ??= []).push(selection.selectionSet);
+    }
+  }
+  return fragments;
 }
 
 function filterTypenameFields(selections: readonly SelectionNode[]): {
@@ -954,14 +905,21 @@ function collectFragmentVariables(
   usedFragments: Array<string>,
   onOverlappingAliases: () => void,
   delegationContext: DelegationContext<any>,
+  getProvidedSelections?: GetProvidedSelections,
 ) {
   let remainingFragments = usedFragments.slice();
 
   let usedVariables: Array<string> = [];
   const newFragments: Array<FragmentDefinitionNode> = [];
 
+  let expandedFragments: Set<string> | undefined;
   while (remainingFragments.length !== 0) {
-    const nextFragmentName = remainingFragments.pop();
+    const nextFragmentName = remainingFragments.pop()!;
+    expandedFragments ??= new Set<string>();
+    if (expandedFragments.has(nextFragmentName)) {
+      continue;
+    }
+    expandedFragments.add(nextFragmentName);
     const fragment = validFragments.find(fr => fr.name.value === nextFragmentName);
     if (fragment != null) {
       const name = nextFragmentName;
@@ -984,6 +942,7 @@ function collectFragmentVariables(
         onOverlappingAliases,
         delegationContext,
         validFragments,
+        getProvidedSelections,
       );
       remainingFragments = union(remainingFragments, fragmentUsedFragments);
       usedVariables = union(usedVariables, fragmentUsedVariables);
@@ -1045,6 +1004,7 @@ function finalizeSelectionSet(
   onOverlappingAliases: () => void,
   delegationContext: DelegationContext<any>,
   fragmentDefinitions?: ReadonlyArray<FragmentDefinitionNode>,
+  getProvidedSelections?: GetProvidedSelections,
 ) {
   const usedFragments: Array<string> = [];
   const usedVariables: Array<string> = [];
@@ -1064,6 +1024,7 @@ function finalizeSelectionSet(
     seenNullableMap,
     delegationContext,
     fragmentDefinitions,
+    getProvidedSelections,
   );
 
   visit(
@@ -1097,13 +1058,17 @@ function filterSelectionSet(
   seenNullableMap: WeakMap<readonly ASTNode[], Set<string>>,
   delegationContext: DelegationContext<any>,
   fragmentDefinitions?: ReadonlyArray<FragmentDefinitionNode>,
+  getProvidedSelections?: GetProvidedSelections,
 ) {
+  const typenameInFragments = new Map<string, Map<SelectionSetNode, boolean>>();
   // Deferred inline fragments are rewritten on leave. Their child fields that
   // are absent from this subschema are stripped during the field enter visit,
   // so we snapshot @requires / key dependencies on enter (from the original
   // selection set) before those children disappear. Use a stack because leave
   // may receive a replaced node object after child edits.
   const deferredDependencyStack: Array<SelectionNode[] | null> = [];
+  // Taken on enter for the same reason, and put back on leave.
+  const providedSelectionsStack: Array<readonly SelectionNode[]> = [];
   // Cached once - visited once per selection node otherwise.
   const forwardDefer = shouldForwardDefer(delegationContext);
   const variableValues = getCoercedVariableValues(delegationContext.info?.variableValues) ?? {};
@@ -1122,31 +1087,20 @@ function filterSelectionSet(
           const parentType = typeInfo.getParentType();
           const field = typeInfo.getFieldDef();
           if (
-            delegationContext.context != null &&
-            delegationContext.info != null &&
             parentType != null &&
-            field != null
+            field != null &&
+            isOverridden(delegationContext, parentType.name, field.name)
           ) {
-            const parentTypeName = parentType.name;
-            const overrideHandler =
-              delegationContext.subschemaConfig?.merge?.[parentTypeName]?.fields?.[field.name]
-                ?.override;
-            if (overrideHandler != null) {
-              const overridden = handleOverrideByDelegation(
-                delegationContext.info,
-                delegationContext.context,
-                overrideHandler,
-              );
-              if (!overridden) {
-                return null;
-              }
-            }
+            return null;
           }
-          if (isObjectType(parentType) || isInterfaceType(parentType)) {
-            if (!field) {
-              return null;
-            }
-
+          const isOnFieldsType = isObjectType(parentType) || isInterfaceType(parentType);
+          if (isOnFieldsType && !field) {
+            return null;
+          }
+          providedSelectionsStack.push(
+            (isOnFieldsType && getProvidedSelections?.(parentType.name, node)) || [],
+          );
+          if (isOnFieldsType && field) {
             const args = field.args != null ? field.args : [];
             const argsMap = Object.create(null);
             for (const arg of args) {
@@ -1173,7 +1127,10 @@ function filterSelectionSet(
             for (const memberType of parentType.getTypes()) {
               const memberFields = memberType.getFields();
               const possibleField = memberFields[fieldName];
-              if (possibleField != null) {
+              if (
+                possibleField != null &&
+                !isOverridden(delegationContext, memberType.name, fieldName)
+              ) {
                 const namedType = getNamedType(possibleField.type);
                 // If the field is a leaf type, it cannot have a selection set
                 if (node.selectionSet?.selections?.length && isLeafType(namedType)) {
@@ -1227,9 +1184,14 @@ function filterSelectionSet(
                   seenNullableMap,
                   delegationContext,
                   fragmentDefinitions,
+                  getProvidedSelections,
                 );
 
-                if (!fieldFilteredSelectionSet.selections.length) {
+                const selections = [
+                  ...(getProvidedSelections?.(possibleTypeName, node) ?? []),
+                  ...fieldFilteredSelectionSet.selections,
+                ];
+                if (!selections.length) {
                   // no selections remain after filtering the field, skip the spread altogether
                   return undefined;
                 }
@@ -1248,7 +1210,7 @@ function filterSelectionSet(
                     selections: [
                       {
                         ...node,
-                        selectionSet: fieldFilteredSelectionSet,
+                        selectionSet: { kind: Kind.SELECTION_SET, selections },
                       },
                     ],
                   },
@@ -1263,6 +1225,8 @@ function filterSelectionSet(
                 // in the resulting query
                 return undefined;
               }
+              // The field is replaced, so its `leave` is not called.
+              providedSelectionsStack.pop();
               // graphql-js `visit` replaces a list element with the returned
               // value as-is — it does NOT splice arrays. Returning one node is
               // fine; multiple spreads are returned as an array and flattened
@@ -1277,6 +1241,7 @@ function filterSelectionSet(
           return undefined;
         },
         leave: node => {
+          const providedSelections = providedSelectionsStack.pop();
           const type = typeInfo.getType();
           if (type == null) {
             return null;
@@ -1286,8 +1251,20 @@ function filterSelectionSet(
             return null;
           }
 
+          let newNode = node;
+          if (providedSelections?.length) {
+            newNode = {
+              ...node,
+              selectionSet: {
+                kind: Kind.SELECTION_SET,
+                selections: [...providedSelections, ...(node.selectionSet?.selections ?? [])],
+              },
+            };
+          }
+
           if (isObjectType(namedType) || isInterfaceType(namedType)) {
-            const selections = node.selectionSet != null ? node.selectionSet.selections : null;
+            const selections =
+              newNode.selectionSet != null ? newNode.selectionSet.selections : null;
             if (selections == null || selections.length === 0) {
               return null;
             }
@@ -1303,12 +1280,12 @@ function filterSelectionSet(
             hasStreamDirective(node.directives) &&
             !isOperationRootType(typeInfo.getParentType(), schema)
           ) {
-            return {
-              ...node,
+            newNode = {
+              ...newNode,
               directives: node.directives?.filter(directive => directive.name.value !== 'stream'),
             };
           }
-          return undefined;
+          return newNode === node ? undefined : newNode;
         },
       },
       [Kind.FRAGMENT_SPREAD]: {
@@ -1363,7 +1340,12 @@ function filterSelectionSet(
         enter: (node, _key, _parent, _path) => {
           const parentType = typeInfo.getParentType();
           const { hasTypeNameField, selections } = filterTypenameFields(node.selections);
-          if (hasTypeNameField || (parentType != null && isAbstractType(parentType))) {
+          if (
+            hasTypeNameField ||
+            (parentType != null &&
+              (isAbstractType(parentType) ||
+                fragmentsSelectTypename(selections, parentType.name, typenameInFragments)))
+          ) {
             selections.unshift({
               kind: Kind.FIELD,
               name: {
@@ -1431,6 +1413,9 @@ function filterSelectionSet(
           const snappedDependencies = deferredDependencyStack.pop() ?? null;
           // Disabled @defer(if: false): strip the directive but keep selections.
           if (hasDisabledDeferDirective(selection.directives, variableValues)) {
+            if (!selection.selectionSet?.selections?.length) {
+              return null;
+            }
             return {
               ...selection,
               directives: selection.directives?.filter?.(
@@ -1517,7 +1502,7 @@ function filterSelectionSet(
               }
             }
           }
-          // No need __typename in inline fragment
+          // The parent selection set has `__typename` when a fragment needs it
           const { selections } = filterTypenameFields(selection.selectionSet.selections);
           if (selections.length === 0) {
             return null;
@@ -1543,7 +1528,7 @@ function filterSelectionSet(
  * True when an active `@defer` is present (`if` omitted, true, or a variable
  * that is not explicitly false). `@defer(if: false)` is not deferred.
  */
-function hasDeferDirective(
+export function hasDeferDirective(
   directives: ReadonlyArray<DirectiveNode> | undefined,
   variableValues: Record<string, unknown> = {},
 ): boolean {
@@ -1627,7 +1612,7 @@ function isOperationRootType(
   );
 }
 
-function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
+export function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
   const config = delegationContext.subschemaConfig as { defer?: boolean } | undefined;
   return config?.defer === true;
 }
@@ -1727,6 +1712,7 @@ function collectDeferredDependencySelections(
     }
   }
 
+  const visitedFragments = new Set<string>();
   function walk(nodes: readonly SelectionNode[]) {
     for (const node of nodes) {
       if (node.kind === Kind.FIELD) {
@@ -1744,6 +1730,10 @@ function collectDeferredDependencySelections(
       } else if (node.kind === Kind.FRAGMENT_SPREAD) {
         // Nested named spreads inside a deferred selection must contribute
         // the same @requires / key dependencies as inline fragments.
+        if (visitedFragments.has(node.name.value)) {
+          continue;
+        }
+        visitedFragments.add(node.name.value);
         const fragDef = delegationContext.info?.fragments?.[node.name.value];
         if (fragDef?.selectionSet?.selections) {
           walk(fragDef.selectionSet.selections);

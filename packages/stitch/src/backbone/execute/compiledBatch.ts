@@ -7,7 +7,6 @@ import type { MaybePromise } from '@whatwg-node/promise-helpers';
 import { getStitchingInfo } from '../../getStitchingInfo.js';
 import {
   getBatchedMergeEntry,
-  mergeArgsFromKeys,
   restoreMergeFieldAliases,
   type BatchedMergeEntry,
 } from '../mergeEntry.js';
@@ -21,11 +20,12 @@ import {
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
 import {
-  pushEntityErrors,
+  pushBatchErrorGroups,
   pushEntityFailure,
   pushEntityRequestFailure,
   type EntityErrorTarget,
 } from './entityErrors.js';
+import { prepareBatchRequest, readBatchResponse } from './entityLists.js';
 import {
   beginEntityReuseNode,
   entityReuseAllowed,
@@ -36,9 +36,14 @@ import {
 } from './entityReuse.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
-import { applyValuesFromResultsOnce } from './valuesFromResults.js';
+import {
+  entityResultForParent as entityResultForParentImport,
+  trackSharedResults as trackSharedResultsImport,
+} from './sharedResults.js';
 
 const tryReuseEntityIntoParent = tryReuseEntityIntoParentImport;
+const entityResultForParent = entityResultForParentImport;
+const trackSharedResults = trackSharedResultsImport;
 
 type BatchNode = Extract<QueryPlanNode, { kind: 'BatchFetch' }>;
 
@@ -58,7 +63,7 @@ export function tryCompileBatchFetch(node: BatchNode): CompiledBatchFetch | null
     return null;
   }
   for (const alias of node.aliases) {
-    if (alias.runIf != null || alias.contextArguments?.length) {
+    if (alias.runIf != null || alias.contextArguments?.length || alias.dependencyRemapsByScope) {
       return null;
     }
   }
@@ -158,7 +163,13 @@ export function executeCompiledBatchFetch(
       });
       continue;
     }
-    const projected = projectRepresentations(parents, nodeSubschema, a.entityTypeName, entry);
+    const projected = projectRepresentations(
+      parents,
+      nodeSubschema,
+      a.entityTypeName,
+      entry,
+      a.dependencyRemaps,
+    );
     if (!projected) {
       for (const typeName of begunTypes) {
         undoEntityReuseNode(ctx, nodeSubschema, typeName);
@@ -195,46 +206,54 @@ export function executeCompiledBatchFetch(
       break;
     }
   }
+  const batch = prepareBatchRequest(node, mergeEntry, allKeys, prepared);
   const variables = bindMergeNodeVariables(
-    mergeArgsFromKeys(mergeEntry, allKeys, nodeSubschema.schema),
-    node.variableNames,
+    batch.mergeArgs,
+    batch.variableNames,
     ctx,
-    node.mergeVariableName,
+    batch.mergeVariableName,
   );
 
   return handleMaybePromise(
     () =>
       executor({
-        document: node.document!,
+        document: batch.document,
         variables,
         context: ctx.contextValue,
         rootValue: nodeSubschema.rootValue ?? ctx.rootValue,
         operationType: OperationTypeNode.QUERY,
         signal: ctx.signal,
         subgraphName: nodeSubschema.name,
-        noFiles: !node.variableNames?.length,
+        noFiles: !batch.variableNames?.length,
       } as ExecutionRequest) as MaybePromise<ExecutionResult>,
     (result: ExecutionResult) => {
-      let entities = result.data?.[fieldName];
-      const hasErrors = !!result.errors?.length;
-      const applied = applyValuesFromResultsOnce(
-        mergeEntry.valuesFromResults,
-        entities,
+      const { entities, errorGroups, unanswered } = readBatchResponse(
+        batch,
+        result,
+        mergeEntry,
         allKeys,
-        hasErrors,
       );
-      entities = applied.entities;
-      if (hasErrors) {
-        pushEntityErrors(ctx, result.errors!, fieldName, prepared, applied.rawToKeyIndices);
+      const failedKeys = new Set<number>();
+      if (errorGroups.length) {
+        pushBatchErrorGroups(ctx, errorGroups, prepared, failedKeys);
       }
       if (!Array.isArray(entities)) {
         return;
       }
       const stitchingInfo = getStitchingInfo(ctx.schema);
       for (const prep of prepared) {
-        if (!prep.keyCount) {
+        if (!prep.keyCount || unanswered?.has(prep.aliasIndex)) {
           continue;
         }
+        const shared =
+          node.aliases[prep.aliasIndex]?.sharedResultGroups == null
+            ? undefined
+            : trackSharedResults(
+                node.aliases[prep.aliasIndex],
+                ctx.data,
+                prep.parents.length,
+                prep.keyCount,
+              );
         for (let i = 0; i < prep.parents.length; i++) {
           const ki = prep.parentKeyIndex[i]!;
           if (ki < 0) {
@@ -246,6 +265,9 @@ export function executeCompiledBatchFetch(
             continue;
           }
           if (entity == null || typeof entity !== 'object') {
+            if (failedKeys.has(prep.keyOffset + ki)) {
+              continue;
+            }
             markNullEntityKeys(
               prep.parents[i]!,
               nodeSubschema,
@@ -260,7 +282,9 @@ export function executeCompiledBatchFetch(
           restoreMergeFieldAliases(entity, node.aliases[prep.aliasIndex]?.fieldAliasRestore);
           mergeEntityIntoParent(
             prep.parents[i]!,
-            entity as Record<string, any>,
+            shared === undefined
+              ? (entity as Record<string, any>)
+              : entityResultForParent(entity, shared, ki, prep.parents[i]!),
             ctx.schema,
             nodeSubschema,
             ctx,

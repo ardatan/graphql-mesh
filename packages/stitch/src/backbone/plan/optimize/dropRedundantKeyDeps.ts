@@ -1,13 +1,18 @@
 import { Kind, type SelectionSetNode } from 'graphql';
 import type { StitchingInfo } from '@graphql-tools/delegate';
 import { collectExecutableNodes } from '../../planDependencies.js';
+import { entityFetchRequestSelection } from '../../preparePlanDocuments.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import {
+  collectMergeKeyResponseNames,
+  collectTopLevelMergeKeyResponseNames,
+} from '../selection/mergeKeys.js';
 import { collectRequiresDeps, contextProviderDependsOn } from './dependsOnCore.js';
 import { keySelectionSetsForSubschema, selectionProducesPathSuffix } from './dependsOnHelpers.js';
 import { resolveToArgsDependsOn } from './dependsOnMore.js';
 import { fetchFlattenPaths, pathIsPrefix, pathsEqual } from './paths.js';
-import { collectSelectedFieldNames } from './requires.js';
 
 type EntityFetch = Extract<PlanDraftNode, { kind: 'Fetch' }>;
 
@@ -99,7 +104,7 @@ function selectionSatisfiesKeys(
   if (!selectionSet) {
     return false;
   }
-  const provided = collectSelectedFieldNames(selectionSet);
+  const provided = collectTopLevelMergeKeyResponseNames(selectionSet);
   return keySets.some(fields => fields.every(field => provided.has(field)));
 }
 
@@ -114,11 +119,23 @@ function producerCoversLater(
     return false;
   }
   const paths = producerPaths(producer);
+  // The planned selection can still list fields that the subgraph is never asked for.
+  let requested: SelectionSetNode | undefined;
+  const requestedSet = (): SelectionSetNode =>
+    (requested ??=
+      producer.entityTypeName && !producer.resolveToWrite
+        ? entityFetchRequestSelection(
+            producer.subschema,
+            producer.selectionSet,
+            producer.entityTypeName,
+            planCtx,
+          )
+        : producer.selectionSet);
   for (const laterPath of laterPaths) {
     let covered = false;
     for (const producerPath of paths) {
       if (pathsEqual(producerPath, laterPath)) {
-        if (selectionSatisfiesKeys(producer.selectionSet, keySets)) {
+        if (selectionSatisfiesKeys(requestedSet(), keySets)) {
           covered = true;
           break;
         }
@@ -126,9 +143,9 @@ function producerCoversLater(
       if (pathIsPrefix(producerPath, laterPath) && producerPath.length < laterPath.length) {
         const suffix = laterPath.slice(producerPath.length);
         if (
-          selectionProducesPathSuffix(producer.selectionSet, suffix, planCtx.fragments) &&
+          selectionProducesPathSuffix(requestedSet(), suffix, planCtx.fragments) &&
           selectionSatisfiesKeys(
-            selectionAtSuffix(producer.selectionSet, suffix, planCtx.fragments),
+            selectionAtSuffix(requestedSet(), suffix, planCtx.fragments),
             keySets,
           )
         ) {
@@ -160,6 +177,32 @@ function depSitsOnLaterPaths(dep: EntityFetch, later: EntityFetch): boolean {
   );
 }
 
+/** Whether a dependency of `later` could be dropped, whatever the others return. */
+function mayBeRedundant(later: EntityFetch, byId: Map<string, EntityFetch>): boolean {
+  const deps = later.dependsOn!;
+  for (const depId of deps) {
+    const earlier = byId.get(depId);
+    if (!earlier) {
+      continue;
+    }
+    if (depSitsOnLaterPaths(earlier, later)) {
+      return true;
+    }
+    for (const otherId of deps) {
+      const other = otherId === depId ? undefined : byId.get(otherId);
+      if (
+        other &&
+        (other.rootField != null ||
+          (other.subschema === earlier.subschema &&
+            other.entityTypeName === earlier.entityTypeName))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function earlierProvidesRequiredField(
   stitchingInfo: StitchingInfo,
   later: EntityFetch,
@@ -172,9 +215,9 @@ function earlierProvidesRequiredField(
     return false;
   }
   const keys = new Set(keySets.flat());
-  const provided = collectSelectedFieldNames(earlier.selectionSet);
+  const provided = collectMergeKeyResponseNames(earlier.selectionSet);
   for (const dep of required) {
-    const name = dep.name.value;
+    const name = mergeKeyResponseName(dep);
     if (name === '__typename' || keys.has(name)) {
       continue;
     }
@@ -231,6 +274,10 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
     if (later.kind !== 'Fetch' || !later.id || !later.dependsOn?.length) {
       continue;
     }
+    if (later.dependsOn.length === 1 || !mayBeRedundant(later, byId)) {
+      nextDeps.set(later.id, later.dependsOn.slice());
+      continue;
+    }
     const keySets = keyFieldSets(stitchingInfo, later);
     const covers = later.dependsOn.filter(depId => {
       const earlier = byId.get(depId);
@@ -245,6 +292,10 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
       ) {
         keeper = depId;
       }
+    }
+    if (keeper == null) {
+      nextDeps.set(later.id, later.dependsOn.slice());
+      continue;
     }
     const kept: string[] = [];
     for (const depId of later.dependsOn) {
@@ -268,7 +319,7 @@ export function dropRedundantSamePathKeyDeps(root: PlanDraftNode, planCtx: PlanC
         continue;
       }
       const keeperFetch = keeper != null ? byId.get(keeper) : undefined;
-      const depProducesKeys = producerCoversLater(earlier, later, keySets, planCtx);
+      const depProducesKeys = covers.includes(depId);
       const sameScope =
         keeperFetch != null &&
         (keeperFetch.rootField != null ||

@@ -16,6 +16,7 @@ import {
 } from './resolveTo/deps.js';
 import type { PlanCtx } from './resolveTo/deps.js';
 import { fieldNodeKey } from './selection/fieldNodeKey.js';
+import { mergeFieldNodes } from './selection/mergeFieldNodes.js';
 
 export function expandFieldDependencies(
   planCtx: PlanCtx,
@@ -32,6 +33,7 @@ export function expandFieldDependencies(
   }
 
   const result: FieldNode[] = [...fieldNodes];
+  const addedIndexByKey = new Map<string, number>();
   const seen = new Set(fieldNodes.map(fieldNodeKey));
   const queue = [...fieldNodes];
   const responseKeys = new Set(fieldNodes.map(f => f.alias?.value ?? f.name.value));
@@ -69,9 +71,15 @@ export function expandFieldDependencies(
       }
       const key = fieldNodeKey(toAdd);
       if (seen.has(key)) {
+        // `maker { name }` for one field and `maker { code }` for another.
+        const addedIndex = addedIndexByKey.get(key);
+        if (addedIndex != null && toAdd.selectionSet) {
+          result[addedIndex] = mergeFieldNodes(result[addedIndex]!, toAdd);
+        }
         continue;
       }
       seen.add(key);
+      addedIndexByKey.set(key, result.length);
       responseKeys.add(toAdd.alias?.value ?? toAdd.name.value);
       result.push(toAdd);
       queue.push(toAdd);
@@ -102,15 +110,16 @@ export function mergeKeySelectionsForType(
         continue;
       }
       const name = sel.name.value;
+      const responseName = sel.alias?.value ?? name;
       if (
         name === '__typename' ||
-        alreadyCovered.has(name) ||
-        seen.has(name) ||
+        alreadyCovered.has(responseName) ||
+        seen.has(responseName) ||
         !fieldAvailableOnSubschema(owner, typeName, name)
       ) {
         continue;
       }
-      seen.add(name);
+      seen.add(responseName);
       keys.push(sel);
     }
   };

@@ -147,6 +147,7 @@ export function delegateRequest<
     function handleExecutorResult(executorResult: MaybeAsyncIterable<ExecutionResult<any>>) {
       if (isAsyncIterable(executorResult)) {
         const isQuery = delegationContext.operation === 'query';
+        const isQueryOrMutation = delegationContext.operation !== 'subscription';
         const isListReturn = isListType(getNullableType(delegationContext.returnType));
         // Root @stream on the delegated field: yield list items one-by-one.
         // List return types with nested @defer (e.g. TransformQuery unwrap to
@@ -161,7 +162,7 @@ export function delegateRequest<
         // payload now and merge subsequent patches via IncrementalReceiver.
         // Runs for list return types too when the client deferred nested fields
         // rather than streaming the list itself.
-        if (isQuery && delegationContext.subschemaConfig?.defer) {
+        if (isQueryOrMutation && delegationContext.subschemaConfig?.defer) {
           return consumeDeferredIterable(executorResult, transformer, delegationContext);
         }
         if (isQuery && isListReturn) {

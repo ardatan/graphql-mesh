@@ -5,3 +5,4 @@ export {
   type DisposableServer,
   type DisposableServerOpts,
 } from './createDisposableServer.js';
+export { createPartGateway } from './partGateway.js';

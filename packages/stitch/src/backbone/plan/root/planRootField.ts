@@ -22,6 +22,7 @@ import { getDefinedRootType } from '@graphql-tools/utils';
 import { injectContextBridgesIntoSelections } from '../../contextArguments.js';
 import { isLocalField } from '../../localFields.js';
 import { decodePubSubPublishKeyAlias } from '../../pubsub/publish/keys.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import type { PlanDraftNode } from '../../types.js';
 import { expandAbstractSelectionsForSubschema } from '../abstract/expand.js';
@@ -33,6 +34,7 @@ import { planMergedTypeFollowUps } from '../entity/followUps.js';
 import { collectFieldsForConcreteType } from '../filterInject.js';
 import {
   injectSelectionsIntoRootFetches,
+  objectKeysOnClientField,
   planParentEntityNestedNode,
 } from '../filterInjectMore.js';
 import { planContinueAfterSubscription } from '../local/continue.js';
@@ -66,11 +68,16 @@ import type { PlanCtx } from '../resolveTo/deps.js';
 import { readPubSubTopicConfig } from '../resolveTo/pubsubTopic.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
 import { mergeFieldNodes } from '../selection/mergeFieldNodes.js';
-import { stripCoveredRemnantField } from '../selection/mergeKeyInject.js';
+import { isSkipOrIncludeDirective } from '../selection/mergeFieldsOccupancy.js';
+import {
+  mergeKeyFieldForInjection,
+  stripCoveredRemnantField,
+} from '../selection/mergeKeyInject.js';
 import { availableSelectionsForConcrete, selectionsUnderFieldName } from '../selection/remnant.js';
 import { flattenToFieldNodes } from '../selection/runIfGates.js';
 import { ensureTypename, selectionSetOf, TYPENAME_FIELD } from '../selection/setBasics.js';
 import { stampSkipIncludeOntoFields } from '../selection/skipIncludeStamp.js';
+import { createFieldCoverage } from './fieldCoverage.js';
 
 export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraftNode {
   const schema = planCtx.schema;
@@ -229,7 +236,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
                 const aliasKey = toMerge.alias?.value ?? toMerge.name.value;
                 indexByKey.set(aliasKey, merged.length);
                 merged.push(toMerge);
-              } else {
+              } else if (
+                toMerge.selectionSet ||
+                !toMerge.directives?.length ||
+                existing.directives?.length
+              ) {
+                // A gated leaf from a fragment stays in that fragment. Merged
+                // here, its gate would also cover the plain field.
                 merged[idx] = mergeFieldNodes(existing, toMerge);
               }
             } else if (idx == null) {
@@ -652,50 +665,41 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   // Fields already fetched on any root contribution.
   // Unconditional fields (shared) vs type-conditioned (`... on Book { title }`)
   // stay separate - Book.title must not suppress Movie.title nodes.
-  const coveredNames = new Set<string>();
-  const coveredByType = new Map<string, Set<string>>();
-  const markCovered = (fieldName: string, typeCond?: string | null) => {
-    if (typeCond) {
-      let set = coveredByType.get(typeCond);
-      if (!set) {
-        set = new Set();
-        coveredByType.set(typeCond, set);
-      }
-      set.add(fieldName);
-    } else {
-      coveredNames.add(fieldName);
-    }
-  };
-  const isFieldCovered = (fieldName: string, typeName?: string) => {
-    if (coveredNames.has(fieldName)) {
-      return true;
-    }
-    if (typeName && coveredByType.get(typeName)?.has(fieldName)) {
-      return true;
-    }
-    // Abstract parent (Media.publisher): covered under any concrete arm
-    // (`... on Book { publisher }`) counts — avoid re-planning owner nodes for
-    // @provides leaves already on the root fetch.
-    if (typeName) {
-      const t = schema.getType(typeName);
-      if (t && isAbstractType(t)) {
-        return schema.getPossibleTypes(t).some(pt => coveredByType.get(pt.name)?.has(fieldName));
-      }
-    }
-    return false;
-  };
-  const collectCovered = (sels: readonly SelectionNode[], typeCond?: string | null) => {
+  const covered = createFieldCoverage(schema);
+  // The subset a follow-up fetch can read as its key, by the response name merge
+  // callbacks read: a field behind `@skip` / `@include` is not reliably there.
+  const usableAsKey = createFieldCoverage(schema);
+  const { names: coveredNames, mark: markCovered, has: isFieldCovered } = covered;
+  const collectCovered = (
+    sels: readonly SelectionNode[],
+    typeCond?: string | null,
+    gated = false,
+  ) => {
     for (const sel of sels) {
+      const selGated = gated || !!sel.directives?.some(isSkipOrIncludeDirective);
       if (sel.kind === Kind.FIELD) {
         markCovered(sel.name.value, typeCond);
+        if (!selGated) {
+          usableAsKey.mark(mergeKeyResponseName(sel), typeCond);
+        }
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-        collectCovered(sel.selectionSet.selections, sel.typeCondition?.name.value ?? typeCond);
+        collectCovered(
+          sel.selectionSet.selections,
+          sel.typeCondition?.name.value ?? typeCond,
+          selGated,
+        );
       }
     }
   };
   for (const p of usedPartitions) {
     collectCovered(p.available);
   }
+  // Response names an injected key must not take, including those of fields that
+  // only other subgraphs have (`{ id: title }`).
+  const rootSelections = selectionSetOf([
+    ...usedPartitions.flatMap(p => p.available),
+    ...(fieldNode.selectionSet?.selections ?? []),
+  ]);
 
   const primary = usedPartitions[0]!.owner;
 
@@ -705,6 +709,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   const partialUnavailableFollowUps: PlanDraftNode[] = [];
   /** Nested merge-key bridges (e.g. `major { id }`) for union/abstract nodes. */
   const nestedMergeKeyBridges: SelectionNode[] = [];
+  /** Object keys of the root type that share a field with the client selection. */
+  const enclosingKeyBridges: SelectionNode[] = [];
   if (returnType && fieldNode.selectionSet) {
     for (const p of usedPartitions) {
       const availNames = new Set(
@@ -954,20 +960,23 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
               // inline fragments per local member that exposes them.
               const bridgeSelections: SelectionNode[] = [];
               const seenBridge = new Set<string>();
-              const addKeyField = (name: string) => {
+              const addKeyField = (key: FieldNode) => {
+                const name = key.name.value;
                 if (name === '__typename') {
                   return;
                 }
+                const responseName = mergeKeyResponseName(key);
                 const keyField: FieldNode = {
                   kind: Kind.FIELD,
                   name: { kind: Kind.NAME, value: name },
+                  ...(key.alias ? { alias: key.alias } : {}),
                 };
                 if (isUnionType(namedReturn)) {
                   for (const concrete of schema.getPossibleTypes(namedReturn)) {
                     if (!fieldAvailableOnSubschema(p.owner, concrete.name, name)) {
                       continue;
                     }
-                    const bridgeKey = `${concrete.name}:${name}`;
+                    const bridgeKey = `${concrete.name}:${responseName}`;
                     if (seenBridge.has(bridgeKey)) {
                       continue;
                     }
@@ -983,7 +992,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
                   }
                   return;
                 }
-                if (seenBridge.has(name)) {
+                if (seenBridge.has(responseName)) {
                   return;
                 }
                 // Remaining abstract case is interface (unions returned above).
@@ -993,13 +1002,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
                 if (!localOk) {
                   return;
                 }
-                seenBridge.add(name);
+                seenBridge.add(responseName);
                 bridgeSelections.push(keyField);
               };
               for (const ss of absMerged.selectionSets.values()) {
                 for (const k of ss.selections) {
                   if (k.kind === Kind.FIELD) {
-                    addKeyField(k.name.value);
+                    addKeyField(k);
                   }
                 }
               }
@@ -1109,6 +1118,16 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
             );
             if (enclosingNode) {
               partialUnavailableFollowUps.push(enclosingNode);
+              if (enclosingNode.kind === 'Fetch') {
+                enclosingKeyBridges.push(
+                  ...objectKeysOnClientField(
+                    stitchingInfo,
+                    returnTypeName,
+                    enclosingNode.subschema,
+                    sel.name.value,
+                  ),
+                );
+              }
               continue;
             }
           }
@@ -1313,6 +1332,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
     if (nestedMergeKeyBridges.length) {
       withKeys = injectSelectionsIntoRootFetches(rooted, nestedMergeKeyBridges);
     }
+    if (enclosingKeyBridges.length && returnTypeName) {
+      withKeys = injectSelectionsIntoRootFetches(withKeys, enclosingKeyBridges, {
+        stitchingInfo,
+        gatewaySchema: schema,
+        parentTypeName: returnTypeName,
+      });
+    }
     const parts: PlanDraftNode[] = [withKeys];
     const prereq = nestedPrereqNode();
     if (prereq) {
@@ -1499,13 +1525,14 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
         const withDeps = expandFieldDependencies(planCtx, returnType.name, interfaceFields);
         const bridge = withDeps.filter(
           fn =>
-            !isFieldCovered(fn.name.value, returnType.name) &&
-            !interfaceFields.some(m => m.name.value === fn.name.value) &&
+            !usableAsKey.has(mergeKeyResponseName(fn), returnType.name) &&
+            !interfaceFields.some(m => mergeKeyResponseName(m) === mergeKeyResponseName(fn)) &&
             fieldAvailableOnSubschema(primary, returnType.name, fn.name.value),
         );
         for (const b of bridge) {
           markCovered(b.name.value, returnType.name);
-          bridgeFragments.push(b);
+          usableAsKey.mark(mergeKeyResponseName(b), returnType.name);
+          bridgeFragments.push(mergeKeyFieldForInjection(b, rootSelections));
         }
       }
 
@@ -1575,7 +1602,9 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
           absMerged!,
           primary,
           returnType.name,
-          coveredNames,
+          usableAsKey.names,
+        ).map(sel =>
+          sel.kind === Kind.FIELD ? mergeKeyFieldForInjection(sel, rootSelections) : sel,
         );
         const withKeys = keySels.length
           ? injectSelectionsIntoRootFetches(rooted, keySels, {
@@ -1612,8 +1641,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
       const bridge = withDeps.filter(
         fn =>
           fn.name.value !== '__typename' &&
-          !isFieldCovered(fn.name.value, concrete.name) &&
-          !missing.some(m => m.name.value === fn.name.value) &&
+          !usableAsKey.has(mergeKeyResponseName(fn), concrete.name) &&
+          !missing.some(m => mergeKeyResponseName(m) === mergeKeyResponseName(fn)) &&
           fieldAvailableOnSubschema(primary, concrete.name, fn.name.value),
       );
       // Only inject concrete fragments that the subgraph can spread under the
@@ -1625,7 +1654,9 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
             kind: Kind.NAMED_TYPE,
             name: { kind: Kind.NAME, value: concrete.name },
           },
-          selectionSet: selectionSetOf(bridge),
+          selectionSet: selectionSetOf(
+            bridge.map(fn => mergeKeyFieldForInjection(fn, rootSelections)),
+          ),
         });
         // Do not add type-conditioned bridge fields to the shared coveredNames
         // set - Book.dimensions must not suppress Magazine.dimensions.
@@ -1677,15 +1708,19 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
     const bridges = withDeps.filter(
       fn =>
         fn.name.value !== '__typename' &&
-        !followUpFieldNodes.some(m => m.name.value === fn.name.value) &&
+        !followUpFieldNodes.some(m => mergeKeyResponseName(m) === mergeKeyResponseName(fn)) &&
         fieldAvailableOnSubschema(primary, returnTypeName, fn.name.value),
     );
     if (bridges.length) {
-      rooted = injectSelectionsIntoRootFetches(rooted, bridges, {
-        stitchingInfo,
-        gatewaySchema: schema,
-        parentTypeName: returnTypeName,
-      });
+      rooted = injectSelectionsIntoRootFetches(
+        rooted,
+        bridges.map(fn => mergeKeyFieldForInjection(fn, rootSelections)),
+        {
+          stitchingInfo,
+          gatewaySchema: schema,
+          parentTypeName: returnTypeName,
+        },
+      );
     }
 
     let followUp = planMergedTypeFollowUps(

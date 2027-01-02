@@ -1,5 +1,6 @@
 import { isObjectType, isTypeSubTypeOf, type GraphQLSchema } from 'graphql';
-import type { StitchLeafKeyNode } from '../types.js';
+import { evaluateRunIf } from '../runIf.js';
+import type { BackboneExecutionContext, StitchLeafKeyNode } from '../types.js';
 
 export function fragmentApplies(
   schema: GraphQLSchema | undefined,
@@ -23,11 +24,15 @@ export function fragmentApplies(
   );
 }
 
-/** Read plan-time leaf keys. Runtime input is only the concrete type name. */
+/**
+ * Read plan-time leaf keys for the concrete type name. With `ctx`, keys that the variables of
+ * the request leave out are skipped.
+ */
 export function leafKeysFromSelection(
   execution: readonly StitchLeafKeyNode[] | undefined,
   schema?: GraphQLSchema,
   runtimeTypeName?: string,
+  ctx?: BackboneExecutionContext,
 ): string[] {
   if (execution == null) {
     return [];
@@ -35,6 +40,13 @@ export function leafKeysFromSelection(
   const keys: string[] = [];
   const walk = (nodes: readonly StitchLeafKeyNode[]): void => {
     for (const node of nodes) {
+      if (
+        node.gate != null &&
+        ctx != null &&
+        !evaluateRunIf(node.gate, ctx.variableValues, ctx.variableCoercers)
+      ) {
+        continue;
+      }
       if (node.key != null) {
         keys.push(node.key);
         continue;

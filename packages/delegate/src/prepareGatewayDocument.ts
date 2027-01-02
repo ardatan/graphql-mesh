@@ -626,6 +626,15 @@ export function isSelectionSetSatisfiedBySchema(
   if (byType?.has(type.name)) {
     return byType.get(type.name)!;
   }
+  // Mark the selection before walking it. A cyclic fragment spread reaches the
+  // same selection again while this check is still open, and the cache hit stops it.
+  if (cache != null) {
+    if (byType == null) {
+      byType = new Map();
+      cache.set(selectionSet, byType);
+    }
+    byType.set(type.name, true);
+  }
   const result = isSelectionSetSatisfiedBySchemaImpl(
     schema,
     type,
@@ -636,11 +645,7 @@ export function isSelectionSetSatisfiedBySchema(
     cache,
   );
   if (cache != null) {
-    if (byType == null) {
-      byType = new Map();
-      cache.set(selectionSet, byType);
-    }
-    byType.set(type.name, result);
+    byType!.set(type.name, result);
   }
   return result;
 }

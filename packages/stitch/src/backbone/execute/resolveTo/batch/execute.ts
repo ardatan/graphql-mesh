@@ -1,5 +1,6 @@
 import { getArgumentValues, isInterfaceType, isObjectType, type GraphQLOutputType } from 'graphql';
 import { stableBatchArgsIdentity } from '@graphql-mesh/json-selection';
+import { toClientPath } from '@graphql-tools/delegate';
 import { asGetArgumentValuesVariables, getDefinedRootType } from '@graphql-tools/utils';
 import { isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
@@ -185,7 +186,7 @@ export function executeResolveToBatchFetch(
           : getDefinedRootType(ctx.schema, ctx.operation.operation);
       const primaryPath = gatewayPaths[0] ?? [];
       const infoPath = responsePathFromSegments(
-        [...primaryPath, responseKey],
+        toClientPath([...primaryPath, responseKey], ctx.clientResponseKeys),
         gatewayParentType.name,
       );
       const clientFieldName = clientFieldNode?.name.value ?? responseKey;
@@ -241,7 +242,7 @@ export function executeResolveToBatchFetch(
           : getDefinedRootType(ctx.schema, ctx.operation.operation);
       const primaryPath = gatewayPaths[0] ?? [];
       const infoPath = responsePathFromSegments(
-        [...primaryPath, responseKey],
+        toClientPath([...primaryPath, responseKey], ctx.clientResponseKeys),
         gatewayParentType.name,
       );
       const clientFieldName = clientFieldNode?.name.value ?? responseKey;

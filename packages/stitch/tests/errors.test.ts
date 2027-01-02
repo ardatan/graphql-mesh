@@ -13,6 +13,8 @@ import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitc
 import { federationToStitchingSDL, stitchingDirectives } from '@graphql-tools/stitching-directives';
 import { assertSome, type ExecutionResult, type Executor } from '@graphql-tools/utils';
 import { fakeRejectPromise } from '@whatwg-node/promise-helpers';
+import { mergeSelectionRootResponseNames } from '../src/backbone/execute/entityReuse.js';
+import { locateRootFieldErrors } from '../src/backbone/execute/errors.js';
 
 describe('passes along errors for missing fields on list', () => {
   test('if non-null', async () => {
@@ -781,6 +783,29 @@ describe('stitch 12 preserves subschema error identity', () => {
 
   test('keeps the failing non-null root error when a sibling root is also non-null', async () => {
     await expectForbidden('{ status secret }', ['secret'], null);
+  });
+
+  test('keeps a sibling field error when a nested key alias matches its name', () => {
+    const document = parse('{ user { name fail organization { id } } }');
+    const operation = document.definitions[0];
+    if (operation.kind !== 'OperationDefinition') {
+      throw new Error('expected operation');
+    }
+    const field = operation.selectionSet.selections[0];
+    if (field.kind !== 'Field') {
+      throw new Error('expected field');
+    }
+    const errors = locateRootFieldErrors(
+      [new GraphQLError('user failed', { path: ['user'] })],
+      'user',
+      field,
+      mergeSelectionRootResponseNames('{ organization { name: id } }'),
+      [{ key: 'name' }, { key: 'fail' }, { key: 'organization' }],
+    );
+    expect(errors.map(error => error.path)).toEqual([
+      ['user', 'name'],
+      ['user', 'fail'],
+    ]);
   });
 
   test('keeps a merged nested object field error', async () => {

@@ -3,6 +3,7 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from 'graphql';
+import { findClientKeyClashes, isolateClientKeys } from '@graphql-tools/delegate';
 import { getStitchingInfo } from '../getStitchingInfo.js';
 import { emptyQueryPlanExecution } from './compileQueryPlan.js';
 import { buildCompleteQueryPlan } from './plan/complete/buildCompleteQueryPlan.js';
@@ -14,6 +15,7 @@ import type { PlanCtx } from './plan/resolveTo/deps.js';
 import { compileVariableCoercers } from './plan/variableCoercers.js';
 import { wireNestedPlanners } from './plan/wireNestedPlanners.js';
 import { prepareMutationPubSubPublishPlan } from './pubsub/publish/plan.js';
+import { shareFragmentsLike } from './referencedFragments.js';
 import type { QueryPlan } from './types.js';
 
 export { mergeLocalFieldNodesForTest } from './plan/local/islands.js';
@@ -61,8 +63,8 @@ export function buildQueryPlan(
   // Mutation `@pubsubPublish`: collect plan descriptors + inject entity keys
   // into the planning operation (node documents). Client request doc stays as is.
   const preparedPublish = prepareMutationPubSubPublishPlan(schema, operation, fragments);
-  const planningOperation = preparedPublish.planningOperation;
-  const planningFragments = preparedPublish.planningFragments;
+  let planningOperation = preparedPublish.planningOperation;
+  let planningFragments = preparedPublish.planningFragments;
 
   // Subscription `@resolveTo(pubsubTopic:)` is planned as Subscription;
   // other subscription roots still fall back to schema execute in the executor.
@@ -74,7 +76,26 @@ export function buildQueryPlan(
   // Diagnostic bag stays outside try so catch can still return it.
   const incompleteReasons = new Set<string>();
   let planCtx: PlanCtx | undefined;
+  // A client alias can take the name of a key Stitching needs on the same object.
+  // Such fields get an internal response name in everything the plan executes.
+  let executeOperation = operation;
+  let executeFragments = fragments;
+  let clashes: ReturnType<typeof findClientKeyClashes>;
   try {
+    clashes = findClientKeyClashes(schema, stitchingInfo, operation, fragments);
+    if (clashes != null) {
+      ({ operation: executeOperation, fragments: executeFragments } = isolateClientKeys(
+        clashes,
+        operation,
+        fragments,
+      ));
+      ({ operation: planningOperation, fragments: planningFragments } =
+        preparedPublish.planningOperation === operation &&
+        preparedPublish.planningFragments === fragments
+          ? { operation: executeOperation, fragments: executeFragments }
+          : isolateClientKeys(clashes, planningOperation, planningFragments));
+    }
+    shareFragmentsLike(planningFragments, executeFragments);
     // Single PlanCtx fill for this plan build. Labels-only bag (not full request
     // context) for override handlers; empty Set = all labels off. planVars forces
     // @skip/@include present so every selection stays in the plan.
@@ -88,8 +109,8 @@ export function buildQueryPlan(
       planVars: variablesForcingSkipIncludePresent(planningOperation, planningFragments, {}),
       operation: planningOperation,
       fragments: planningFragments,
-      executeOperation: operation,
-      executeFragments: fragments,
+      executeOperation,
+      executeFragments,
       fieldNodesByFieldOverlay: Object.create(null),
       resolveToRssRemaps: new Map(),
       ...(preparedPublish.publish?.didInjectKeys
@@ -106,15 +127,26 @@ export function buildQueryPlan(
     const plan = buildCompleteQueryPlan(planCtx);
     // Node Fetches already carry injected selections. Keep the client operation
     // and fragments on the plan so projection never re-synthesizes inject aliases.
-    plan.operation = operation;
-    plan.fragments = fragments;
+    plan.operation = executeOperation;
+    plan.clientResponseKeys = clashes?.clientResponseKeys;
+    // Planning may add filtered fragment definitions. Execute and projection
+    // must still find a spread that points at one of those definitions.
+    plan.fragments =
+      planCtx.fragments === executeFragments
+        ? executeFragments
+        : { ...executeFragments, ...planCtx.fragments };
     // Client operation is the source of truth for the dual-bag fast path.
     plan.hasClientVariables = hasClientVariables;
     if (!hasClientVariables) {
       plan.variableCoercers = undefined;
     }
     // Client operation projection (not the pubsub-injected planning document).
-    plan.projection = buildProjectionPlan(schema, operation, fragments);
+    plan.projection = buildProjectionPlan(
+      schema,
+      executeOperation,
+      executeFragments,
+      clashes?.clientResponseKeys,
+    );
     // Stamp after projection: eligibility needs identity-projection + complete plan.
     if (!plan.incomplete) {
       const passthroughSubschema = detectPassthroughSubschema(

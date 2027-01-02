@@ -68,6 +68,85 @@ export function getRepresentationIdentity(key: unknown): string {
   return serializeRepresentation(key);
 }
 
+type CacheKeyFn = (key: any) => any;
+
+/**
+ * One cache key function for entry points that share a batch but have different functions.
+ *
+ * A function made for one key can give the same result for every other key, and comparing the
+ * fields of a key misses state that only the configured function reads, for example in a `Map`.
+ * So two keys are equal only when they come from entry points with the same function, and both
+ * that function and the comparison of the fields say so.
+ */
+export function createSharedCacheKeyFn(cacheKeyFns: ReadonlyArray<CacheKeyFn | null | undefined>): {
+  cacheKeyFn: CacheKeyFn;
+  /** Must run for each key before `cacheKeyFn` does. */
+  rememberKey: (key: unknown, cacheKeyFn: CacheKeyFn | null | undefined) => void;
+} {
+  const distinct = [...new Set(cacheKeyFns)];
+  const cacheKeyFnByKey = new WeakMap<object, CacheKeyFn>();
+  // DataLoader compares symbol and object cache keys by identity. Encoding a
+  // symbol as its description, or an object by its fields, makes two keys equal
+  // when the loader would keep them apart.
+  const tokens = new WeakMap<object | symbol, string>();
+  let nextToken = 0;
+  const identityToken = (value: object | symbol): string => {
+    if (typeof value === 'symbol') {
+      // Registered symbols cannot be weak keys, and their registry key identifies them.
+      const registered = Symbol.keyFor(value);
+      if (registered !== undefined) {
+        return `r${registered}`;
+      }
+    }
+    let token = tokens.get(value);
+    if (token == null) {
+      token = `i${++nextToken}`;
+      tokens.set(value, token);
+    }
+    return token;
+  };
+  return {
+    rememberKey(key, cacheKeyFn) {
+      if (cacheKeyFn == null) {
+        return;
+      }
+      for (const single of Array.isArray(key) ? key : [key]) {
+        if (isObjectLike(single)) {
+          cacheKeyFnByKey.set(single, cacheKeyFn);
+        }
+      }
+    },
+    cacheKeyFn(key) {
+      if (typeof key === 'symbol') {
+        return `\0symbol:${identityToken(key)}`;
+      }
+      const own = isObjectLike(key) ? cacheKeyFnByKey.get(key) : undefined;
+      if (own == null) {
+        return getRepresentationIdentity(key);
+      }
+      let identity = unencodableIds.get(key);
+      if (identity == null) {
+        try {
+          identity = getRepresentationIdentity(key);
+        } catch {
+          // The configured function can read keys that cannot be serialized.
+          identity = uniqueUnencodableIdentity(key);
+        }
+      }
+      const cacheKey = own(key);
+      const encoded =
+        isObjectLike(cacheKey) || typeof cacheKey === 'symbol'
+          ? identityToken(cacheKey)
+          : `${typeof cacheKey}:${String(cacheKey)}`;
+      return `${distinct.indexOf(own)}:${encoded.length}:${encoded}${identity}`;
+    },
+  };
+}
+
+function isObjectLike(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
 /** Distinct identity per object when JSON/stable encoding cannot represent it. */
 const unencodableIds = new WeakMap<object, string>();
 let unencodableSeq = 0;
@@ -90,7 +169,7 @@ function serializeRepresentation(key: unknown): string {
   } catch {
     // JSON threw (bigint, circular, …) — stable may still encode, or throw for
     // non-plain objects so classic merge `args` callers can skip hashing.
-    return stableStringifyKey(key, '');
+    return stableStringifyKey(key, '', []);
   }
   // `toJSON` returning `undefined` makes stringify return undefined (no throw).
   // Batch dedupe needs a per-object identity; reuse of the same object is stable.
@@ -105,7 +184,7 @@ function serializeRepresentation(key: unknown): string {
  * `propertyKey` mirrors the key `JSON.stringify` passes into `toJSON`
  * (object property name or array index as a string).
  */
-function stableStringifyKey(value: unknown, propertyKey: string): string {
+function stableStringifyKey(value: unknown, propertyKey: string, path: object[]): string {
   if (value == null) {
     return 'null';
   }
@@ -126,37 +205,51 @@ function stableStringifyKey(value: unknown, propertyKey: string): string {
   if (type === 'string') {
     return JSON.stringify(value);
   }
+  if (type !== 'object') {
+    return 'null';
+  }
+  const object = value as object;
+  if (path.includes(object)) {
+    throw new TypeError('getRepresentationIdentity: cannot encode a cyclic key');
+  }
+  path.push(object);
+  try {
+    return stringifyObject(object, propertyKey, path);
+  } finally {
+    path.pop();
+  }
+}
+
+function stringifyObject(value: object, propertyKey: string, path: object[]): string {
   if (Array.isArray(value)) {
     // Array.from visits holes (as undefined -> null), matching JSON.stringify.
     // Pass the index string into nested toJSON, matching JSON.stringify.
-    return `[${Array.from(value, (item, index) => stableStringifyKey(item, String(index))).join(
-      ',',
-    )}]`;
+    return `[${Array.from(value, (item, index) =>
+      stableStringifyKey(item, String(index), path),
+    ).join(',')}]`;
   }
-  if (type === 'object') {
-    if (value instanceof Date) {
-      return JSON.stringify(value.toJSON());
-    }
-    const toJSON = (value as { toJSON?: (key: string) => unknown }).toJSON;
-    if (typeof toJSON === 'function') {
-      const encoded = toJSON.call(value, propertyKey);
-      if (encoded === undefined) {
-        throw new TypeError('getRepresentationIdentity: toJSON returned undefined');
-      }
-      return stableStringifyKey(encoded, '');
-    }
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) {
-      throw new TypeError('getRepresentationIdentity: cannot faithfully encode a non-plain object');
-    }
-    // Plain object (or null-proto): encode own enumerable fields.
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entryValue]) => entryValue !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(
-        ([k, entryValue]) => `${stableStringifyKey(k, '')}:${stableStringifyKey(entryValue, k)}`,
-      );
-    return `{${entries.join(',')}}`;
+  if (value instanceof Date) {
+    return JSON.stringify(value.toJSON());
   }
-  return 'null';
+  const toJSON = (value as { toJSON?: (key: string) => unknown }).toJSON;
+  if (typeof toJSON === 'function') {
+    const encoded = toJSON.call(value, propertyKey);
+    if (encoded === undefined) {
+      throw new TypeError('getRepresentationIdentity: toJSON returned undefined');
+    }
+    return stableStringifyKey(encoded, '', path);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('getRepresentationIdentity: cannot faithfully encode a non-plain object');
+  }
+  // Plain object (or null-proto): encode own enumerable fields.
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entryValue]) => entryValue !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(
+      ([k, entryValue]) =>
+        `${stableStringifyKey(k, '', path)}:${stableStringifyKey(entryValue, k, path)}`,
+    );
+  return `{${entries.join(',')}}`;
 }

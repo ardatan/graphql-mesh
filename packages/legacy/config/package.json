@@ -52,11 +52,11 @@
     "@graphql-tools/graphql-file-loader": "^9.1.4",
     "@graphql-tools/load": "^9.1.5",
     "@graphql-tools/utils": "^13.2.4",
-    "@graphql-yoga/plugin-persisted-operations": "^4.2.0",
+    "@graphql-yoga/plugin-persisted-operations": "^4.2.1",
     "@whatwg-node/disposablestack": "^0.1.0",
     "@whatwg-node/fetch": "^0.12.1",
     "camel-case": "^4.1.2",
-    "graphql-yoga": "^6.1.1",
+    "graphql-yoga": "^6.2.1",
     "param-case": "^3.0.4",
     "pascal-case": "^3.1.2",
     "tslib": "^2.9.1"

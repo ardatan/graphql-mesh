@@ -8,6 +8,7 @@ function collectedFromField(
 ): ProjectionCollectedField {
   return {
     responseKey: sel.responseKey,
+    sourceKey: sel.sourceKey,
     fieldName: sel.fieldName,
     fieldNodes: [sel.fieldNode],
     meta: sel.meta,

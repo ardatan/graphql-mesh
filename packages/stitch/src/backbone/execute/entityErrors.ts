@@ -173,6 +173,38 @@ function pushUnownedError(
   ctx.errors.push(unlocated);
 }
 
+/** One group of errors from a batch response, with the members they can belong to. */
+export type BatchErrorGroup = {
+  errors: readonly GraphQLError[];
+  fieldName: string;
+  aliasIndices?: readonly number[];
+  rawToKeyIndices: Map<number, number[]> | null;
+};
+
+/**
+ * Move each error group of a batch response to the client's paths. A group can
+ * be limited to some members. A group whose paths start with a list alias has
+ * no known row, so those errors get no entity.
+ */
+export function pushBatchErrorGroups(
+  ctx: BackboneExecutionContext,
+  errorGroups: readonly BatchErrorGroup[],
+  prepared: readonly EntityErrorTarget[],
+  failedKeyIndices: Set<number>,
+): void {
+  for (const group of errorGroups) {
+    const targets = group.aliasIndices?.map(i => prepared[i]!) ?? prepared;
+    pushEntityErrors(
+      ctx,
+      group.errors,
+      group.fieldName,
+      targets,
+      group.rawToKeyIndices,
+      failedKeyIndices,
+    );
+  }
+}
+
 /**
  * Move the errors of an entity request from the merge field (`_entities.0.name`)
  * to the client's response paths. Every entity fetch reports through here.

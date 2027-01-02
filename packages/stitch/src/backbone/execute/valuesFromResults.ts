@@ -16,7 +16,7 @@ export function applyValuesFromResultsOnce(
   needsProvenance: boolean,
 ): {
   entities: any;
-  /** null = rows are in key order, or happy-path (no error remap). */
+  /** null = identity (no callback) or happy-path (no error remap). */
   rawToKeyIndices: Map<number, number[]> | null;
 } {
   if (valuesFromResults == null) {
@@ -35,34 +35,43 @@ export function applyValuesFromResultsOnce(
     return { entities: valuesFromResults(entities, keys), rawToKeyIndices: new Map() };
   }
   const rawLen = entities.length;
-  // Snapshot: the mapper may reorder in place.
-  const raw = entities.slice();
   const rawByObj = new WeakMap<object, number>();
+  // Snapshot taken only for repeated references: the mapper may reorder in place.
+  let rawWithRepeats: any[] | undefined;
+  let nullRow: number | undefined;
   for (let i = 0; i < rawLen; i++) {
-    const item = raw[i];
+    const item = entities[i];
     if (item != null && typeof item === 'object') {
-      rawByObj.set(item, rawByObj.has(item) ? REPEATED_RAW : i);
+      if (rawByObj.has(item)) {
+        rawWithRepeats ??= entities.slice();
+        rawByObj.set(item, REPEATED_RAW);
+      } else {
+        rawByObj.set(item, i);
+      }
+    } else {
+      nullRow = i;
     }
   }
   const mapped = valuesFromResults(entities, keys);
   if (!Array.isArray(mapped)) {
     return { entities: mapped, rawToKeyIndices: new Map() };
   }
-  // Identity cannot tell null rows or repeated references apart, so position
-  // decides, and only when the mapper left every row where it was.
-  if (mapped.length === rawLen && raw.every((item, i) => item === mapped[i])) {
-    return { entities: mapped, rawToKeyIndices: null };
-  }
+  // Identity cannot tell repeated references apart, so position decides, and
+  // only when the mapper left every row where it was.
+  const keptPositions =
+    rawWithRepeats != null &&
+    mapped.length === rawLen &&
+    rawWithRepeats.every((item, i) => item === mapped[i]);
   const rawToKeyIndices = new Map<number, number[]>();
-  let hasUnknownRow = false;
+  const unownedKeys: number[] = [];
   for (let keyIdx = 0; keyIdx < mapped.length; keyIdx++) {
     const item = mapped[keyIdx];
-    if (item == null || typeof item !== 'object') {
-      continue;
+    let rawIdx = item != null && typeof item === 'object' ? rawByObj.get(item) : undefined;
+    if (rawIdx === REPEATED_RAW && keptPositions) {
+      rawIdx = keyIdx;
     }
-    const rawIdx = rawByObj.get(item);
     if (rawIdx == null || rawIdx === REPEATED_RAW) {
-      hasUnknownRow = true;
+      unownedKeys.push(keyIdx);
       continue;
     }
     let list = rawToKeyIndices.get(rawIdx);
@@ -72,19 +81,18 @@ export function applyValuesFromResultsOnce(
     }
     list.push(keyIdx);
   }
-  // A moved null row has a known owner only when it is the one row left over.
-  // Otherwise the null can also stand for a row that the mapper dropped.
-  if (!hasUnknownRow && rawToKeyIndices.size === rawLen - 1) {
-    const rawNull = onlyNullIndex(raw);
-    const mappedNull = onlyNullIndex(mapped);
-    if (rawNull != null && mappedNull != null) {
-      rawToKeyIndices.set(rawNull, [mappedNull]);
-    }
+  // A null row has no identity. It belongs to the one key left over when every
+  // other row belongs to one key and that key holds null too. A new object there
+  // can be a copy of another row, and several null rows cannot be told apart.
+  if (
+    nullRow != null &&
+    unownedKeys.length === 1 &&
+    mapped[unownedKeys[0]!] == null &&
+    rawToKeyIndices.size === rawLen - 1 &&
+    mapped.length === rawLen &&
+    keys.length === rawLen
+  ) {
+    rawToKeyIndices.set(nullRow, unownedKeys);
   }
   return { entities: mapped, rawToKeyIndices };
-}
-
-function onlyNullIndex(rows: readonly any[]): number | undefined {
-  const index = rows.findIndex(row => row == null);
-  return index >= 0 && rows.findLastIndex(row => row == null) === index ? index : undefined;
 }
