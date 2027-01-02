@@ -25,7 +25,11 @@ import {
   memoize1,
   shouldIncludeNode,
 } from '@graphql-tools/utils';
-import { hasDeferDirective, shouldForwardDefer } from './finalizeGatewayRequest.js';
+import {
+  hasDeferDirective,
+  isStreamedRootList,
+  shouldForwardDefer,
+} from './finalizeGatewayRequest.js';
 import { getCoercedVariableValues, getVariableValues } from './getCoercedVariableValues.js';
 import { resolveSourceFieldName } from './resolveSourceFieldName.js';
 import { type Subschema } from './Subschema.js';
@@ -199,8 +203,13 @@ export function prepareDeferredSelections(
       deferred.push({ field, types });
     });
 
+    // A streamed root list does not forward `@defer`, and each item is resolved
+    // before its deferred fields can be requested again with a complete parent.
     const resolveLocally =
-      !forwardDefer && facts.hasImmediateData && canResolveLocally(type, deferred);
+      !forwardDefer &&
+      !isStreamedRootList(delegationContext) &&
+      facts.hasImmediateData &&
+      canResolveLocally(type, deferred);
     const result: SelectionNode[] = [];
     for (const objectType of getObjectTypes(type)) {
       const dependencies = getObjectDependencies(objectType, deferred, facts, resolveLocally);

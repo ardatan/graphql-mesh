@@ -60,31 +60,6 @@ exports[`Defer/Stream defers the nested fields: defer-nested-fields 1`] = `
     "incremental": [
       {
         "data": {
-          "name": "Ada Lovelace",
-        },
-        "path": [
-          "posts",
-          0,
-          "author",
-        ],
-      },
-      {
-        "data": {
-          "name": "Alan Turing",
-        },
-        "path": [
-          "posts",
-          1,
-          "author",
-        ],
-      },
-    ],
-  },
-  {
-    "hasNext": true,
-    "incremental": [
-      {
-        "data": {
           "posts": [
             {
               "author": {
@@ -120,6 +95,26 @@ exports[`Defer/Stream defers the nested fields: defer-nested-fields 1`] = `
   {
     "hasNext": true,
     "incremental": [
+      {
+        "data": {
+          "name": "Ada Lovelace",
+        },
+        "path": [
+          "posts",
+          0,
+          "author",
+        ],
+      },
+      {
+        "data": {
+          "name": "Alan Turing",
+        },
+        "path": [
+          "posts",
+          1,
+          "author",
+        ],
+      },
       {
         "data": {
           "name": "Ada Lovelace",

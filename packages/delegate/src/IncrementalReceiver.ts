@@ -321,6 +321,53 @@ export class IncrementalReceiver {
     return deferred.promise;
   }
 
+  /**
+   * A streamed item can fail after the initial payload. The patch then carries
+   * `items: [null]` and an error whose path ends at that list index.
+   */
+  private applyItemErrors(
+    list: any[],
+    listPath: ReadonlyArray<string | number>,
+    startIndex: number,
+    count: number,
+    errors: Patch['errors'],
+  ): void {
+    if (!errors?.length) {
+      return;
+    }
+    for (const error of errors) {
+      if (!error.path?.length) {
+        continue;
+      }
+      let path = error.path;
+      if (path[0] === this.fieldName) {
+        path = path.slice(1);
+      }
+      if (path.length < listPath.length + 1) {
+        continue;
+      }
+      let matches = true;
+      for (let i = 0; i < listPath.length; i++) {
+        if (path[i] !== listPath[i]) {
+          matches = false;
+          break;
+        }
+      }
+      const itemIndex = path[listPath.length];
+      if (
+        !matches ||
+        typeof itemIndex !== 'number' ||
+        itemIndex < startIndex ||
+        itemIndex >= startIndex + count
+      ) {
+        continue;
+      }
+      if (list[itemIndex] == null) {
+        list[itemIndex] = this.toClientError(error as GraphQLError);
+      }
+    }
+  }
+
   private applyPatch(patch: Patch & { _unknownId?: boolean }): void {
     if (!this.rootObject) {
       return;
@@ -374,7 +421,10 @@ export class IncrementalReceiver {
         if (item != null && typeof item === 'object' && !(item instanceof Error)) {
           attachReceiver(item, this, this.delegationContext);
         }
-        this.notify(pathKey(listPath, index + i), item);
+      }
+      this.applyItemErrors(parent, listPath, index, patch.items.length, patch.errors);
+      for (let i = 0; i < patch.items.length; i++) {
+        this.notify(pathKey(listPath, index + i), parent[index + i]);
       }
       return;
     }

@@ -252,6 +252,16 @@ describe('deferred resolvers that read their parent', () => {
     expect(requests.join('\n')).not.toContain('@defer');
   });
 
+  it.each([
+    '{ users @stream(initialCount: 1) { id ... @defer { nick } } }',
+    '{ users @stream(if: false) { id ... @defer { nick } } }',
+  ])('gives a deferred resolver its parent when the root list is streamed: %s', async query => {
+    const gatewaySchema = stitchSchemas({ subschemas: [{ schema: parentSchema() }] });
+    expect(await merged(gatewaySchema, query)).toEqual({
+      data: { users: [{ id: '1', nick: 'Ada!' }] },
+    });
+  });
+
   it('gives a wrapped schema the same deferred parent', async () => {
     const wrapped = wrapSchema({ schema: parentSchema() });
     expect(

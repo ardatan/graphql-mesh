@@ -262,6 +262,7 @@ describe('Subscriptions in Federation', () => {
         for (const incremental of value.incremental ?? []) {
           expect(incremental.errors).toBeUndefined();
           if (incremental.data) {
+            expect(incremental.path).toEqual(['commentAdded']);
             commentAdded = { ...commentAdded, ...incremental.data };
           }
         }

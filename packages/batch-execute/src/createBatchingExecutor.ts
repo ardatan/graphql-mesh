@@ -1,4 +1,5 @@
 import DataLoader from 'dataloader';
+import { BREAK, visit, type DocumentNode } from 'graphql';
 import {
   getOperationASTFromRequest,
   isAsyncIterable,
@@ -62,6 +63,17 @@ function createLoadFn(
         .then(() => executor(request))
         .catch(err => err)
         .then(res => [res]);
+    }
+    // Merging drains each incremental stream before the batch is split, so the
+    // first payload waits for deferred fields. Run those requests on their own.
+    if (requests.some(requestHasIncrementalDirective)) {
+      return Promise.all(
+        requests.map(request =>
+          fakePromise()
+            .then(() => executor(request))
+            .catch(err => err),
+        ),
+      );
     }
     const mergedRequests = mergeRequests(requests, extensionsReducer, defer);
     return fakePromise()
@@ -173,6 +185,20 @@ function setItemsAtPath(
   for (let i = 0; i < items.length; i++) {
     parent[index + i] = items[i];
   }
+}
+
+function requestHasIncrementalDirective(request: ExecutionRequest): boolean {
+  let found = false;
+  visit(request.document as DocumentNode, {
+    Directive(node) {
+      if (node.name.value === 'defer' || node.name.value === 'stream') {
+        found = true;
+        return BREAK;
+      }
+      return undefined;
+    },
+  });
+  return found;
 }
 
 function defaultExtensionsReducer(

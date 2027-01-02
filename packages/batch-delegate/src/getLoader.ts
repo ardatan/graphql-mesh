@@ -9,7 +9,6 @@ import {
 } from 'graphql';
 import {
   delegateToSchema,
-  getActualFieldNodes,
   getStoredKeysCacheKey,
   type SubschemaConfig,
 } from '@graphql-tools/delegate';
@@ -50,10 +49,9 @@ function createBatchFn<K = any>(options: BatchDelegateOptions) {
     return fakePromise()
       .then(() => {
         const delegateOptions = lazyOptionsFn == null ? options : lazyOptionsFn(options, keys);
-        const fieldNodes =
-          delegateOptions.fieldNodes ??
-          (delegateOptions.info?.fieldNodes?.[0] &&
-            getActualFieldNodes(delegateOptions.info.fieldNodes[0]));
+        // A resolver can be called with the same field selected more than once,
+        // for example `{ user { id } user { name } }`. Keep every field node.
+        const fieldNodes = delegateOptions.fieldNodes ?? delegateOptions.info?.fieldNodes;
         return delegateToSchema({
           returnType: new GraphQLList(
             getNamedType(delegateOptions.returnType || delegateOptions.info.returnType),
@@ -144,7 +142,7 @@ export function getLoader<K = any, V = any, C = K>(
     info,
     fieldName = info.fieldName,
     dataLoaderOptions,
-    fieldNodes = info.fieldNodes[0] && getActualFieldNodes(info.fieldNodes[0]),
+    fieldNodes = info.fieldNodes,
     selectionSet = fieldNodes?.[0]?.selectionSet,
     returnType = info.returnType,
     argsFromKeys = DEFAULT_ARGS_FROM_KEYS,
@@ -168,8 +166,17 @@ export function getLoader<K = any, V = any, C = K>(
     cacheKey += '@' + namedType.name;
   }
 
+  // The request uses `selectionSet` when it is set. Keep that in the cache key,
+  // and include every field node so a repeated field selection is not collapsed.
   if (selectionSet != null) {
     cacheKey += memoizedPrint(selectionSet);
+  }
+  if (fieldNodes != null) {
+    for (const fieldNode of fieldNodes) {
+      if (fieldNode.selectionSet != null && fieldNode.selectionSet !== selectionSet) {
+        cacheKey += memoizedPrint(fieldNode.selectionSet);
+      }
+    }
   }
 
   const fieldNode = fieldNodes?.[0];

@@ -19,29 +19,37 @@ const EXTERNAL_SYMBOLS = [
  * loaded with its own `info`. Errors stay relative to the batch field until the
  * caller that loaded this value relocates them.
  */
-export function relocateBatchResultErrors(value: any, info: GraphQLResolveInfo | undefined): any {
+export function relocateBatchResultErrors(
+  value: any,
+  info: GraphQLResolveInfo | undefined,
+  loadMany = false,
+): any {
   if (info?.path == null || !containsError(value)) {
     return value;
   }
-  return relocateValue(value, pathToArray(info.path), Array.isArray(value));
+  return relocateValue(value, pathToArray(info.path), loadMany);
 }
 
-function containsError(value: unknown): boolean {
+function containsError(value: unknown, seen = new WeakSet<object>()): boolean {
   if (value instanceof Error) {
     return true;
   }
   if (value == null || typeof value !== 'object') {
     return false;
   }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
   if (Array.isArray(value)) {
-    return value.some(containsError);
+    return value.some(item => containsError(item, seen));
   }
   const unpathed = (value as Record<symbol, unknown>)[UNPATHED_ERRORS_SYMBOL];
   if (Array.isArray(unpathed) && unpathed.length > 0) {
     return true;
   }
   for (const key of Object.keys(value)) {
-    if (containsError((value as Record<string, unknown>)[key])) {
+    if (containsError((value as Record<string, unknown>)[key], seen)) {
       return true;
     }
   }
@@ -52,6 +60,7 @@ function relocateValue(
   value: any,
   gatewayPath: Array<string | number>,
   indexListItems: boolean,
+  seen = new WeakMap<object, any>(),
 ): any {
   if (value instanceof GraphQLError) {
     return relocateError(value, gatewayPath);
@@ -67,20 +76,36 @@ function relocateValue(
   if (value == null || typeof value !== 'object') {
     return value;
   }
+  const previous = seen.get(value);
+  if (previous !== undefined) {
+    return previous;
+  }
   if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      relocateValue(item, indexListItems ? [...gatewayPath, index] : gatewayPath, false),
-    );
+    const copy: any[] = [];
+    seen.set(value, copy);
+    for (let index = 0; index < value.length; index++) {
+      copy[index] = relocateValue(
+        value[index],
+        indexListItems ? [...gatewayPath, index] : gatewayPath,
+        false,
+        seen,
+      );
+    }
+    return copy;
   }
 
   let copy: Record<string | symbol, any> | undefined;
+  seen.set(value, value);
   for (const key of Object.keys(value)) {
     const current = value[key];
-    const relocated = relocateValue(current, gatewayPath, false);
+    const relocated = relocateValue(current, gatewayPath, false, seen);
     if (relocated !== current) {
       copy ??= copyObject(value);
       copy[key] = relocated;
     }
+  }
+  if (copy) {
+    seen.set(value, copy);
   }
 
   const unpathed = value[UNPATHED_ERRORS_SYMBOL];

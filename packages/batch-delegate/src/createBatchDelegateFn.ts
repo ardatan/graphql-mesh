@@ -35,7 +35,10 @@ function createBatchDelegateFnImpl<K = any>(
     });
     return handleMaybePromise(
       () => loader.load(batchDelegateOptions.key),
-      value => relocateBatchResultErrors(value, batchDelegateOptions.info),
+      value => relocateBatchResultErrors(value, batchDelegateOptions.info, false),
+      error => {
+        throw relocateBatchResultErrors(error, batchDelegateOptions.info, false);
+      },
     );
   };
 }

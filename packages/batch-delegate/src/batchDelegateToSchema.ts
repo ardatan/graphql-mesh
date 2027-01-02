@@ -1,5 +1,3 @@
-import { GraphQLError } from 'graphql';
-import { pathToArray, relocatedError } from '@graphql-tools/utils';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { getLoader } from './getLoader.js';
 import { relocateBatchResultErrors } from './relocateBatchResultErrors.js';
@@ -15,15 +13,11 @@ export function batchDelegateToSchema<TContext = any, K = any, V = any, C = K>(
     return [];
   }
   const loader = getLoader(options);
-  const res = Array.isArray(key) ? loader.loadMany(key) : loader.load(key);
+  const loadMany = Array.isArray(key);
+  const res = loadMany ? loader.loadMany(key) : loader.load(key);
   return handleMaybePromise(
     () => res,
-    value => relocateBatchResultErrors(value, options.info),
-    error => {
-      if (options.info?.path && error instanceof GraphQLError) {
-        return relocatedError(error, pathToArray(options.info.path));
-      }
-      return error;
-    },
+    value => relocateBatchResultErrors(value, options.info, loadMany),
+    error => relocateBatchResultErrors(error, options.info, false),
   );
 }

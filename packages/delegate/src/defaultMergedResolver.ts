@@ -1,10 +1,12 @@
 import {
   defaultFieldResolver,
   getNamedType,
+  getNullableType,
   GraphQLError,
   GraphQLSchema,
   isAbstractType,
   isLeafType,
+  isListType,
   isObjectType,
   Kind,
   responsePathAsArray,
@@ -132,6 +134,23 @@ function isMissingFieldValue(parent: Record<string, any>, responseKey: string): 
   );
 }
 
+/** Streamed items come back as the subgraph left them. Convert each one before the gateway completes it. */
+async function* convertStreamedItems(
+  items: AsyncIterable<any>,
+  parent: ExternalObject,
+  context: Record<string, any>,
+  info: GraphQLResolveInfo,
+  responseKey: string,
+): AsyncGenerator<any> {
+  const listType = getNullableType(info.returnType);
+  const itemType = isListType(listType) ? listType.ofType : info.returnType;
+  const unpathedErrors = getUnpathedErrors(parent);
+  const subschema = getSubschema(parent, responseKey);
+  for await (const item of items) {
+    yield resolveExternalValue(item, unpathedErrors, subschema, context, info, itemType);
+  }
+}
+
 function fieldHasStreamDirective(info: GraphQLResolveInfo): boolean {
   for (const fieldNode of info.fieldNodes) {
     const directives = fieldNode.directives;
@@ -213,7 +232,7 @@ function resolveForwardedField(
         return resolveMissingField(parent, args, context, info, responseKey);
       }
       if (isAsyncIterable(value)) {
-        return value;
+        return convertStreamedItems(value, parent, context, info, responseKey);
       }
       return resolveExternalValue(
         value,
