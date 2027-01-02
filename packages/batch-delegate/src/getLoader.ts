@@ -160,6 +160,13 @@ export function getLoader<K = any, V = any, C = K>(
 
   let cacheKey = fieldName + getStoredKeysCacheKey(info);
 
+  // Loaders are stored on the context. A missing context shares one map across
+  // requests, so the operation keeps a later query from reusing an earlier
+  // query's cached entity when both pass the same selectionSet.
+  if (info?.operation != null) {
+    cacheKey += memoizedPrint(info.operation);
+  }
+
   if (returnType) {
     const namedType = getNamedType(returnType);
     cacheKey += '@' + namedType.name;

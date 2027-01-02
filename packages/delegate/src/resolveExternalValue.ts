@@ -383,6 +383,14 @@ function locateFieldError(error: Error, info: GraphQLResolveInfo | undefined) {
   ) {
     return relocatedError(error, currentPath);
   }
+  // A batched request clears the caller path. A deferred field error can still
+  // name the batch field, such as `users.bad` under the caller path `a.bad`.
+  if (
+    error.path.length <= currentPath.length &&
+    error.path[error.path.length - 1] === currentPath[currentPath.length - 1]
+  ) {
+    return relocatedError(error, currentPath);
+  }
   return error;
 }
 

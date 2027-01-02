@@ -114,6 +114,30 @@ describe('IncrementalReceiver', () => {
     expect((result as GraphQLError).message).toBe('boom');
   });
 
+  it('delivers a streamed item error to a reader that is already waiting', async () => {
+    const receiver = makeReceiver('items');
+    const list: any[] = ['a'];
+    receiver.attachTo(list);
+    const iter = receiver.streamList(list)[Symbol.asyncIterator]();
+    await iter.next();
+    const pending = iter.next();
+
+    receiver.handleChunk({
+      incremental: [
+        {
+          path: ['items', 1],
+          items: [null],
+          errors: [new GraphQLError('bad item', { path: ['items', 1] })],
+        },
+      ],
+      hasNext: false,
+    } as any);
+
+    const delivered = await pending;
+    expect(delivered.value).toBeInstanceOf(GraphQLError);
+    expect((delivered.value as GraphQLError).message).toBe('bad item');
+  });
+
   it('locates nested errors relative to the patch path', () => {
     const receiver = makeReceiver();
     const root: Record<string, any> = { id: '1' };

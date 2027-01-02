@@ -8,6 +8,41 @@ import { stitchSchemas } from '../../src/index.js';
 import { collectIncremental, mergeIncrementalResults } from './helpers.js';
 
 describe('deferred field whose name is another field alias', () => {
+  it('ignores an alias claim from an inactive interface fragment', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          child: Child
+        }
+        type A implements Node {
+          child: Child
+        }
+        type B implements Node {
+          child: Child
+        }
+        type Child {
+          kind: String
+          title: String
+        }
+        type Query {
+          node: Node
+        }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'A' },
+        Query: { node: () => ({ __typename: 'A', child: { title: 'T', kind: 'K' } }) },
+      },
+    });
+    const gatewaySchema = stitchSchemas({ subschemas: [{ schema }] });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse(
+        '{ node { ... on A { child { x: title } } ... on B { child { title: kind x: title } } } }',
+      ),
+    });
+    expect(result).toEqual({ data: { node: { child: { x: 'T' } } } });
+  });
+
   const schema = makeExecutableSchema({
     typeDefs: /* GraphQL */ `
       type Query {

@@ -44,10 +44,11 @@ export function canReadParentFieldName(
   if (info.schema == null || info.operation == null) {
     return true;
   }
-  const collected = collectParentFields(parent, info);
-  if (collected == null) {
+  const branches = collectParentFields(parent, info);
+  if (branches == null || branches.length === 0) {
     return true;
   }
+  const collected = pickBranch(branches, fieldNode);
   const current =
     (collected.fields.get(responseKey) ?? findPatchedField(collected.patches, responseKey))?.[0] ??
     fieldNode;
@@ -57,7 +58,7 @@ export function canReadParentFieldName(
 function collectParentFields(
   parent: { __typename?: unknown } | null | undefined,
   info: GraphQLResolveInfo,
-): { fields: FieldMap; patches: Patch[] } | null {
+): Array<{ fields: FieldMap; patches: Patch[] }> | null {
   const path = info.path == null ? [] : responsePathAsArray(info.path);
   path.pop();
   const variableValues = getVariableValues(info.variableValues ?? {});
@@ -68,13 +69,9 @@ function collectParentFields(
   }
 
   if (path.length === 0) {
-    return collectFields(
-      info.schema,
-      fragments,
-      variableValues,
-      rootType,
-      info.operation.selectionSet,
-    );
+    return [
+      collectFields(info.schema, fragments, variableValues, rootType, info.operation.selectionSet),
+    ];
   }
 
   const collected = collectFields(
@@ -96,12 +93,12 @@ function walkParentFields(
   index: number,
   fragments: GraphQLResolveInfo['fragments'],
   variableValues: ReturnType<typeof getVariableValues>,
-): { fields: FieldMap; patches: Patch[] } | null {
+): Array<{ fields: FieldMap; patches: Patch[] }> | null {
   while (index < path.length && typeof path[index] === 'number') {
     index++;
   }
   if (index >= path.length) {
-    return collected;
+    return [collected];
   }
   const segment = path[index]!;
   const nodes =
@@ -113,7 +110,7 @@ function walkParentFields(
   if (nextTypes.length === 0) {
     return null;
   }
-  let merged: { fields: FieldMap; patches: Patch[] } | null = null;
+  const branches: Array<{ fields: FieldMap; patches: Patch[] }> = [];
   for (const nextType of nextTypes) {
     const nextCollected = collectSubFields(info.schema, fragments, variableValues, nextType, nodes);
     const walked = walkParentFields(
@@ -127,10 +124,35 @@ function walkParentFields(
       variableValues,
     );
     if (walked != null) {
-      merged = mergeCollected(merged, walked);
+      branches.push(...walked);
     }
   }
-  return merged;
+  return branches.length === 0 ? null : branches;
+}
+
+function pickBranch(
+  branches: Array<{ fields: FieldMap; patches: Patch[] }>,
+  fieldNode: FieldNode | undefined,
+): { fields: FieldMap; patches: Patch[] } {
+  if (fieldNode != null) {
+    const matched = branches.filter(branch => branchContainsNode(branch, fieldNode));
+    if (matched.length === 1) {
+      return matched[0]!;
+    }
+    if (matched.length > 1) {
+      return matched.reduce((merged, branch) => mergeCollected(merged, branch));
+    }
+  }
+  return branches.reduce((merged, branch) => mergeCollected(merged, branch));
+}
+
+function branchContainsNode(patch: Patch, fieldNode: FieldNode): boolean {
+  for (const nodes of patch.fields.values()) {
+    if (nodes.includes(fieldNode)) {
+      return true;
+    }
+  }
+  return patch.patches.some(nested => branchContainsNode(nested, fieldNode));
 }
 
 function nextObjectTypes(

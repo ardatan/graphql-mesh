@@ -354,7 +354,7 @@ export class IncrementalReceiver {
     }
     for (const copy of copies) {
       if (Array.isArray(copy)) {
-        copy[index] = value;
+        setOwnProp(copy, index, value);
         this.notifyListItem(copy, index, value);
       }
     }
@@ -429,7 +429,7 @@ export class IncrementalReceiver {
       }
       const clientError = this.toClientError(error as GraphQLError);
       if (list[itemIndex] == null) {
-        this.writeListItem(list, itemIndex, clientError);
+        this.writeListItem(list, itemIndex, clientError, false);
         continue;
       }
       // The item stayed an object. A nullable field inside it can still have failed.
@@ -461,9 +461,11 @@ export class IncrementalReceiver {
     }
   }
 
-  private writeListItem(list: any[], index: number, value: any): void {
-    list[index] = value;
-    this.notifyListItem(list, index, value);
+  private writeListItem(list: any[], index: number, value: any, notify = true): void {
+    setOwnProp(list, index, value);
+    if (notify) {
+      this.notifyListItem(list, index, value);
+    }
   }
 
   private writeOwn(target: Record<string | number, any>, key: string | number, value: any): void {
@@ -532,10 +534,11 @@ export class IncrementalReceiver {
         if (item != null && typeof item === 'object' && !(item instanceof Error)) {
           attachReceiver(item, this, this.delegationContext);
         }
-        this.writeListItem(parent, index + i, item);
+        this.writeListItem(parent, index + i, item, false);
       }
       this.applyItemErrors(parent, listPath, index, patch.items.length, patch.errors);
       for (let i = 0; i < patch.items.length; i++) {
+        this.notifyListItem(parent, index + i, parent[index + i]);
         this.notify(pathKey(listPath, index + i), parent[index + i]);
       }
       return;
@@ -836,6 +839,13 @@ function attachReceiver(
     return;
   }
   if (Array.isArray(object)) {
+    if (object[RECEIVER_SYMBOL] !== receiver) {
+      Object.defineProperty(object, RECEIVER_SYMBOL, {
+        value: receiver,
+        writable: true,
+        configurable: true,
+      });
+    }
     for (let i = 0; i < object.length; i++) {
       attachReceiver(object[i], receiver, delegationContext);
     }
