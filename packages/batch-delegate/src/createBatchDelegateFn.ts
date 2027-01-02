@@ -1,5 +1,8 @@
 import type DataLoader from 'dataloader';
+import { followIncrementalValue } from '@graphql-tools/delegate';
+import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { getLoader } from './getLoader.js';
+import { relocateBatchResultErrors } from './relocateBatchResultErrors.js';
 import {
   type BatchDelegateFn,
   type BatchDelegateOptionsFn,
@@ -31,6 +34,13 @@ function createBatchDelegateFnImpl<K = any>(
       ...options,
       ...batchDelegateOptions,
     });
-    return loader.load(batchDelegateOptions.key);
+    return handleMaybePromise(
+      () => loader.load(batchDelegateOptions.key),
+      value =>
+        followIncrementalValue(relocateBatchResultErrors(value, batchDelegateOptions.info, false)),
+      error => {
+        throw relocateBatchResultErrors(error, batchDelegateOptions.info, false);
+      },
+    );
   };
 }

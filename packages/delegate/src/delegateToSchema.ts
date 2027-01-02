@@ -29,7 +29,9 @@ import {
 import { handleMaybePromise, mapAsyncIterator } from '@whatwg-node/promise-helpers';
 import { applySchemaTransforms } from './applySchemaTransforms.js';
 import { createRequest, getDelegatingOperation } from './createRequest.js';
+import { isStreamedRootList } from './finalizeGatewayRequest.js';
 import { IncrementalReceiver } from './IncrementalReceiver.js';
+import { shouldForwardDefer } from './shouldForwardDefer.js';
 import { isSubschema } from './Subschema.js';
 import { isSubschemaConfig } from './subschemaConfig.js';
 import { Transformer } from './Transformer.js';
@@ -153,16 +155,14 @@ export function delegateRequest<
         // List return types with nested @defer (e.g. TransformQuery unwrap to
         // [[Book]]) must use IncrementalReceiver instead — otherwise the
         // AsyncIterable leaks to batch-delegate as `{}`.
-        const isRootStream = isListReturn && fieldHasStreamDirective(delegationContext);
-
-        if (isQuery && isRootStream) {
+        if (isStreamedRootList(delegationContext)) {
           return streamListIterable(executorResult, transformer);
         }
-        // Forwarded @defer from a defer-capable subschema: consume the initial
-        // payload now and merge subsequent patches via IncrementalReceiver.
-        // Runs for list return types too when the client deferred nested fields
-        // rather than streaming the list itself.
-        if (isQueryOrMutation && delegationContext.subschemaConfig?.defer) {
+        // Forwarded @defer: consume the initial payload now and merge later
+        // patches via IncrementalReceiver. Queries and mutations both stream.
+        // List return types use this path when the client deferred nested
+        // fields rather than streaming the list itself.
+        if (isQueryOrMutation && shouldForwardDefer(delegationContext)) {
           return consumeDeferredIterable(executorResult, transformer, delegationContext);
         }
         if (isQuery && isListReturn) {
@@ -445,25 +445,6 @@ async function* streamListIterable<TContext extends Record<string, any>>(
       yield await transformedResult;
     }
   }
-}
-
-function fieldHasStreamDirective(delegationContext: DelegationContext<any>): boolean {
-  const fieldNodes = delegationContext.info?.fieldNodes;
-  if (fieldNodes == null) {
-    return false;
-  }
-  for (const fieldNode of fieldNodes) {
-    const directives = fieldNode.directives;
-    if (directives == null) {
-      continue;
-    }
-    for (let i = 0; i < directives.length; i++) {
-      if (directives[i]!.name.value === 'stream') {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 /**

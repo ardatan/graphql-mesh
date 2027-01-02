@@ -1,5 +1,12 @@
-import { GraphQLError, responsePathAsArray, type GraphQLResolveInfo } from 'graphql';
-import { isDangerousObjectKey, type ExecutionResult } from '@graphql-tools/utils';
+import {
+  GraphQLError,
+  Kind,
+  responsePathAsArray,
+  type FieldNode,
+  type GraphQLResolveInfo,
+  type SelectionNode,
+} from 'graphql';
+import { isDangerousObjectKey, relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import { createDeferredPromise, fakePromise } from '@whatwg-node/promise-helpers';
 import {
   getDelegatedClientKeys as getDelegatedClientKeysImport,
@@ -64,16 +71,35 @@ export class IncrementalReceiver {
     deferred: ReturnType<typeof createDeferredPromise<any>>;
   }> = [];
 
+  /** List-item waiters keyed by the list object streamList is reading. */
+  private readonly listWaiters: Array<{
+    list: any[];
+    index: number;
+    deferred: ReturnType<typeof createDeferredPromise<any>>;
+  }> = [];
+
+  /** Relocated copies that must receive the same patches as the original. */
+  private readonly copies = new WeakMap<object, object[]>();
+
   /** incrementalSpec v0.2 pending id → absolute path */
   private readonly pendingPaths = new Map<string | number, ReadonlyArray<string | number>>();
 
   private rootObject: Record<string, any> | null = null;
   private finished = false;
+  private readonly streamedFields = new Set<string>();
+
+  /** The operation was cancelled, so missing fields must not be fetched again. */
+  aborted = false;
 
   constructor(private readonly delegationContext: DelegationContext<any>) {
     this.fieldName = delegationContext.fieldName;
     const info = delegationContext.info;
     this.initialPathLength = info?.path ? responsePathAsArray(info.path).length : 0;
+    collectStreamedFields(info?.fieldNodes, info?.fragments, this.streamedFields, new Set());
+  }
+
+  isStreamedField(responseKey: string): boolean {
+    return this.streamedFields.has(responseKey);
   }
 
   attachTo(value: any): void {
@@ -157,6 +183,29 @@ export class IncrementalReceiver {
       deferred.resolve(undefined);
     }
     this.fieldWaiters.length = 0;
+    this.releaseListWaiters(undefined);
+  }
+
+  /**
+   * A batched error relocation copies an object so each caller can keep its own
+   * error path. Later patches still land on the original, so the copy is
+   * registered here and receives the same writes.
+   */
+  /** True while later patches can still fill missing fields and stream items. */
+  isOpen(): boolean {
+    return !this.finished;
+  }
+
+  registerCopy(original: object, copy: object): void {
+    if (original === copy) {
+      return;
+    }
+    const existing = this.copies.get(original);
+    if (existing == null) {
+      this.copies.set(original, [copy]);
+    } else if (!existing.includes(copy)) {
+      existing.push(copy);
+    }
   }
 
   private async consume(iterable: AsyncIterable<ExecutionResult>): Promise<void> {
@@ -173,6 +222,7 @@ export class IncrementalReceiver {
       // streaming; release waiters without surfacing. Other failures reject
       // pending field waiters so resolvers can report the error.
       if ((err as { name?: string })?.name === 'AbortError') {
+        this.aborted = true;
         this.finish();
         return;
       }
@@ -203,6 +253,7 @@ export class IncrementalReceiver {
       deferred.resolve(error);
     }
     this.fieldWaiters.length = 0;
+    this.releaseListWaiters(error);
   }
 
   /**
@@ -231,60 +282,103 @@ export class IncrementalReceiver {
    * Uses object identity so it works after batch-delegate splits nested lists.
    */
   requestField(parent: Record<string, any>, responseKey: string): Promise<any> {
+    const target = incrementalTarget(parent);
     if (
-      (Object.prototype.hasOwnProperty.call(parent, responseKey) &&
-        parent[responseKey] !== undefined) ||
+      (Object.prototype.hasOwnProperty.call(target, responseKey) &&
+        target[responseKey] !== undefined) ||
       this.finished
     ) {
-      return fakePromise(parent[responseKey]);
+      return fakePromise(target[responseKey]);
     }
     const deferred = createDeferredPromise<any>();
-    this.fieldWaiters.push({ parent, key: responseKey, deferred });
+    this.fieldWaiters.push({ parent: target, key: responseKey, deferred });
     return deferred.promise;
+  }
+
+  /**
+   * Resolve a `@stream` list of `parent`. The list itself can be part of a
+   * deferred patch, so wait for it before waiting for its items.
+   */
+  requestList(
+    parent: Record<string, any>,
+    responseKey: string,
+    _info: GraphQLResolveInfo,
+  ): Promise<any> {
+    return this.requestField(parent, responseKey).then(value =>
+      Array.isArray(value) ? this.streamList(value) : value,
+    );
   }
 
   /**
    * Yield list items as they arrive from subgraph `@stream` patches.
    * Used when a nested list is streamed under a non-list delegated field
    * (return type is an object, so delegateToSchema cannot use the root-list
-   * AsyncIterable path).
+   * AsyncIterable path). The list is read by identity, because a batched load
+   * clears the shared path and the batch root is not the caller's object.
    */
-  async *streamList(info: GraphQLResolveInfo): AsyncGenerator<any> {
-    const relPath = this.storedPath(info);
+  async *streamList(list: any[]): AsyncGenerator<any> {
     let index = 0;
 
     while (true) {
-      const itemPath = appendPath(relPath, index);
-      if (hasDefinedValue(this.rootObject, itemPath)) {
-        yield getAtPath(this.rootObject, itemPath);
+      if (index < list.length && list[index] !== undefined) {
+        yield list[index];
         index++;
         continue;
       }
 
       if (this.finished) {
-        // Drain any remaining defined slots that arrived with the last chunk.
-        const list = getAtPath(this.rootObject, relPath);
-        if (Array.isArray(list)) {
-          while (index < list.length) {
-            if (list[index] !== undefined) {
-              yield list[index];
-            }
-            index++;
+        while (index < list.length) {
+          if (list[index] !== undefined) {
+            yield list[index];
           }
+          index++;
         }
         return;
       }
 
-      const value = await this.waitForPath(itemPath);
+      const value = await this.waitForListItem(list, index);
       if (value === undefined) {
-        if (this.finished) {
-          return;
-        }
         continue;
       }
       yield value;
       index++;
     }
+  }
+
+  private waitForListItem(list: any[], index: number): Promise<any> {
+    if ((index < list.length && list[index] !== undefined) || this.finished) {
+      return fakePromise(list[index]);
+    }
+    const deferred = createDeferredPromise<any>();
+    this.listWaiters.push({ list, index, deferred });
+    return deferred.promise;
+  }
+
+  private notifyListItem(list: any[], index: number, value: any): void {
+    for (let i = this.listWaiters.length - 1; i >= 0; i--) {
+      const waiter = this.listWaiters[i]!;
+      if (waiter.list === list && waiter.index === index) {
+        waiter.deferred.resolve(value);
+        this.listWaiters.splice(i, 1);
+      }
+    }
+    const copies = this.copies.get(list);
+    if (copies == null) {
+      return;
+    }
+    for (const copy of copies) {
+      if (Array.isArray(copy)) {
+        setOwnProp(copy, index, value);
+        this.notifyListItem(copy, index, value);
+      }
+    }
+  }
+
+  private releaseListWaiters(value: any): void {
+    for (const { deferred } of this.listWaiters) {
+      deferred.resolve(value);
+    }
+    this.listWaiters.length = 0;
   }
 
   private waitForPath(relPath: ReadonlyArray<string | number>): Promise<any> {
@@ -306,6 +400,119 @@ export class IncrementalReceiver {
     return deferred.promise;
   }
 
+  /**
+   * A streamed item can fail after the initial payload. The patch then carries
+   * `items: [null]` and an error whose path ends at that list index.
+   */
+  private applyItemErrors(
+    list: any[],
+    listPath: ReadonlyArray<string | number>,
+    startIndex: number,
+    count: number,
+    errors: Patch['errors'],
+  ): void {
+    if (!errors?.length) {
+      return;
+    }
+    for (const error of errors) {
+      if (!error.path?.length) {
+        continue;
+      }
+      let path = error.path;
+      if (path[0] === this.fieldName) {
+        path = path.slice(1);
+      }
+      if (path.length < listPath.length + 1) {
+        continue;
+      }
+      let matches = true;
+      for (let i = 0; i < listPath.length; i++) {
+        if (path[i] !== listPath[i]) {
+          matches = false;
+          break;
+        }
+      }
+      const itemIndex = path[listPath.length];
+      if (
+        !matches ||
+        typeof itemIndex !== 'number' ||
+        itemIndex < startIndex ||
+        itemIndex >= startIndex + count
+      ) {
+        continue;
+      }
+      const clientError = this.toClientError(error as GraphQLError);
+      if (list[itemIndex] == null) {
+        this.writeListItem(list, itemIndex, clientError, false);
+        continue;
+      }
+      // The item stayed an object. A nullable field inside it can still have failed.
+      if (path.length > listPath.length + 1 && typeof list[itemIndex] === 'object') {
+        this.applyDescendantError(list[itemIndex], path.slice(listPath.length + 1), clientError);
+      }
+    }
+  }
+
+  private applyDescendantError(
+    item: Record<string, any>,
+    relativePath: ReadonlyArray<string | number>,
+    error: GraphQLError,
+  ): void {
+    let cursor: any = item;
+    for (let i = 0; i < relativePath.length - 1; i++) {
+      const segment = relativePath[i]!;
+      if (cursor == null || typeof cursor !== 'object') {
+        return;
+      }
+      // `constructor` and `prototype` are valid response keys. Only `__proto__`
+      // can walk onto Object.prototype, and only an own property is followed.
+      if (segment === '__proto__') {
+        return;
+      }
+      if (!Object.prototype.hasOwnProperty.call(cursor, segment)) {
+        return;
+      }
+      cursor = cursor[segment];
+    }
+    const leaf = relativePath[relativePath.length - 1];
+    if (cursor == null || typeof cursor !== 'object' || leaf == null) {
+      return;
+    }
+    if (leaf === '__proto__') {
+      return;
+    }
+    if (
+      (leaf === 'constructor' || leaf === 'prototype') &&
+      !Object.prototype.hasOwnProperty.call(cursor, leaf)
+    ) {
+      return;
+    }
+    if (cursor[leaf] == null) {
+      this.writeOwn(cursor, leaf, error);
+    }
+  }
+
+  private writeListItem(list: any[], index: number, value: any, notify = true): void {
+    setOwnProp(list, index, value);
+    if (notify) {
+      this.notifyListItem(list, index, value);
+    }
+  }
+
+  private writeOwn(target: Record<string | number, any>, key: string | number, value: any): void {
+    setOwnProp(target, key, value);
+    const copies = this.copies.get(target);
+    if (copies == null) {
+      return;
+    }
+    for (const copy of copies) {
+      setOwnProp(copy, key, value);
+      if (typeof key === 'string') {
+        this.notifyField(copy as Record<string, any>, key, value);
+      }
+    }
+  }
+
   private applyPatch(patch: Patch & { _unknownId?: boolean }): void {
     if (!this.rootObject) {
       return;
@@ -325,6 +532,10 @@ export class IncrementalReceiver {
       if (typeof index !== 'number') {
         return;
       }
+      const listField = listPath[listPath.length - 1];
+      if (typeof listField === 'string') {
+        this.streamedFields.add(listField);
+      }
       let parent = listPath.length === 0 ? this.rootObject : getAtPath(this.rootObject, listPath);
       if (!Array.isArray(parent)) {
         // Root-list streams attach the receiver to the array itself; path after
@@ -342,7 +553,7 @@ export class IncrementalReceiver {
             return;
           }
           if (cursor[segment] == null || typeof cursor[segment] !== 'object') {
-            setOwnProp(cursor, segment, typeof listPath[i + 1] === 'number' ? [] : {});
+            this.writeOwn(cursor, segment, typeof listPath[i + 1] === 'number' ? [] : {});
           }
           cursor = cursor[segment];
         }
@@ -350,15 +561,23 @@ export class IncrementalReceiver {
         if (typeof lastSegment === 'string' && isDangerousObjectKey(lastSegment)) {
           return;
         }
-        setOwnProp(cursor, lastSegment, parent);
+        if (typeof lastSegment === 'string') {
+          this.streamedFields.add(lastSegment);
+        }
+        this.writeOwn(cursor, lastSegment, parent);
+        this.notifyField(cursor, String(lastSegment), parent);
       }
       for (let i = 0; i < patch.items.length; i++) {
         const item = patch.items[i];
-        parent[index + i] = item;
         if (item != null && typeof item === 'object' && !(item instanceof Error)) {
           attachReceiver(item, this, this.delegationContext);
         }
-        this.notify(pathKey(listPath, index + i), item);
+        this.writeListItem(parent, index + i, item, false);
+      }
+      this.applyItemErrors(parent, listPath, index, patch.items.length, patch.errors);
+      for (let i = 0; i < patch.items.length; i++) {
+        this.notifyListItem(parent, index + i, parent[index + i]);
+        this.notify(pathKey(listPath, index + i), parent[index + i]);
       }
       return;
     }
@@ -451,7 +670,27 @@ export class IncrementalReceiver {
   }
 
   private toClientError(error: GraphQLError): GraphQLError {
-    return toClientError(error, getDelegatedClientKeys(this.delegationContext.info));
+    const converted = toClientError(error, getDelegatedClientKeys(this.delegationContext.info));
+    const info = this.delegationContext.info;
+    // A batched request clears the caller path. Each load relocates those errors later.
+    if (info?.path == null || converted.path == null || converted.path.length === 0) {
+      return converted;
+    }
+    if (converted.path[0] !== this.fieldName) {
+      return converted;
+    }
+    const callerPath = responsePathAsArray(info.path);
+    if (callerPath.length === 0) {
+      return converted;
+    }
+    const nextPath = [...callerPath, ...converted.path.slice(1)];
+    if (
+      nextPath.length === converted.path.length &&
+      nextPath.every((segment, index) => segment === converted.path![index])
+    ) {
+      return converted;
+    }
+    return relocatedError(converted, nextPath);
   }
 
   private mergeInto(
@@ -465,8 +704,9 @@ export class IncrementalReceiver {
         return;
       }
       if (target[segment] == null || typeof target[segment] !== 'object') {
-        setOwnProp(target, segment, typeof segment === 'number' ? [] : {});
-        attachReceiver(target[segment], this, this.delegationContext);
+        const created = typeof segment === 'number' ? [] : {};
+        this.writeOwn(target, segment, created);
+        attachReceiver(created, this, this.delegationContext);
       }
       target = target[segment];
     }
@@ -481,10 +721,10 @@ export class IncrementalReceiver {
         // Placeholder `undefined` from visitResult must be overwriteable once
         // the real deferred value arrives.
         if (existing === undefined) {
-          setOwnProp(target, key, value);
           if (value != null && typeof value === 'object') {
             attachReceiver(value, this, this.delegationContext);
           }
+          this.writeOwn(target, key, value);
           this.notify(pathKey(relPath, key), value);
           this.notifyField(target, key, value);
           continue;
@@ -532,10 +772,10 @@ export class IncrementalReceiver {
             } else if (existingItem === undefined) {
               // Missing / undefined slots from accumulated snapshots: install,
               // attach receivers, and notify waiters so streamList can yield.
-              setOwnProp(existing, index, item);
               if (item != null && typeof item === 'object' && !(item instanceof Error)) {
                 attachReceiver(item, this, this.delegationContext);
               }
+              this.writeListItem(existing, index, item);
               this.notify(pathKey(listPath, index), item);
             }
           }
@@ -543,10 +783,10 @@ export class IncrementalReceiver {
         continue;
       }
 
-      setOwnProp(target, key, value);
       if (value != null && typeof value === 'object' && !(value instanceof Error)) {
         attachReceiver(value, this, this.delegationContext);
       }
+      this.writeOwn(target, key, value);
       this.notify(pathKey(relPath, key), value);
       this.notifyField(target, key, value);
     }
@@ -571,11 +811,119 @@ export class IncrementalReceiver {
         this.fieldWaiters.splice(i, 1);
       }
     }
+    const copies = this.copies.get(parent);
+    if (copies == null) {
+      return;
+    }
+    for (const copy of copies) {
+      this.notifyField(copy as Record<string, any>, key, value);
+    }
   }
 }
 
 export function getReceiver(object: any): IncrementalReceiver | undefined {
   return object?.[RECEIVER_SYMBOL];
+}
+
+/**
+ * A batched load can return while `@defer` or `@stream` patches are still
+ * arriving. A plain resolver that reads the object then sees a partial value
+ * and finishes. This view waits for those patches.
+ */
+export function followIncrementalValue(value: any): any {
+  if (value == null || typeof value !== 'object' || value instanceof Error) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map(item => {
+      const followed = followIncrementalValue(item);
+      if (followed !== item) {
+        changed = true;
+      }
+      return followed;
+    });
+    return changed ? next : value;
+  }
+  const receiver = getReceiver(value);
+  if (receiver == null || !receiver.isOpen()) {
+    return value;
+  }
+  return new Proxy(value, {
+    get(target, key, proxy) {
+      if (key === PROXY_TARGET) {
+        return target;
+      }
+      const current = Reflect.get(target, key, proxy);
+      if (typeof key !== 'string' || !receiver.isOpen()) {
+        return current;
+      }
+      if (current === undefined) {
+        return receiver
+          .requestField(target, key)
+          .then(resolved => followIncrementalValue(resolved));
+      }
+      // Only a field selected with `@stream` is still receiving items. An
+      // ordinary list or an array-valued scalar stays an array.
+      if (Array.isArray(current) && receiver.isStreamedField(key)) {
+        return receiver.streamList(current);
+      }
+      return followIncrementalValue(current);
+    },
+  });
+}
+
+function collectStreamedFields(
+  fieldNodes: ReadonlyArray<FieldNode> | undefined,
+  fragments: GraphQLResolveInfo['fragments'] | undefined,
+  streamed: Set<string>,
+  visited: Set<string>,
+): void {
+  if (fieldNodes == null) {
+    return;
+  }
+  for (const fieldNode of fieldNodes) {
+    collectStreamedSelections(fieldNode.selectionSet?.selections, fragments, streamed, visited);
+  }
+}
+
+function collectStreamedSelections(
+  selections: ReadonlyArray<SelectionNode> | undefined,
+  fragments: GraphQLResolveInfo['fragments'] | undefined,
+  streamed: Set<string>,
+  visited: Set<string>,
+): void {
+  if (selections == null) {
+    return;
+  }
+  for (const selection of selections) {
+    if (selection.kind === Kind.FIELD) {
+      if (selection.directives?.some(directive => directive.name.value === 'stream')) {
+        streamed.add(selection.alias?.value ?? selection.name.value);
+        streamed.add(selection.name.value);
+      }
+      collectStreamedSelections(selection.selectionSet?.selections, fragments, streamed, visited);
+      continue;
+    }
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      collectStreamedSelections(selection.selectionSet.selections, fragments, streamed, visited);
+      continue;
+    }
+    const fragmentName = selection.name.value;
+    if (visited.has(fragmentName)) {
+      continue;
+    }
+    visited.add(fragmentName);
+    const fragment = fragments?.[fragmentName];
+    collectStreamedSelections(fragment?.selectionSet.selections, fragments, streamed, visited);
+  }
+}
+
+const PROXY_TARGET = Symbol('graphql-tools.incrementalProxyTarget');
+
+function incrementalTarget(parent: Record<string, any>): Record<string, any> {
+  const target = (parent as Record<PropertyKey, any> | undefined)?.[PROXY_TARGET];
+  return target != null && typeof target === 'object' ? target : parent;
 }
 
 function attachReceiver(
@@ -587,6 +935,13 @@ function attachReceiver(
     return;
   }
   if (Array.isArray(object)) {
+    if (object[RECEIVER_SYMBOL] !== receiver) {
+      Object.defineProperty(object, RECEIVER_SYMBOL, {
+        value: receiver,
+        writable: true,
+        configurable: true,
+      });
+    }
     for (let i = 0; i < object.length; i++) {
       attachReceiver(object[i], receiver, delegationContext);
     }

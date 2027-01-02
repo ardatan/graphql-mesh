@@ -41,6 +41,11 @@ import { getCoercedVariableValues } from './getCoercedVariableValues.js';
 import { getDocumentMetadata } from './getDocumentMetadata.js';
 import { getTypeInfo, getTypeInfoWithType } from './getTypeInfo.js';
 import { handleOverrideByDelegation } from './handleOverrideByDelegation.js';
+import {
+  hasStreamDirective,
+  shouldForwardDefer,
+  shouldRequestDeferredFieldsWithParent,
+} from './shouldForwardDefer.js';
 import { type Subschema } from './Subschema.js';
 import { type DelegationContext, type StitchingInfo } from './types.js';
 
@@ -1071,6 +1076,7 @@ function filterSelectionSet(
   const providedSelectionsStack: Array<readonly SelectionNode[]> = [];
   // Cached once - visited once per selection node otherwise.
   const forwardDefer = shouldForwardDefer(delegationContext);
+  const keepDeferredWithParent = shouldRequestDeferredFieldsWithParent(delegationContext);
   const variableValues = getCoercedVariableValues(delegationContext.info?.variableValues) ?? {};
   const fragmentDefsByName: Record<string, FragmentDefinitionNode> = Object.create(null);
   if (fragmentDefinitions) {
@@ -1293,7 +1299,11 @@ function filterSelectionSet(
           // Gateway-owned @defer on a named spread: keep only @requires / key
           // dependencies from the fragment body (same as deferred inline
           // fragments), so merge still has the keys it needs.
-          if (hasDeferDirective(node.directives, variableValues) && !forwardDefer) {
+          if (
+            hasDeferDirective(node.directives, variableValues) &&
+            !forwardDefer &&
+            !keepDeferredWithParent
+          ) {
             const frag = fragmentDefsByName[node.name.value];
             if (!frag?.selectionSet?.selections?.length) {
               // Balance the stack: leave on the replacement (or null) path is
@@ -1333,6 +1343,17 @@ function filterSelectionSet(
           }
 
           usedFragments.push(node.name.value);
+          return undefined;
+        },
+        leave: node => {
+          // The spread is kept, but a custom executor that cannot stream must
+          // not see `@defer`. The fragment body is filtered the same way.
+          if (keepDeferredWithParent && hasDeferDirective(node.directives, variableValues)) {
+            return {
+              ...node,
+              directives: node.directives?.filter(directive => directive.name.value !== 'defer'),
+            };
+          }
           return undefined;
         },
       },
@@ -1389,6 +1410,7 @@ function filterSelectionSet(
           }
           if (
             !forwardDefer &&
+            !keepDeferredWithParent &&
             hasDeferDirective(node.directives, variableValues) &&
             node.selectionSet?.selections
           ) {
@@ -1412,7 +1434,12 @@ function filterSelectionSet(
         leave: (selection, _key, parent) => {
           const snappedDependencies = deferredDependencyStack.pop() ?? null;
           // Disabled @defer(if: false): strip the directive but keep selections.
-          if (hasDisabledDeferDirective(selection.directives, variableValues)) {
+          // A custom executor that does not forward @defer also keeps the
+          // selections and drops the directive, so the parent is complete.
+          if (
+            hasDisabledDeferDirective(selection.directives, variableValues) ||
+            (keepDeferredWithParent && hasDeferDirective(selection.directives, variableValues))
+          ) {
             if (!selection.selectionSet?.selections?.length) {
               return null;
             }
@@ -1586,18 +1613,6 @@ function evaluateDeferIfArgument(
   return true;
 }
 
-function hasStreamDirective(directives: ReadonlyArray<DirectiveNode> | undefined): boolean {
-  if (directives == null) {
-    return false;
-  }
-  for (let i = 0; i < directives.length; i++) {
-    if (directives[i]!.name.value === 'stream') {
-      return true;
-    }
-  }
-  return false;
-}
-
 function isOperationRootType(
   parentType: GraphQLNamedType | null | undefined,
   schema: GraphQLSchema,
@@ -1612,10 +1627,7 @@ function isOperationRootType(
   );
 }
 
-export function shouldForwardDefer(delegationContext: DelegationContext<any>): boolean {
-  const config = delegationContext.subschemaConfig as { defer?: boolean } | undefined;
-  return config?.defer === true;
-}
+export { isStreamedRootList, shouldForwardDefer } from './shouldForwardDefer.js';
 
 /**
  * From a deferred selection set, keep only the fields this subschema must

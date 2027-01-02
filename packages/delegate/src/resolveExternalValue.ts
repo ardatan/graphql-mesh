@@ -1,5 +1,6 @@
 import {
   getNullableType,
+  GraphQLError,
   isAbstractType,
   isCompositeType,
   isLeafType,
@@ -8,13 +9,12 @@ import {
   locatedError,
   responsePathAsArray,
   type GraphQLCompositeType,
-  type GraphQLError,
   type GraphQLList,
   type GraphQLOutputType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
-import type { Maybe } from '@graphql-tools/utils';
+import { relocatedError, type Maybe } from '@graphql-tools/utils';
 import { handleMaybePromise, isPromise } from '@whatwg-node/promise-helpers';
 import {
   annotateExternalObject as annotateExternalObjectImport,
@@ -49,7 +49,7 @@ export function resolveExternalValue<TContext extends Record<string, any>>(
   const type = getNullableType(returnType);
 
   if (result instanceof Error) {
-    return result;
+    return locateFieldError(result, info);
   }
 
   if (result == null) {
@@ -354,6 +354,79 @@ function reportUnpathedErrorsViaNull(unpathedErrors: Array<GraphQLError>) {
   const first = pathed[0]!;
   reportedErrors.add(first);
   return locateForNullLeaf(first);
+}
+
+/**
+ * A merged list can store a field error before the item index is known, for
+ * example `parts.stock`. Completing that field happens at the item, so the
+ * error path has to name the item.
+ */
+function locateFieldError(error: Error, info: GraphQLResolveInfo | undefined) {
+  if (!(error instanceof GraphQLError) || info?.path == null || error.path == null) {
+    return error;
+  }
+  const currentPath = responsePathAsArray(info.path);
+  if (
+    error.path.length === currentPath.length &&
+    error.path.every((segment, index) => segment === currentPath[index])
+  ) {
+    return error;
+  }
+  const errorNames = error.path.filter(segment => typeof segment !== 'number');
+  const currentNames = currentPath.filter(segment => typeof segment !== 'number');
+  // Only add a missing list index. A stored path that already names the item
+  // stays as it is when this resolver's path has no index.
+  if (
+    currentPath.length > error.path.length &&
+    errorNames.length === currentNames.length &&
+    errorNames.every((segment, index) => segment === currentNames[index])
+  ) {
+    return relocatedError(error, currentPath);
+  }
+  // A stored path that already names the item stays as it is when this
+  // resolver's path has no index.
+  if (
+    error.path.length > currentPath.length &&
+    errorNames.length === currentNames.length &&
+    errorNames.every((segment, index) => segment === currentNames[index])
+  ) {
+    return error;
+  }
+  // A batched request clears the caller path. A deferred field error can still
+  // name the batch field, such as `users.bad` under the caller path `a.bad`.
+  // Keep any descendant suffix, so `users.bad.bad` becomes `wrapper.user.bad.bad`.
+  const callerField = currentPath[currentPath.length - 1];
+  if (callerField == null) {
+    return error;
+  }
+  let occurrence = 0;
+  for (const segment of currentPath) {
+    if (segment === callerField) {
+      occurrence++;
+    }
+  }
+  let seen = 0;
+  let matched = -1;
+  for (let index = 0; index < error.path.length; index++) {
+    if (error.path[index] === callerField) {
+      seen++;
+      if (seen === occurrence) {
+        matched = index;
+        break;
+      }
+    }
+  }
+  if (matched === -1) {
+    return error;
+  }
+  const nextPath = currentPath.concat(error.path.slice(matched + 1));
+  if (
+    nextPath.length === error.path.length &&
+    nextPath.every((segment, index) => segment === error.path![index])
+  ) {
+    return error;
+  }
+  return relocatedError(error, nextPath);
 }
 
 function getReturnType(info: GraphQLResolveInfo | undefined): GraphQLOutputType {

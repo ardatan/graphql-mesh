@@ -15,6 +15,7 @@ import {
   type GraphQLResolveInfo,
   type GraphQLSchema,
   type InlineFragmentNode,
+  type OperationTypeNode,
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
@@ -24,7 +25,11 @@ import {
   memoize1,
   shouldIncludeNode,
 } from '@graphql-tools/utils';
-import { hasDeferDirective, shouldForwardDefer } from './finalizeGatewayRequest.js';
+import {
+  hasDeferDirective,
+  isStreamedRootList,
+  shouldForwardDefer,
+} from './finalizeGatewayRequest.js';
 import { getCoercedVariableValues, getVariableValues } from './getCoercedVariableValues.js';
 import { resolveSourceFieldName } from './resolveSourceFieldName.js';
 import { type Subschema } from './Subschema.js';
@@ -76,7 +81,6 @@ export function prepareDeferredSelections(
   const variableValues = getCoercedVariableValues(info.variableValues) ?? {};
   const includeVariableValues = getVariableValues(info.variableValues);
   const forwardDefer = shouldForwardDefer(delegationContext);
-  const isSubscription = info.operation.operation === 'subscription';
   const fragments: Record<string, FragmentDefinitionNode> = Object.create(null);
   for (const definition of document.definitions) {
     if (definition.kind === Kind.FRAGMENT_DEFINITION) {
@@ -94,8 +98,6 @@ export function prepareDeferredSelections(
       if (definition.kind !== Kind.OPERATION_DEFINITION) {
         return definition;
       }
-      const rootType = getDefinedRootType(schema, definition.operation);
-      const delegatedType = schema.getType(getNamedType(returnType).name);
       return {
         ...definition,
         selectionSet: {
@@ -104,14 +106,23 @@ export function prepareDeferredSelections(
             if (selection.kind !== Kind.FIELD || !selection.selectionSet) {
               return selection;
             }
-            const type =
-              delegatedType ?? getNamedType(rootType.getFields()[selection.name.value]?.type);
+            const type = getDelegatedType(definition.operation, selection);
             return type ? withSelectionSet(selection, type) : selection;
           }),
         },
       };
     }),
   };
+
+  function getDelegatedType(
+    operation: OperationTypeNode,
+    rootField: FieldNode,
+  ): GraphQLNamedType | undefined {
+    return (
+      schema.getType(getNamedType(returnType).name) ??
+      getNamedType(getDefinedRootType(schema, operation).getFields()[rootField.name.value]?.type)
+    );
+  }
 
   function withSelectionSet<TNode extends FieldNode | FragmentDefinitionNode>(
     node: TNode,
@@ -192,14 +203,21 @@ export function prepareDeferredSelections(
       deferred.push({ field, types });
     });
 
+    // A streamed root list does not forward `@defer`, and each item is resolved
+    // before its deferred fields can be requested again with a complete parent.
+    const resolveLocally =
+      !forwardDefer &&
+      !isStreamedRootList(delegationContext) &&
+      facts.hasImmediateData &&
+      canResolveLocally(type, deferred);
     const result: SelectionNode[] = [];
     for (const objectType of getObjectTypes(type)) {
-      const dependencies = getObjectDependencies(objectType, deferred, facts);
+      const dependencies = getObjectDependencies(objectType, deferred, facts, resolveLocally);
       if (!dependencies) {
-        if (forwardDefer) {
+        if (forwardDefer || resolveLocally) {
           continue;
         }
-        return facts.hasImmediateData && canResolveLocally(type, deferred) ? [] : undefined;
+        return undefined;
       }
       if (!dependencies.length) {
         continue;
@@ -249,11 +267,15 @@ export function prepareDeferredSelections(
     });
   }
 
-  /** Returns `undefined` when the gateway cannot load the deferred fields of this type later. */
+  /**
+   * Returns `undefined` when the gateway cannot load the deferred fields of this type later. With
+   * `resolveLocally`, only the fields of other subschemas need a key.
+   */
   function getObjectDependencies(
     objectType: GraphQLObjectType,
     deferred: ConditionedField[],
     facts: ObjectFacts,
+    resolveLocally: boolean,
   ): SelectionNode[] | undefined {
     const ownFields = objectType.getFields();
     const dependencies = new Set<SelectionNode>();
@@ -267,9 +289,7 @@ export function prepareDeferredSelections(
         needsSourceKey = true;
         continue;
       }
-      for (const node of stitchingInfo?.fieldNodesByField[objectType.name]?.[fieldName] ?? []) {
-        dependencies.add(node);
-      }
+      addFieldDependencies(objectType, fieldName, dependencies);
       const dynamicSelectionSets =
         stitchingInfo?.dynamicSelectionSetsByField[objectType.name]?.[fieldName];
       for (const getSelectionSet of dynamicSelectionSets ?? []) {
@@ -292,10 +312,10 @@ export function prepareDeferredSelections(
 
     if (needsSourceKey && !forwardDefer) {
       const keys = getKeySelectionSets(objectType.name);
-      if (!keys) {
+      if (!keys && !resolveLocally) {
         return undefined;
       }
-      if (!keys.some(key => key.selections.every(isSelected))) {
+      if (keys && !keys.some(key => key.selections.every(isSelected))) {
         for (const key of keys) {
           for (const node of key.selections) {
             dependencies.add(node);
@@ -322,12 +342,25 @@ export function prepareDeferredSelections(
     return missing;
   }
 
+  /** A key of another subschema can itself need a key that this subschema has. */
+  function addFieldDependencies(
+    objectType: GraphQLObjectType,
+    fieldName: string,
+    dependencies: Set<SelectionNode>,
+  ): void {
+    for (const node of stitchingInfo?.fieldNodesByField[objectType.name]?.[fieldName] ?? []) {
+      if (dependencies.has(node)) {
+        continue;
+      }
+      dependencies.add(node);
+      if (!objectType.getFields()[node.name.value]) {
+        addFieldDependencies(objectType, node.name.value, dependencies);
+      }
+    }
+  }
+
   /** Keys the gateway can use to load more fields of this type from the same subschema. */
   function getKeySelectionSets(typeName: string): SelectionSetNode[] | undefined {
-    if (isSubscription) {
-      // Missing fields of subscription events are not loaded later, not even with a key.
-      return undefined;
-    }
     const mergedTypeInfo = stitchingInfo?.mergedTypes[typeName];
     if (!mergedTypeInfo?.resolvers.get(subschema)) {
       return undefined;
@@ -445,7 +478,7 @@ function withoutDirectives<TNode extends InlineFragmentNode | FragmentSpreadNode
   return { ...node, directives: [] };
 }
 
-function getFieldMap(type: GraphQLNamedType) {
+function getFieldMap(type: GraphQLNamedType | undefined) {
   return isObjectType(type) || isInterfaceType(type) ? type.getFields() : undefined;
 }
 

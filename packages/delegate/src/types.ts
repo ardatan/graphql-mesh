@@ -192,9 +192,20 @@ export interface SubschemaConfig<K = any, V = any, C = K, TContext = Record<stri
   batchingOptions?: BatchingOptions<K, V, C>;
   /**
    * When true, `@defer` is forwarded to this subschema and incremental patches
-   * from its executor are merged into the gateway result. When false/omitted,
-   * `@defer` is owned by the gateway (deferred selections are omitted from the
-   * subgraph request and resolved later via type-merging / local resolvers).
+   * from its executor are merged into the gateway result.
+   *
+   * When omitted, a local executable schema with no `executor` also receives
+   * `@defer`, because Stitching runs that schema with an executor that can stream.
+   * Deferred resolvers then see the object the schema returned, and fields of
+   * other subschemas are loaded by key.
+   *
+   * When `executor` is set and the subschema takes part in type merging,
+   * deferred selections are omitted from the request and resolved later by
+   * key. Without type merging, they stay in the request without `@defer`. The
+   * parent is complete, and the first payload waits for those fields. Set
+   * `defer: true` when the executor can stream.
+   *
+   * When false, `@defer` is not forwarded to the subschema.
    */
   defer?: boolean;
 }

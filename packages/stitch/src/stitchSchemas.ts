@@ -21,6 +21,7 @@ import {
 } from 'graphql';
 import {
   canReadByFieldName as canReadByFieldNameImport,
+  canReadParentFieldName as canReadParentFieldNameImport,
   defaultMergedResolver as classicDefaultMergedResolverImport,
   getReceiver as getReceiverImport,
   getStoredResponseKey as getStoredResponseKeyImport,
@@ -65,6 +66,7 @@ import {
 } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
+const canReadParentFieldName = canReadParentFieldNameImport;
 const classicDefaultMergedResolver = classicDefaultMergedResolverImport;
 const canReadByFieldName = canReadByFieldNameImport;
 const getReceiver = getReceiverImport;
@@ -456,17 +458,16 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
           const responseKey = getStoredResponseKey(info);
           const skipTypeMerging = !isDelegatedOperation(info);
           // Nested @stream under SubschemaConfig.defer: initial payload may
-          // only include initialCount items. Classic DMR yields the rest via
-          // IncrementalReceiver.streamList — must run even when the key is
-          // already present with a partial list.
-          const streamReceiver = getReceiver(parent);
+          // only include initialCount items. Classic DMR yields the rest from the
+          // IncrementalReceiver, so it must run even when the key is already
+          // present with a partial list.
           if (
-            streamReceiver &&
+            getReceiver(parent) &&
             info?.fieldNodes?.some((fn: { directives?: readonly { name: { value: string } }[] }) =>
               fn.directives?.some(d => d.name.value === 'stream'),
             )
           ) {
-            return streamReceiver.streamList(info);
+            return classicDefaultMergedResolver(parent, args, context, info);
           }
           // visitResult / MapLeafValues can materialize deferred keys as
           // own-properties set to `undefined` before patches arrive — treat
@@ -491,7 +492,11 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
               skipTypeMerging,
             );
           }
-          if (hasUsableKey(info.fieldName) && canReadByFieldName(info, responseKey)) {
+          if (
+            hasUsableKey(info.fieldName) &&
+            canReadByFieldName(info, responseKey) &&
+            canReadParentFieldName(parent, info)
+          ) {
             return resolveExternalValue(
               parent[info.fieldName],
               getUnpathedErrors(parent),
@@ -558,6 +563,17 @@ function wrapMergedTypeResolversForBackboneHydration<TContext extends Record<str
             !hasUsableKey(responseKey)
           ) {
             return classicDefaultMergedResolver(parent, args, context, info);
+          }
+          // Subscriptions still run previous resolvers first. A deferred field of
+          // another subschema is absent from the event, so load it afterwards.
+          if (!skipTypeMerging && info?.operation?.operation === 'subscription') {
+            return handleMaybePromise(
+              () => resolvePrevious(parent, args, context, info),
+              result =>
+                result !== undefined
+                  ? result
+                  : classicDefaultMergedResolver(parent, args, context, info),
+            );
           }
         }
         return resolvePrevious(parent, args, context, info);

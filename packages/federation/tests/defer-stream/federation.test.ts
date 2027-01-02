@@ -4,61 +4,14 @@ import { GraphQLSchema, parse, print } from 'graphql';
 import { createYoga } from 'graphql-yoga';
 import _ from 'lodash';
 import { buildSubgraphSchema } from '@apollo/subgraph';
-import { normalizedExecutor } from '@graphql-tools/executor';
+import { executorFromSchema, normalizedExecutor } from '@graphql-tools/executor';
 import { buildHTTPExecutor } from '@graphql-tools/executor-http';
-import { asArray, mergeDeep } from '@graphql-tools/utils';
 import type { ExecutionResult } from '@graphql-tools/utils';
 import { useDeferStream } from '@graphql-yoga/plugin-defer-stream';
 import { AsyncDisposableStack } from '@whatwg-node/disposablestack';
-import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
-import { assertAsyncIterable, composeLocalSchemasWithApollo, createPartGateway } from './helpers';
-
-function mergeIncrementalResults(values: ExecutionResult[]) {
-  const result: ExecutionResult = {};
-  for (const value of values) {
-    if (value.data) {
-      if (!result.data) {
-        result.data = value.data;
-      } else {
-        result.data = mergeDeep([result.data, value.data]);
-      }
-    }
-    if (value.errors) {
-      result.errors = result.errors || [];
-      result.errors = [...result.errors, ...value.errors];
-    }
-    if (value.incremental) {
-      for (const incremental of value.incremental) {
-        if (incremental.path) {
-          result.data = result.data || {};
-          const incrementalItems = incremental.items
-            ? asArray(incremental.items).filter(item => item != null)
-            : [];
-          if (incremental.data != null) {
-            incrementalItems.unshift(incremental.data);
-          }
-          for (const incrementalItem of incrementalItems) {
-            if (!incremental.path.length) {
-              result.data = mergeDeep([result.data, incrementalItem]);
-            } else {
-              const existingData = _.get(result.data, incremental.path);
-              if (!existingData) {
-                _.set(result.data, incremental.path, incrementalItem);
-              } else {
-                _.set(result.data, incremental.path, mergeDeep([existingData, incrementalItem]));
-              }
-            }
-          }
-        }
-        if (incremental.errors) {
-          result.errors = result.errors || [];
-          result.errors = [...result.errors, ...incremental.errors];
-        }
-      }
-    }
-  }
-  return result;
-}
+import { getStitchedSchemaFromSupergraphSdl } from '../../src/supergraph';
+import { assertAsyncIterable, composeLocalSchemasWithApollo, createPartGateway } from '../helpers';
+import { mergeIncrementalResults } from './helpers';
 
 describe('Defer/Stream', () => {
   const users = [
@@ -591,6 +544,66 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
     expect(mergeIncrementalResults(values)).toEqual({ data: { menuItems } });
   });
 
+  it('resolves a deferred field of another subgraph when the key is not selected', async () => {
+    const result = await normalizedExecutor({
+      schema,
+      document: parse('{ menuItems { name ... @defer { prepSequence { id } } } }'),
+    });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: {
+        menuItems: [
+          { name: 'Item 1', prepSequence: { id: 'seq-p1' } },
+          { name: 'Item 2', prepSequence: { id: 'seq-p2' } },
+        ],
+      },
+    });
+  });
+
+  it.each([
+    ['{ menuItems { id ... @defer { name } } }', 2],
+    ['{ menuItems { id ... @defer { prepSequence { id } } } }', 2],
+    ['{ menuItems { id ... @defer { prepSequence { id } name } } }', 3],
+    ['{ menuItems { id ... @defer { name ... @defer { prepSequence { id } } } } }', 3],
+  ])('requests each field of %s once', async (query, count) => {
+    const requests: string[] = [];
+    const schema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        const execute = executorFromSchema(
+          subschemaConfig.name.toLowerCase() === 'kitchen' ? kitchenSubgraph : menusSubgraph,
+        );
+        subschemaConfig.executor = request => {
+          requests.push(print(request.document) + inspect(request.variables));
+          return execute(request);
+        };
+      },
+    });
+    const result = await normalizedExecutor({ schema, document: parse(query) });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: {
+        menuItems: menuItems.map(({ id, name, prepSequenceMultiLocationId }) => ({
+          id,
+          ...(query.includes('name') && { name }),
+          ...(query.includes('prepSequence') && {
+            prepSequence: { id: `seq-${prepSequenceMultiLocationId}` },
+          }),
+        })),
+      },
+    });
+    expect(new Set(requests).size).toBe(requests.length);
+    expect(requests).toHaveLength(count);
+  });
+
   it('entity-level @defer stays gateway-owned even when the owning subgraph has defer: true', async () => {
     // Type-merge plans collect FieldNodes only, so the owning subgraph still
     // sees a plain `_entities` follow-up (no `@defer` on that selection).
@@ -673,6 +686,50 @@ describe('Defer/Stream - entity-level defer on merged types', () => {
           { id: '2', name: 'Item 2', prepSequence: { id: 'seq-p2' } },
         ],
       },
+    });
+  });
+
+  it('forwards a deferred field to its subgraph and loads one with @requires beside it', async () => {
+    const queries: Record<string, string[]> = { menus: [], kitchen: [] };
+    await using stack = new AsyncDisposableStack();
+    const forwardedSchema = getStitchedSchemaFromSupergraphSdl({
+      supergraphSdl,
+      onSubschemaConfig(subschemaConfig) {
+        const name = subschemaConfig.name.toLowerCase();
+        const server = name === 'kitchen' ? kitchenServer : menusServer;
+        subschemaConfig.defer = name === 'menus';
+        subschemaConfig.executor = stack.use(
+          buildHTTPExecutor({
+            endpoint: 'http://localhost:4003/graphql',
+            fetch(url, init) {
+              queries[name]!.push(String(init?.body));
+              return server.fetch(url, init);
+            },
+          }),
+        );
+      },
+    });
+    const result = await normalizedExecutor({
+      schema: forwardedSchema,
+      document: parse('{ menuItems { id ... @defer { name prepSequence { id } } } }'),
+    });
+    assertAsyncIterable(result);
+    const values: ExecutionResult[] = [];
+    for await (const value of result) {
+      values.push(value);
+    }
+    expect(values[0]).toEqual({ data: { menuItems: [{ id: '1' }, { id: '2' }] }, hasNext: true });
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: {
+        menuItems: [
+          { id: '1', name: 'Item 1', prepSequence: { id: 'seq-p1' } },
+          { id: '2', name: 'Item 2', prepSequence: { id: 'seq-p2' } },
+        ],
+      },
+    });
+    expect(queries).toEqual({
+      menus: [expect.stringMatching(/@defer\s*\{\s*name/)],
+      kitchen: [expect.stringContaining('prepSequence')],
     });
   });
 });

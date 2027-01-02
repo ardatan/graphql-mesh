@@ -76,11 +76,7 @@ describe('IncrementalReceiver', () => {
     const list: any[] = [{ id: 'a' }];
     receiver.attachTo(list);
 
-    // streamList expects info.path at the list field; it yields index 0, 1, …
-    const streamed = receiver.streamList({
-      path: { key: 'items', prev: undefined, typename: 'Query' },
-      fieldName: 'items',
-    } as any);
+    const streamed = receiver.streamList(list);
     const iter = streamed[Symbol.asyncIterator]();
 
     // Index 0 is already present on the attached list.
@@ -118,6 +114,30 @@ describe('IncrementalReceiver', () => {
     expect((result as GraphQLError).message).toBe('boom');
   });
 
+  it('delivers a streamed item error to a reader that is already waiting', async () => {
+    const receiver = makeReceiver('items');
+    const list: any[] = ['a'];
+    receiver.attachTo(list);
+    const iter = receiver.streamList(list)[Symbol.asyncIterator]();
+    await iter.next();
+    const pending = iter.next();
+
+    receiver.handleChunk({
+      incremental: [
+        {
+          path: ['items', 1],
+          items: [null],
+          errors: [new GraphQLError('bad item', { path: ['items', 1] })],
+        },
+      ],
+      hasNext: false,
+    } as any);
+
+    const delivered = await pending;
+    expect(delivered.value).toBeInstanceOf(GraphQLError);
+    expect((delivered.value as GraphQLError).message).toBe('bad item');
+  });
+
   it('locates nested errors relative to the patch path', () => {
     const receiver = makeReceiver();
     const root: Record<string, any> = { id: '1' };
@@ -136,5 +156,70 @@ describe('IncrementalReceiver', () => {
 
     expect(root.profile.name).toBeInstanceOf(GraphQLError);
     expect(root.profile.name.message).toBe('bad name');
+  });
+
+  it('writes a descendant item error onto an own field', () => {
+    const receiver = makeReceiver('items');
+    const list: any[] = [{}];
+    receiver.attachTo(list);
+    receiver.handleChunk({
+      incremental: [
+        {
+          path: ['items', 1],
+          items: [{ profile: { name: null } }],
+          errors: [new GraphQLError('bad name', { path: ['items', 1, 'profile', 'name'] })],
+        },
+      ],
+      hasNext: false,
+    } as any);
+    expect(list[1].profile.name).toBeInstanceOf(GraphQLError);
+    expect(list[1].profile.name.message).toBe('bad name');
+  });
+
+  it.each(['constructor', 'prototype'])(
+    'writes a streamed item error onto the own %s field',
+    fieldName => {
+      const receiver = makeReceiver('items');
+      const list: any[] = [{}];
+      receiver.attachTo(list);
+      const item = Object.create(null);
+      item.id = 'b';
+      item[fieldName] = null;
+      receiver.handleChunk({
+        incremental: [
+          {
+            path: ['items', 1],
+            items: [item],
+            errors: [new GraphQLError('bad label', { path: ['items', 1, fieldName] })],
+          },
+        ],
+        hasNext: false,
+      } as any);
+      expect(list[1][fieldName]).toBeInstanceOf(GraphQLError);
+      expect(list[1][fieldName].message).toBe('bad label');
+    },
+  );
+
+  it('does not follow a prototype key in a streamed item error path', () => {
+    const receiver = makeReceiver('items');
+    const list: any[] = [{}];
+    receiver.attachTo(list);
+    const marker = `reviewMarker_${Date.now()}`;
+    try {
+      receiver.handleChunk({
+        incremental: [
+          {
+            path: ['items', 1],
+            items: [{}],
+            errors: [new GraphQLError('polluted', { path: ['items', 1, '__proto__', marker] })],
+          },
+        ],
+        hasNext: false,
+      } as any);
+      expect(Object.prototype.hasOwnProperty.call(Object.prototype, marker)).toBe(false);
+      expect(({} as any)[marker]).toBeUndefined();
+    } finally {
+      delete (Object.prototype as any)[marker];
+    }
   });
 });
