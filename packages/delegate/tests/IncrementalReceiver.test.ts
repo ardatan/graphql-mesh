@@ -176,6 +176,30 @@ describe('IncrementalReceiver', () => {
     expect(list[1].profile.name.message).toBe('bad name');
   });
 
+  it.each(['constructor', 'prototype'])(
+    'writes a streamed item error onto the own %s field',
+    fieldName => {
+      const receiver = makeReceiver('items');
+      const list: any[] = [{}];
+      receiver.attachTo(list);
+      const item = Object.create(null);
+      item.id = 'b';
+      item[fieldName] = null;
+      receiver.handleChunk({
+        incremental: [
+          {
+            path: ['items', 1],
+            items: [item],
+            errors: [new GraphQLError('bad label', { path: ['items', 1, fieldName] })],
+          },
+        ],
+        hasNext: false,
+      } as any);
+      expect(list[1][fieldName]).toBeInstanceOf(GraphQLError);
+      expect(list[1][fieldName].message).toBe('bad label');
+    },
+  );
+
   it('does not follow a prototype key in a streamed item error path', () => {
     const receiver = makeReceiver('items');
     const list: any[] = [{}];

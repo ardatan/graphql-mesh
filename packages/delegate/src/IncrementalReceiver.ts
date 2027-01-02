@@ -95,7 +95,7 @@ export class IncrementalReceiver {
     this.fieldName = delegationContext.fieldName;
     const info = delegationContext.info;
     this.initialPathLength = info?.path ? responsePathAsArray(info.path).length : 0;
-    collectStreamedFields(info?.fieldNodes, info?.fragments, this.streamedFields);
+    collectStreamedFields(info?.fieldNodes, info?.fragments, this.streamedFields, new Set());
   }
 
   isStreamedField(responseKey: string): boolean {
@@ -464,7 +464,9 @@ export class IncrementalReceiver {
       if (cursor == null || typeof cursor !== 'object') {
         return;
       }
-      if (typeof segment === 'string' && isDangerousObjectKey(segment)) {
+      // `constructor` and `prototype` are valid response keys. Only `__proto__`
+      // can walk onto Object.prototype, and only an own property is followed.
+      if (segment === '__proto__') {
         return;
       }
       if (!Object.prototype.hasOwnProperty.call(cursor, segment)) {
@@ -476,7 +478,13 @@ export class IncrementalReceiver {
     if (cursor == null || typeof cursor !== 'object' || leaf == null) {
       return;
     }
-    if (typeof leaf === 'string' && isDangerousObjectKey(leaf)) {
+    if (leaf === '__proto__') {
+      return;
+    }
+    if (
+      (leaf === 'constructor' || leaf === 'prototype') &&
+      !Object.prototype.hasOwnProperty.call(cursor, leaf)
+    ) {
       return;
     }
     if (cursor[leaf] == null) {
@@ -869,12 +877,13 @@ function collectStreamedFields(
   fieldNodes: ReadonlyArray<FieldNode> | undefined,
   fragments: GraphQLResolveInfo['fragments'] | undefined,
   streamed: Set<string>,
+  visited: Set<string>,
 ): void {
   if (fieldNodes == null) {
     return;
   }
   for (const fieldNode of fieldNodes) {
-    collectStreamedSelections(fieldNode.selectionSet?.selections, fragments, streamed);
+    collectStreamedSelections(fieldNode.selectionSet?.selections, fragments, streamed, visited);
   }
 }
 
@@ -882,6 +891,7 @@ function collectStreamedSelections(
   selections: ReadonlyArray<SelectionNode> | undefined,
   fragments: GraphQLResolveInfo['fragments'] | undefined,
   streamed: Set<string>,
+  visited: Set<string>,
 ): void {
   if (selections == null) {
     return;
@@ -892,15 +902,20 @@ function collectStreamedSelections(
         streamed.add(selection.alias?.value ?? selection.name.value);
         streamed.add(selection.name.value);
       }
-      collectStreamedSelections(selection.selectionSet?.selections, fragments, streamed);
+      collectStreamedSelections(selection.selectionSet?.selections, fragments, streamed, visited);
       continue;
     }
     if (selection.kind === Kind.INLINE_FRAGMENT) {
-      collectStreamedSelections(selection.selectionSet.selections, fragments, streamed);
+      collectStreamedSelections(selection.selectionSet.selections, fragments, streamed, visited);
       continue;
     }
-    const fragment = fragments?.[selection.name.value];
-    collectStreamedSelections(fragment?.selectionSet.selections, fragments, streamed);
+    const fragmentName = selection.name.value;
+    if (visited.has(fragmentName)) {
+      continue;
+    }
+    visited.add(fragmentName);
+    const fragment = fragments?.[fragmentName];
+    collectStreamedSelections(fragment?.selectionSet.selections, fragments, streamed, visited);
   }
 }
 

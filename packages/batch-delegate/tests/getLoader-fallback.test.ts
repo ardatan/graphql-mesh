@@ -46,4 +46,35 @@ describe('fallback loader cache', () => {
     expect(load(first)).toBe(firstLoader);
     expect(load(second)).not.toBe(firstLoader);
   });
+
+  it('keeps one fallback loader per schema inside the same operation', () => {
+    const other = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          user: User
+        }
+        type User {
+          id: ID
+        }
+      `,
+    });
+    const operation = parse('{ a { id } b { id } }').definitions[0]!;
+    function loadSchema(target: typeof schema) {
+      return getLoader({
+        schema: target,
+        key: '1',
+        fieldName: 'user',
+        info: {
+          fieldName: 'user',
+          fieldNodes,
+          returnType: target.getQueryType()!.getFields().user!.type,
+          operation,
+          schema: target,
+        },
+      } as any);
+    }
+    const firstLoader = loadSchema(schema);
+    expect(loadSchema(schema)).toBe(firstLoader);
+    expect(loadSchema(other)).not.toBe(firstLoader);
+  });
 });

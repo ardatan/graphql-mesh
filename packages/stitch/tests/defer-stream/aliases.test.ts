@@ -429,6 +429,87 @@ describe('deferred field whose name is another field alias', () => {
     });
   });
 
+  it('keeps a deferred alias apart when the parent is also selected normally', async () => {
+    const bookSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          book: Book
+        }
+        type Book {
+          id: ID!
+          kind: String
+          title: String
+        }
+      `,
+      resolvers: {
+        Query: { book: () => ({ id: 'b1' }) },
+        Book: { kind: () => 'K', title: () => 'T' },
+      },
+    });
+    const gateway = stitchSchemas({ subschemas: [bookSchema] });
+    const result = await normalizedExecutor({
+      schema: gateway,
+      document: parse(
+        '{ book { id } ... @defer { book { title: kind ... @defer { x: title } } } }',
+      ),
+    });
+    const { values } = await collectIncremental(result as AsyncIterable<any>);
+    expect(mergeIncrementalResults(values)).toEqual({
+      data: { book: { id: 'b1', title: 'K', x: 'T' } },
+    });
+  });
+
+  it('reads the field name when two variables coerce to the same argument', async () => {
+    const bookSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          book: Book
+        }
+        type Book {
+          tag(n: Int): String
+        }
+      `,
+    });
+    const book = annotateExternalObject({ tag: 't1' }, [], bookSchema, Object.create(null));
+    const same = await normalizedExecutor({
+      schema: bookSchema,
+      document: parse('query ($a: Int, $b: Int) { book { tag(n: $a) other: tag(n: $b) } }'),
+      variableValues: { a: 1, b: 1 },
+      rootValue: { book },
+      fieldResolver: defaultMergedResolver,
+    });
+    expect(same).toEqual({ data: { book: { tag: 't1', other: 't1' } } });
+    const different = await normalizedExecutor({
+      schema: bookSchema,
+      document: parse('query ($a: Int, $b: Int) { book { tag(n: $a) other: tag(n: $b) } }'),
+      variableValues: { a: 1, b: 2 },
+      rootValue: { book },
+      fieldResolver: defaultMergedResolver,
+    });
+    expect(different).toEqual({ data: { book: { tag: 't1', other: null } } });
+  });
+
+  it('reads the field name when an omitted argument uses the schema default', async () => {
+    const bookSchema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          book: Book
+        }
+        type Book {
+          tag(n: Int = 1): String
+        }
+      `,
+    });
+    const book = annotateExternalObject({ tag: 't1' }, [], bookSchema, Object.create(null));
+    const result = await normalizedExecutor({
+      schema: bookSchema,
+      document: parse('{ book { tag other: tag(n: 1) } }'),
+      rootValue: { book },
+      fieldResolver: defaultMergedResolver,
+    });
+    expect(result).toEqual({ data: { book: { tag: 't1', other: 't1' } } });
+  });
+
   it('still resolves an aliased field from plain data keyed by the field name', async () => {
     const local = stitchSchemas({
       subschemas: [schema],

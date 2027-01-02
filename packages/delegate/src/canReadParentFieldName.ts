@@ -1,4 +1,5 @@
 import {
+  getArgumentValues,
   getNamedType,
   isAbstractType,
   isInterfaceType,
@@ -7,14 +8,16 @@ import {
   isObjectType,
   isUnionType,
   responsePathAsArray,
+  versionInfo,
   type FieldNode,
+  type GraphQLField,
   type GraphQLObjectType,
   type GraphQLOutputType,
   type GraphQLResolveInfo,
   type GraphQLSchema,
 } from 'graphql';
 import { collectFields, collectSubFields, getDefinedRootType } from '@graphql-tools/utils';
-import { getVariableValues } from './getCoercedVariableValues.js';
+import { getCoercedVariableValues, getVariableValues } from './getCoercedVariableValues.js';
 import { fieldArgumentsEqual } from './prepareGatewayDocument.js';
 
 type FieldMap = Map<string, Array<FieldNode>>;
@@ -59,7 +62,7 @@ export function canReadParentFieldName(
   const current =
     (collected.fields.get(responseKey) ?? findPatchedField(collected.patches, responseKey))?.[0] ??
     fieldNode;
-  return !claimedByOtherSelection(collected, info.fieldName, current);
+  return !claimedByOtherSelection(collected, info.fieldName, current, info);
 }
 
 function collectParentFields(
@@ -134,8 +137,7 @@ function walkParentFields(
     return cached;
   }
   const segment = path[index]!;
-  const nodes =
-    collected.fields.get(String(segment)) ?? findPatchedField(collected.patches, String(segment));
+  const nodes = collectResponseFieldNodes(collected, String(segment));
   if (nodes == null || nodes.length === 0) {
     cache.set(cacheKey, null);
     return null;
@@ -325,6 +327,36 @@ function namedOutputType(type: GraphQLOutputType) {
   return getNamedType(current);
 }
 
+function collectResponseFieldNodes(
+  collected: { fields: FieldMap; patches?: Patch[] },
+  responseKey: string,
+): FieldNode[] | null {
+  const nodes: FieldNode[] = [];
+  const direct = collected.fields.get(responseKey);
+  if (direct != null) {
+    nodes.push(...direct);
+  }
+  collectPatchedFieldNodes(collected.patches, responseKey, nodes);
+  return nodes.length === 0 ? null : nodes;
+}
+
+function collectPatchedFieldNodes(
+  patches: Patch[] | undefined,
+  responseKey: string,
+  nodes: FieldNode[],
+): void {
+  if (patches == null) {
+    return;
+  }
+  for (const patch of patches) {
+    const found = patch.fields.get(responseKey);
+    if (found != null) {
+      nodes.push(...found);
+    }
+    collectPatchedFieldNodes(patch.patches, responseKey, nodes);
+  }
+}
+
 function findPatchedField(patches: Patch[], responseKey: string): FieldNode[] | null {
   for (const patch of patches) {
     const nodes = patch.fields.get(responseKey);
@@ -341,12 +373,89 @@ function findPatchedField(patches: Patch[], responseKey: string): FieldNode[] | 
   return null;
 }
 
-function claimedByOtherSelection(patch: Patch, fieldName: string, current: FieldNode): boolean {
+function claimedByOtherSelection(
+  patch: Patch,
+  fieldName: string,
+  current: FieldNode,
+  info: GraphQLResolveInfo,
+): boolean {
   const nodes = patch.fields.get(fieldName);
-  if (nodes?.some(node => node.name.value !== fieldName || !fieldArgumentsEqual(node, current))) {
+  if (
+    nodes?.some(
+      node => node.name.value !== fieldName || !fieldArgumentsMatch(node, current, fieldName, info),
+    )
+  ) {
     return true;
   }
   return (
-    patch.patches?.some(nested => claimedByOtherSelection(nested, fieldName, current)) ?? false
+    patch.patches?.some(nested => claimedByOtherSelection(nested, fieldName, current, info)) ??
+    false
+  );
+}
+
+function fieldArgumentsMatch(
+  left: FieldNode,
+  right: FieldNode,
+  fieldName: string,
+  info: GraphQLResolveInfo,
+): boolean {
+  if (fieldArgumentsEqual(left, right)) {
+    return true;
+  }
+  const parentType = info.parentType;
+  if (!isObjectType(parentType) && !isInterfaceType(parentType)) {
+    return false;
+  }
+  const field = parentType.getFields()[fieldName];
+  if (field == null) {
+    return false;
+  }
+  const leftValues = coerceFieldArguments(field, left, info);
+  const rightValues = coerceFieldArguments(field, right, info);
+  return leftValues != null && rightValues != null && argumentValuesEqual(leftValues, rightValues);
+}
+
+function coerceFieldArguments(
+  field: GraphQLField<unknown, unknown>,
+  node: FieldNode,
+  info: GraphQLResolveInfo,
+): Record<string, unknown> | null {
+  try {
+    // GraphQL 16 reads a flat variable map. GraphQL 17 reads `{ coerced, sources }`.
+    const variableValues =
+      versionInfo.major >= 17
+        ? getVariableValues(info.variableValues ?? {})
+        : (getCoercedVariableValues(info.variableValues) ?? {});
+    return getArgumentValues(field, node, variableValues as never);
+  } catch {
+    return null;
+  }
+}
+
+function argumentValuesEqual(left: unknown, right: unknown): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (left == null || right == null || typeof left !== 'object' || typeof right !== 'object') {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((item, index) => argumentValuesEqual(item, right[index]));
+  }
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  return leftKeys.every(
+    key =>
+      Object.prototype.hasOwnProperty.call(right, key) &&
+      argumentValuesEqual(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key],
+      ),
   );
 }

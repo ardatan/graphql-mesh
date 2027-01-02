@@ -124,7 +124,10 @@ const GLOBAL_CONTEXT = {};
 // for as long as the schema lives. Each execution has its own operation node,
 // so this map can be collected with that request. Distinct operations still
 // do not share a cached entity.
-const fallbackLoadersByOperation = new WeakMap<object, Map<string, DataLoader<any, any, any>>>();
+const fallbackLoadersByOperation = new WeakMap<
+  object,
+  WeakMap<object, Map<string, DataLoader<any, any, any>>>
+>();
 
 const memoizedJsonStringify = memoize1(function jsonStringify(value: any) {
   return JSON.stringify(value);
@@ -162,7 +165,7 @@ export function getLoader<K = any, V = any, C = K>(
     context == null && info?.rootValue == null ? info?.operation : undefined;
   const loaders =
     fallbackOperation != null
-      ? fallbackLoadersFor<K, V, C>(fallbackOperation)
+      ? fallbackLoadersFor<K, V, C>(fallbackOperation, schema)
       : getLoadersMap<K, V, C>(
           info?.rootValue || GLOBAL_CONTEXT,
           context || GLOBAL_CONTEXT,
@@ -220,11 +223,19 @@ export function getLoader<K = any, V = any, C = K>(
   return loader;
 }
 
-function fallbackLoadersFor<K, V, C>(operation: object): Map<string, DataLoader<K, V, C>> {
-  let loaders = fallbackLoadersByOperation.get(operation);
+function fallbackLoadersFor<K, V, C>(
+  operation: object,
+  schema: object,
+): Map<string, DataLoader<K, V, C>> {
+  let loadersBySchema = fallbackLoadersByOperation.get(operation);
+  if (loadersBySchema == null) {
+    loadersBySchema = new WeakMap();
+    fallbackLoadersByOperation.set(operation, loadersBySchema);
+  }
+  let loaders = loadersBySchema.get(schema);
   if (loaders == null) {
     loaders = new Map();
-    fallbackLoadersByOperation.set(operation, loaders);
+    loadersBySchema.set(schema, loaders);
   }
   return loaders as Map<string, DataLoader<K, V, C>>;
 }

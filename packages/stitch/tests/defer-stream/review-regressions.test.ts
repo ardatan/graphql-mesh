@@ -460,6 +460,64 @@ describe('review regressions for forwarded defer and batch loads', () => {
     expect(mergedResult.errors?.map(error => error.path)).toEqual([['box', 'parts', 1, 'label']]);
   });
 
+  it.each(['constructor', 'prototype'])(
+    'keeps a streamed item error on the %s field',
+    async fieldName => {
+      const schema = makeExecutableSchema({
+        typeDefs: /* GraphQL */ `
+          type Query {
+            box: Box
+          }
+          type Box {
+            id: ID!
+            parts: [Part]
+          }
+          type Part {
+            id: ID!
+            ${fieldName}: String
+          }
+        `,
+        resolvers: {
+          Query: {
+            box: () => ({ id: '1', parts: [{ id: 'a' }, { id: 'b' }] }),
+          },
+          Part: {
+            [fieldName]: (part: { id: string }) => {
+              if (part.id === 'b') {
+                throw new Error('bad label');
+              }
+              return 'ok';
+            },
+          },
+        },
+      });
+      const gatewaySchema = stitchSchemas({ subschemas: [{ schema }] });
+      const result = await normalizedExecutor({
+        schema: gatewaySchema,
+        document: parse(
+          `{ box { id ... @defer { parts @stream(initialCount: 1) { id ${fieldName} } } } }`,
+        ),
+      });
+      const values: any[] = [];
+      for await (const value of result as AsyncIterable<any>) {
+        values.push(value);
+      }
+      const mergedResult = mergeIncrementalResults(values);
+      expect(mergedResult.data).toEqual({
+        box: {
+          id: '1',
+          parts: [
+            { id: 'a', [fieldName]: 'ok' },
+            { id: 'b', [fieldName]: null },
+          ],
+        },
+      });
+      expect(mergedResult.errors?.map(error => error.path)).toEqual([
+        ['box', 'parts', 1, fieldName],
+      ]);
+    },
+  );
+
   it('reports a streamed item error on the caller alias', async () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `
