@@ -50,7 +50,7 @@
     "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/code-file-loader": "^9.1.4",
     "@graphql-tools/graphql-file-loader": "^9.1.4",
-    "@graphql-tools/load": "^9.1.5",
+    "@graphql-tools/load": "^9.1.6",
     "@graphql-tools/utils": "^13.2.4",
     "@graphql-yoga/plugin-persisted-operations": "^4.2.1",
     "@whatwg-node/disposablestack": "^0.1.0",

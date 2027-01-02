@@ -42,13 +42,13 @@
     "@graphql-mesh/utils": "^0.108.7",
     "@graphql-tools/code-file-loader": "^9.1.4",
     "@graphql-tools/graphql-file-loader": "^9.1.4",
-    "@graphql-tools/load": "^9.1.5",
+    "@graphql-tools/load": "^9.1.6",
     "@graphql-tools/utils": "^13.2.4",
     "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@graphql-mesh/cache-localforage": "0.109.1",
-    "@graphql-tools/schema": "11.0.11",
+    "@graphql-tools/schema": "11.0.12",
     "graphql": "17.1.0"
   },
   "publishConfig": {
