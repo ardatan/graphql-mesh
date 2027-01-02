@@ -21,8 +21,10 @@ import {
 import { CRITICAL_ERROR } from '@graphql-tools/executor';
 import { memoize2, type ExecutionRequest } from '@graphql-tools/utils';
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import { getProxyPlan, resolveNestedRootField } from './execute/nestedRoot/proxy.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './execute/symbols.js';
 import { executor } from './executor.js';
+import { schemaNestsQueryType } from './plan/nestedRoot/schema.js';
 import { EMPTY_FRAGMENTS } from './types.js';
 
 // Capture live ESM bindings once (vitest / Vite module-runner export-getter tax).
@@ -90,11 +92,14 @@ function selectionHasDeferOrStream(selections: readonly SelectionNode[]): boolea
 function fieldErrorsForKey(
   errors: ReadonlyArray<GraphQLError> | undefined,
   responseKey: string | number,
+  depth: number,
 ): GraphQLError[] {
   if (!errors?.length) {
     return [];
   }
-  const matched = errors.filter(error => !error.path?.length || error.path[0] === responseKey);
+  const matched = errors.filter(
+    error => !error.path || error.path.length <= depth || error.path[depth] === responseKey,
+  );
   // Nested nodes can report the same path twice; AggregateError would join
   // messages and drop extensions (nested errors suite).
   const seen = new Set<string>();
@@ -136,19 +141,20 @@ function stampFieldErrorsOnTree(
   value: Record<string, any>,
   responseKey: string | number,
   errors: readonly GraphQLError[],
+  depth: number,
 ): void {
   for (const error of errors) {
     if (error.extensions?.[CRITICAL_ERROR]) {
       continue;
     }
     const path = error.path;
-    if (!path?.length || path[0] !== responseKey) {
+    if (!path || path[depth] !== responseKey) {
       pushUnpathedError(value, error);
       continue;
     }
     // path: [responseKey] → whole-field; [responseKey, leaf] → root object;
     // [responseKey, …, parent, leaf] → navigate to parent object.
-    if (path.length <= 2) {
+    if (path.length <= depth + 2) {
       pushUnpathedError(value, error);
       continue;
     }
@@ -156,7 +162,7 @@ function stampFieldErrorsOnTree(
     // nulled its parent (`owner` after `email`), stamp the nearest surviving
     // ancestor so resolving that null parent reports the original error.
     let target: any = value;
-    for (let i = 1; i < path.length - 1; i++) {
+    for (let i = depth + 1; i < path.length - 1; i++) {
       const next = target?.[path[i] as string | number];
       if (next == null || typeof next !== 'object') {
         break;
@@ -200,9 +206,13 @@ function asThrowableGraphQLError(error: GraphQLError | Error | Record<string, an
 function applyBackboneResult(
   result: { data?: Record<string, any> | null; errors?: GraphQLError[] } | null,
   responseKey: string | number,
+  /** Response keys before `responseKey` in the error paths of `result`. */
+  depth = 0,
 ): any {
   const value = result?.data?.[responseKey as string];
-  const fieldErrors = fieldErrorsForKey(result?.errors, responseKey).map(asThrowableGraphQLError);
+  const fieldErrors = fieldErrorsForKey(result?.errors, responseKey, depth).map(
+    asThrowableGraphQLError,
+  );
   if (fieldErrors.length && value == null) {
     if (fieldErrors.length === 1) {
       throw fieldErrors[0];
@@ -217,7 +227,7 @@ function applyBackboneResult(
           continue;
         }
         const path = error.path;
-        if (!path?.length || path[0] !== responseKey || path.length === 1) {
+        if (!path || path[depth] !== responseKey || path.length === depth + 1) {
           pushUnpathedError(value, error);
           continue;
         }
@@ -227,7 +237,7 @@ function applyBackboneResult(
         if (typeof lastSeg === 'number') {
           let parentArr: any = value;
           let ok = true;
-          for (let i = 1; i < path.length - 1; i++) {
+          for (let i = depth + 1; i < path.length - 1; i++) {
             parentArr = parentArr?.[path[i] as string | number];
             if (parentArr == null) {
               ok = false;
@@ -243,7 +253,7 @@ function applyBackboneResult(
         // Walk to parent of the leaf for object-field errors inside list items.
         // Stop at the nearest surviving ancestor when a parent is already null.
         const last = path.length - 1;
-        for (let i = 1; i < last; i++) {
+        for (let i = depth + 1; i < last; i++) {
           const next = target?.[path[i] as string | number];
           if (next == null || typeof next !== 'object') {
             break;
@@ -257,7 +267,7 @@ function applyBackboneResult(
         }
       }
     } else {
-      stampFieldErrorsOnTree(value, responseKey, fieldErrors);
+      stampFieldErrorsOnTree(value, responseKey, fieldErrors, depth);
     }
   }
   return value;
@@ -373,10 +383,36 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
         // Nested Query/Mutation fields (nestedRootTypes, RenameRootTypes) must
         // not re-enter the plan — path.prev means we are not at operation root.
         if (info?.path?.prev != null) {
-          return previousResolve(root, args, context, info);
+          const nested =
+            op === 'query' && schemaNestsQueryType(info.schema)
+              ? resolveNestedRootField(
+                  context,
+                  info,
+                  memoizedRootProxyDocument(info.operation, info.fragments ?? EMPTY_FRAGMENTS),
+                  (result, depth) => applyBackboneResult(result as any, info.path.key, depth),
+                  (value, result) =>
+                    toGatewayInternalValue(
+                      value,
+                      info.returnType,
+                      isLocalRootLeafResult(result, info.path.key),
+                    ),
+                )
+              : undefined;
+          return nested != null ? nested() : previousResolve(root, args, context, info);
         }
         const responseKey = info.path.key;
-        const cacheKey = planCacheKey(context, info);
+        const document = memoizedRootProxyDocument(
+          info.operation,
+          info.fragments ?? EMPTY_FRAGMENTS,
+        );
+        const serialDocument =
+          op === 'mutation' && schemaNestsQueryType(info.schema)
+            ? getProxyPlan(info, context, document)?.serialOperations?.find(
+                operation => operation.responseKey === responseKey,
+              )?.document
+            : undefined;
+        // graphql-js finishes this field before the next one, so no result is shared.
+        const cacheKey = serialDocument != null ? undefined : planCacheKey(context, info);
 
         // Share one plan across sibling roots. Never fall through to classic
         // proxying while a plan is in flight - that re-delegates e.g.
@@ -400,7 +436,7 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
           // are already on the context. Forward them as request.variables.
           // Do not coerce again here.
           const request: ExecutionRequest = {
-            document: memoizedRootProxyDocument(info.operation, info.fragments ?? EMPTY_FRAGMENTS),
+            document: serialDocument ?? document,
             context,
             rootValue: root,
             operationName: info.operation.name?.value,
@@ -413,7 +449,7 @@ export function installRootProxyingResolvers(schema: GraphQLSchema): GraphQLSche
           // Sync backbone results stay sync (fakePromise) - no Promise.resolve
           // microtask. Share one MaybePromise across sibling root fields.
           pending = handleMaybePromise(
-            () => executor(request),
+            () => executor(request, info.schema, true),
             result => {
               if (cacheKey) {
                 planResultByExecution.set(cacheKey, result);

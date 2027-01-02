@@ -3,6 +3,7 @@ import type {
   DocumentNode,
   FieldNode,
   FragmentDefinitionNode,
+  GraphQLOutputType,
   GraphQLResolveInfo,
   GraphQLSchema,
   OperationDefinitionNode,
@@ -821,7 +822,37 @@ export interface QueryPlanPublish {
   didInjectKeys: boolean;
 }
 
+/** The fields of a `Query` below another field that need a root operation of their own. */
+export interface NestedRootOperation {
+  document: DocumentNode;
+  /** Response keys from the operation root to the `Query` object, without list indices. */
+  path: readonly string[];
+  /** Type of the field at each segment of {@link path}. */
+  types: readonly GraphQLOutputType[];
+  /** Response key that is present on every `Query` object this operation belongs to. */
+  marker: string;
+  responseKeys: Set<string>;
+  /** Response keys of the `Query` object in the order of the client operation. */
+  order: readonly string[];
+  /** Client field nodes that {@link document} selects at its root. */
+  fields: Set<FieldNode>;
+}
+
+export interface NestedRoots {
+  /** The client operation without the fields of {@link operations}. */
+  document: DocumentNode;
+  operations: readonly NestedRootOperation[];
+}
+
 export interface QueryPlan {
+  /** When set, {@link operation} and {@link plan} belong to `nestedRoots.document`. */
+  nestedRoots?: NestedRoots;
+  /**
+   * Set when a mutation field returns a `Query` with {@link nestedRoots}. Each root
+   * field runs as its own operation, so a later mutation cannot change what an
+   * earlier payload reads.
+   */
+  serialOperations?: ReadonlyArray<{ responseKey: string; document: DocumentNode }>;
   operation: OperationDefinitionNode;
   fragments: Record<string, FragmentDefinitionNode>;
   /**

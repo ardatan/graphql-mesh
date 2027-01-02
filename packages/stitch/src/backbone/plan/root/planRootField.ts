@@ -42,7 +42,7 @@ import { isolateSubscriptionResolveToDeps } from '../local/continueHelpers.js';
 import { planLocalFieldIsland } from '../local/island.js';
 import {
   planLocalFieldIslandsFromSelections,
-  planNestedRootTypeIslands,
+  planNestedMutationIslands,
 } from '../local/islands.js';
 import {
   fieldAvailableOnSubschema,
@@ -1730,15 +1730,10 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
       [responseKey],
       planCtx,
     );
-    // Keyless nested Query/Mutation: no entity resolvers, so plan Islands that
+    // Keyless nested Mutation: no entity resolvers, so plan Islands that
     // re-delegate cross-schema root fields onto the parent (nestedRootTypes).
-    if (
-      !followUp &&
-      returnType &&
-      isObjectType(returnType) &&
-      (returnType === schema.getQueryType() || returnType === schema.getMutationType())
-    ) {
-      const nestedRootIslands = planNestedRootTypeIslands(
+    if (!followUp && returnType && returnType === schema.getMutationType()) {
+      const nestedRootIslands = planNestedMutationIslands(
         returnTypeName,
         followUpFieldNodes,
         [responseKey],
