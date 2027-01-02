@@ -10098,7 +10098,7 @@ __metadata:
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     dataloader: "npm:^2.2.2"
     dset: "npm:^3.1.3"
-    fast-xml-parser: "npm:^5.12.1"
+    fast-xml-parser: "npm:^5.12.2"
     graphql: "npm:17.1.0"
     graphql-fields: "npm:^2.0.3"
     graphql-scalars: "npm:^2.0.1"
@@ -14284,7 +14284,7 @@ __metadata:
     "@graphql-tools/utils": "npm:^13.2.4"
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
-    fast-xml-parser: "npm:^5.12.1"
+    fast-xml-parser: "npm:^5.12.2"
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
@@ -14385,7 +14385,7 @@ __metadata:
     "@graphql-tools/utils": "npm:^13.2.4"
     "@whatwg-node/fetch": "npm:^0.12.1"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
-    fast-xml-parser: "npm:^5.12.1"
+    fast-xml-parser: "npm:^5.12.2"
     graphql: "npm:17.1.0"
     graphql-compose: "npm:^9.3.1"
     graphql-scalars: "npm:^2.0.1"
@@ -28091,29 +28091,29 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fast-xml-builder@npm:^1.3.2":
-  version: 1.3.2
-  resolution: "fast-xml-builder@npm:1.3.2"
+"fast-xml-builder@npm:^1.3.4":
+  version: 1.3.4
+  resolution: "fast-xml-builder@npm:1.3.4"
   dependencies:
     path-expression-matcher: "npm:^1.6.2"
     xml-naming: "npm:^0.3.0"
-  checksum: 10c0/804ab2f79937b92a03a583fa54b3dde389064fc98f775746d5ff1aec67691b38374b91dc26b7ebc76157712b9938f8b6e414f6cff44810e566e5f86646200065
+  checksum: 10c0/160286b8b296f0a02593b08b5af3c3fc64fe27e205ca9c671db38378c66a07b30aacfe9f7c0f37539c4296a4fae99ac9a57641e2c3b4106a5c6ede7fa50ee887
   languageName: node
   linkType: hard
 
-"fast-xml-parser@npm:>=5.12.1":
-  version: 5.12.1
-  resolution: "fast-xml-parser@npm:5.12.1"
+"fast-xml-parser@npm:>=5.12.2":
+  version: 5.12.2
+  resolution: "fast-xml-parser@npm:5.12.2"
   dependencies:
     "@nodable/entities": "npm:^3.1.0"
-    fast-xml-builder: "npm:^1.3.2"
-    is-unsafe: "npm:^2.0.3"
+    fast-xml-builder: "npm:^1.3.4"
+    is-unsafe: "npm:^2.0.4"
     path-expression-matcher: "npm:^1.6.2"
     strnum: "npm:^2.5.1"
-    xml-naming: "npm:^0.3.0"
+    xml-naming: "npm:^0.3.1"
   bin:
     fxparser: src/cli/cli.js
-  checksum: 10c0/bac77c14de9eb09d28ff2931890fb72cc5c6a0dd73a6b586f677c032669d5006196b30f1505f0d32fbf640e16f5b2fdcc6d6276251f3d53dc3b7d85dd8c651e5
+  checksum: 10c0/fa6b379e9f4888e0b420a755fc2e732be70306a6c7a2aac5f3123fd65a6ef61126f910c45c25d9edd89d480e9349cf43db1c75d83fdf60c334c1799d119a888e
   languageName: node
   linkType: hard
 
@@ -31500,10 +31500,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"is-unsafe@npm:^2.0.3":
-  version: 2.0.3
-  resolution: "is-unsafe@npm:2.0.3"
-  checksum: 10c0/509ee09ccaa2613c95e3625c39be029fc8838cce29e1582a560d7f11291516cfad55178efbb1062ac50267064a08ce8c724757d0b90c6b45d6ee5e4b121d45a6
+"is-unsafe@npm:^2.0.4":
+  version: 2.0.4
+  resolution: "is-unsafe@npm:2.0.4"
+  checksum: 10c0/fbb0be0c29201ed00ad76ad0dd00020d91df4bb736de41bd6733b69dc40789cb99b4936379e376bc4596b92221b76513ccf2b0ca21702f919b88093b0ed095a2
   languageName: node
   linkType: hard
 
@@ -45676,6 +45676,13 @@ __metadata:
   version: 0.3.0
   resolution: "xml-naming@npm:0.3.0"
   checksum: 10c0/48bfc4fe888cdf1c3eceb7853632ebce59e4aa71f0ae33c3f9ce1fbd3213caad293457de0a311114491f0d4efcfba70977dcba3a4f66dfed8c92edbb938056bf
+  languageName: node
+  linkType: hard
+
+"xml-naming@npm:^0.3.1":
+  version: 0.3.1
+  resolution: "xml-naming@npm:0.3.1"
+  checksum: 10c0/c593c86a50ad6ce94f15cac7998787decf937d01aba8b4ba70d8afa7fa8f7f4fbbbe6abe1db8868338044dd4510b07926228597ba7d22d3edc15d1ccf2cf6b73
   languageName: node
   linkType: hard
 
