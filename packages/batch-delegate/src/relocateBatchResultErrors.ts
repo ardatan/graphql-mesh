@@ -1,6 +1,7 @@
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import {
   FIELD_SUBSCHEMA_MAP_SYMBOL,
+  getReceiver,
   OBJECT_SUBSCHEMA_SYMBOL,
   RECEIVER_SYMBOL,
   UNPATHED_ERRORS_SYMBOL,
@@ -27,7 +28,13 @@ export function relocateBatchResultErrors(
   if (info?.path == null || !containsError(value)) {
     return value;
   }
-  return relocateValue(value, pathToArray(info.path), loadMany);
+  const gatewayPath = pathToArray(info.path);
+  // Each loadMany position needs its own path. The same object can be returned
+  // twice, and a shared copy would keep the first position's error path.
+  if (loadMany && Array.isArray(value)) {
+    return value.map((item, index) => relocateValue(item, [...gatewayPath, index], false));
+  }
+  return relocateValue(value, gatewayPath, loadMany);
 }
 
 function containsError(value: unknown, seen = new WeakSet<object>()): boolean {
@@ -91,6 +98,7 @@ function relocateValue(
         seen,
       );
     }
+    getReceiver(value)?.registerCopy(value, copy);
     return copy;
   }
 
@@ -114,6 +122,11 @@ function relocateValue(
     copy[UNPATHED_ERRORS_SYMBOL] = unpathed.map(error =>
       error instanceof GraphQLError ? relocateError(error, gatewayPath) : error,
     );
+  }
+
+  if (copy) {
+    seen.set(value, copy);
+    getReceiver(value)?.registerCopy(value, copy);
   }
 
   return copy ?? value;

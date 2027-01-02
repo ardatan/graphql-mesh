@@ -110,6 +110,57 @@ describe('deferred field whose name is another field alias', () => {
     });
   });
 
+  it('keeps a deferred alias apart on a list of an interface', async () => {
+    const iface = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        interface Node {
+          id: ID!
+        }
+        type Book implements Node {
+          id: ID!
+          kind: String
+          title: String
+        }
+        type Query {
+          node: Node
+          nodes: [Node]
+          shelf: Shelf
+        }
+        type Shelf {
+          node: Node
+        }
+      `,
+      resolvers: {
+        Query: {
+          node: () => ({ id: 'b1', kind: 'K', title: 'T' }),
+          nodes: () => [{ id: 'b1', kind: 'K', title: 'T' }],
+          shelf: () => ({ node: { id: 'b1', kind: 'K', title: 'T' } }),
+        },
+        Node: {
+          __resolveType: () => 'Book',
+        },
+      },
+    });
+    const gateway = stitchSchemas({ subschemas: [iface] });
+    async function read(query: string) {
+      const result = await normalizedExecutor({ schema: gateway, document: parse(query) });
+      if (!isAsyncIterable(result)) {
+        return result as ExecutionResult;
+      }
+      const { values } = await collectIncremental(result);
+      return mergeIncrementalResults(values);
+    }
+    await expect(
+      read('{ node { id ... on Book { title: kind ... @defer { x: title } } } }'),
+    ).resolves.toEqual({ data: { node: { id: 'b1', title: 'K', x: 'T' } } });
+    await expect(
+      read('{ nodes { id ... on Book { title: kind ... @defer { x: title } } } }'),
+    ).resolves.toEqual({ data: { nodes: [{ id: 'b1', title: 'K', x: 'T' }] } });
+    await expect(
+      read('{ shelf { node { id ... on Book { title: kind ... @defer { x: title } } } } }'),
+    ).resolves.toEqual({ data: { shelf: { node: { id: 'b1', title: 'K', x: 'T' } } } });
+  });
+
   it('does not read a deferred field from an alias of a different type', async () => {
     await expect(execute('{ book { stock: id ... @defer { x: stock } } }')).resolves.toEqual({
       data: { book: { stock: 'b1', x: 7 } },

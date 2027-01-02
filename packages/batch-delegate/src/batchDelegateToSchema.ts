@@ -1,3 +1,4 @@
+import { followIncrementalValue } from '@graphql-tools/delegate';
 import { handleMaybePromise } from '@whatwg-node/promise-helpers';
 import { getLoader } from './getLoader.js';
 import { relocateBatchResultErrors } from './relocateBatchResultErrors.js';
@@ -17,7 +18,7 @@ export function batchDelegateToSchema<TContext = any, K = any, V = any, C = K>(
   const res = loadMany ? loader.loadMany(key) : loader.load(key);
   return handleMaybePromise(
     () => res,
-    value => relocateBatchResultErrors(value, options.info, loadMany),
+    value => followIncrementalValue(relocateBatchResultErrors(value, options.info, loadMany)),
     error => relocateBatchResultErrors(error, options.info, false),
   );
 }

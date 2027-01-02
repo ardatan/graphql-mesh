@@ -143,7 +143,6 @@ export function getLoader<K = any, V = any, C = K>(
     fieldName = info.fieldName,
     dataLoaderOptions,
     fieldNodes = info.fieldNodes,
-    selectionSet = fieldNodes?.[0]?.selectionSet,
     returnType = info.returnType,
     argsFromKeys = DEFAULT_ARGS_FROM_KEYS,
     key,
@@ -166,14 +165,14 @@ export function getLoader<K = any, V = any, C = K>(
     cacheKey += '@' + namedType.name;
   }
 
-  // The request uses `selectionSet` when it is set. Keep that in the cache key,
-  // and include every field node so a repeated field selection is not collapsed.
-  if (selectionSet != null) {
-    cacheKey += memoizedPrint(selectionSet);
-  }
-  if (fieldNodes != null) {
+  // An explicit selectionSet replaces the field-node selections. Callers that
+  // share that set can batch together even when their own selections differ.
+  // Otherwise keep every field node, so a repeated field selection is not collapsed.
+  if (options.selectionSet != null) {
+    cacheKey += memoizedPrint(options.selectionSet);
+  } else if (fieldNodes != null) {
     for (const fieldNode of fieldNodes) {
-      if (fieldNode.selectionSet != null && fieldNode.selectionSet !== selectionSet) {
+      if (fieldNode.selectionSet != null) {
         cacheKey += memoizedPrint(fieldNode.selectionSet);
       }
     }

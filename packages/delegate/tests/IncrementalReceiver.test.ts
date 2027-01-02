@@ -76,11 +76,7 @@ describe('IncrementalReceiver', () => {
     const list: any[] = [{ id: 'a' }];
     receiver.attachTo(list);
 
-    // streamList expects info.path at the list field; it yields index 0, 1, …
-    const streamed = receiver.streamList({
-      path: { key: 'items', prev: undefined, typename: 'Query' },
-      fieldName: 'items',
-    } as any);
+    const streamed = receiver.streamList(list);
     const iter = streamed[Symbol.asyncIterator]();
 
     // Index 0 is already present on the attached list.

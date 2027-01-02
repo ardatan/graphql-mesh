@@ -234,8 +234,15 @@ describe('review regressions for forwarded defer and batch loads', () => {
       schema: gatewaySchema,
       document: parse('{ a: user { id ... @defer { slow } } b: user { id ... @defer { slow } } }'),
     });
-    const timer = setTimeout(() => gate.release(), 2000);
-    const { values } = await collectIncremental(result, gate.release);
+    let timerFired = false;
+    const timer = setTimeout(() => {
+      timerFired = true;
+      gate.release();
+    }, 2000);
+    const { values } = await collectIncremental(result, () => {
+      expect(timerFired).toBe(false);
+      gate.release();
+    });
     clearTimeout(timer);
     expect(values[0]).toMatchObject({
       data: { a: { id: '1' }, b: { id: '1' } },
@@ -244,5 +251,303 @@ describe('review regressions for forwarded defer and batch loads', () => {
     expect(mergeIncrementalResults(values)).toEqual({
       data: { a: { id: '1', slow: 'done' }, b: { id: '1', slow: 'done' } },
     });
+  });
+
+  it('streams a nested list loaded by a batched subschema', async () => {
+    const users = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          users(ids: [ID!]!): [User]!
+        }
+        type User {
+          id: ID!
+          tags: [String]
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: (_root, { ids }) => ids.map((id: string) => ({ id, tags: ['a', 'b', 'c'] })),
+        },
+      },
+    });
+    const posts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          posts: [Post!]!
+        }
+        type Post {
+          id: ID!
+          authorId: ID!
+          author: User
+        }
+        type User {
+          id: ID!
+          tags: [String]
+        }
+      `,
+      resolvers: {
+        Query: {
+          posts: () => [
+            { id: 'p1', authorId: 'u1' },
+            { id: 'p2', authorId: 'u2' },
+          ],
+        },
+        Post: {
+          author: (post, _args, context, info) =>
+            batchDelegateToSchema({
+              schema: { schema: users },
+              context,
+              info,
+              key: post.authorId,
+              fieldName: 'users',
+              argsFromKeys: ids => ({ ids }),
+            }),
+        },
+      },
+    });
+    const query = '{ posts { id author { id tags @stream(initialCount: 1) } } }';
+    for (const defer of [undefined, true] as const) {
+      const gatewaySchema = stitchSchemas({
+        subschemas: [{ schema: posts }, defer ? { schema: users, defer: true } : { schema: users }],
+      });
+      await expect(merged(gatewaySchema, query)).resolves.toEqual({
+        data: {
+          posts: [
+            { id: 'p1', author: { id: 'u1', tags: ['a', 'b', 'c'] } },
+            { id: 'p2', author: { id: 'u2', tags: ['a', 'b', 'c'] } },
+          ],
+        },
+      });
+    }
+  });
+
+  it('keeps deferred fields after a batched field error', async () => {
+    const users = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          users(ids: [ID!]!): [User]!
+        }
+        type User {
+          id: ID!
+          bad: String
+          slow: String
+          name: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: (_root, { ids }) => ids.map((id: string) => ({ id, name: 'Ann' })),
+        },
+        User: {
+          bad: () => {
+            throw new Error('bad');
+          },
+          slow: async () => 'later',
+        },
+      },
+    });
+    const posts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          posts: [Post!]!
+        }
+        type Post {
+          id: ID!
+          authorId: ID!
+          author: User
+        }
+        type User {
+          id: ID!
+          bad: String
+          slow: String
+          name: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          posts: () => [{ id: 'p1', authorId: 'u1' }],
+        },
+        Post: {
+          author: (post, _args, context, info) =>
+            batchDelegateToSchema({
+              schema: { schema: users },
+              context,
+              info,
+              key: post.authorId,
+              fieldName: 'users',
+              argsFromKeys: ids => ({ ids }),
+            }),
+        },
+      },
+    });
+    const gatewaySchema = stitchSchemas({
+      subschemas: [{ schema: posts }, { schema: users, defer: true }],
+    });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ posts { id author { id bad ... @defer { slow name } } } }'),
+    });
+    const values: any[] = [];
+    for await (const value of result as AsyncIterable<any>) {
+      values.push(value);
+    }
+    const mergedResult = mergeIncrementalResults(values);
+    expect(mergedResult.data).toEqual({
+      posts: [{ id: 'p1', author: { id: 'u1', bad: null, slow: 'later', name: 'Ann' } }],
+    });
+    expect(mergedResult.errors?.map(error => error.path)).toEqual([['posts', 0, 'author', 'bad']]);
+  });
+
+  it('reports a field error inside a streamed object item', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          box: Box
+        }
+        type Box {
+          id: ID!
+          parts: [Part]
+        }
+        type Part {
+          id: ID!
+          label: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          box: () => ({ id: '1', parts: [{ id: 'a' }, { id: 'b' }] }),
+        },
+        Part: {
+          label: part => {
+            if (part.id === 'b') {
+              throw new Error('bad label');
+            }
+            return 'ok';
+          },
+        },
+      },
+    });
+    const gatewaySchema = stitchSchemas({ subschemas: [{ schema }] });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ box { id ... @defer { parts @stream(initialCount: 1) { id label } } } }'),
+    });
+    const values: any[] = [];
+    for await (const value of result as AsyncIterable<any>) {
+      values.push(value);
+    }
+    const mergedResult = mergeIncrementalResults(values);
+    expect(mergedResult.data).toEqual({
+      box: {
+        id: '1',
+        parts: [
+          { id: 'a', label: 'ok' },
+          { id: 'b', label: null },
+        ],
+      },
+    });
+    expect(mergedResult.errors?.map(error => error.path)).toEqual([['box', 'parts', 1, 'label']]);
+  });
+
+  it('reports a streamed item error on the caller alias', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          box: Box
+        }
+        type Box {
+          id: ID!
+          nums: [Int]
+        }
+      `,
+      resolvers: {
+        Query: {
+          box: () => ({ id: '1', nums: [10, new Error('bad item'), 30] }),
+        },
+      },
+    });
+    const gatewaySchema = stitchSchemas({ subschemas: [{ schema }] });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ alias: box { id ... @defer { nums @stream(initialCount: 1) } } }'),
+    });
+    const values: any[] = [];
+    for await (const value of result as AsyncIterable<any>) {
+      values.push(value);
+    }
+    const errors = values.flatMap(value =>
+      (value.incremental ?? []).flatMap((part: any) => part.errors ?? []),
+    );
+    expect(errors.map((error: any) => error.path)).toEqual([['alias', 'nums', 1]]);
+  });
+
+  it('batches callers that share an explicit selection set', async () => {
+    let requests = 0;
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          users(ids: [ID!]!): [User!]!
+        }
+        type User {
+          id: ID!
+          name: String
+        }
+      `,
+      resolvers: {
+        Query: {
+          users: (_root, { ids }) => {
+            requests++;
+            return ids.map((id: string) => ({ id, name: 'Alice' }));
+          },
+        },
+      },
+    });
+    const selectionSet = parse('{ users { id name } }').definitions[0];
+    const usersSelection =
+      selectionSet && 'selectionSet' in selectionSet
+        ? selectionSet.selectionSet.selections[0]
+        : undefined;
+    const shared =
+      usersSelection && 'selectionSet' in usersSelection ? usersSelection.selectionSet : undefined;
+    const usersSubschema = { schema };
+    const gatewaySchema = stitchSchemas({
+      subschemas: [{ schema }],
+      typeDefs: /* GraphQL */ `
+        extend type Query {
+          a: User
+          b: User
+        }
+      `,
+      resolvers: {
+        Query: {
+          a: (_root, _args, context, info) =>
+            batchDelegateToSchema({
+              schema: usersSubschema,
+              context,
+              info,
+              key: '1',
+              fieldName: 'users',
+              argsFromKeys: ids => ({ ids }),
+              selectionSet: shared,
+            }),
+          b: (_root, _args, context, info) =>
+            batchDelegateToSchema({
+              schema: usersSubschema,
+              context,
+              info,
+              key: '2',
+              fieldName: 'users',
+              argsFromKeys: ids => ({ ids }),
+              selectionSet: shared,
+            }),
+        },
+      },
+    });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ a { id } b { name } }'),
+    });
+    expect(result).toEqual({ data: { a: { id: '1' }, b: { name: 'Alice' } } });
+    expect(requests).toBe(1);
   });
 });

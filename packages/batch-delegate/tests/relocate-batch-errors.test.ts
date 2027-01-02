@@ -43,6 +43,14 @@ describe('relocateBatchResultErrors', () => {
     ]);
   });
 
+  it('gives each repeated loadMany key its own error path', () => {
+    const error = new GraphQLError('bad', { path: ['users', 'name'] });
+    const user = { name: error };
+    const relocated = relocateBatchResultErrors([user, user], infoWithPath(['authors']), true);
+    expect((relocated[0].name as GraphQLError).path).toEqual(['authors', 0, 'name']);
+    expect((relocated[1].name as GraphQLError).path).toEqual(['authors', 1, 'name']);
+  });
+
   it('does not recurse forever on a cyclic scalar value', () => {
     const cyclic: { self?: unknown; ok: string } = { ok: 'ok' };
     cyclic.self = cyclic;

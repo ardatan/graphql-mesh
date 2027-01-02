@@ -1,8 +1,11 @@
 import {
   getNamedType,
+  isAbstractType,
+  isInterfaceType,
   isListType,
   isNonNullType,
   isObjectType,
+  isUnionType,
   responsePathAsArray,
   type FieldNode,
   type GraphQLObjectType,
@@ -74,68 +77,125 @@ function collectParentFields(
     );
   }
 
-  let objectType: GraphQLObjectType = rootType;
-  let fieldNodes: FieldNode[] | null = null;
-  let collected = collectFields(
+  const collected = collectFields(
     info.schema,
     fragments,
     variableValues,
-    objectType,
+    rootType,
     info.operation.selectionSet,
   );
-
-  for (const segment of path) {
-    if (typeof segment === 'number') {
-      continue;
-    }
-    const nodes =
-      collected.fields.get(String(segment)) ?? findPatchedField(collected.patches, String(segment));
-    if (nodes == null || nodes.length === 0) {
-      return null;
-    }
-    fieldNodes = nodes;
-    const nextType = nextObjectType(
-      info.schema,
-      objectType,
-      nodes[0]!.name.value,
-      parent,
-      path,
-      segment,
-    );
-    if (nextType == null) {
-      return null;
-    }
-    objectType = nextType;
-    collected = collectSubFields(info.schema, fragments, variableValues, objectType, fieldNodes);
-  }
-
-  return collected;
+  return walkParentFields(info, parent, path, rootType, collected, 0, fragments, variableValues);
 }
 
-function nextObjectType(
-  schema: GraphQLSchema,
+function walkParentFields(
+  info: GraphQLResolveInfo,
+  parent: { __typename?: unknown } | null | undefined,
+  path: Array<string | number>,
+  objectType: GraphQLObjectType,
+  collected: { fields: FieldMap; patches: Patch[] },
+  index: number,
+  fragments: GraphQLResolveInfo['fragments'],
+  variableValues: ReturnType<typeof getVariableValues>,
+): { fields: FieldMap; patches: Patch[] } | null {
+  while (index < path.length && typeof path[index] === 'number') {
+    index++;
+  }
+  if (index >= path.length) {
+    return collected;
+  }
+  const segment = path[index]!;
+  const nodes =
+    collected.fields.get(String(segment)) ?? findPatchedField(collected.patches, String(segment));
+  if (nodes == null || nodes.length === 0) {
+    return null;
+  }
+  const nextTypes = nextObjectTypes(info, objectType, nodes[0]!.name.value, parent, path, segment);
+  if (nextTypes.length === 0) {
+    return null;
+  }
+  let merged: { fields: FieldMap; patches: Patch[] } | null = null;
+  for (const nextType of nextTypes) {
+    const nextCollected = collectSubFields(info.schema, fragments, variableValues, nextType, nodes);
+    const walked = walkParentFields(
+      info,
+      parent,
+      path,
+      nextType,
+      nextCollected,
+      index + 1,
+      fragments,
+      variableValues,
+    );
+    if (walked != null) {
+      merged = mergeCollected(merged, walked);
+    }
+  }
+  return merged;
+}
+
+function nextObjectTypes(
+  info: GraphQLResolveInfo,
   parentType: GraphQLObjectType,
   fieldName: string,
   parent: { __typename?: unknown } | null | undefined,
   path: Array<string | number>,
   segment: string | number,
-): GraphQLObjectType | null {
+): GraphQLObjectType[] {
   const field = parentType.getFields()[fieldName];
   if (field == null) {
-    return null;
+    return [];
   }
   const named = namedOutputType(field.type);
   if (isObjectType(named)) {
-    return named;
+    return [named];
   }
-  // Last path segment is the immediate parent. Use the runtime type when known.
-  if (path[path.length - 1] === segment && typeof parent?.__typename === 'string') {
-    const runtimeType = schema.getType(parent.__typename);
-    if (isObjectType(runtimeType)) {
-      return runtimeType;
+  if (!isAbstractType(named)) {
+    return [];
+  }
+  // The immediate parent is the last non-numeric path segment. A list index
+  // can follow it, so the runtime type of that parent is usable there.
+  if (isImmediateParent(path, segment)) {
+    if (isObjectType(info.parentType)) {
+      return [info.parentType];
+    }
+    if (typeof parent?.__typename === 'string') {
+      const runtimeType = info.schema.getType(parent.__typename);
+      if (isObjectType(runtimeType)) {
+        return [runtimeType];
+      }
     }
   }
-  return null;
+  if (isInterfaceType(named)) {
+    return [...info.schema.getImplementations(named).objects];
+  }
+  if (isUnionType(named)) {
+    return [...named.getTypes()];
+  }
+  return [];
+}
+
+function isImmediateParent(path: Array<string | number>, segment: string | number): boolean {
+  for (let index = path.length - 1; index >= 0; index--) {
+    if (typeof path[index] !== 'number') {
+      return path[index] === segment;
+    }
+  }
+  return false;
+}
+
+function mergeCollected(
+  left: { fields: FieldMap; patches: Patch[] } | null,
+  right: { fields: FieldMap; patches: Patch[] },
+): { fields: FieldMap; patches: Patch[] } {
+  if (left == null) {
+    return right;
+  }
+  const fields: FieldMap = new Map(left.fields);
+  for (const [key, nodes] of right.fields) {
+    const existing = fields.get(key);
+    fields.set(key, existing == null ? nodes : existing.concat(nodes));
+  }
+  return { fields, patches: left.patches.concat(right.patches) };
 }
 
 function namedOutputType(type: GraphQLOutputType) {
