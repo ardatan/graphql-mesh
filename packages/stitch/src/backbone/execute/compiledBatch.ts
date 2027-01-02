@@ -11,14 +11,20 @@ import {
   type BatchedMergeEntry,
 } from '../mergeEntry.js';
 import type { BackboneExecutionContext, QueryPlanNode } from '../types.js';
-import { BatchErrors } from './batchErrors.js';
 import {
   bindMergeNodeVariables,
   collectAliasParents,
+  entityErrorTargetOf,
   executeBatchFetchNode,
   projectRepresentations,
 } from './batchFetchNode.js';
 import { markNullEntityKeys } from './entityBatch.js';
+import {
+  pushBatchErrorGroups,
+  pushEntityFailure,
+  pushEntityRequestFailure,
+  type EntityErrorTarget,
+} from './entityErrors.js';
 import { prepareBatchRequest, readBatchResponse } from './entityLists.js';
 import {
   beginEntityReuseNode,
@@ -28,7 +34,6 @@ import {
   tryReuseEntityIntoParent as tryReuseEntityIntoParentImport,
   undoEntityReuseNode,
 } from './entityReuse.js';
-import { errorFromFetchThrow } from './errors.js';
 import { getSubschemaExecutor } from './executors.js';
 import { mergeEntityIntoParent } from './mergeResults.js';
 import {
@@ -100,15 +105,9 @@ export function executeCompiledBatchFetch(
 ): MaybePromise<void> {
   const { node, entries, fieldName } = compiled;
   const executor = getSubschemaExecutor(node.subschema, ctx.contextValue);
-  const prepared: Array<{
-    aliasIndex: number;
-    entityTypeName: string;
-    parents: Array<Record<string, any>>;
-    parentKeyIndex: number[];
-    keyOffset: number;
-    keyCount: number;
-    rememberEntities: boolean;
-  }> = [];
+  const prepared: Array<
+    EntityErrorTarget & { aliasIndex: number; keyCount: number; rememberEntities: boolean }
+  > = [];
   const allKeys: any[] = [];
   const begunTypes: string[] = [];
   const nodeSubschema = node.subschema;
@@ -154,8 +153,8 @@ export function executeCompiledBatchFetch(
     }
     if (!parents.length) {
       prepared.push({
+        ...entityErrorTargetOf(a),
         aliasIndex: i,
-        entityTypeName: a.entityTypeName,
         parents: [],
         parentKeyIndex: [],
         keyOffset: allKeys.length,
@@ -183,8 +182,8 @@ export function executeCompiledBatchFetch(
       allKeys.push(key);
     }
     prepared.push({
+      ...entityErrorTargetOf(a),
       aliasIndex: i,
-      entityTypeName: a.entityTypeName,
       parents,
       parentKeyIndex: projected.parentKeyIndex,
       keyOffset,
@@ -234,11 +233,9 @@ export function executeCompiledBatchFetch(
         mergeEntry,
         allKeys,
       );
-      let batchErrors = errorGroups.length
-        ? new BatchErrors(ctx, node.aliases, prepared)
-        : undefined;
-      for (const group of errorGroups) {
-        batchErrors!.add(group);
+      const failedKeys = new Set<number>();
+      if (errorGroups.length) {
+        pushBatchErrorGroups(ctx, errorGroups, prepared, failedKeys);
       }
       if (!Array.isArray(entities)) {
         return;
@@ -264,15 +261,11 @@ export function executeCompiledBatchFetch(
           }
           const entity = entities[prep.keyOffset + ki];
           if (entity instanceof Error) {
-            (batchErrors ??= new BatchErrors(ctx, node.aliases, prepared)).failParent(
-              prep,
-              prep.parents[i]!,
-              entity,
-            );
+            pushEntityFailure(ctx, entity, prep, i);
             continue;
           }
           if (entity == null || typeof entity !== 'object') {
-            if (batchErrors?.failedKeys.has(prep.keyOffset + ki)) {
+            if (failedKeys.has(prep.keyOffset + ki)) {
               continue;
             }
             markNullEntityKeys(
@@ -305,11 +298,7 @@ export function executeCompiledBatchFetch(
         registerReuseProducer(ctx, node.id, prep.parents);
       }
     },
-    err => {
-      new BatchErrors(ctx, node.aliases, prepared).failAll(
-        errorFromFetchThrow(err, nodeSubschema, node.aliases[0]?.alias ?? fieldName),
-      );
-    },
+    err => pushEntityRequestFailure(ctx, err, prepared),
   );
 }
 

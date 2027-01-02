@@ -1,5 +1,3 @@
-import { restoreMergeFieldErrorPath, type MergeFieldAliasRestore } from '../mergeEntry.js';
-
 /** Marks a row reference that the executor returned at several positions. */
 const REPEATED_RAW = -1;
 
@@ -97,27 +95,4 @@ export function applyValuesFromResultsOnce(
     rawToKeyIndices.set(nullRow, unownedKeys);
   }
   return { entities: mapped, rawToKeyIndices };
-}
-
-/**
- * Client path for an error whose row has no known owner (null row, copied row).
- * Generated aliases carry their entity alias index, so at most one restore map
- * normally applies. Returns undefined when none or several disagree.
- */
-export function restoreUnownedErrorSuffix(
-  suffix: ReadonlyArray<string | number>,
-  restores: Iterable<MergeFieldAliasRestore | undefined>,
-): Array<string | number> | undefined {
-  let found: Array<string | number> | undefined;
-  for (const restore of restores) {
-    const restored = restoreMergeFieldErrorPath(suffix, restore);
-    if (restored.every((segment, i) => segment === suffix[i])) {
-      continue;
-    }
-    if (found != null && restored.some((segment, i) => segment !== found![i])) {
-      return undefined;
-    }
-    found = restored;
-  }
-  return found;
 }
