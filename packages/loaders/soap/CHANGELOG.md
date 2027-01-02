@@ -1,5 +1,22 @@
 # @omnigraph/soap
 
+## 0.111.3
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10371](https://github.com/ardatan/graphql-mesh/pull/10371) · [`5906ffc`](https://github.com/ardatan/graphql-mesh/commit/5906ffce52503ff0fd53b26a3b3d6d3d515c21a5) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`fast-xml-parser@^5.12.2` ↗︎](https://www.npmjs.com/package/fast-xml-parser/v/5.12.2) (from `^5.12.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`5906ffc`](https://github.com/ardatan/graphql-mesh/commit/5906ffce52503ff0fd53b26a3b3d6d3d515c21a5) · [`10026a0`](https://github.com/ardatan/graphql-mesh/commit/10026a004d89a58556a963fe374ecc8a327868dd) · [`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/transport-connect@0.14.4`
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.111.2
 
 ### Patch Changes

@@ -7,8 +7,8 @@
     "start": "ts-node-dev src/index.ts"
   },
   "dependencies": {
-    "@graphql-mesh/cli": "0.104.8",
-    "@graphql-mesh/graphql": "0.108.5",
+    "@graphql-mesh/cli": "0.104.9",
+    "@graphql-mesh/graphql": "0.108.6",
     "@types/node": "^26.6.12",
     "fastify": "5.12.10",
     "graphql": "17.1.0",

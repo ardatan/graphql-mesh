@@ -1,5 +1,16 @@
 # @graphql-mesh/plugin-hive
 
+## 0.109.3
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10367](https://github.com/ardatan/graphql-mesh/pull/10367) · [`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-hive/yoga@^0.52.2` ↗︎](https://www.npmjs.com/package/@graphql-hive/yoga/v/0.52.2) (from `^0.52.1`, in `dependencies`)
+- Updated dependency [`graphql-yoga@^6.2.1` ↗︎](https://www.npmjs.com/package/graphql-yoga/v/6.2.1) (from `^6.1.1`, in `dependencies`)
+
 ## 0.109.2
 
 ### Patch Changes

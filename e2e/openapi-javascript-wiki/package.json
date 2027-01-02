@@ -10,8 +10,8 @@
   "dependencies": {
     "@graphql-codegen/cli": "^8.0.0",
     "@graphql-hive/gateway": "^3.5.0",
-    "@graphql-mesh/compose-cli": "^2.0.3",
-    "@graphql-mesh/incontext-sdk-codegen": "^0.4.19",
+    "@graphql-mesh/compose-cli": "^2.0.4",
+    "@graphql-mesh/incontext-sdk-codegen": "^0.4.20",
     "@omnigraph/openapi": "^0.113.3",
     "graphql": "17.1.0",
     "graphql-scalars": "^2.0.1",

@@ -1,5 +1,31 @@
 # @graphql-mesh/cli
 
+## 0.104.9
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10367](https://github.com/ardatan/graphql-mesh/pull/10367) · [`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-yoga/render-graphiql@^6.2.1` ↗︎](https://www.npmjs.com/package/@graphql-yoga/render-graphiql/v/6.2.1) (from `^6.2.0`, in `dependencies`)
+- Updated dependency [`graphql-yoga@^6.2.1` ↗︎](https://www.npmjs.com/package/graphql-yoga/v/6.2.1) (from `^6.1.1`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10381](https://github.com/ardatan/graphql-mesh/pull/10381) · [`1f8d165`](https://github.com/ardatan/graphql-mesh/commit/1f8d165f715c609593d1a1cb23a2ab4ae92d4cba) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`ajv@^8.21.0` ↗︎](https://www.npmjs.com/package/ajv/v/8.21.0) (from `^8.20.0`, in `dependencies`)
+
+#### Updated dependencies
+
+[`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · [`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/config@0.112.7`
+- `@graphql-mesh/http@0.110.3`
+- `@graphql-mesh/utils@0.108.8`
+- `@graphql-mesh/incontext-sdk-codegen@0.4.20`
+
 ## 0.104.8
 
 ### Patch Changes

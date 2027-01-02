@@ -1,5 +1,24 @@
 # @graphql-tools/federation
 
+## 6.0.20
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10403](https://github.com/ardatan/graphql-mesh/pull/10403) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/merge@^10.0.12` ↗︎](https://www.npmjs.com/package/@graphql-tools/merge/v/10.0.12) (from `^10.0.11`, in `dependencies`)
+- Updated dependency [`@graphql-tools/schema@^11.0.12` ↗︎](https://www.npmjs.com/package/@graphql-tools/schema/v/11.0.12) (from `^11.0.11`, in `dependencies`)
+
+#### Updated dependencies
+
+[`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`514ee70`](https://github.com/ardatan/graphql-mesh/commit/514ee7054e348c99b3cc7bdf003d16daecbc4afc) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`9c8a0f0`](https://github.com/ardatan/graphql-mesh/commit/9c8a0f0392a16a0b58d5235eacdd8b8e455e7c3e) · [`baf78de`](https://github.com/ardatan/graphql-mesh/commit/baf78de227df4ab4124665773436714dc5549fe9) · [`0425534`](https://github.com/ardatan/graphql-mesh/commit/04255346b4a1ce8c2b5da93bc8133f053e211fea) · [`c6117c1`](https://github.com/ardatan/graphql-mesh/commit/c6117c18dc4d94a82ffd3b350ba05a9229b793a2) · [`54360e5`](https://github.com/ardatan/graphql-mesh/commit/54360e562c5a70dd9d85772b85eecbc71bdb1850) · [`4793bd3`](https://github.com/ardatan/graphql-mesh/commit/4793bd318eb847ec568572d9d4988186f5b70380) · [`4c30047`](https://github.com/ardatan/graphql-mesh/commit/4c3004712cdf35c7279b7b9d87222cb7c64cbdf2) · [`514ee70`](https://github.com/ardatan/graphql-mesh/commit/514ee7054e348c99b3cc7bdf003d16daecbc4afc) · [`b3bc56d`](https://github.com/ardatan/graphql-mesh/commit/b3bc56d2178a342fdaa1ef7ed6e862214e95cea9) · [`11a81d0`](https://github.com/ardatan/graphql-mesh/commit/11a81d0ffd857acea0a5288681bfed1f4a254fb4) · [`44928c3`](https://github.com/ardatan/graphql-mesh/commit/44928c38ce7647bcb9d0539ffb16c7fe8c9bd6e1) · [`eeeb396`](https://github.com/ardatan/graphql-mesh/commit/eeeb39620f2418d9c4a8963f40a1afbb69493f35) · [`6b9649a`](https://github.com/ardatan/graphql-mesh/commit/6b9649a09dd08af775416c24db95c489481db24b) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c)
+
+- `@graphql-tools/delegate@14.0.10`
+- `@graphql-tools/stitch@12.0.19`
+- `@graphql-tools/wrap@12.0.11`
+
 ## 6.0.19
 
 ### Patch Changes

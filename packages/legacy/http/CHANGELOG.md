@@ -1,5 +1,22 @@
 # @graphql-mesh/http
 
+## 0.110.3
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10367](https://github.com/ardatan/graphql-mesh/pull/10367) · [`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@whatwg-node/server@^0.13.4` ↗︎](https://www.npmjs.com/package/@whatwg-node/server/v/0.13.4) (from `^0.13.3`, in `dependencies`)
+- Updated dependency [`graphql-yoga@^6.2.1` ↗︎](https://www.npmjs.com/package/graphql-yoga/v/6.2.1) (from `^6.1.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.110.2
 
 ### Patch Changes

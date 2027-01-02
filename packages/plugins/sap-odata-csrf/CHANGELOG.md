@@ -1,5 +1,15 @@
 # @graphql-mesh/plugin-sap-odata-csrf
 
+## 0.1.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10367](https://github.com/ardatan/graphql-mesh/pull/10367) · [`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-hive/gateway@^3.5.0` ↗︎](https://www.npmjs.com/package/@graphql-hive/gateway/v/3.5.0) (from `^3.3.0`, in `peerDependencies`)
+
 ## 0.1.1
 
 ### Patch Changes

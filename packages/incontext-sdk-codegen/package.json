@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/incontext-sdk-codegen",
-  "version": "0.4.19",
+  "version": "0.4.20",
   "type": "module",
   "repository": {
     "type": "git",
@@ -43,7 +43,7 @@
     "@graphql-mesh/fusion-runtime": "workspace:*",
     "@graphql-mesh/transport-common": "workspace:*",
     "@graphql-mesh/types": "^0.108.3",
-    "@graphql-mesh/utils": "^0.108.7",
+    "@graphql-mesh/utils": "^0.108.8",
     "@graphql-tools/utils": "^13.2.4",
     "@graphql-tools/wrap": "workspace:*",
     "graphql-scalars": "^2.0.1",

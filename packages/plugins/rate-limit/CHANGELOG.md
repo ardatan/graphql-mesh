@@ -1,5 +1,33 @@
 # @graphql-mesh/plugin-rate-limit
 
+## 0.112.2
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10383](https://github.com/ardatan/graphql-mesh/pull/10383) · [`309ac40`](https://github.com/ardatan/graphql-mesh/commit/309ac40ad60a6c04b435d817d1b8f2de5ae049da) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`parse-duration@^2.2.1` ↗︎](https://www.npmjs.com/package/parse-duration/v/2.2.1) (from `^2.2.0`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10389](https://github.com/ardatan/graphql-mesh/pull/10389) · [`aa00996`](https://github.com/ardatan/graphql-mesh/commit/aa00996d7e26c5fa0edaebe91ae0e6a4a34158b3) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`parse-duration@^2.3.0` ↗︎](https://www.npmjs.com/package/parse-duration/v/2.3.0) (from `^2.2.1`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10397](https://github.com/ardatan/graphql-mesh/pull/10397) · [`d9f9398`](https://github.com/ardatan/graphql-mesh/commit/d9f93982ba8bd0dc4d0647f0890801b93a6800f4) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`parse-duration@^2.3.1` ↗︎](https://www.npmjs.com/package/parse-duration/v/2.3.1) (from `^2.3.0`, in `dependencies`)
+
+#### Updated dependencies
+
+[`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.112.1
 
 ### Patch Changes

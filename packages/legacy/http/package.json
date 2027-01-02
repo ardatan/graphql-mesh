@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/http",
-  "version": "0.110.2",
+  "version": "0.110.3",
   "type": "module",
   "repository": {
     "type": "git",
@@ -40,7 +40,7 @@
     "@graphql-mesh/cross-helpers": "^0.4.20",
     "@graphql-mesh/runtime": "^0.110.3",
     "@graphql-mesh/types": "^0.108.3",
-    "@graphql-mesh/utils": "^0.108.7",
+    "@graphql-mesh/utils": "^0.108.8",
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/promise-helpers": "^2.0.2",
     "@whatwg-node/server": "^0.13.4",

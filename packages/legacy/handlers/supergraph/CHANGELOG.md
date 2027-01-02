@@ -1,5 +1,22 @@
 # @graphql-mesh/supergraph
 
+## 0.14.6
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10403](https://github.com/ardatan/graphql-mesh/pull/10403) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/url-loader@^10.2.1` ↗︎](https://www.npmjs.com/package/@graphql-tools/url-loader/v/10.2.1) (from `^10.2.0`, in `dependencies`)
+
+#### Updated dependencies
+
+[`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da)
+
+- `@graphql-mesh/utils@0.108.8`
+- `@graphql-tools/federation@6.0.20`
+
 ## 0.14.5
 
 ### Patch Changes

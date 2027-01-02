@@ -1,5 +1,168 @@
 # @graphql-tools/delegate
 
+## 14.0.10
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10403](https://github.com/ardatan/graphql-mesh/pull/10403) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/schema@^11.0.12` ↗︎](https://www.npmjs.com/package/@graphql-tools/schema/v/11.0.12) (from `^11.0.11`, in `dependencies`)
+
+#### Report errors of deferred fields at the right path
+
+[#10343](https://github.com/ardatan/graphql-mesh/pull/10343) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · Thanks [@ardatan](https://github.com/ardatan)
+
+When a field under `@defer` failed in the subgraph, the field name was in the error path twice, for example `["part", "price", "price"]` instead of `["part", "price"]`.
+
+#### Request `@provides` fields when their parent field is selected twice
+
+[#10338](https://github.com/ardatan/graphql-mesh/pull/10338) · [`514ee70`](https://github.com/ardatan/graphql-mesh/commit/514ee7054e348c99b3cc7bdf003d16daecbc4afc) · Thanks [@ardatan](https://github.com/ardatan)
+
+When a query selected the same field twice, only the last selection was checked for fields that the
+subgraph provides. With `Review.author: User @provides(fields: "nick")`, `nick` was `null` here:
+
+```graphql
+{
+toys {
+  reviews {
+    author {
+      nick
+    }
+    author {
+      score
+    }
+  }
+}
+}
+```
+
+All selections of the field are now checked, and each keeps its own `@skip` and `@include`.
+
+A field that an `override` routes to another subgraph is no longer requested when it is a provided
+field, or when it is selected on a union.
+
+`@defer` and `@stream` on a provided field are no longer sent to a subgraph that did not opt in with
+`defer: true`. Such a subgraph rejected the whole request.
+
+The provided fields that are added to a request also no longer contain fragments that can never
+match, such as `... on Toy` inside `... on Book`, or fragments on a type that the subgraph does not
+have. A subgraph that validates requests rejected the whole request because of them.
+
+#### Fix `@defer` when nothing else is selected beside the deferred fields
+
+[#10343](https://github.com/ardatan/graphql-mesh/pull/10343) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · Thanks [@ardatan](https://github.com/ardatan)
+
+`{ part { ... @defer { name } } }` failed with "The request must contain at least one operation", and a nested object whose fields were all deferred became `null`. Both now return the object in the first payload and the deferred fields after it.
+
+Deferred fields were also `null`, without an error, when the query did not select the key of the object, or when Stitching has no way to load the type again. Stitching now adds the key to the first subgraph request. If the type cannot be loaded again, the subgraph returns the fields together with their parent, and Stitching still delivers them as deferred data. The same applies to subscriptions, where fields are not loaded again.
+
+With `defer: true` on a subschema, mutations with `@defer` now return their data instead of `null`.
+
+#### Report subgraph errors from merged entity fetches
+
+[#10345](https://github.com/ardatan/graphql-mesh/pull/10345) · [`9c8a0f0`](https://github.com/ardatan/graphql-mesh/commit/9c8a0f0392a16a0b58d5235eacdd8b8e455e7c3e) · Thanks [@ardatan](https://github.com/ardatan)
+
+When Stitching ran a schema through a normal `execute`, errors from an entity request that serves two
+or more types were dropped. In `{ user { score } product { rank } }`, a failing `score` resolver gave
+`score: null` and no error, or only a generic non-null error.
+
+The original error, with its message and extensions, is now reported at the path of the field in the
+client's query. Queries that silently returned `null` can now also return `errors`. The data and the
+requests to the subgraphs do not change.
+
+`getBackboneExecutorBySchema` also no longer returns internal paths such as `_entities.0.score` or
+`_e0` for these errors. An error that cannot be matched to one field or entity has no path. This also
+covers a custom `valuesFromResults` that reorders the results, which could put an error on the wrong
+entity. A `null` row gets an entity only when exactly one is left over. A dropped row stays without a
+path, even when one field remains.
+
+**Changed error code:** `getBackboneExecutorBySchema` no longer sets `extensions.code` to
+`DOWNSTREAM_SERVICE_ERROR`, or `extensions.serviceName`, when a request for entities of two or more
+types fails as a whole. It only did so when the executor of the subgraph threw an error that is not a
+`GraphQLError`, for example a network error, and only for some queries, such as those with `@include`
+or `@skip`. Such a failure is now reported once per affected field, with the original `message` and
+the `path` of the field. Use those to detect it. If you need a code, throw a `GraphQLError` with
+`extensions.code` from the executor. That code is kept.
+
+#### Fetch every field of an entity that appears again below another entity. For
+
+[#10335](https://github.com/ardatan/graphql-mesh/pull/10335) · [`4c30047`](https://github.com/ardatan/graphql-mesh/commit/4c3004712cdf35c7279b7b9d87222cb7c64cbdf2) · Thanks [@ardatan](https://github.com/ardatan)
+
+`topProducts { reviews { author { name reviews { product { reviews { id } } } } } }`, the innermost
+`product.reviews` came back as `null` without an error. The planner cut the inner product down to its
+key, and planned no other fetch for the fields it had cut.
+
+The same `null` also appeared when the inner entity selected an interface field from another subgraph
+next to a nested entity, for example `item { title reviews { author { name } } }`. The planner first
+planned only `title`, and then treated the whole `item` as planned.
+
+Three related cases are fixed too:
+
+- A fetch was lost when an entity selects the same field as another entity of its type below it, for
+example `author { score friend { score } }`. The planner counted fields the subgraph does not have
+as returned.
+- A field covered by `@provides` below a value type, such as
+`box: Box @provides(fields: "owner { nick }")`, is no longer fetched again from another subgraph.
+When `Box.owner` has its own `@provides`, both are used.
+- Fields came back as `null` when all fields of an entity were in inline fragments, for example
+`author { ... on User { name } ... on User { text } }`. The request did not ask for `__typename`,
+so the next fetch was skipped.
+
+Entities with several keys that are fetched from one field, as Federation does with `_entities`, no
+longer get the data of another entity when some of them have only one of the keys. All of them shared
+one batch, which told them apart by the first key alone. When each key has its own
+`cacheKeyFn`, that function is now used for its own keys, so keys such as a `Map` stay apart too.
+
+When one entity appears in several places of a query, each place now keeps its own fields below it.
+For `{ first { book { stock(n: 1) } } all { book { stock } } }`, where `first` and `all` return the
+same shop, both places returned the same `stock`. They shared one `book` object, so the value fetched
+for one place replaced the value of the other. Each place now gets its own copy when other fields are
+fetched below them.
+
+Fields inside a named fragment on a nested entity are left out when the subgraph does not return
+them. A chain of fragments that spreads the next fragment twice stays shared, so planning and the
+subgraph request stay linear. Conflicting fields inside such fragments are still aliased in a batch,
+and a composite key that is partly selected inside a fragment gets the rest of its fields. When a
+client alias takes the name of one of those key fields, such as `warehouse { code country: code }`,
+the whole key is fetched under a separate alias and the client alias keeps its value.
+
+When entry points share a batch and a `cacheKeyFn` returns a symbol, an object or a function, two
+different results stay different even if they print the same way. Copying a reused field named
+`__proto__` keeps it as an own property of that result.
+
+#### Fix wrong values when two fields with one response name are selected on the same entity in different
+
+[#10356](https://github.com/ardatan/graphql-mesh/pull/10356) · [`eeeb396`](https://github.com/ardatan/graphql-mesh/commit/eeeb39620f2418d9c4a8963f40a1afbb69493f35) · Thanks [@ardatan](https://github.com/ardatan)
+
+places
+
+For `{ me { nick: bio } users { nick } }`, where `me` is also in `users`, `me.nick` returned the
+value of `User.nick` instead of `bio`, without an error. Stitching shares the values of an entity between
+its places by response name, so it did not send the request for `bio`. The same happened with two
+aliases, such as `x: title` and `x: isbn`, and with fields inside an object of the entity.
+
+Each of these fields now keeps its own value. Some of these queries send a request that was skipped
+by mistake before. Introspection fields keep the names the client used.
+
+#### Fix subscriptions, `@defer` and `@stream` when a client alias has the name of a field Stitching needs
+
+[#10343](https://github.com/ardatan/graphql-mesh/pull/10343) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · Thanks [@ardatan](https://github.com/ardatan)
+
+For `subscription { partTouched { num: label name } }`, where `num` is the key of `Part` and another
+subgraph has `name`, Stitching asked for `label` and the key under the same name. A subgraph that
+validates requests rejected the subscription. With other subgraphs the label was sent as the key, so
+`name` was wrong or missing. The same happened with an alias named like a `@requires` input, a part
+of a composite or nested key, or `__typename`, and in operations with `@defer` or `@stream`.
+
+Stitching now requests such a client field under an internal alias that starts with `__stitch_alias_`. The
+response and its error paths keep the name the client used. Other operations send the same subgraph
+requests as before.
+
+The same alias still returns the client field when the whole selection under the field is deferred, as in
+`{ part { ... @defer { num: name cost } } }`.
+
 ## 14.0.9
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/graphql",
-  "version": "0.108.5",
+  "version": "0.108.6",
   "type": "module",
   "repository": {
     "type": "git",
@@ -42,9 +42,9 @@
     "@graphql-mesh/store": "^0.108.3",
     "@graphql-mesh/string-interpolation": "^0.6.5",
     "@graphql-mesh/types": "^0.108.3",
-    "@graphql-mesh/utils": "^0.108.7",
-    "@graphql-tools/delegate": "^14.0.9",
-    "@graphql-tools/federation": "^6.0.19",
+    "@graphql-mesh/utils": "^0.108.8",
+    "@graphql-tools/delegate": "^14.0.10",
+    "@graphql-tools/federation": "^6.0.20",
     "@graphql-tools/merge": "^10.0.12",
     "@graphql-tools/url-loader": "^10.2.1",
     "@graphql-tools/utils": "^13.2.4",

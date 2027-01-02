@@ -1,5 +1,21 @@
 # @graphql-mesh/plugin-statsd
 
+## 0.108.3
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10398](https://github.com/ardatan/graphql-mesh/pull/10398) · [`43cdd81`](https://github.com/ardatan/graphql-mesh/commit/43cdd81b27642d5d78cd4dd98d1bc790de2a5035) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`hot-shots@^19.1.0` ↗︎](https://www.npmjs.com/package/hot-shots/v/19.1.0) (from `^19.0.0`, in `dependencies`)
+
+#### Updated dependencies
+
+[`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.108.2
 
 ### Patch Changes
