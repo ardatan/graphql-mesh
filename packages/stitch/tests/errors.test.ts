@@ -1192,7 +1192,6 @@ describe('merge failure routing', () => {
       typeDefs: /* GraphQL */ `
         type User {
           id: ID!
-          note: String
         }
         type Query {
           user: User
@@ -1223,21 +1222,13 @@ describe('merge failure routing', () => {
               selectionSet: '{ id }',
               fieldName: 'userById',
               args: ({ id }: { id: string }) => ({ id }),
+              resolve: () => {
+                throw new AggregateError([], 'down');
+              },
             },
           },
         },
       ],
-      mergeTypes: true,
-      resolvers: {
-        User: {
-          note: {
-            selectionSet: '{ id }',
-            resolve: () => {
-              throw new AggregateError([], 'down');
-            },
-          },
-        },
-      },
     });
     const result = await execute({
       schema,
