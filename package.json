@@ -212,7 +212,7 @@
     "express": "5.3.0",
     "fast-json-stringify": "6.1.1",
     "fast-uri": "3.1.9",
-    "fast-xml-parser": ">=5.12.1",
+    "fast-xml-parser": ">=5.12.2",
     "fastify": "5.12.10",
     "form-data": "4.0.6",
     "graphql": "17.1.0",
