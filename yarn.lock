@@ -9557,7 +9557,7 @@ __metadata:
     "@types/picomatch": "npm:^4.0.3"
     "@whatwg-node/promise-helpers": "npm:^2.0.2"
     graphql: "npm:17.1.0"
-    parse-duration: "npm:^2.3.0"
+    parse-duration: "npm:^2.3.1"
     picomatch: "npm:^4.0.7"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -37277,10 +37277,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"parse-duration@npm:^2.1.11, parse-duration@npm:^2.3.0":
+"parse-duration@npm:^2.1.11":
   version: 2.3.0
   resolution: "parse-duration@npm:2.3.0"
   checksum: 10c0/0faffe0fc7cd8b9708d63dc2054a5e01c3d874952c8d0e18177ea819d36e26abe745ae7b0ce0665d5fac31ad26bd775e3a07c4dcc672510942cef131989b3d9c
+  languageName: node
+  linkType: hard
+
+"parse-duration@npm:^2.3.1":
+  version: 2.3.1
+  resolution: "parse-duration@npm:2.3.1"
+  checksum: 10c0/a8c36724b9d842e7ee7c4625e1dfa9713a4f630407292ebdb6a0fb9f2b821cea09757c1da24c28c55e6fba78549f2e57eb284445b5fbb721e4222c495c385934
   languageName: node
   linkType: hard
 
