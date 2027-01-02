@@ -8715,7 +8715,7 @@ __metadata:
     "@graphql-mesh/types": "npm:^0.108.2"
     "@opentelemetry/api": "npm:^1.10.0"
     "@smithy/protocol-http": "npm:^5.6.2"
-    "@smithy/signature-v4": "npm:^5.7.6"
+    "@smithy/signature-v4": "npm:^5.8.0"
     "@types/ioredis-mock": "npm:8.2.9"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
@@ -18640,6 +18640,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@smithy/core@npm:^3.44.0":
+  version: 3.44.0
+  resolution: "@smithy/core@npm:3.44.0"
+  dependencies:
+    "@smithy/types": "npm:^4.22.0"
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/231941cf66bfa110e7f434d561e56e0cee1d8179fcfbbbfe16d8695797487d943cf6d835bf500889c479298680baadbac5b4fcedc96370a2a2d942b779f358ce
+  languageName: node
+  linkType: hard
+
 "@smithy/credential-provider-imds@npm:^4.5.2":
   version: 4.5.2
   resolution: "@smithy/credential-provider-imds@npm:4.5.2"
@@ -18726,6 +18736,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@smithy/signature-v4@npm:^5.8.0":
+  version: 5.8.0
+  resolution: "@smithy/signature-v4@npm:5.8.0"
+  dependencies:
+    "@smithy/core": "npm:^3.44.0"
+    "@smithy/types": "npm:^4.22.0"
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/1794f01f8cc5a33993e1ec66baaa26721279803072f784e968ba61da4d4cf73fcd5c9c135dcf21f3cf0ccd56121533deb4a6c56dca67362fab8a5ea1e7312f36
+  languageName: node
+  linkType: hard
+
 "@smithy/types@npm:^2.12.0, @smithy/types@npm:^2.3.1":
   version: 2.12.0
   resolution: "@smithy/types@npm:2.12.0"
@@ -18741,6 +18762,15 @@ __metadata:
   dependencies:
     tslib: "npm:^2.6.2"
   checksum: 10c0/1dc028f8dc8b7b61129b8e51d7558686d74191938ebea47964c7d50bcb493362af666fd1fdcd9deb285e4d1d603cc38f1e62f7134a93c65a86fc7876d4607c72
+  languageName: node
+  linkType: hard
+
+"@smithy/types@npm:^4.22.0":
+  version: 4.22.0
+  resolution: "@smithy/types@npm:4.22.0"
+  dependencies:
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/07268ff724153949587682efad91e58968d775909785869e74ad7cfdc6315bf5662101baf6791f000da4f7605f4d9c51c2f0adca739756e0e70b8b033801dd93
   languageName: node
   linkType: hard
 
