@@ -82,6 +82,72 @@ describe('deferred field whose name is another field alias', () => {
     expect(mergeIncrementalResults(values)).toEqual({ data: { book: { y: 'K', x: 'T' } } });
   });
 
+  it('reads an aliased leaf on a deep interface without repeating ancestor walks', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          nodes: [Node]
+        }
+        interface Node {
+          id: ID
+          child: Node
+        }
+        type A implements Node {
+          id: ID
+          child: Node
+        }
+        type B implements Node {
+          id: ID
+          child: Node
+        }
+      `,
+      resolvers: {
+        Node: { __resolveType: () => 'A' },
+      },
+    });
+    const depth = 16;
+    function nest(): any {
+      let node: any = annotateExternalObject(
+        { __typename: 'A', id: 'leaf' },
+        [],
+        schema,
+        Object.create(null),
+      );
+      for (let i = 0; i < depth; i++) {
+        node = annotateExternalObject(
+          { __typename: 'A', id: `n${i}`, child: node },
+          [],
+          schema,
+          Object.create(null),
+        );
+      }
+      return node;
+    }
+    const parts = ['nodes {'];
+    for (let i = 0; i < depth; i++) {
+      parts.push(`n${i}: child {`);
+    }
+    // An unaliased leaf returns before the parent walk. The alias forces the
+    // field-name fallback, which is the path that used to branch per ancestor type.
+    parts.push('leafId: id');
+    parts.push('}'.repeat(depth + 1));
+    const started = Date.now();
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(`{ ${parts.join(' ')} }`),
+      rootValue: { nodes: [nest(), nest(), nest(), nest()] },
+      fieldResolver: defaultMergedResolver,
+    });
+    const elapsed = Date.now() - started;
+    let leaf: any = (result as any).data.nodes[0];
+    for (let i = 0; i < depth; i++) {
+      leaf = leaf[`n${i}`];
+    }
+    expect(leaf).toEqual({ leafId: 'leaf' });
+    expect((result as any).data.nodes).toHaveLength(4);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
   it('does not use an inner runtime type for an outer field with the same name', async () => {
     const schema = makeExecutableSchema({
       typeDefs: /* GraphQL */ `

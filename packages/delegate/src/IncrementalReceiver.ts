@@ -1,4 +1,11 @@
-import { GraphQLError, responsePathAsArray, type GraphQLResolveInfo } from 'graphql';
+import {
+  GraphQLError,
+  Kind,
+  responsePathAsArray,
+  type FieldNode,
+  type GraphQLResolveInfo,
+  type SelectionNode,
+} from 'graphql';
 import { isDangerousObjectKey, relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import { createDeferredPromise, fakePromise } from '@whatwg-node/promise-helpers';
 import {
@@ -79,6 +86,7 @@ export class IncrementalReceiver {
 
   private rootObject: Record<string, any> | null = null;
   private finished = false;
+  private readonly streamedFields = new Set<string>();
 
   /** The operation was cancelled, so missing fields must not be fetched again. */
   aborted = false;
@@ -87,6 +95,11 @@ export class IncrementalReceiver {
     this.fieldName = delegationContext.fieldName;
     const info = delegationContext.info;
     this.initialPathLength = info?.path ? responsePathAsArray(info.path).length : 0;
+    collectStreamedFields(info?.fieldNodes, info?.fragments, this.streamedFields);
+  }
+
+  isStreamedField(responseKey: string): boolean {
+    return this.streamedFields.has(responseKey);
   }
 
   attachTo(value: any): void {
@@ -269,15 +282,16 @@ export class IncrementalReceiver {
    * Uses object identity so it works after batch-delegate splits nested lists.
    */
   requestField(parent: Record<string, any>, responseKey: string): Promise<any> {
+    const target = incrementalTarget(parent);
     if (
-      (Object.prototype.hasOwnProperty.call(parent, responseKey) &&
-        parent[responseKey] !== undefined) ||
+      (Object.prototype.hasOwnProperty.call(target, responseKey) &&
+        target[responseKey] !== undefined) ||
       this.finished
     ) {
-      return fakePromise(parent[responseKey]);
+      return fakePromise(target[responseKey]);
     }
     const deferred = createDeferredPromise<any>();
-    this.fieldWaiters.push({ parent, key: responseKey, deferred });
+    this.fieldWaiters.push({ parent: target, key: responseKey, deferred });
     return deferred.promise;
   }
 
@@ -510,6 +524,10 @@ export class IncrementalReceiver {
       if (typeof index !== 'number') {
         return;
       }
+      const listField = listPath[listPath.length - 1];
+      if (typeof listField === 'string') {
+        this.streamedFields.add(listField);
+      }
       let parent = listPath.length === 0 ? this.rootObject : getAtPath(this.rootObject, listPath);
       if (!Array.isArray(parent)) {
         // Root-list streams attach the receiver to the array itself; path after
@@ -534,6 +552,9 @@ export class IncrementalReceiver {
         const lastSegment = listPath[listPath.length - 1]!;
         if (typeof lastSegment === 'string' && isDangerousObjectKey(lastSegment)) {
           return;
+        }
+        if (typeof lastSegment === 'string') {
+          this.streamedFields.add(lastSegment);
         }
         this.writeOwn(cursor, lastSegment, parent);
         this.notifyField(cursor, String(lastSegment), parent);
@@ -822,6 +843,9 @@ export function followIncrementalValue(value: any): any {
   }
   return new Proxy(value, {
     get(target, key, proxy) {
+      if (key === PROXY_TARGET) {
+        return target;
+      }
       const current = Reflect.get(target, key, proxy);
       if (typeof key !== 'string' || !receiver.isOpen()) {
         return current;
@@ -831,12 +855,60 @@ export function followIncrementalValue(value: any): any {
           .requestField(target, key)
           .then(resolved => followIncrementalValue(resolved));
       }
-      if (Array.isArray(current)) {
+      // Only a field selected with `@stream` is still receiving items. An
+      // ordinary list or an array-valued scalar stays an array.
+      if (Array.isArray(current) && receiver.isStreamedField(key)) {
         return receiver.streamList(current);
       }
       return followIncrementalValue(current);
     },
   });
+}
+
+function collectStreamedFields(
+  fieldNodes: ReadonlyArray<FieldNode> | undefined,
+  fragments: GraphQLResolveInfo['fragments'] | undefined,
+  streamed: Set<string>,
+): void {
+  if (fieldNodes == null) {
+    return;
+  }
+  for (const fieldNode of fieldNodes) {
+    collectStreamedSelections(fieldNode.selectionSet?.selections, fragments, streamed);
+  }
+}
+
+function collectStreamedSelections(
+  selections: ReadonlyArray<SelectionNode> | undefined,
+  fragments: GraphQLResolveInfo['fragments'] | undefined,
+  streamed: Set<string>,
+): void {
+  if (selections == null) {
+    return;
+  }
+  for (const selection of selections) {
+    if (selection.kind === Kind.FIELD) {
+      if (selection.directives?.some(directive => directive.name.value === 'stream')) {
+        streamed.add(selection.alias?.value ?? selection.name.value);
+        streamed.add(selection.name.value);
+      }
+      collectStreamedSelections(selection.selectionSet?.selections, fragments, streamed);
+      continue;
+    }
+    if (selection.kind === Kind.INLINE_FRAGMENT) {
+      collectStreamedSelections(selection.selectionSet.selections, fragments, streamed);
+      continue;
+    }
+    const fragment = fragments?.[selection.name.value];
+    collectStreamedSelections(fragment?.selectionSet.selections, fragments, streamed);
+  }
+}
+
+const PROXY_TARGET = Symbol('graphql-tools.incrementalProxyTarget');
+
+function incrementalTarget(parent: Record<string, any>): Record<string, any> {
+  const target = (parent as Record<PropertyKey, any> | undefined)?.[PROXY_TARGET];
+  return target != null && typeof target === 'object' ? target : parent;
 }
 
 function attachReceiver(

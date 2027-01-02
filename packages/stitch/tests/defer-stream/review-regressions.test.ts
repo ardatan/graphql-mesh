@@ -1,3 +1,4 @@
+import { types } from 'util';
 import { GraphQLScalarType, parse, type GraphQLSchema } from 'graphql';
 import { batchDelegateToSchema, createBatchDelegateFn } from '@graphql-tools/batch-delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
@@ -693,6 +694,178 @@ describe('review regressions for forwarded defer and batch loads', () => {
       ['a', 'bad'],
       ['b', 'bad'],
     ]);
+  });
+
+  it('keeps a batched list and array scalar while a deferred patch stays open', async () => {
+    const gate = createHoldGate();
+    const Pair = new GraphQLScalarType({
+      name: 'Pair',
+      serialize: value => value,
+    });
+    const users = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar Pair
+        type Query {
+          users(ids: [ID!]!): [User]!
+        }
+        type User {
+          id: ID!
+          tags: [String]
+          pair: Pair
+          slow: String
+        }
+      `,
+      resolvers: {
+        Pair,
+        Query: {
+          users: (_root, { ids }) =>
+            ids.map((id: string) => ({ id, tags: ['a', 'b'], pair: ['x', 'y'] })),
+        },
+        User: {
+          slow: async () => {
+            await gate.hold;
+            return 'later';
+          },
+        },
+      },
+    });
+    const posts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        scalar Pair
+        type Query {
+          posts: [Post!]!
+        }
+        type Post {
+          id: ID!
+          authorId: ID!
+          author: User
+        }
+        type User {
+          id: ID!
+          tags: [String]
+          pair: Pair
+          slow: String
+        }
+      `,
+      resolvers: {
+        Pair,
+        Query: { posts: () => [{ id: 'p1', authorId: 'u1' }] },
+        Post: {
+          author: (post, _args, context, info) =>
+            batchDelegateToSchema({
+              schema: { schema: users, defer: true },
+              context,
+              info,
+              key: post.authorId,
+              fieldName: 'users',
+              argsFromKeys: ids => ({ ids }),
+            }),
+        },
+      },
+    });
+    const gatewaySchema = stitchSchemas({
+      subschemas: [{ schema: posts }, { schema: users, defer: true }],
+    });
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ posts { author { id tags pair ... @defer { slow } } } }'),
+    });
+    const iterator = (result as AsyncIterable<any>)[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.value.data).toEqual({
+      posts: [{ author: { id: 'u1', tags: ['a', 'b'], pair: ['x', 'y'] } }],
+    });
+    expect(first.value.hasNext).toBe(true);
+    gate.release();
+    const second = await iterator.next();
+    expect(second.value.incremental?.[0]?.data).toEqual({ slow: 'later' });
+  });
+
+  it('delivers a deferred batched field before a slower deferred field', async () => {
+    const users = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          users(ids: [ID!]!): [User]!
+        }
+        type User {
+          id: ID!
+          fast: String
+          slow: String
+        }
+      `,
+      resolvers: {
+        Query: { users: (_root, { ids }) => ids.map((id: string) => ({ id })) },
+        User: {
+          fast: async () => {
+            await new Promise(resolve => setTimeout(resolve, 15));
+            return 'fast';
+          },
+          slow: async () => {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            return 'slow';
+          },
+        },
+      },
+    });
+    let fastParentIsProxy: boolean | undefined;
+    const posts = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          posts: [Post!]!
+        }
+        type Post {
+          id: ID!
+          authorId: ID!
+          author: User
+        }
+        type User {
+          id: ID!
+          fast: String
+          slow: String
+        }
+      `,
+      resolvers: {
+        Query: { posts: () => [{ id: 'p1', authorId: 'u1' }] },
+        Post: {
+          author: (post, _args, context, info) =>
+            batchDelegateToSchema({
+              schema: { schema: users, defer: true },
+              context,
+              info,
+              key: post.authorId,
+              fieldName: 'users',
+              argsFromKeys: ids => ({ ids }),
+            }),
+        },
+      },
+    });
+    const gatewaySchema = stitchSchemas({
+      subschemas: [{ schema: posts }, { schema: users, defer: true }],
+    });
+    const userType = gatewaySchema.getType('User') as any;
+    const originalFast = userType.getFields().fast.resolve;
+    userType.getFields().fast.resolve = (parent: any, args: any, context: any, info: any) => {
+      fastParentIsProxy = types.isProxy(parent);
+      return originalFast(parent, args, context, info);
+    };
+    const started = Date.now();
+    const result = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ posts { author { id ... @defer { fast } ... @defer { slow } } } }'),
+    });
+    const arrivals: Array<{ at: number; field: string }> = [];
+    for await (const value of result as AsyncIterable<any>) {
+      const data = value.incremental?.[0]?.data ?? value.data?.posts?.[0]?.author;
+      if (data?.fast != null) {
+        arrivals.push({ at: Date.now() - started, field: 'fast' });
+      }
+      if (data?.slow != null) {
+        arrivals.push({ at: Date.now() - started, field: 'slow' });
+      }
+    }
+    expect(fastParentIsProxy).toBe(false);
+    expect(arrivals.map(arrival => arrival.field)).toEqual(['fast', 'slow']);
+    expect(arrivals[1]!.at - arrivals[0]!.at).toBeGreaterThan(40);
   });
 
   it('keeps a descendant segment on a deferred batched error path', async () => {

@@ -19,6 +19,13 @@ import { fieldArgumentsEqual } from './prepareGatewayDocument.js';
 
 type FieldMap = Map<string, Array<FieldNode>>;
 type Patch = { fields: FieldMap; patches?: Patch[] };
+type WalkResult = Array<{ fields: FieldMap; patches: Patch[] }> | null;
+
+// One execution shares fragment and field-node identities. Equivalent ancestor
+// walks reuse the same result instead of branching once per type sequence.
+const walkCaches = new WeakMap<object, Map<string, WalkResult>>();
+const nodeIds = new WeakMap<FieldNode, number>();
+let nextNodeId = 1;
 
 /**
  * True when a missing response key may be read from `parent[info.fieldName]`.
@@ -81,7 +88,18 @@ function collectParentFields(
     rootType,
     info.operation.selectionSet,
   );
-  return walkParentFields(info, parent, path, rootType, collected, 0, fragments, variableValues);
+  return walkParentFields(
+    info,
+    parent,
+    path,
+    rootType,
+    collected,
+    0,
+    fragments,
+    variableValues,
+    walkCache(fragments),
+    variableKey(variableValues),
+  );
 }
 
 function walkParentFields(
@@ -93,24 +111,42 @@ function walkParentFields(
   index: number,
   fragments: GraphQLResolveInfo['fragments'],
   variableValues: ReturnType<typeof getVariableValues>,
-): Array<{ fields: FieldMap; patches: Patch[] }> | null {
+  cache: Map<string, WalkResult>,
+  variables: string,
+): WalkResult {
   while (index < path.length && typeof path[index] === 'number') {
     index++;
   }
   if (index >= path.length) {
-    return [collected];
+    return [normalizeCollected(collected)];
+  }
+  const cacheKey = [
+    objectType.name,
+    index,
+    pathSuffix(path, index),
+    collectedKey(collected),
+    info.parentType.name,
+    typeof parent?.__typename === 'string' ? parent.__typename : '',
+    variables,
+  ].join('|');
+  const cached = cache.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
   }
   const segment = path[index]!;
   const nodes =
     collected.fields.get(String(segment)) ?? findPatchedField(collected.patches, String(segment));
   if (nodes == null || nodes.length === 0) {
+    cache.set(cacheKey, null);
     return null;
   }
   const nextTypes = nextObjectTypes(info, objectType, nodes[0]!.name.value, parent, path, index);
   if (nextTypes.length === 0) {
+    cache.set(cacheKey, null);
     return null;
   }
   const branches: Array<{ fields: FieldMap; patches: Patch[] }> = [];
+  const seen = new Set<string>();
   for (const nextType of nextTypes) {
     const nextCollected = collectSubFields(info.schema, fragments, variableValues, nextType, nodes);
     const walked = walkParentFields(
@@ -122,12 +158,26 @@ function walkParentFields(
       index + 1,
       fragments,
       variableValues,
+      cache,
+      variables,
     );
-    if (walked != null) {
-      branches.push(...walked);
+    if (walked == null) {
+      continue;
+    }
+    for (const branch of walked) {
+      // Identical selections stay one branch. A different implementation
+      // selection, such as an inactive fragment's alias, stays separate.
+      const branchKey = collectedKey(branch);
+      if (seen.has(branchKey)) {
+        continue;
+      }
+      seen.add(branchKey);
+      branches.push(branch);
     }
   }
-  return branches.length === 0 ? null : branches;
+  const result = branches.length === 0 ? null : branches;
+  cache.set(cacheKey, result);
+  return result;
 }
 
 function pickBranch(
@@ -194,6 +244,53 @@ function nextObjectTypes(
     return [...named.getTypes()];
   }
   return [];
+}
+
+function walkCache(fragments: object): Map<string, WalkResult> {
+  let cache = walkCaches.get(fragments);
+  if (cache == null) {
+    cache = new Map();
+    walkCaches.set(fragments, cache);
+  }
+  return cache;
+}
+
+function variableKey(variableValues: ReturnType<typeof getVariableValues>): string {
+  return JSON.stringify(variableValues);
+}
+
+function pathSuffix(path: Array<string | number>, index: number): string {
+  const segments: string[] = [];
+  for (let cursor = index; cursor < path.length; cursor++) {
+    if (typeof path[cursor] !== 'number') {
+      segments.push(String(path[cursor]));
+    }
+  }
+  return segments.join('.');
+}
+
+function nodeId(node: FieldNode): number {
+  let id = nodeIds.get(node);
+  if (id == null) {
+    id = nextNodeId++;
+    nodeIds.set(node, id);
+  }
+  return id;
+}
+
+function collectedKey(collected: { fields: FieldMap; patches?: Patch[] }): string {
+  const fields = [...collected.fields.entries()]
+    .map(([key, nodes]) => `${key}=${nodes.map(nodeId).join(',')}`)
+    .join('&');
+  const patches = (collected.patches ?? []).map(patch => collectedKey(patch)).join(';');
+  return `${fields}#${patches}`;
+}
+
+function normalizeCollected(collected: { fields: FieldMap; patches?: Patch[] }): {
+  fields: FieldMap;
+  patches: Patch[];
+} {
+  return { fields: collected.fields, patches: collected.patches ?? [] };
 }
 
 function isImmediateParent(path: Array<string | number>, index: number): boolean {
