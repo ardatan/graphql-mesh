@@ -5,6 +5,7 @@ import {
   GraphQLError,
   GraphQLScalarType,
   parse,
+  print,
   type GraphQLSchema,
 } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
@@ -1149,6 +1150,29 @@ describe('errors of entity fetches keep their message, extensions and client pat
       expect(result.errors).toEqual(failed('User.score.1', 'user.score'));
     });
 
+    it.each([
+      '{ user { hidden: score @include(if: false) score } product { rank } }',
+      '{ user { score hidden: score @include(if: false) } product { rank } }',
+    ])('execute keeps a pathless error on the field that ran (%s)', async source => {
+      failing = ['User.score.1'];
+      failure = 'pathless';
+      const result = await run(schema, source, false);
+      expect(result.data).toEqual({ user: { score: null }, product: { rank: 20 } });
+      expect(result.errors).toEqual(failed('User.score.1', 'user.score'));
+    });
+
+    it.each(['{ user { id: score } }', '{ user { __typename: score } }'])(
+      'execute keeps a pathless error on the client alias (%s)',
+      async source => {
+        failing = ['User.score.1'];
+        failure = 'pathless';
+        const result = await run(schema, source, false);
+        const alias = source.includes('__typename') ? '__typename' : 'id';
+        expect(result.data).toEqual({ user: { [alias]: null } });
+        expect(result.errors).toEqual(failed('User.score.1', `user.${alias}`));
+      },
+    );
+
     it('execute reports the error of a response without data', async () => {
       failure = 'nullData';
       const result = await run(schema, '{ user { score } product { rank } }', false);
@@ -1159,5 +1183,165 @@ describe('errors of entity fetches keep their message, extensions and client pat
         expect(['user.score', 'product.rank']).toContain(error.path);
       }
     });
+  });
+});
+
+describe('merge failure routing', () => {
+  it('reports an empty AggregateError instead of dropping it', async () => {
+    const catalog = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          note: String
+        }
+        type Query {
+          user: User
+        }
+      `,
+      resolvers: { Query: { user: () => ({ id: '1' }) } },
+    });
+    const notes = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          note: String
+        }
+        type Query {
+          userById(id: ID!): User
+        }
+      `,
+      resolvers: { Query: { userById: () => ({ id: '1', note: 'ok' }) } },
+    });
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: catalog, executor: createDefaultExecutor(catalog) },
+        {
+          schema: notes,
+          executor: createDefaultExecutor(notes),
+          merge: {
+            User: {
+              selectionSet: '{ id }',
+              fieldName: 'userById',
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+      ],
+      mergeTypes: true,
+      resolvers: {
+        User: {
+          note: {
+            selectionSet: '{ id }',
+            resolve: () => {
+              throw new AggregateError([], 'down');
+            },
+          },
+        },
+      },
+    });
+    const result = await execute({
+      schema,
+      document: parse('{ user { note } }'),
+    });
+    expect(result.data).toEqual({ user: { note: null } });
+    expect(result.errors?.map(error => error.message)).toEqual(['down']);
+  });
+
+  it('keeps a shared pathless error on each concurrent execution', async () => {
+    const shared = new GraphQLError('note failed');
+    let releaseProduct: (() => void) | undefined;
+    const productGate = new Promise<void>(resolve => {
+      releaseProduct = resolve;
+    });
+    const catalog = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+        }
+        type Product {
+          id: ID!
+        }
+        type Query {
+          user: User
+          product: Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          user: () => ({ id: '1' }),
+          product: () => ({ id: '1' }),
+        },
+      },
+    });
+    const details = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type User {
+          id: ID!
+          note: String
+        }
+        type Product {
+          id: ID!
+          rank: Int
+        }
+        type Query {
+          userById(id: ID!): User
+          productById(id: ID!): Product
+        }
+      `,
+      resolvers: {
+        Query: {
+          userById: () => ({ id: '1', note: null }),
+          productById: () => ({ id: '1', rank: 20 }),
+        },
+      },
+    });
+    const executor = createDefaultExecutor(details);
+    const schema = stitchSchemas({
+      subschemas: [
+        { schema: catalog, executor: createDefaultExecutor(catalog) },
+        {
+          schema: details,
+          executor: async request => {
+            const result = (await executor(request)) as ExecutionResult;
+            const source = print(request.document);
+            if (source.includes('userById')) {
+              return { data: { userById: { id: '1', note: null } }, errors: [shared] };
+            }
+            if (source.includes('productById')) {
+              await productGate;
+            }
+            return result;
+          },
+          merge: {
+            User: {
+              selectionSet: '{ id }',
+              fieldName: 'userById',
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+            Product: {
+              selectionSet: '{ id }',
+              fieldName: 'productById',
+              args: ({ id }: { id: string }) => ({ id }),
+            },
+          },
+        },
+      ],
+    });
+    const first = execute({
+      schema,
+      document: parse('{ user { note } product { rank } }'),
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const second = await execute({
+      schema,
+      document: parse('{ other: user { note } }'),
+    });
+    releaseProduct!();
+    const firstResult = await first;
+    expect(second.errors?.map(error => error.path)).toEqual([['other', 'note']]);
+    expect(firstResult.data).toEqual({ user: { note: null }, product: { rank: 20 } });
+    expect(
+      firstResult.errors?.map(error => ({ message: error.message, path: error.path })),
+    ).toEqual([{ message: 'note failed', path: ['user', 'note'] }]);
   });
 });

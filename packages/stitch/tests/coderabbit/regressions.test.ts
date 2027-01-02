@@ -3901,6 +3901,42 @@ describe('CodeRabbit stitch regressions', () => {
         return errors.map(error => error.path);
       }
 
+      it('leaves a discarded row unowned when one requested field remains', () => {
+        const other = { id: 'other' };
+        const requested = { id: 'requested' };
+        const { rawToKeyIndices } = applyValuesFromResultsOnce(
+          () => [requested],
+          [other, requested],
+          [requested],
+          true,
+        );
+        const parent = { __typename: 'User' };
+        const errors: GraphQLError[] = [];
+        pushEntityErrors(
+          {
+            errors,
+            wireFinalResult: true,
+            schema: buildSchema('type Query { note: String }'),
+          } as any,
+          [new GraphQLError('failed', { path: ['_entities', 0, 'note'] })],
+          '_entities',
+          [
+            {
+              parents: [parent],
+              parentKeyIndex: [0],
+              keyOffset: 0,
+              entityTypeName: 'User',
+              flattenPaths: [],
+              selectionSet: parseSelectionSet('{ note }'),
+              leafKeySelection: [{ key: 'note' }],
+              gatewayPaths: new Map([[parent, [['users', 0]]]]),
+            },
+          ],
+          rawToKeyIndices,
+        );
+        expect(errors.map(error => error.path)).toEqual([undefined]);
+      });
+
       it('leaves a null row unowned when the remaining key holds a new object', () => {
         const row = { id: 'b' };
         expect(remappedPaths([null, row], () => [row, { ...row }], [0])).toEqual([undefined]);

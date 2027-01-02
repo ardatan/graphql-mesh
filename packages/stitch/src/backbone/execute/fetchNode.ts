@@ -1286,10 +1286,9 @@ export function executeFetchNode(
         const entity = resolverResult as Record<string, any>;
         pushUnlocatedEntityErrors(ctx, entity, () =>
           siblings.flatMap(({ gatewayPath, parent: p }) =>
-            leafKeysFromSelection(node.leafKeySelection, ctx.schema, p?.__typename).map(leaf => [
-              ...gatewayPath,
-              leaf,
-            ]),
+            leafKeysFromSelection(node.leafKeySelection, ctx.schema, p?.__typename, ctx).map(
+              leaf => [...gatewayPath, leaf],
+            ),
           ),
         );
         const mergedParents: Array<Record<string, any>> = [];

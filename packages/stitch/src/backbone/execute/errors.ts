@@ -557,8 +557,8 @@ export function pushMergeResolverErrors(
   runtimeTypeName?: string,
   leafSelection?: readonly StitchLeafKeyNode[],
 ): void {
-  const errors: unknown[] = err instanceof AggregateError ? err.errors : [err];
-  const leaves = leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName);
+  const errors: unknown[] = err instanceof AggregateError && err.errors.length ? err.errors : [err];
+  const leaves = leafKeysFromSelection(leafSelection, ctx.schema, runtimeTypeName, ctx);
   for (const error of errors) {
     // `relocatedError` and `batchDelegateToSchema` keep the longer path of the
     // subgraph error on the original error.

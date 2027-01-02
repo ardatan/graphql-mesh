@@ -25,6 +25,8 @@ export type EntityErrorTarget = {
   fieldAliasRestore?: MergeFieldAliasRestore;
   /** Response paths of the parents. Filled on the first error when absent. */
   gatewayPaths?: GatewayPathMap;
+  /** Parent indices of each local key. Filled on the first error when absent. */
+  parentsByKey?: Array<number[] | undefined>;
 };
 
 export function groupGatewayPaths(parents: Iterable<ParentWithGatewayPath>): GatewayPathMap {
@@ -62,6 +64,21 @@ function gatewayPathsOf(
     target.gatewayPaths = groupGatewayPaths(located);
   }
   return target.gatewayPaths.get(parent) ?? [[]];
+}
+
+/** Parent positions that asked for this local key. Built once per target. */
+function parentIndicesOf(target: EntityErrorTarget, localKeyIndex: number): readonly number[] {
+  if (target.parentsByKey == null) {
+    const byKey: Array<number[] | undefined> = [];
+    for (let i = 0; i < target.parents.length; i++) {
+      const keyIndex = target.parentKeyIndex[i]!;
+      if (keyIndex >= 0) {
+        (byKey[keyIndex] ??= []).push(i);
+      }
+    }
+    target.parentsByKey = byKey;
+  }
+  return target.parentsByKey[localKeyIndex] ?? [];
 }
 
 function runtimeTypeNameOf(parent: Record<string, any>): string | undefined {
@@ -126,6 +143,7 @@ function candidateFields(
         target.leafKeySelection,
         ctx.schema,
         runtimeTypeNameOf(parent),
+        ctx,
       )) {
         if (field != null && leaf !== field) {
           continue;
@@ -153,9 +171,11 @@ function pushUnownedError(
   error: GraphQLError,
   targets: readonly EntityErrorTarget[],
   suffix: ReadonlyArray<string | number>,
+  /** False when the raw row has no known consumer, even if one field remains. */
+  assignSoleCandidate = true,
 ): void {
   const candidates = candidateFields(ctx, targets, suffix);
-  if (suffix.length && candidates.length === 1) {
+  if (assignSoleCandidate && suffix.length && candidates.length === 1) {
     for (const path of candidates[0]!) {
       ctx.errors.push(relocatedError(error, path));
     }
@@ -250,10 +270,7 @@ export function pushEntityErrors(
         if (localKeyIndex < 0) {
           continue;
         }
-        for (let i = 0; i < target.parents.length; i++) {
-          if (target.parentKeyIndex[i] !== localKeyIndex) {
-            continue;
-          }
+        for (const i of parentIndicesOf(target, localKeyIndex)) {
           owned = true;
           if (!suffix.length) {
             pushEntityFailure(ctx, error, target, i);
@@ -268,7 +285,10 @@ export function pushEntityErrors(
       }
     }
     if (!owned) {
-      pushUnownedError(ctx, error, targets, suffix);
+      // A mapped row with no consumer is not the remaining entity.
+      const assignSoleCandidate =
+        rawToKeyIndices == null || (rawToKeyIndices.get(rawIndex)?.length ?? 0) > 0;
+      pushUnownedError(ctx, error, targets, suffix, assignSoleCandidate);
     }
   }
 }

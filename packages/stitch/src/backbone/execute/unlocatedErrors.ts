@@ -1,12 +1,30 @@
 import type { GraphQLError } from 'graphql';
-import { UNPATHED_ERRORS_SYMBOL } from '@graphql-tools/delegate';
+import { toClientPath, UNPATHED_ERRORS_SYMBOL } from '@graphql-tools/delegate';
 import { relocatedError, type ExecutionResult } from '@graphql-tools/utils';
 import type { BackboneExecutionContext } from '../types.js';
 
 type Path = ReadonlyArray<string | number>;
 
-/** Requested fields that an error without a usable path can belong to. */
-const errorSites = new WeakMap<GraphQLError, readonly Path[]>();
+/** Sites of one execution. Concurrent executions must not share this map. */
+const sitesByExecution = new WeakMap<
+  BackboneExecutionContext,
+  WeakMap<GraphQLError, readonly Path[]>
+>();
+/** The same map, keyed by the result that the root proxies finalize. */
+const sitesByResult = new WeakMap<object, WeakMap<GraphQLError, readonly Path[]>>();
+
+function sitesOf(ctx: BackboneExecutionContext): WeakMap<GraphQLError, readonly Path[]> {
+  let sites = sitesByExecution.get(ctx);
+  if (sites == null) {
+    sites = new WeakMap();
+    sitesByExecution.set(ctx, sites);
+  }
+  return sites;
+}
+
+function clientSites(ctx: BackboneExecutionContext, sites: () => readonly Path[]): Path[] {
+  return sites().map(path => toClientPath(path, ctx.clientResponseKeys));
+}
 
 /**
  * graphql-js reports an error only by failing a field, so the root proxies need
@@ -18,8 +36,20 @@ export function rememberErrorSites(
   sites: () => readonly Path[],
 ): void {
   if (!ctx.wireFinalResult) {
-    errorSites.set(error, sites());
+    sitesOf(ctx).set(error, clientSites(ctx, sites));
   }
+}
+
+/** Keep this execution's sites with the result the root proxies receive. */
+export function publishErrorSites(
+  ctx: BackboneExecutionContext,
+  result: ExecutionResult | null,
+): ExecutionResult | null {
+  const sites = sitesByExecution.get(ctx);
+  if (result != null && sites != null) {
+    sitesByResult.set(result, sites);
+  }
+  return result;
 }
 
 /**
@@ -36,8 +66,10 @@ export function pushUnlocatedEntityErrors(
       continue;
     }
     if (ctx.errors.includes(error)) {
-      const known = errorSites.get(error) ?? [];
-      rememberErrorSites(ctx, error, () => [...known, ...sites()]);
+      if (!ctx.wireFinalResult) {
+        const known = sitesOf(ctx).get(error) ?? [];
+        sitesOf(ctx).set(error, [...known, ...clientSites(ctx, sites)]);
+      }
     } else {
       rememberErrorSites(ctx, error, sites);
       ctx.errors.push(error);
@@ -83,7 +115,8 @@ function freeNullPathBelow(
  * behind, one field per error, so that the error is reported once.
  */
 export function locateUnlocatedErrors(result: ExecutionResult | null): ExecutionResult | null {
-  if (!result?.errors?.some(error => errorSites.has(error))) {
+  const errorSites = result == null ? undefined : sitesByResult.get(result);
+  if (errorSites == null || !result?.errors?.some(error => errorSites.has(error))) {
     return result;
   }
   const { data } = result;
