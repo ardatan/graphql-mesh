@@ -1,0 +1,11 @@
+# wrong data from execute, data set overlapping, book.related.isbn: expected 73272, got null
+# wrong data from backbone, data set overlapping, book.related.isbn: expected 73272, got "isbn-Book-2"
+# cause: data: alias named like a @requires input
+{
+  book {
+    isbn
+    related {
+      isbn: stock
+    }
+  }
+}

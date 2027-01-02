@@ -1,0 +1,10 @@
+# wrong data from backbone, data set full, users: expected [{},{}], got null
+# wrong data from execute, data set failing, users.0.maker.open: expected true, got null
+# cause: data: condition
+query ($a: Boolean!, $b: Boolean!) {
+  users @skip(if: $b) {
+    maker @skip(if: $a) {
+      open
+    }
+  }
+}

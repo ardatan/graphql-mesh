@@ -1,0 +1,53 @@
+# wrong data from execute, data set full, users.1.fav.reviews.1.item.stock: expected 79864, got null
+# wrong data from backbone, data set full, users.1.fav.reviews.1.item.stock: expected 79864, got null
+# cause: data: interface field
+# smaller: {me{fav{title}}}
+query ($a: Boolean!) {
+  users {
+    fav {
+      id
+      title
+      ... on Toy {
+        id
+        reviews {
+          item @include(if: $a) {
+            typename2: __typename
+            id
+            ... on Book {
+              isbn
+            }
+            ...F0
+            title
+          }
+          book {
+            stock
+            label
+            title(upper: true)
+          }
+        }
+        age @include(if: $a)
+        stock2: stock
+      }
+    }
+    ... {
+      __typename
+      id
+      maker {
+        brand
+        open
+        city
+      }
+      maker {
+        id
+        open @include(if: $a)
+        city
+      }
+    }
+  }
+}
+fragment F0 on Toy {
+  __typename
+  stock
+  title
+  age
+}

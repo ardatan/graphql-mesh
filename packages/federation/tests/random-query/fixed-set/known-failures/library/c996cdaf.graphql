@@ -1,0 +1,9 @@
+# wrong errors from execute, data set failing, errors: expected no such error, got Object.defineProperties called on non-object at book.__typename
+# cause: errors: unexpected Type.field called on non-object
+{
+  book {
+    __typename: maker {
+      id
+    }
+  }
+}

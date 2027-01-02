@@ -1,0 +1,125 @@
+{
+  "{items{reviews{author{score reviews{box{item{title}}}}}}}": [10, 10],
+  "{me{reviews{author{reviews{author{friend{score}score}}}}}}": [11, 11],
+  "{toy{reviews{item{reviews{author{nick}author{name}}}}}}": [10, 10],
+  "{any{...on Book{reviews{item{title ...on Book{pages}}}}...on Book{reviews{plain{nick reviews{item{...on Mag{title}}item{...on Book{pages}...on Item{title}}}}}}}}": [
+    14, 14
+  ],
+  "{me{nick y:id}}": [4, 4],
+  "{reviews{text __typename:box{id}}}": [null, 4],
+  "query($a:Boolean!){reviews{id author{id nick reviews{plain{score name id}any{...F0 ...F1}bare{title ...F2}}}fav{score nick}actor{...F3 ...on User{score reviews{id fav{__typename:score name id@skip(if:$a)}bare{...on Item{title ...on Mag{__typename title id}}title}plain{nick}}reviews{id bare{...F4 id}__typename:text x:actor{__typename id ...on Bot{id}...F5}}}}}toy{reviews{id any{...F0 ...F6 ...F0}}age}}fragment F0 on Book{id stock}fragment F1 on Toy{title id}fragment F2 on Mag{id title}fragment F3 on User{__typename:friend{id home{city}...on User{nick __typename:name}}home@include(if:$a){__typename city}}fragment F4 on Book{id title}fragment F5 on Bot{id}fragment F6 on Toy{__typename id title@skip(if:$a)}": [
+    null,
+    null
+  ],
+  "{reviews{id:__typename any{...on Toy{__typename title}}}}": [7, 7],
+  "query($b:Boolean!){reviews{plain{id name score nick}item{id ...F0}plain{score id name}}any{...on Toy{reviews@include(if:$b){text id}title}...on Any{...on Toy{age}}}}fragment F0 on Book{__typename stock@skip(if:$b)}": [
+    16, 16
+  ],
+  "query($b:Boolean!){me@skip(if:$b){home{city@include(if:$b)}home{__typename city}name}}": [2, 2],
+  "{id:me{friend{nick score id}}}": [7, 7],
+  "{toy{reviews{id plain{__typename id score}}stock}}": [14, 14],
+  "{__typename:reviews{__typename:item{__typename id reviews{id text}}}}": [null, 4],
+  "query($a:Boolean!){any@include(if:$a){...on Any{...F0 ...on Any{...F0}}}}fragment F0 on Toy{id age title}": [
+    2, 2
+  ],
+  "query($b:Boolean!){items{id ...on Mag{reviews@include(if:$b){id fav{y:reviews{id __typename:text}reviews{__typename id}}author{id friend{id score nick name}}}reviews{bare{id ...F0}}}}}fragment F0 on Toy{id stock}": [
+    7, 7
+  ],
+  "query($a:Boolean!){toy{age id@skip(if:$a)}}": [4, 4],
+  "query($b:Boolean!){reviews{id item{title@include(if:$b)}box{id owner@skip(if:$b){__typename id}owner{id friend{id nick}}any{...on Toy{stock}}}}}": [
+    null,
+    null
+  ],
+  "{toy{id reviews{fav{id name}}}}": [10, 10],
+  "query($a:Boolean!$b:Boolean!){me{__typename id}reviews{bare{...on Mag{__typename id reviews{text}...on Mag{id title}}}author{y:__typename score name id}id:item@include(if:$b){...on Item{reviews{item{id ...on Mag@include(if:$a){id title}reviews{__typename text}}author{__typename x:score reviews@skip(if:$a){id}name}}}id:reviews{__typename id box{id owner{score nick id}item{...on Toy{id age title}}owner{score nick name}}}}}}": [
+    17,
+    null
+  ],
+  "query($a:Boolean!$b:Boolean!){items{...on Book{__typename id title}...F0 ...F1}}fragment F0 on Book{reviews{id text}id title@include(if:$b)}fragment F1 on Mag{id reviews@include(if:$a){id text}title}": [
+    6, 6
+  ],
+  "query($b:Boolean!){toy{reviews{id bare{id ...on Item{y:__typename reviews{x:text id}...F0}reviews@skip(if:$b){id text}}}stock}}fragment F0 on Book{title id}": [
+    12,
+    null
+  ],
+  "query($a:Boolean!$b:Boolean!){toy@skip(if:$b){stock reviews@skip(if:$b){plain{name}box{id}}age@skip(if:$a)}}": [
+    7, 7
+  ],
+  "query($b:Boolean!){any{...on Book{id title pages2:pages reviews{id text}...@skip(if:$b){pages stock}}...F0}}fragment F0 on Toy{__typename age}": [
+    8, 8
+  ],
+  "query($a:Boolean!){reviews@include(if:$a){bare{__typename id ...F0 ...on Mag{id title reviews{id}reviews{id@skip(if:$a)text}}}item{title}}}fragment F0 on Book{reviews{text}}": [
+    null,
+    null
+  ],
+  "{any{...on Book{id reviews{text}reviews{id}}...on Book{id title reviews{text id}}}}": [7, 7],
+  "query($b:Boolean!){reviews@skip(if:$b){id bare{id reviews{x:box{id item@skip(if:$b){id ...on Toy@skip(if:$b){__typename:__typename id title stock x:age}}}any{...F0}id:id}}}}fragment F0 on Book{reviews{id text}title}": [
+    2, 2
+  ],
+  "query($a:Boolean!$b:Boolean!){any{...on Toy{__typename:reviews{actor{...on Actor{...on User{name}...on User{nick@skip(if:$a)score@include(if:$b)id}}}}reviews{id plain{home{city}id:score}}id}}}": [
+    null,
+    null
+  ],
+  "{me{reviews{id text}}}": [7, 7],
+  "query($a:Boolean!$b:Boolean!){items{...on Toy{reviews{id fav{y:reviews{bare{__typename id ...F0 ...on Mag{title id}...F1}author{name}plain{id score}}}}reviews{item{...F2 ...F3}author{y:friend@include(if:$a){__typename:friend{id nick score}}friend{id home{__typename city}}}...on Review@include(if:$b){__typename id actor{...F4 ...F5}author{id reviews{id text}}}}}}}fragment F0 on Mag{__typename id title}fragment F1 on Mag{title}fragment F2 on Book{title}fragment F3 on Mag{__typename reviews{__typename id text}title}fragment F4 on User{nick}fragment F5 on Bot{id}": [
+    null,
+    null
+  ],
+  "{any{...F0}}fragment F0 on Toy{id y:reviews{id text}}": [6, 6],
+  "{items{id ...on Toy{id reviews{actor{...on Bot{id:id}id ...on User{id name nick}}box{__typename id}box{id}}}}}": [
+    7, 7
+  ],
+  "{reviews{text}}": [4, 4],
+  "query($a:Boolean!$b:Boolean!){me{friend{home{city}name reviews{box{any{__typename ...F0 ...on Book{pages}...F0}item{title id@include(if:$b)...on Mag{title}}owner{name score nick}}any{...on Toy{reviews{id@skip(if:$a)}title2:title}}actor{__typename id ...on Bot{id}...on Bot{id}...{id ...on Bot{id}...F1 ...on Bot{id}}}}}reviews{bare{__typename id ...F2 ...F4}}}}fragment F0 on Toy{x:age stock2:stock}fragment F1 on Bot{id}fragment F2 on Book{reviews{text}title}fragment F3 on Mag{id}fragment F4 on Mag{id reviews{id bare{...F3}}}": [
+    18, 15
+  ],
+  "{x:reviews{author{nick}}}": [4, 4],
+  "{me{reviews{id text}reviews{id text}}items{id ...on Mag{id reviews{__typename id text}}}}": [
+    12, 12
+  ],
+  "{toy{title reviews{__typename:__typename id plain{__typename:home{__typename city}id:name ...on User{name nick score}}...F0}}}fragment F0 on Review{actor{...on Bot{id}}}": [
+    null,
+    12
+  ],
+  "query($b:Boolean!){items{id ...F0}}fragment F0 on Mag{__typename id@skip(if:$b)reviews{id text}...on Mag{id title}}": [
+    7, 7
+  ],
+  "query($b:Boolean!){items{id@skip(if:$b)}}": [4, 4],
+  "{me{reviews{id:box{id}plain{name id:friend{name home{city}reviews{id text}}score}fav{id score}}}}": [
+    null,
+    null
+  ],
+  "query($a:Boolean!){id:any{...on Toy{age reviews{id text}id ...{__typename:age@skip(if:$a)id}}}}": [
+    6, 6
+  ],
+  "{reviews{fav{nick score name}}}": [8, 8],
+  "{me{nick ...F0}}fragment F0 on User{id __typename:reviews{id text}home{city}}": [null, null],
+  "{any{...on Toy{id reviews{id text}age}...F0 ...on Book{y:__typename reviews{__typename id text}}}}fragment F0 on Toy{age title}": [
+    7, 7
+  ],
+  "{me{id home{city}...on User{friend{reviews{id text}}id score}}}": [10, 10],
+  "{toy{id age reviews2:reviews{y:id text}}}": [8, 8],
+  "query($b:Boolean!){toy{title@include(if:$b)id reviews{id fav{nick}actor{id ...on User{nick id}}}}}": [
+    10, 10
+  ],
+  "{toy{id x:stock}}": [8, 8],
+  "{any{...on Any{__typename ...F0 ...F0 ...on Book{pages id}}}}fragment F0 on Toy{title age id}": [
+    4, 4
+  ],
+  "query($b:Boolean!){items{...F1 ...on Mag{id x:reviews{box{id}}}...on Mag{__typename reviews{actor{...on Actor{id ...on Bot{id}}id ...on Bot{__typename id}}}}}}fragment F0 on User{__typename nick score}fragment F1 on Mag{reviews{__typename actor{...on Bot{id}}actor{id ...on User{__typename:__typename id score@skip(if:$b)name}...on User{id name nick}...F0}item{id ...on Toy{stock title}}}}": [
+    7, 7
+  ],
+  "query($a:Boolean!$b:Boolean!){items{...on Book@skip(if:$a){reviews{any{__typename ...F0}actor{id2:id ...on User{id name nick}...on Actor{id ...on User{id nick score}...on User{nick name id}}}}}id ...on Mag{id:id title reviews@skip(if:$b){author{nick id}any{...F1 ...on Book{pages id}...F3}}}}items{reviews{id author{id nick score@include(if:$b)}plain{name id nick}}reviews{actor{__typename ...on User@skip(if:$a){id}...on Bot{id}}}...F4}}fragment F0 on Toy{__typename title age@include(if:$b)}fragment F1 on Book{id pages}fragment F2 on Book{pages@include(if:$b)}fragment F3 on Any{...on Book{pages title stock}...on Toy{id age}...F2}fragment F4 on Item{reviews{text}}": [
+    13, 13
+  ],
+  "query($a:Boolean!$b:Boolean!){items{...on Mag{__typename reviews{author{id}}id}...on Toy{x:__typename reviews{bare{__typename ...on Toy{age reviews{id text}id@skip(if:$a)}...on Mag@skip(if:$a){id reviews{id text@include(if:$b)}title ...{id title}}reviews{id fav{nick name score}__typename:box{id}...{id}}}fav{friend{y:friend{__typename name score id}}friend{nick@skip(if:$b)score home{city}}id}}}...F0}}fragment F0 on Toy{id reviews{__typename actor{__typename id@include(if:$a)}}}": [
+    11, 11
+  ],
+  "{reviews{id}items{title ...on Mag{reviews{author{home{city}nick ...F0}fav{id friend{id score name nick}home{id:city}x:name}}title}id2:id}}fragment F0 on User{id __typename:score name}": [
+    11, 11
+  ],
+  "{reviews{plain{__typename score}}}": [7, 7],
+  "query($b:Boolean!){any{...on Toy{__typename reviews{__typename text id@include(if:$b)}}...on Book{__typename pages@skip(if:$b)stock}}}": [
+    9, 9
+  ]
+}

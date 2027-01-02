@@ -1,0 +1,12 @@
+# wrong data from backbone, data set sparse, cities.0.mayor: expected {"name":"name-Person-878"}, got null
+# cause: data: condition
+query ($b: Boolean!) {
+  cities {
+    mayor {
+      name
+    }
+    ... @skip(if: $b) {
+      __typename
+    }
+  }
+}

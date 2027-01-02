@@ -1,0 +1,13 @@
+# wrong errors from execute, data set failing, errors: expected Product.inStock failed for 17 at products.0.maker.flagship.y, got no such error
+# wrong errors from backbone, data set failing, errors: expected no such error, got Product.inStock failed for 17 at products.0.maker.flagship.inStock
+# cause: errors: missing Type.field failed for N
+{
+  products {
+    maker {
+      flagship {
+        y: inStock
+      }
+    }
+    inStock
+  }
+}

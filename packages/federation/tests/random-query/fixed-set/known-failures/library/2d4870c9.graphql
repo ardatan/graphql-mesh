@@ -1,0 +1,11 @@
+# wrong data from execute, data set full, book.related.isbn: expected "isbn-Book-687", got null
+# wrong data from backbone, data set full, book.related.isbn: expected "isbn-Book-687", got null
+# cause: data: __typename with an alias
+{
+  book {
+    related {
+      typename2: __typename
+      isbn
+    }
+  }
+}

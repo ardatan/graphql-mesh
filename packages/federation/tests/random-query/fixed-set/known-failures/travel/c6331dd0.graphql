@@ -1,0 +1,19 @@
+# wrong data from backbone, data set full, x.0.mayor.trips.0.hotel: expected {"zip":"Hotel","id":"id-Hotel-10427","code":"code-Hotel-10427","deal":"deal-Hotel-427{\"stars\":51188}"}, got null
+# cause: data: plain fields
+# smaller: {me{trips{hotel{__typename}}}}
+{
+  x: cities {
+    id
+    mayor {
+      trips {
+        hotel {
+          zip: __typename
+          id
+          code
+          deal
+        }
+      }
+    }
+    name
+  }
+}

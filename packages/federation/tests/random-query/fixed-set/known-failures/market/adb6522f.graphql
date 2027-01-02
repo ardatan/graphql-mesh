@@ -1,0 +1,28 @@
+# wrong data from backbone, data set full, upc.0: expected {"maker":{"id":"id-Maker-10092","brand":"brand-Maker-92","flagship":{"upc":"upc-Product-10632","reviews2":[{"id":"id-..., got null
+# cause: data: several keys
+# smaller: {inStock{upc}}
+{
+  upc: inStock {
+    maker {
+      id
+      brand
+      flagship {
+        upc
+        reviews2: reviews {
+          id
+          body
+          author {
+            name
+          }
+          product {
+            upc
+            inStock
+            name
+          }
+        }
+        price
+      }
+    }
+    upc
+  }
+}

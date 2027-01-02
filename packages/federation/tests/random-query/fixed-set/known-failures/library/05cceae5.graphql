@@ -1,0 +1,64 @@
+# wrong errors from execute, data set failing, errors: expected Toy.stock failed for 36 at __typename.0.related.reviews.0.item.stock, got no such error
+# wrong errors from backbone, data set failing, errors: expected no such error, got Toy.stock failed for 36 at _entities.0.stock
+# cause: errors: missing Type.field failed for N
+# smaller: {things{...on Book{related{stock reviews(first:3){item{...on Toy{stock}}}}}}}
+query ($a: Boolean!, $b: Boolean!) {
+  __typename: things {
+    ... on Book {
+      __typename
+      related {
+        __typename
+        shelf
+        stock
+        reviews(first: 3) {
+          item {
+            __typename
+            ... on Toy {
+              __typename
+              id
+              stock
+            }
+            ...F0
+          }
+        }
+      }
+      title2: title(upper: false)
+      isbn: isbn
+    }
+    ... on Toy {
+      maker {
+        brand
+        id @skip(if: $a)
+      }
+    }
+    ...F2
+  }
+}
+fragment F0 on Book {
+  stock
+}
+fragment F1 on Toy {
+  stock @include(if: $a)
+}
+fragment F2 on Thing {
+  ... on Toy {
+    maker @skip(if: $b) {
+      city
+      id
+    }
+    maker {
+      brand
+    }
+  }
+  ... on Thing {
+    ...F1
+    ... on Toy {
+      maker {
+        id
+        city
+        open
+        brand
+      }
+    }
+  }
+}

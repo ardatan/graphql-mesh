@@ -1,0 +1,10 @@
+# wrong data from execute, data set full, me.trips.0.id: expected "name-Trip-530", got "id-Trip-10530"
+# wrong data from backbone, data set full, me.trips.0.id: expected "name-Trip-530", got "id-Trip-10530"
+# cause: data: alias named like a key
+{
+  me {
+    trips {
+      id: name
+    }
+  }
+}

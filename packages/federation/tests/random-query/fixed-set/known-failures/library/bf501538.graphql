@@ -1,0 +1,20 @@
+# wrong data from backbone, data set full, users.1.fav.reviews.0.author.nick: expected "nick-User-822", got null
+# cause: data: @provides
+{
+  users {
+    fav {
+      ... on Toy {
+        reviews {
+          author {
+            nick
+          }
+          thing {
+            ... on Book {
+              isbn
+            }
+          }
+        }
+      }
+    }
+  }
+}

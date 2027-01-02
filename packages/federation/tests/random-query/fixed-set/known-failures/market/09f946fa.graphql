@@ -1,0 +1,23 @@
+# wrong data from backbone, data set full, users.0.reviews.0.author.username: expected "username-User-333", got null
+# cause: data: plain fields
+{
+  users {
+    reviews {
+      ...F0
+    }
+  }
+}
+fragment F0 on Review {
+  author {
+    id
+    username
+    reviews {
+      id
+      body
+    }
+    reviews {
+      id
+      body
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# wrong request from execute, data set full, request: expected valid requests, got Missing @requires input: prices needs name for Trip.offer
+# wrong request from backbone, data set full, request: expected valid requests, got Missing @requires input: prices needs name for Trip.offer
+# cause: request: Missing @requires input
+{
+  trips {
+    leader {
+      trips {
+        offer
+      }
+    }
+    price
+  }
+}

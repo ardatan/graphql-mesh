@@ -1,0 +1,10 @@
+# wrong request from execute, data set full, request: expected valid requests, got Wrong key: stock cannot find Book by {"__typename":"Book"}
+# wrong request from backbone, data set full, request: expected valid requests, got Wrong key: stock cannot find Book by {"__typename":"Book"}
+# cause: request: Wrong key
+query ($a: Boolean!, $b: Boolean!) {
+  things @skip(if: $b) {
+    ... on Book @skip(if: $a) {
+      shelf
+    }
+  }
+}

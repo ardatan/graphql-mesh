@@ -47,6 +47,8 @@ const LEAK_EXCLUSIONS = [
   '!**/packages/delegate/tests/createRequest.test.ts',
   // ioredis-mock + fengari luaopen_io leaves a process-lifetime PIPEWRAP after EVAL.
   '!**/packages/plugins/rate-limit/tests/consume-redis.spec.ts',
+  // Compares results, which the unit projects already do, and loads the native Router planner.
+  '!**/packages/federation/tests/random-query/**',
 ];
 
 const E2E_TEST_PATTERN = '**/e2e/**/?(*.)+(spec|test).[jt]s?(x)';

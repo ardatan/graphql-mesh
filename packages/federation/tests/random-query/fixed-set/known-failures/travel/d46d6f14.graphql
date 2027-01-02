@@ -1,0 +1,9 @@
+# wrong errors from execute, data set failing, errors: expected no such error, got Expected Iterable, but did not find one for field "City.hotels". at cities.0.__typename
+# cause: errors: unexpected Expected Iterable, but did not find one for field "..."
+{
+  cities {
+    __typename: hotels(minStars: 1) {
+      deal
+    }
+  }
+}

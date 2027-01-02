@@ -1,0 +1,11 @@
+# wrong errors from execute, data set sparse, errors: expected no such error, got Abstract type "Item" must resolve to an Object type at runtime for field "Review.item". Either the "Item" type should provide a "resolveType" function or each possible type should provide an "isTypeOf" function. at reviews.0.__typename
+# cause: errors: unexpected Abstract type "..." must resolve to an Object type
+{
+  reviews {
+    __typename: item {
+      ... on Toy {
+        age
+      }
+    }
+  }
+}

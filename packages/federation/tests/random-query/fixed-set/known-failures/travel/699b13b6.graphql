@@ -1,0 +1,9 @@
+# wrong errors from execute, data set sparse, errors: expected no such error, got Cannot return null for non-nullable field City.id. at me.__typename.id
+# cause: errors: unexpected Cannot return null for non-nullable field Type.field
+{
+  me {
+    __typename: home {
+      id
+    }
+  }
+}

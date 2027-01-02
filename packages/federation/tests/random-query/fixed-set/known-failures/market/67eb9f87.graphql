@@ -1,0 +1,14 @@
+# wrong data from execute, data set full, products.0.maker: expected {"brand":"brand-Maker-11","__typename":"id-Maker-10011"}, got null
+# wrong data from backbone, data set full, products.0.maker: expected {"brand":"brand-Maker-11","__typename":"id-Maker-10011"}, got null
+# cause: data: no shared key
+# smaller: {inStock{name}}
+{
+  products {
+    maker {
+      brand
+      __typename: id
+    }
+    __typename: name
+    upc
+  }
+}

@@ -1,0 +1,32 @@
+# wrong data from execute, data set full, reviews: expected [{"bare":{"__typename":"Toy","id":"id-Toy-10988"},"item":{"title":"title-Mag-326"}},{"bare":{"__typename":"Mag","id":..., got null
+# wrong data from backbone, data set full, reviews: expected [{"bare":{"__typename":"Toy","id":"id-Toy-10988"},"item":{"title":"title-Mag-326"}},{"bare":{"__typename":"Mag","id":..., got null
+# cause: data: @provides + interface field
+# smaller: {reviews{item{title}}}
+query ($a: Boolean!) {
+  reviews @include(if: $a) {
+    bare {
+      __typename
+      id
+      ...F0
+      ... on Mag {
+        id
+        title
+        reviews {
+          id
+        }
+        reviews {
+          id @skip(if: $a)
+          text
+        }
+      }
+    }
+    item {
+      title
+    }
+  }
+}
+fragment F0 on Book {
+  reviews {
+    text
+  }
+}

@@ -1,0 +1,9 @@
+# wrong errors from execute, data set sparse, errors: expected no such error, got Object.defineProperties called on non-object at makers.2.__typename
+# cause: errors: unexpected Type.field called on non-object
+{
+  makers {
+    __typename: flagship {
+      id
+    }
+  }
+}

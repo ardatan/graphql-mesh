@@ -1,0 +1,31 @@
+# wrong data from execute, data set full, reviews: expected [{"id":"id-Review-10040","item":{},"box":{"id":"id-Box-10287","owner":{"__typename":"User","id":"id-User-10799","frie..., got null
+# wrong data from backbone, data set full, reviews: expected [{"id":"id-Review-10040","item":{},"box":{"id":"id-Box-10287","owner":{"__typename":"User","id":"id-User-10799","frie..., got null
+# cause: data: @provides + interface field
+# smaller: {reviews{item{title}}}
+query ($b: Boolean!) {
+  reviews {
+    id
+    item {
+      title @include(if: $b)
+    }
+    box {
+      id
+      owner @skip(if: $b) {
+        __typename
+        id
+      }
+      owner {
+        id
+        friend {
+          id
+          nick
+        }
+      }
+      any {
+        ... on Toy {
+          stock
+        }
+      }
+    }
+  }
+}

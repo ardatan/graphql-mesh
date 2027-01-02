@@ -1,0 +1,41 @@
+# wrong data from execute, data set failing, users.0.__typename: expected [], got null
+# wrong data from backbone, data set failing, users.0.__typename: expected [], got {"item":null,"book":null}
+# cause: data: alias __typename
+# smaller: {me{nick __typename:reviews{__typename}}}
+query ($a: Boolean!) {
+  users @skip(if: $a) {
+    nick
+    __typename: reviews {
+      item {
+        __typename
+        ...F0
+      }
+      item {
+        __typename
+        title
+        ... on Toy {
+          id
+          reviews {
+            text
+            id
+          }
+          stock
+        }
+      }
+      book {
+        y: related {
+          stock(warehouse: "one") @include(if: $a)
+          label
+          title
+        }
+      }
+    }
+  }
+}
+fragment F0 on Toy {
+  id
+  age
+  reviews {
+    id
+  }
+}

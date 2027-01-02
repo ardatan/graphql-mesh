@@ -1,0 +1,11 @@
+# wrong data from execute, data set overlapping, book.related.title: expected "title-Book-2", got null
+# wrong data from backbone, data set overlapping, book.related.title: expected "title-Book-2", got null
+# cause: data: plain fields
+{
+  book {
+    related {
+      title
+    }
+    title(upper: true)
+  }
+}

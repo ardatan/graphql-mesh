@@ -1,0 +1,11 @@
+# wrong request from execute, data set sparse, request: expected valid requests, got Invalid request: stock says Fields "__typename" conflict because "__typename" and "stock" are different fields. Use different aliases on the fields to fetch both if this was intentional.
+# cause: request: Invalid request
+{
+  reviews {
+    thing {
+      ... on Toy {
+        __typename: stock(warehouse: "two")
+      }
+    }
+  }
+}

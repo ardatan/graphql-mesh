@@ -1,0 +1,86 @@
+{
+  "{users{reviews{product{name}}}}": [7, 7],
+  "query($b:Boolean!){inStock{upc maker@include(if:$b){__typename:id id:flagship{__typename reviews{id product{__typename id inStock}body product{inStock upc}}}flagship{id upc}}}products{reviews{author{id username}upc:product{maker{id brand@skip(if:$b)flagship{upc inStock name x:id}flagship{price id inStock}}id reviews{product{upc id}}}}}}": [
+    27,
+    null
+  ],
+  "{products{maker{brand __typename:id}__typename:name upc}}": [null, null],
+  "{products{id maker{id brand}reviews{body}}}": [12, 12],
+  "{products{maker{id flagship{upc reviews{x:id body}reviews{body id}maker{id brand}}brand}}}": [
+    12, 12
+  ],
+  "query($b:Boolean!){id:makers@skip(if:$b){id flagship{maker{__typename brand id}}}}": [2, 2],
+  "query($b:Boolean!){users{id reviews@include(if:$b){id author{id reviews{body id}username}product{__typename upc id:maker{id brand}}author{username reviews{__typename id body}}...{x:author{username name}author{name id username}}}name}}": [
+    4, 4
+  ],
+  "query($b:Boolean!){makers{flagship@include(if:$b){price}}}": [5, 5],
+  "{reviews{id}}": [4, 4],
+  "{users{name}inStock{__typename:name reviews{body id:id}}}": [null, null],
+  "query($b:Boolean!){makers@include(if:$b){upc:id brand}}": [2, 2],
+  "{makers{id brand}}": [4, 4],
+  "query($a:Boolean!){makers{id}reviews{body@skip(if:$a)id product{upc maker{brand flagship{name2:name maker{__typename id brand@include(if:$a)}}}}}}": [
+    13, 13
+  ],
+  "query($a:Boolean!$b:Boolean!){users{reviews{product{upc inStock reviews{author{id@skip(if:$a)}}}}reviews{id author{name reviews{id body product{__typename:price name upc}}id@include(if:$b)}product{upc id maker{__typename id brand}}y:product{maker{__typename:flagship{upc name}flagship{upc inStock name}}inStock@include(if:$b)}}reviews{product{reviews{id author@include(if:$b){username}upc:author{id name username}...F0}}id}}}fragment F0 on Review{__typename id}": [
+    null,
+    null
+  ],
+  "{products{__typename upc price ...{__typename upc name price}}}": [4, 4],
+  "{products(first:3){id reviews{body}}}": [6, 6],
+  "{users{__typename upc:username}}": [4, 4],
+  "{inStock{upc price reviews{product{upc price(currency:\"one\")inStock y:name}id}}}": [
+    null,
+    null
+  ],
+  "{users{reviews{body id}}}": [6, 6],
+  "{reviews{id body}}": [4, 4],
+  "{users{username ...F0}}fragment F0 on User{username id name2:name}": [4, 4],
+  "{products(first:2){price}}": [4, 4],
+  "{users{id name}}": [4, 4],
+  "{users{__typename id}}": [4, 4],
+  "{makers{id flagship2:flagship{inStock price(currency:\"two\")}brand}}": [10, 10],
+  "{reviews{body id author{username}}}": [7, 7],
+  "query($a:Boolean!){inStock{upc id reviews{id author{id reviews{id author@include(if:$a){id:name}}}product{reviews{id author{id username name}product{upc name inStock}}maker{flagship{upc inStock __typename:name}...on Maker{y:brand id}}maker{flagship{id}flagship{price(currency:\"two\")}}}}}}": [
+    null,
+    null
+  ],
+  "query($b:Boolean!){users@skip(if:$b){name reviews{id author{id username}body}username}}": [5, 5],
+  "query($a:Boolean!){products(first:3){maker@include(if:$a){__typename brand}upc price}}": [5, 5],
+  "{products(first:3){reviews{body author{__typename id reviews{id:id ...{body id}}}product{upc inStock}}}}": [
+    7, 7
+  ],
+  "{upc:inStock{maker{id brand flagship{upc reviews2:reviews{id body author{name}product{upc inStock name}}price}}upc}}": [
+    17,
+    null
+  ],
+  "{users{id username}}": [4, 4],
+  "{products(first:1){inStock id price}}": [10, 10],
+  "query($a:Boolean!){reviews{body author{id name username}product{__typename inStock upc@include(if:$a)price(currency:\"one\")}}}": [
+    16, 16
+  ],
+  "{inStock{upc name}}": [null, null],
+  "query($a:Boolean!$b:Boolean!){makers{flagship@include(if:$b){reviews{body id}maker{id@skip(if:$a)}reviews{id}}flagship@include(if:$a){maker{id brand}reviews{upc:body id}}id}}": [
+    6, 6
+  ],
+  "{inStock{id}}": [4, 4],
+  "query($a:Boolean!){inStock{__typename:name inStock}users{reviews{id product{upc reviews{body product{name x:price(currency:\"one\")id}}reviews{product{inStock}}}author{reviews@include(if:$a){product{upc id inStock name}}name@skip(if:$a)reviews{body product{inStock}}}}reviews{body}name}}": [
+    null,
+    null
+  ],
+  "{upc:products{__typename inStock reviews{body}reviews{author{username reviews{body y:id}}}}}": [
+    19, 19
+  ],
+  "query($a:Boolean!){products(first:2){upc reviews{id product@include(if:$a){id upc name}product{upc}author{username name id}}}}": [
+    20, 20
+  ],
+  "{users{id}}": [4, 4],
+  "{products(first:2){upc}}": [4, 4],
+  "query($a:Boolean!){users{id reviews{id x:author{reviews{id body}reviews{author{id username}}}product{inStock maker2:maker{brand id flagship{name}}reviews{id author{username name id}__typename:author{id username@skip(if:$a)}body}}}}}": [
+    null,
+    null
+  ],
+  "query($a:Boolean!$b:Boolean!){products{reviews{product{upc reviews{__typename body}reviews{body}reviews{id body}}}id maker{flagship@include(if:$a){maker@skip(if:$a){brand id}y:reviews{body id}maker{id brand}}flagship{maker{id brand}upc maker{brand}}flagship{upc id@skip(if:$b)name maker{id brand}}}}}": [
+    20, 20
+  ],
+  "query($b:Boolean!){x:users{username reviews{id body@include(if:$b)}}}": [6, 6]
+}

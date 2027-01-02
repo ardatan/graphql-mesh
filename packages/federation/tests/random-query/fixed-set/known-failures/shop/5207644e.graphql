@@ -1,0 +1,99 @@
+# wrong data from execute, data set full, items.1.reviews.0.author.y.__typename: expected {"id":"id-User-10164","nick":"nick-User-164","score":77698}, got null
+# wrong data from backbone, data set full, items.1.reviews.0.author.y.__typename: expected {"id":"id-User-10164","nick":"nick-User-164","score":77698}, got null
+# cause: data: alias __typename
+# cause: data: alias __typename
+# smaller: {reviews{author{__typename:friend{id}}}}
+# smaller: {reviews{author{friend{__typename:friend{id}}}}}
+query ($a: Boolean!, $b: Boolean!) {
+  items {
+    ... on Toy {
+      reviews {
+        id
+        fav {
+          y: reviews {
+            bare {
+              __typename
+              id
+              ...F0
+              ... on Mag {
+                title
+                id
+              }
+              ...F1
+            }
+            author {
+              name
+            }
+            plain {
+              id
+              score
+            }
+          }
+        }
+      }
+      reviews {
+        item {
+          ...F2
+          ...F3
+        }
+        author {
+          y: friend @include(if: $a) {
+            __typename: friend {
+              id
+              nick
+              score
+            }
+          }
+          friend {
+            id
+            home {
+              __typename
+              city
+            }
+          }
+        }
+        ... on Review @include(if: $b) {
+          __typename
+          id
+          actor {
+            ...F4
+            ...F5
+          }
+          author {
+            id
+            reviews {
+              id
+              text
+            }
+          }
+        }
+      }
+    }
+  }
+}
+fragment F0 on Mag {
+  __typename
+  id
+  title
+}
+fragment F1 on Mag {
+  title
+}
+fragment F2 on Book {
+  title
+}
+fragment F3 on Mag {
+  __typename
+  reviews {
+    __typename
+    id
+    text
+  }
+  title
+}
+fragment F4 on User {
+  nick
+}
+fragment F5 on Bot {
+  id
+}

@@ -1,0 +1,31 @@
+# wrong errors from backbone, data set failing, errors: expected no such error, got Book.title failed for 46 at me.fav.a2_title
+# cause: errors: unexpected Type.field failed for N
+# smaller: {me{fav{title(upper:true)...on Book{id related{title}}}}}
+{
+  me {
+    __typename
+    id
+    maker {
+      __typename
+      brand
+    }
+    fav {
+      title(upper: true)
+      id
+      ... on Book {
+        id
+        isbn: stock
+        related {
+          __typename
+          id
+          isbn
+          shelf
+        }
+        related {
+          stock
+          title
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,79 @@
+# wrong errors from backbone, data set failing, errors: expected no such error, got User.score failed for 22 at reviews.2.author.x
+# cause: errors: unexpected Type.field failed for N
+# smaller: {reviews{author{score}item{reviews{author{x:score}}}}}
+query ($a: Boolean!, $b: Boolean!) {
+  me {
+    __typename
+    id
+  }
+  reviews {
+    bare {
+      ... on Mag {
+        __typename
+        id
+        reviews {
+          text
+        }
+        ... on Mag {
+          id
+          title
+        }
+      }
+    }
+    author {
+      y: __typename
+      score
+      name
+      id
+    }
+    id: item @include(if: $b) {
+      ... on Item {
+        reviews {
+          item {
+            id
+            ... on Mag @include(if: $a) {
+              id
+              title
+            }
+            reviews {
+              __typename
+              text
+            }
+          }
+          author {
+            __typename
+            x: score
+            reviews @skip(if: $a) {
+              id
+            }
+            name
+          }
+        }
+      }
+      id: reviews {
+        __typename
+        id
+        box {
+          id
+          owner {
+            score
+            nick
+            id
+          }
+          item {
+            ... on Toy {
+              id
+              age
+              title
+            }
+          }
+          owner {
+            score
+            nick
+            name
+          }
+        }
+      }
+    }
+  }
+}

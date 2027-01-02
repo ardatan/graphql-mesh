@@ -1,0 +1,15 @@
+# wrong request from execute, data set failing, request: expected valid requests, got Invalid request: accounts says Fields "__typename" conflict because "__typename" and "home" are different fields. Use different aliases on the fields to fetch both if this was intentional.
+# cause: request: Invalid request
+{
+  me {
+    name
+  }
+  reviews {
+    fav {
+      __typename: home {
+        city
+      }
+      id
+    }
+  }
+}

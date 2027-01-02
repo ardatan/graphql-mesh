@@ -1,0 +1,83 @@
+name: random-queries
+
+# Checks Mesh with new random queries every night. New failures go to one GitHub issue, so the
+# workflow itself fails only when it could not finish or could not write that issue.
+# See packages/federation/tests/random-query/README.md.
+
+on:
+  schedule:
+    - cron: '30 1 * * *'
+  # A manual run only writes its summary. It never touches the issue.
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed of the queries, random by default
+        required: false
+        type: string
+      count:
+        description: Queries per schema
+        default: '3000'
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: run
+    if: github.event_name != 'schedule' || github.repository == 'ardatan/graphql-mesh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up env
+        uses: the-guild-org/shared-config/setup@v1
+        with:
+          node-version-file: .node-version
+      - name: Check random queries
+        env:
+          SEED: ${{ inputs.seed || github.run_id }}
+          COUNT: ${{ inputs.count || '3000' }}
+        run: yarn random-query nightly --seed "$SEED" --count "$COUNT" --output random-queries.json
+      - name: Upload report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: random-queries
+          path: random-queries.json
+          retention-days: 14
+          if-no-files-found: error
+
+  # A job of its own, so that only the code that writes the issue gets a token that can do it.
+  report:
+    name: report
+    needs: [run]
+    if: github.event_name == 'schedule' && github.repository == 'ardatan/graphql-mesh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up env
+        uses: the-guild-org/shared-config/setup@v1
+        with:
+          node-version-file: .node-version
+      - name: Download report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: random-queries
+      - name: Update issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: yarn random-query report random-queries.json

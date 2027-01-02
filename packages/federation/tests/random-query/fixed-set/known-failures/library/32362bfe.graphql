@@ -1,0 +1,46 @@
+# wrong errors from execute, data set failing, errors: expected Review.text failed for 27 at things.0.related.reviews.2.text, got no such error
+# wrong errors from backbone, data set failing, errors: expected no such error, got Review.text failed for 27 at _entities.0.related.reviews.2.text
+# cause: errors: missing Type.field failed for N
+# smaller: {things{...on Toy{reviews{text}}...on Book{related{reviews{text}}}}}
+query ($a: Boolean!) {
+  things {
+    ... on Toy {
+      reviews(first: 3) {
+        __typename
+        author {
+          id
+          name
+        }
+        text
+      }
+      stock
+    }
+    ... on Book @skip(if: $a) {
+      __typename
+      related {
+        reviews {
+          text
+          id
+        }
+        title(upper: true)
+        maker {
+          id
+          city
+          brand
+          open
+        }
+      }
+      maker2: maker {
+        brand
+        ... {
+          open
+        }
+      }
+    }
+    ... on Book {
+      y: shelf
+      stock @include(if: $a)
+      id
+    }
+  }
+}

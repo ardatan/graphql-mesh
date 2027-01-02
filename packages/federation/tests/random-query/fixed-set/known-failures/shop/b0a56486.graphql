@@ -1,0 +1,15 @@
+# wrong errors from execute, data set sparse, errors: expected no such error, got Object.defineProperties called on non-object at __typename.0.__typename
+# cause: errors: unexpected Type.field called on non-object
+# smaller: {reviews{__typename:item{id}}}
+{
+  __typename: reviews {
+    __typename: item {
+      __typename
+      id
+      reviews {
+        id
+        text
+      }
+    }
+  }
+}

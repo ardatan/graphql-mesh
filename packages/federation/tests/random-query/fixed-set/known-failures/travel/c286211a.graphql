@@ -1,0 +1,10 @@
+# wrong data from execute, data set failing, cities.0.__typename: expected null, got "City"
+# cause: data: alias __typename
+# smaller: {cities{__typename:name}}
+query ($a: Boolean!) {
+  cities {
+    country
+    zip
+    __typename: name(lang: "one") @skip(if: $a)
+  }
+}

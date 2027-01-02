@@ -1,0 +1,10 @@
+# wrong data from execute, data set full, reviews.0.bare.title: expected "title-Toy-988", got null
+# wrong data from backbone, data set full, reviews.0.bare.title: expected "title-Toy-988", got null
+# cause: data: interface field
+{
+  reviews {
+    bare {
+      title
+    }
+  }
+}

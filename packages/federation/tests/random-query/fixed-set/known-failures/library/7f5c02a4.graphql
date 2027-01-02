@@ -1,0 +1,16 @@
+# wrong errors from backbone, data set full, errors: expected no such error, got The following field cannot be satisfied by the subschemas: { items { maker { open } } } because: - from the current subschema: - cannot find field "Maker.open". - cannot move to subschema "STOCK" using key fields { id } of "Maker"; the key field(s) cannot be resolved from the current subschema. at items.1.maker.open
+# cause: errors: unexpected The following field cannot be satisfied by the subschemas
+{
+  items {
+    ... on Toy {
+      maker {
+        brand
+      }
+    }
+    ... on Book {
+      maker {
+        open
+      }
+    }
+  }
+}

@@ -1,0 +1,34 @@
+# wrong data from execute, data set full, any.0: expected {}, got null
+# wrong data from backbone, data set overlapping, any.0.__typename: expected [null,{"actor":{}}], got missing
+# cause: data: alias named like a key
+# smaller: {reviews{plain{id:score}}}
+query ($a: Boolean!, $b: Boolean!) {
+  any {
+    ... on Toy {
+      __typename: reviews {
+        actor {
+          ... on Actor {
+            ... on User {
+              name
+            }
+            ... on User {
+              nick @skip(if: $a)
+              score @include(if: $b)
+              id
+            }
+          }
+        }
+      }
+      reviews {
+        id
+        plain {
+          home {
+            city
+          }
+          id: score
+        }
+      }
+      id
+    }
+  }
+}

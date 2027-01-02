@@ -1,0 +1,15 @@
+# wrong errors from execute, data set failing, errors: expected no such error, got The following field cannot be satisfied by the subschemas: { items { reviews } } because: - from subschema "CATALOG": - cannot find field "Toy.reviews". - cannot move to subschema "SOCIAL" using key fields { id } of "Toy"; the key field(s) cannot be resolved from subschema "CATALOG". at items.1.reviews
+# wrong errors from backbone, data set failing, errors: expected no such error, got The following field cannot be satisfied by the subschemas: { items { reviews } } because: - from subschema "CATALOG": - cannot find field "Toy.reviews". - cannot move to subschema "SOCIAL" using key fields { id } of "Toy"; the key field(s) cannot be resolved from subschema "CATALOG". at items.1.reviews
+# cause: errors: unexpected The following field cannot be satisfied by the subschemas
+query ($a: Boolean!) {
+  items {
+    ... on Toy @include(if: $a) {
+      reviews {
+        id
+      }
+    }
+    reviews {
+      id
+    }
+  }
+}

@@ -1,0 +1,48 @@
+# wrong errors from backbone, data set failing, errors: expected no such error, got Book.title failed for 46 at me.fav.title
+# cause: errors: unexpected Type.field failed for N
+# smaller: {me{fav{...on Book{related{title}shelf}}}}
+query ($a: Boolean!) {
+  me {
+    fav @skip(if: $a) {
+      id
+      ...F0
+      ... on Book {
+        related {
+          id
+          stock
+          title
+          isbn
+        }
+        ... @skip(if: $a) {
+          __typename
+          isbn2: isbn
+          shelf
+          stock(warehouse: "two")
+        }
+      }
+    }
+    reviews {
+      author {
+        id
+        name
+      }
+      id
+      isbn: box {
+        size
+      }
+      ... on Review {
+        text
+        id
+      }
+    }
+    id
+  }
+}
+fragment F0 on Toy {
+  id
+  maker {
+    id
+    city
+    brand
+  }
+}

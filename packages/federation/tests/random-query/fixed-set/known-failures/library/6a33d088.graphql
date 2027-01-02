@@ -1,0 +1,13 @@
+# wrong data from execute, data set full, book.related.related.stock: expected 23684, got null
+# wrong data from backbone, data set full, book.related.related.stock: expected 23684, got null
+# cause: data: @requires
+{
+  book {
+    related {
+      label
+      related {
+        stock
+      }
+    }
+  }
+}

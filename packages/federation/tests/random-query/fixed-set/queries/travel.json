@@ -1,0 +1,99 @@
+{
+  "query($a:Boolean!$b:Boolean!){zip:cities{name(lang:\"two\")mayor{__typename guide{name id}guide{__typename name id}trips{offer@skip(if:$a)}}hotels(minStars:3){city{x:zip}id@skip(if:$b)x:stars}}cities{mayor@include(if:$b){id name trips{__typename id}home{country name(lang:\"one\")id}}country mayor{trips{name@include(if:$a)id}id guide{typename2:__typename id name}}}}": [
+    14, 14
+  ],
+  "{trips{guests{guide{home{zip}trips{__typename id price}trips{id x:name season price}}guide{id}}}}": [
+    13, 13
+  ],
+  "{cities{id hotels{id code}zip}}": [4, 4],
+  "query($a:Boolean!){trips{name@include(if:$a)}}": [4, 4],
+  "{me{home{id zip}}}": [6, 6],
+  "{trip(id:\"two\"){price stops{zip id country}id}}": [11, 11],
+  "query($a:Boolean!){cities{name(lang:\"one\")zip mayor{id trips2:trips{season id}home{id name@skip(if:$a)zip country}home{country}}}}": [
+    12, 12
+  ],
+  "{cities{zip country}}": [4, 4],
+  "{trip(id:\"two\"){hotel{id code}}}": [7, 7],
+  "query($a:Boolean!){trips{id name offer stops{name(lang:\"one\")id ...{__typename name(lang:\"one\")mayor@skip(if:$a){trips{id}}}}}}": [
+    10, 10
+  ],
+  "{trips(filter:{season:SUMMER limit:2}){__typename leader{id home{id zip}guide{__typename name id}home{id name(lang:\"two\")}}price}}": [
+    10, 10
+  ],
+  "query($a:Boolean!){cities{__typename y:id@skip(if:$a)hotels{id stars x:deal ...on Hotel{code name stars}}}}": [
+    7, 7
+  ],
+  "{me{id home{name mayor{id name}}trips{leader{id name}id}trips{guests{id y:name}}}}": [12, 12],
+  "{x:cities{id mayor{trips{hotel{zip:__typename id code deal}}}name}}": [13, null],
+  "query($a:Boolean!){trip(id:\"two\"){id guests{trips{id price country:season hotel@skip(if:$a){id name}}home@include(if:$a){country hotels{__typename deal stars}name@skip(if:$a)...F0}}}}fragment F0 on City{country}": [
+    14, 14
+  ],
+  "{cities{code:__typename id hotels(minStars:1){__typename id code name}...{zip country id}}}": [
+    4, 4
+  ],
+  "query($a:Boolean!){me{name@skip(if:$a)}}": [4, 4],
+  "query($b:Boolean!){trips{leader{__typename id name}stops@skip(if:$b){zip id}}}": [9, 9],
+  "{code:me{guide{id home{name zip country}guide{id name}guide{id y:name}}}}": [7, 7],
+  "query($a:Boolean!){me{home{id zip mayor{guide{__typename id guide{name id}}home{hotels{deal@include(if:$a)}}trips{id leader{code:id name}price}}mayor{__typename id home{hotels{__typename id deal@include(if:$a)code stars}}}}}}": [
+    16, 14
+  ],
+  "{me{id name}cities{hotels{deal id}mayor{id name}mayor{name}}}": [14, 14],
+  "{cities{mayor{id name}zip}}": [7, 7],
+  "{trips{stops{name(lang:\"one\")country}}}": [6, 6],
+  "{me{id}}": [4, 4],
+  "{trip(id:\"two\"){id guests{guide{id name}}x:price}}": [12, 12],
+  "query($a:Boolean!){cities{country zip __typename:name(lang:\"one\")@skip(if:$a)}}": [null, 4],
+  "{me{home{id name(lang:\"one\")}home{id hotels{deal stars price}}trips{season stops{country zip id}...{offer}}}}": [
+    16, 16
+  ],
+  "query($a:Boolean!$b:Boolean!){cities{mayor{trips{offer guests{name id}id}}mayor{name home{id name zip country}trips@include(if:$b){id leader{id2:id name}...@skip(if:$a){id offer name}}}}}": [
+    16, 16
+  ],
+  "query($b:Boolean!){me{trips{id guests{home{country}}}}trip(id:\"two\"){season guests@skip(if:$b){id name}}}": [
+    10, 10
+  ],
+  "query($b:Boolean!){cities{id country mayor{id name@skip(if:$b)}name}cities{id hotels{__typename price}}}": [
+    10, 10
+  ],
+  "{trips{stops{id mayor{id}x:mayor{id name}hotels(minStars:3){code price(nights:1)id}}}}": [
+    10, 10
+  ],
+  "{y:cities{id hotels{__typename country:deal id name}zip}}": [7, 7],
+  "{trips(filter:{limit:1}){id hotel{id city{id country}}}}": [7, 7],
+  "query($b:Boolean!){trips{leader@skip(if:$b){id name}...{id offer price}}}": [9, 9],
+  "query($b:Boolean!){me{trips{stops{name hotels{price name}}price}...on Person{__typename trips@skip(if:$b){season guests@include(if:$b){id name}...on Trip{id season offer}}home{id zip stars:hotels{name id code}}}}}": [
+    null,
+    null
+  ],
+  "query($a:Boolean!$b:Boolean!){cities{hotels(minStars:1){city{code:mayor@include(if:$a){id guide{id name}}}city@include(if:$b){typename2:__typename id hotels{id deal}name@skip(if:$b)}}mayor{name id}...{id}}}": [
+    10, 10
+  ],
+  "{trip(id:\"two\"){id stops{id x:zip y:country}hotel{id y:deal}guests{name id}}}": [15, 15],
+  "query($b:Boolean!){trips{season:stops{hotels@skip(if:$b){id price country:code}zip x:mayor{id name}}leader{id name}}}": [
+    13, 13
+  ],
+  "{trip(id:\"one\"){id leader{id}stops{id hotels(minStars:3){code name price}}}}": [9, 9],
+  "query($b:Boolean!){trips{id price x:season@include(if:$b)}}": [7, 7],
+  "{trips{id}}": [4, 4],
+  "query($a:Boolean!$b:Boolean!){id:trips{id name:stops{__typename name(lang:\"one\")id@skip(if:$b)}leader{guide{trips{id guests{name id@include(if:$b)}__typename:season offer ...{id@include(if:$b)offer name}}home{mayor{id name}...{zip@skip(if:$a)country id@skip(if:$b)}}}}...F0}}fragment F0 on Trip{guests{home{country}}guests{__typename id code:trips{hotel{name@skip(if:$b)id}name season}}}": [
+    null,
+    null
+  ],
+  "query($a:Boolean!$b:Boolean!){zip:me{id trips{id hotel{deal2:deal}hotel{id@skip(if:$a)}}}trips@include(if:$b){id stops{id mayor{home{zip}id guide{__typename name id}}zip}}}": [
+    15, 15
+  ],
+  "{cities{mayor{id guide{name}guide{name id}name}}trip(id:\"two\"){__typename id}}": [11, 11],
+  "query($a:Boolean!){me{trips{name hotel{id stars name}}guide{id guide{trips{name}home@skip(if:$a){__typename country name}home@skip(if:$a){country}}home@skip(if:$a){name(lang:\"one\")mayor{__typename guide{name id}}}}id}}": [
+    12, 11
+  ],
+  "query($a:Boolean!$b:Boolean!){trip(id:\"one\"){id leader{code:id name}guests{name season:id}x:hotel@include(if:$b){name deal@include(if:$a)}}me{home{id name}guide{id name}}}": [
+    15, 15
+  ],
+  "query($a:Boolean!){trips(filter:{season:WINTER})@include(if:$a){id leader{x:trips{id offer}home{zip}home{id zip country name}}}me{guide{id guide{name id}home{name id}trips{__typename name:season}}name}}": [
+    20, 20
+  ],
+  "query($a:Boolean!){cities{mayor{name@include(if:$a)}id mayor{country:trips{season offer price}}}}": [
+    11, 11
+  ],
+  "query($b:Boolean!){y:trips{leader{id@skip(if:$b)}price offer}}": [7, 7]
+}

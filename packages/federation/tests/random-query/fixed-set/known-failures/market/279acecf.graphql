@@ -1,0 +1,14 @@
+# wrong request from execute, data set full, request: expected valid requests, got Invalid request: makers says Variable "$upcs" has invalid value at [0]: ID cannot represent value: { id: "id-Maker-10302" }
+# wrong request from backbone, data set full, request: expected valid requests, got Invalid request: makers says Variable "$upcs" has invalid value at [0]: ID cannot represent value: { id: "id-Maker-10302" }
+# cause: request: Invalid request
+{
+  products {
+    maker {
+      flagship {
+        upc: maker {
+          id
+        }
+      }
+    }
+  }
+}

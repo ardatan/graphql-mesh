@@ -1,0 +1,17 @@
+# wrong data from execute, data set full, trips.0.guests.0.guide.trips.0.price: expected 43796, got null
+# wrong data from backbone, data set full, trips.0.guests.0.guide.trips.0.price: expected 43796, got null
+# cause: data: field selected twice
+{
+  trips {
+    guests {
+      guide {
+        id
+      }
+      guide {
+        trips {
+          price
+        }
+      }
+    }
+  }
+}

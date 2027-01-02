@@ -1,0 +1,13 @@
+# wrong data from execute, data set full, users.0.reviews.0.author.name: expected "name-User-333", got null
+# wrong data from backbone, data set full, users.0.reviews.0.author.name: expected "name-User-333", got null
+# cause: data: __typename with an alias
+{
+  users {
+    reviews {
+      author {
+        x: __typename
+        name
+      }
+    }
+  }
+}

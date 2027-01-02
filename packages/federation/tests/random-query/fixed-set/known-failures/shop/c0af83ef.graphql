@@ -1,0 +1,32 @@
+# wrong data from execute, data set full, toy.reviews.0.plain.__typename: expected {"__typename":"Address","city":"city-Address-279"}, got null
+# cause: data: alias __typename
+# smaller: {me{__typename:home{city}score}}
+{
+  toy {
+    title
+    reviews {
+      __typename: __typename
+      id
+      plain {
+        __typename: home {
+          __typename
+          city
+        }
+        id: name
+        ... on User {
+          name
+          nick
+          score
+        }
+      }
+      ...F0
+    }
+  }
+}
+fragment F0 on Review {
+  actor {
+    ... on Bot {
+      id
+    }
+  }
+}
