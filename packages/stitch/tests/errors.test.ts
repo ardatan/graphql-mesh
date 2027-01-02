@@ -9,6 +9,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
+import type { Transform } from '@graphql-tools/delegate';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { getBackboneExecutorBySchema, stitchSchemas } from '@graphql-tools/stitch';
 import { federationToStitchingSDL, stitchingDirectives } from '@graphql-tools/stitching-directives';
@@ -1334,5 +1335,137 @@ describe('merge failure routing', () => {
     expect(
       firstResult.errors?.map(error => ({ message: error.message, path: error.path })),
     ).toEqual([{ message: 'note failed', path: ['user', 'note'] }]);
+  });
+});
+
+describe('transform error paths keep the failing field', () => {
+  const refuse = () => {
+    throw new GraphQLError('Not authorized', { extensions: { code: 'FORBIDDEN' } });
+  };
+
+  const shop = makeExecutableSchema({
+    typeDefs: /* GraphQL */ `
+      type Query {
+        store: Store!
+        feed: [Entry]
+        item: Item
+      }
+      type Store {
+        name: String
+        orders: [Order!]!
+      }
+      type Order {
+        id: ID!
+      }
+      type Entry {
+        id: ID!
+        product: Product
+      }
+      type Product {
+        id: ID!
+        reviews: [Review!]!
+      }
+      type Review {
+        id: ID!
+      }
+      type Item {
+        id: ID!
+        title: String
+        notes: Notes
+      }
+      type Notes {
+        id: ID!
+        secret: String!
+      }
+    `,
+    resolvers: {
+      Query: {
+        store: () => ({ name: 's1' }),
+        feed: () => [{ id: 'e1', product: { id: 'p1' } }],
+        item: () => ({ id: '1', title: 'Title', notes: { id: 'n1' } }),
+      },
+      Store: { orders: refuse },
+      Product: { reviews: refuse },
+      Notes: { secret: refuse },
+    },
+  });
+
+  const noopTransform: Transform = { transformRequest: request => request };
+
+  function schemaWith(transforms: Transform[] = [noopTransform]) {
+    return stitchSchemas({ subschemas: [{ schema: shop, transforms }] });
+  }
+
+  async function expectForbidden(
+    schema: ReturnType<typeof stitchSchemas>,
+    source: string,
+    path: Array<string | number>,
+    data: unknown,
+  ): Promise<void> {
+    const result = await graphql({ schema, source });
+    expect(result.data).toEqual(data);
+    assertSome(result.errors);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]?.message).toBe('Not authorized');
+    expect(result.errors[0]?.path).toEqual(path);
+    expect(result.errors[0]?.extensions?.code).toBe('FORBIDDEN');
+  }
+
+  test.each([
+    ['without transforms', [] as Transform[]],
+    ['with a request transform', [noopTransform]],
+  ])('reports Store.orders at store.orders %s', async (_label, transforms) => {
+    await expectForbidden(
+      schemaWith(transforms),
+      '{ store { name orders { id } } }',
+      ['store', 'orders'],
+      null,
+    );
+  });
+
+  test.each([
+    ['without transforms', [] as Transform[]],
+    ['with a request transform', [noopTransform]],
+  ])('reports Product.reviews at feed.0.product.reviews %s', async (_label, transforms) => {
+    await expectForbidden(
+      schemaWith(transforms),
+      '{ feed { id product { id reviews { id } } } }',
+      ['feed', 0, 'product', 'reviews'],
+      { feed: [{ id: 'e1', product: null }] },
+    );
+  });
+
+  test('keeps client aliases on a transform error path', async () => {
+    await expectForbidden(
+      schemaWith(),
+      '{ shop: store { name purchases: orders { id } } }',
+      ['shop', 'purchases'],
+      null,
+    );
+  });
+
+  test('keeps a remapped client alias on a transform error path', async () => {
+    const schema = stitchSchemas({
+      subschemas: [{ schema: shop, transforms: [noopTransform] }],
+      typeDefs: /* GraphQL */ `
+        extend type Item {
+          idHint: String
+        }
+      `,
+      resolvers: {
+        Item: {
+          idHint: {
+            selectionSet: '{ id }',
+            resolve: () => 'hint',
+          },
+        },
+      },
+    });
+    await expectForbidden(
+      schema,
+      '{ item { title id: notes { id secret } } }',
+      ['item', 'id', 'secret'],
+      { item: { title: 'Title', id: null } },
+    );
   });
 });
