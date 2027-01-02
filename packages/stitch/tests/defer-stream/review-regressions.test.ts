@@ -694,4 +694,81 @@ describe('review regressions for forwarded defer and batch loads', () => {
       ['b', 'bad'],
     ]);
   });
+
+  it('keeps a descendant segment on a deferred batched error path', async () => {
+    const users = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          users(ids: [ID!]!): [User]!
+        }
+        type User {
+          id: ID!
+          bad: Bad
+        }
+        type Bad {
+          bad: String!
+        }
+      `,
+      resolvers: {
+        Query: { users: (_root, { ids }) => ids.map((id: string) => ({ id, bad: {} })) },
+        Bad: {
+          bad: () => {
+            throw new Error('bad');
+          },
+        },
+      },
+    });
+    const wrapper = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          wrapper: Wrapper
+        }
+        type Wrapper {
+          user: User
+        }
+        type User {
+          id: ID!
+          bad: Bad
+        }
+        type Bad {
+          bad: String!
+        }
+      `,
+      resolvers: {
+        Query: { wrapper: () => ({}) },
+        Wrapper: {
+          user: (_root, _args, context, info) =>
+            batchDelegateToSchema({
+              schema: users,
+              context,
+              info,
+              key: 'u1',
+              fieldName: 'users',
+              argsFromKeys: ids => ({ ids }),
+            }),
+        },
+      },
+    });
+    const gatewaySchema = stitchSchemas({
+      subschemas: [{ schema: wrapper }, { schema: users }],
+    });
+    const deferred = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ wrapper { user { id ... @defer { bad { bad } } } } }'),
+    });
+    const values: any[] = [];
+    for await (const value of deferred as AsyncIterable<any>) {
+      values.push(value);
+    }
+    expect(mergeIncrementalResults(values).errors?.map(error => error.path)).toEqual([
+      ['wrapper', 'user', 'bad', 'bad'],
+    ]);
+    const immediate = await normalizedExecutor({
+      schema: gatewaySchema,
+      document: parse('{ wrapper { user { id bad { bad } } } }'),
+    });
+    expect((immediate as any).errors?.map((error: { path: unknown }) => error.path)).toEqual([
+      ['wrapper', 'user', 'bad', 'bad'],
+    ]);
+  });
 });

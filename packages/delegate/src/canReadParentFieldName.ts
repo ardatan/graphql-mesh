@@ -106,7 +106,7 @@ function walkParentFields(
   if (nodes == null || nodes.length === 0) {
     return null;
   }
-  const nextTypes = nextObjectTypes(info, objectType, nodes[0]!.name.value, parent, path, segment);
+  const nextTypes = nextObjectTypes(info, objectType, nodes[0]!.name.value, parent, path, index);
   if (nextTypes.length === 0) {
     return null;
   }
@@ -152,7 +152,7 @@ function branchContainsNode(patch: Patch, fieldNode: FieldNode): boolean {
       return true;
     }
   }
-  return patch.patches.some(nested => branchContainsNode(nested, fieldNode));
+  return patch.patches?.some(nested => branchContainsNode(nested, fieldNode)) ?? false;
 }
 
 function nextObjectTypes(
@@ -161,7 +161,7 @@ function nextObjectTypes(
   fieldName: string,
   parent: { __typename?: unknown } | null | undefined,
   path: Array<string | number>,
-  segment: string | number,
+  index: number,
 ): GraphQLObjectType[] {
   const field = parentType.getFields()[fieldName];
   if (field == null) {
@@ -176,7 +176,7 @@ function nextObjectTypes(
   }
   // The immediate parent is the last non-numeric path segment. A list index
   // can follow it, so the runtime type of that parent is usable there.
-  if (isImmediateParent(path, segment)) {
+  if (isImmediateParent(path, index)) {
     if (isObjectType(info.parentType)) {
       return [info.parentType];
     }
@@ -196,10 +196,10 @@ function nextObjectTypes(
   return [];
 }
 
-function isImmediateParent(path: Array<string | number>, segment: string | number): boolean {
-  for (let index = path.length - 1; index >= 0; index--) {
-    if (typeof path[index] !== 'number') {
-      return path[index] === segment;
+function isImmediateParent(path: Array<string | number>, index: number): boolean {
+  for (let cursor = path.length - 1; cursor >= 0; cursor--) {
+    if (typeof path[cursor] !== 'number') {
+      return cursor === index;
     }
   }
   return false;

@@ -120,6 +120,12 @@ const getLoadersMap = memoize3(function getLoadersMap<K, V, C>(
 
 const GLOBAL_CONTEXT = {};
 
+// Missing context and root value would otherwise keep one loader per operation
+// for as long as the schema lives. Each execution has its own operation node,
+// so this map can be collected with that request. Distinct operations still
+// do not share a cached entity.
+const fallbackLoadersByOperation = new WeakMap<object, Map<string, DataLoader<any, any, any>>>();
+
 const memoizedJsonStringify = memoize1(function jsonStringify(value: any) {
   return JSON.stringify(value);
 });
@@ -152,18 +158,23 @@ export function getLoader<K = any, V = any, C = K>(
   // that the data loader does not use the same cache for each streaming value
   // but the rootvalue alone is not enough, servers like mercurius share a single
   // rootvalue across all requests so the context has to scope the loaders too
-  const loaders = getLoadersMap<K, V, C>(
-    info?.rootValue || GLOBAL_CONTEXT,
-    context || GLOBAL_CONTEXT,
-    schema,
-  );
+  const fallbackOperation =
+    context == null && info?.rootValue == null ? info?.operation : undefined;
+  const loaders =
+    fallbackOperation != null
+      ? fallbackLoadersFor<K, V, C>(fallbackOperation)
+      : getLoadersMap<K, V, C>(
+          info?.rootValue || GLOBAL_CONTEXT,
+          context || GLOBAL_CONTEXT,
+          schema,
+        );
 
   let cacheKey = fieldName + getStoredKeysCacheKey(info);
 
-  // Loaders are stored on the context. A missing context shares one map across
-  // requests, so the operation keeps a later query from reusing an earlier
-  // query's cached entity when both pass the same selectionSet.
-  if (info?.operation != null) {
+  // A shared context or root value can outlive one request. Keep the operation
+  // in that key so a later query does not reuse an earlier query's cached entity.
+  // The fallback map above is already scoped to one operation.
+  if (fallbackOperation == null && info?.operation != null) {
     cacheKey += memoizedPrint(info.operation);
   }
 
@@ -207,6 +218,15 @@ export function getLoader<K = any, V = any, C = K>(
   }
 
   return loader;
+}
+
+function fallbackLoadersFor<K, V, C>(operation: object): Map<string, DataLoader<K, V, C>> {
+  let loaders = fallbackLoadersByOperation.get(operation);
+  if (loaders == null) {
+    loaders = new Map();
+    fallbackLoadersByOperation.set(operation, loaders);
+  }
+  return loaders as Map<string, DataLoader<K, V, C>>;
 }
 
 function withoutGatewayPath(info: GraphQLResolveInfo | undefined): GraphQLResolveInfo | undefined {

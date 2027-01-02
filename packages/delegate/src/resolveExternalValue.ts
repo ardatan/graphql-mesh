@@ -383,15 +383,50 @@ function locateFieldError(error: Error, info: GraphQLResolveInfo | undefined) {
   ) {
     return relocatedError(error, currentPath);
   }
+  // A stored path that already names the item stays as it is when this
+  // resolver's path has no index.
+  if (
+    error.path.length > currentPath.length &&
+    errorNames.length === currentNames.length &&
+    errorNames.every((segment, index) => segment === currentNames[index])
+  ) {
+    return error;
+  }
   // A batched request clears the caller path. A deferred field error can still
   // name the batch field, such as `users.bad` under the caller path `a.bad`.
-  if (
-    error.path.length <= currentPath.length &&
-    error.path[error.path.length - 1] === currentPath[currentPath.length - 1]
-  ) {
-    return relocatedError(error, currentPath);
+  // Keep any descendant suffix, so `users.bad.bad` becomes `wrapper.user.bad.bad`.
+  const callerField = currentPath[currentPath.length - 1];
+  if (callerField == null) {
+    return error;
   }
-  return error;
+  let occurrence = 0;
+  for (const segment of currentPath) {
+    if (segment === callerField) {
+      occurrence++;
+    }
+  }
+  let seen = 0;
+  let matched = -1;
+  for (let index = 0; index < error.path.length; index++) {
+    if (error.path[index] === callerField) {
+      seen++;
+      if (seen === occurrence) {
+        matched = index;
+        break;
+      }
+    }
+  }
+  if (matched === -1) {
+    return error;
+  }
+  const nextPath = currentPath.concat(error.path.slice(matched + 1));
+  if (
+    nextPath.length === error.path.length &&
+    nextPath.every((segment, index) => segment === error.path![index])
+  ) {
+    return error;
+  }
+  return relocatedError(error, nextPath);
 }
 
 function getReturnType(info: GraphQLResolveInfo | undefined): GraphQLOutputType {

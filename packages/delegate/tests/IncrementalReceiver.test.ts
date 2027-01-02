@@ -157,4 +157,45 @@ describe('IncrementalReceiver', () => {
     expect(root.profile.name).toBeInstanceOf(GraphQLError);
     expect(root.profile.name.message).toBe('bad name');
   });
+
+  it('writes a descendant item error onto an own field', () => {
+    const receiver = makeReceiver('items');
+    const list: any[] = [{}];
+    receiver.attachTo(list);
+    receiver.handleChunk({
+      incremental: [
+        {
+          path: ['items', 1],
+          items: [{ profile: { name: null } }],
+          errors: [new GraphQLError('bad name', { path: ['items', 1, 'profile', 'name'] })],
+        },
+      ],
+      hasNext: false,
+    } as any);
+    expect(list[1].profile.name).toBeInstanceOf(GraphQLError);
+    expect(list[1].profile.name.message).toBe('bad name');
+  });
+
+  it('does not follow a prototype key in a streamed item error path', () => {
+    const receiver = makeReceiver('items');
+    const list: any[] = [{}];
+    receiver.attachTo(list);
+    const marker = `reviewMarker_${Date.now()}`;
+    try {
+      receiver.handleChunk({
+        incremental: [
+          {
+            path: ['items', 1],
+            items: [{}],
+            errors: [new GraphQLError('polluted', { path: ['items', 1, '__proto__', marker] })],
+          },
+        ],
+        hasNext: false,
+      } as any);
+      expect(Object.prototype.hasOwnProperty.call(Object.prototype, marker)).toBe(false);
+      expect(({} as any)[marker]).toBeUndefined();
+    } finally {
+      delete (Object.prototype as any)[marker];
+    }
+  });
 });

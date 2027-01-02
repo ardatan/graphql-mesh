@@ -450,10 +450,19 @@ export class IncrementalReceiver {
       if (cursor == null || typeof cursor !== 'object') {
         return;
       }
+      if (typeof segment === 'string' && isDangerousObjectKey(segment)) {
+        return;
+      }
+      if (!Object.prototype.hasOwnProperty.call(cursor, segment)) {
+        return;
+      }
       cursor = cursor[segment];
     }
     const leaf = relativePath[relativePath.length - 1];
     if (cursor == null || typeof cursor !== 'object' || leaf == null) {
+      return;
+    }
+    if (typeof leaf === 'string' && isDangerousObjectKey(leaf)) {
       return;
     }
     if (cursor[leaf] == null) {

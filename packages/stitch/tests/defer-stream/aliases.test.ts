@@ -1,5 +1,6 @@
 import { parse } from 'graphql';
 import _ from 'lodash';
+import { annotateExternalObject, defaultMergedResolver } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { isAsyncIterable, type ExecutionResult } from '@graphql-tools/utils';
@@ -29,18 +30,113 @@ describe('deferred field whose name is another field alias', () => {
         }
       `,
       resolvers: {
-        Node: { __resolveType: () => 'A' },
-        Query: { node: () => ({ __typename: 'A', child: { title: 'T', kind: 'K' } }) },
+        Node: { __resolveType: value => value.__typename ?? 'A' },
       },
     });
-    const gatewaySchema = stitchSchemas({ subschemas: [{ schema }] });
+    // Field-name keys, with no response key `x`, so the resolver has to use
+    // the field-name fallback. A stitched subgraph that already returns `x`
+    // would never reach that check.
+    const child = annotateExternalObject(
+      { title: 'T', kind: 'K' },
+      [],
+      schema,
+      Object.create(null),
+    );
+    const node = annotateExternalObject(
+      { __typename: 'A', child },
+      [],
+      schema,
+      Object.create(null),
+    );
     const result = await normalizedExecutor({
-      schema: gatewaySchema,
+      schema,
       document: parse(
         '{ node { ... on A { child { x: title } } ... on B { child { title: kind x: title } } } }',
       ),
+      rootValue: { node },
+      fieldResolver: defaultMergedResolver,
     });
     expect(result).toEqual({ data: { node: { child: { x: 'T' } } } });
+  });
+
+  it('reads a deferred alias when another deferred fragment has no nested patches', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          book: Book
+        }
+        type Book {
+          kind: String
+          title: String
+        }
+      `,
+    });
+    const book = annotateExternalObject({ kind: 'K', title: 'T' }, [], schema, Object.create(null));
+    const result = await normalizedExecutor({
+      schema,
+      document: parse('{ book { ... @defer { y: kind } ... @defer { x: title } } }'),
+      rootValue: { book },
+      fieldResolver: defaultMergedResolver,
+    });
+    const { values } = await collectIncremental(result);
+    expect(mergeIncrementalResults(values)).toEqual({ data: { book: { y: 'K', x: 'T' } } });
+  });
+
+  it('does not use an inner runtime type for an outer field with the same name', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type Query {
+          node: Node
+        }
+        interface Node {
+          child: Node
+          kind: String
+          title: String
+        }
+        type A implements Node {
+          child: Node
+          kind: String
+          title: String
+        }
+        type B implements Node {
+          child: Node
+          kind: String
+          title: String
+        }
+      `,
+      resolvers: {
+        Node: { __resolveType: value => value.__typename ?? 'A' },
+      },
+    });
+    const leaf = annotateExternalObject(
+      { __typename: 'B', title: 'K', kind: 'K' },
+      [],
+      schema,
+      Object.create(null),
+    );
+    const outer = annotateExternalObject(
+      { __typename: 'A', child: leaf },
+      [],
+      schema,
+      Object.create(null),
+    );
+    const node = annotateExternalObject(
+      { __typename: 'A', child: outer },
+      [],
+      schema,
+      Object.create(null),
+    );
+    const result = await normalizedExecutor({
+      schema,
+      document: parse(
+        '{ node { child { ... on A { child { title: kind x: title } } ... on B { child { x: title } } } } }',
+      ),
+      rootValue: { node },
+      fieldResolver: defaultMergedResolver,
+    });
+    expect(result).toEqual({
+      data: { node: { child: { child: { title: 'K', x: null } } } },
+    });
   });
 
   const schema = makeExecutableSchema({
