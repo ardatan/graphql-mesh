@@ -16,7 +16,8 @@ requests to the subgraphs do not change.
 `getBackboneExecutorBySchema` also no longer returns internal paths such as `_entities.0.score` or
 `_e0` for these errors. An error that cannot be matched to one field or entity has no path. This also
 covers a custom `valuesFromResults` that reorders the results, which could put an error on the wrong
-entity.
+entity. A `null` row gets an entity only when exactly one is left over. A dropped row stays without a
+path, even when one field remains.
 
 **Changed error code:** `getBackboneExecutorBySchema` no longer sets `extensions.code` to
 `DOWNSTREAM_SERVICE_ERROR`, or `extensions.serviceName`, when a request for entities of two or more
