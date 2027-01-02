@@ -874,7 +874,9 @@ function handleFlattenedParent<TContext extends Record<string, any>>(
             resolver(
               leftOverParent,
               context,
-              info,
+              // The leftover runs with the field's info. Errors are located on
+              // the parent object, the same way an immediate missing field is.
+              withMergedObjectPath(info, true),
               possibleSubschema,
               selectionSet,
               info.parentType,

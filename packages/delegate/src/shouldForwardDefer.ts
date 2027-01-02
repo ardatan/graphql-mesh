@@ -16,7 +16,9 @@ export function shouldForwardDefer(delegationContext: DelegationContext<any>): b
     return false;
   }
   const config = delegationContext.subschemaConfig;
-  const forward = config?.defer ?? config?.executor == null;
+  // Local executable schemas have a config and no executor. Stitching runs
+  // those with its own executor, which can stream `@defer`.
+  const forward = config?.defer ?? (config != null && config.executor == null);
   return forward && !isMergeRequest(delegationContext);
 }
 

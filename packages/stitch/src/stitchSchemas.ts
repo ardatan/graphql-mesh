@@ -69,7 +69,6 @@ import {
 const canReadParentFieldName = canReadParentFieldNameImport;
 const classicDefaultMergedResolver = classicDefaultMergedResolverImport;
 const canReadByFieldName = canReadByFieldNameImport;
-const canReadParentFieldName = canReadParentFieldNameImport;
 const getReceiver = getReceiverImport;
 const getStoredResponseKey = getStoredResponseKeyImport;
 const isDelegatedOperation = isDelegatedOperationImport;

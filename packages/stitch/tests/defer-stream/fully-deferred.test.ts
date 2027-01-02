@@ -345,7 +345,7 @@ describe('selections without data for the first payload', () => {
       '{ node { __typename name ... on Part { id } } }',
     ],
     ['{ part { name ... @defer { nick } } }', '{ part { name } }'],
-    ['{ part { id name ... @defer { nick price } } }', '{ part { id name } }'],
+    ['{ part { id name ... @defer { nick price } } }', '{ part { __typename id name } }'],
   ])('selects the key beside fields with local resolvers: %s', async (query, firstRequest) => {
     const { schema, requests } = createGateway({ local: true, partsKeys: {} });
     const { first, data, messages } = await execute(schema, query);
@@ -551,7 +551,7 @@ describe('selections without data for the first payload', () => {
     );
     expect(first).toEqual({ data: { touched: { id: '1' } }, hasNext: true });
     expect(data).toEqual({ touched: { id: '1', price: 10 } });
-    expect(requests[0]).toBe('subscription { touched { id } }');
+    expect(requests[0]).toBe('subscription { touched { __typename id } }');
   });
 
   it('does not change requests that already have the key', async () => {
@@ -571,7 +571,7 @@ describe('selections without data for the first payload', () => {
       parts: [{ id: '1', name: 'Bolt', price: 10 }, null, { id: '2', name: 'Nut', price: 20 }],
     });
     expect(requests).toEqual([
-      '{ parts { id } }',
+      '{ parts { __typename id } }',
       'query ($ids: [ID!]!) { partsByIds(ids: $ids) { name } }',
       'query ($ids: [ID!]!) { pricesByIds(ids: $ids) { price } }',
     ]);

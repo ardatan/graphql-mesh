@@ -95,8 +95,10 @@ function relocateValue(
 }
 
 function relocateError(error: GraphQLError, gatewayPath: Array<string | number>): GraphQLError {
+  // A pathless error belongs to the field that comes back null. Giving it the
+  // batch field path hides it from that field, and the error is dropped.
   if (error.path == null || error.path.length === 0) {
-    return relocatedError(error, gatewayPath);
+    return error;
   }
   return relocatedError(error, gatewayPath.concat(error.path.slice(1)));
 }

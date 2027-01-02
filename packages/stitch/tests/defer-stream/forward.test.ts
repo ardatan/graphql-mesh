@@ -1297,6 +1297,9 @@ describe('forwarded @defer with aliases that take the name of a merge key', () =
       subschemas: [
         {
           schema: source,
+          // An executor without `defer: true` leaves `@defer` on the gateway,
+          // so the merged resolver loads the deferred field.
+          executor: executorFromSchema(source),
           merge: {
             Part: {
               selectionSet: '{ num }',
@@ -1319,6 +1322,7 @@ describe('forwarded @defer with aliases that take the name of a merge key', () =
         },
         {
           schema: catalogSchema,
+          executor: executorFromSchema(catalogSchema),
           merge: {
             Part: {
               selectionSet: '{ num }',

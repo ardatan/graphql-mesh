@@ -374,7 +374,10 @@ function locateFieldError(error: Error, info: GraphQLResolveInfo | undefined) {
   }
   const errorNames = error.path.filter(segment => typeof segment !== 'number');
   const currentNames = currentPath.filter(segment => typeof segment !== 'number');
+  // Only add a missing list index. A stored path that already names the item
+  // stays as it is when this resolver's path has no index.
   if (
+    currentPath.length > error.path.length &&
     errorNames.length === currentNames.length &&
     errorNames.every((segment, index) => segment === currentNames[index])
   ) {

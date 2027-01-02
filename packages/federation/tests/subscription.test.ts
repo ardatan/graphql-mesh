@@ -1,8 +1,8 @@
-import { parse, type ExecutionResult } from 'graphql';
+import { parse } from 'graphql';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import { createDefaultExecutor } from '@graphql-tools/delegate';
 import { normalizedExecutor } from '@graphql-tools/executor';
-import type { ExecutionResult } from '@graphql-tools/utils';
+import { type ExecutionResult } from '@graphql-tools/utils';
 import { createPubSub } from '@graphql-yoga/subscription';
 import { getStitchedSchemaFromSupergraphSdl } from '../src/supergraph';
 import {
