@@ -32,6 +32,7 @@ import {
 } from './runtimeTypename.js';
 import { stampStitchKeysFromSelection as stampStitchKeysFromSelectionImport } from './stitchKeySelection.js';
 import { LOCAL_ROOT_LEAF_KEYS } from './symbols.js';
+import { publishErrorSites } from './unlocatedErrors.js';
 
 /** Same precedence as mergeDeep: the right side wins unless it is null. */
 function mergeStitchKeyValues(left: object | undefined, right: object | undefined, merged: object) {
@@ -216,7 +217,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
         wireProjection.inPlace,
       );
     }
-    return result;
+    return publishErrorSites(ctx, result);
   }
 
   // Wire path: mutate the execute bag in place (no symbol preserve / spread).
@@ -363,7 +364,7 @@ export function finalizeRootResult(ctx: BackboneExecutionContext): ExecutionResu
     );
   }
 
-  return result;
+  return publishErrorSites(ctx, result);
 }
 
 /**

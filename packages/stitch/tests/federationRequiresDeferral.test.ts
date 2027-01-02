@@ -943,8 +943,8 @@ describe('entity lists of merged fetches', () => {
       expect(errors).toEqual(
         runner.runner === 'lean'
           ? [
-              { message: 'strict failed for 3', path: ['_e1', 0, 'x'] },
-              { message: 'strict failed for 2', path: ['_e1', 1, 'x'] },
+              { message: 'strict failed for 3', path: undefined },
+              { message: 'strict failed for 2', path: undefined },
               {
                 message: 'Cannot return null for non-nullable field Book.strict.',
                 path: ['book', 'sequel', 'x'],
@@ -955,8 +955,8 @@ describe('entity lists of merged fetches', () => {
               },
             ]
           : [
-              { message: 'strict failed for 3', path: ['_e1', 0, 'x'] },
-              { message: 'strict failed for 2', path: ['_e1', 1, 'x'] },
+              { message: 'strict failed for 3', path: undefined },
+              { message: 'strict failed for 2', path: undefined },
             ],
       );
     });
