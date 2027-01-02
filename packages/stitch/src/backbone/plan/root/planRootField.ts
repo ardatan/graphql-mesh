@@ -22,6 +22,7 @@ import { getDefinedRootType } from '@graphql-tools/utils';
 import { injectContextBridgesIntoSelections } from '../../contextArguments.js';
 import { isLocalField } from '../../localFields.js';
 import { decodePubSubPublishKeyAlias } from '../../pubsub/publish/keys.js';
+import { mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import type { PlanDraftNode } from '../../types.js';
 import { expandAbstractSelectionsForSubschema } from '../abstract/expand.js';
@@ -665,8 +666,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
   // Unconditional fields (shared) vs type-conditioned (`... on Book { title }`)
   // stay separate - Book.title must not suppress Movie.title nodes.
   const covered = createFieldCoverage(schema);
-  // The subset a follow-up fetch can read as its key: a field under an alias, or
-  // behind `@skip` / `@include`, is not reliably there under its own name.
+  // The subset a follow-up fetch can read as its key, by the response name merge
+  // callbacks read: a field behind `@skip` / `@include` is not reliably there.
   const usableAsKey = createFieldCoverage(schema);
   const { names: coveredNames, mark: markCovered, has: isFieldCovered } = covered;
   const collectCovered = (
@@ -678,8 +679,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
       const selGated = gated || !!sel.directives?.some(isSkipOrIncludeDirective);
       if (sel.kind === Kind.FIELD) {
         markCovered(sel.name.value, typeCond);
-        if (!sel.alias && !selGated) {
-          usableAsKey.mark(sel.name.value, typeCond);
+        if (!selGated) {
+          usableAsKey.mark(mergeKeyResponseName(sel), typeCond);
         }
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
         collectCovered(
@@ -959,20 +960,23 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
               // inline fragments per local member that exposes them.
               const bridgeSelections: SelectionNode[] = [];
               const seenBridge = new Set<string>();
-              const addKeyField = (name: string) => {
+              const addKeyField = (key: FieldNode) => {
+                const name = key.name.value;
                 if (name === '__typename') {
                   return;
                 }
+                const responseName = mergeKeyResponseName(key);
                 const keyField: FieldNode = {
                   kind: Kind.FIELD,
                   name: { kind: Kind.NAME, value: name },
+                  ...(key.alias ? { alias: key.alias } : {}),
                 };
                 if (isUnionType(namedReturn)) {
                   for (const concrete of schema.getPossibleTypes(namedReturn)) {
                     if (!fieldAvailableOnSubschema(p.owner, concrete.name, name)) {
                       continue;
                     }
-                    const bridgeKey = `${concrete.name}:${name}`;
+                    const bridgeKey = `${concrete.name}:${responseName}`;
                     if (seenBridge.has(bridgeKey)) {
                       continue;
                     }
@@ -988,7 +992,7 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
                   }
                   return;
                 }
-                if (seenBridge.has(name)) {
+                if (seenBridge.has(responseName)) {
                   return;
                 }
                 // Remaining abstract case is interface (unions returned above).
@@ -998,13 +1002,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
                 if (!localOk) {
                   return;
                 }
-                seenBridge.add(name);
+                seenBridge.add(responseName);
                 bridgeSelections.push(keyField);
               };
               for (const ss of absMerged.selectionSets.values()) {
                 for (const k of ss.selections) {
                   if (k.kind === Kind.FIELD) {
-                    addKeyField(k.name.value);
+                    addKeyField(k);
                   }
                 }
               }
@@ -1521,13 +1525,13 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
         const withDeps = expandFieldDependencies(planCtx, returnType.name, interfaceFields);
         const bridge = withDeps.filter(
           fn =>
-            !usableAsKey.has(fn.name.value, returnType.name) &&
-            !interfaceFields.some(m => m.name.value === fn.name.value) &&
+            !usableAsKey.has(mergeKeyResponseName(fn), returnType.name) &&
+            !interfaceFields.some(m => mergeKeyResponseName(m) === mergeKeyResponseName(fn)) &&
             fieldAvailableOnSubschema(primary, returnType.name, fn.name.value),
         );
         for (const b of bridge) {
           markCovered(b.name.value, returnType.name);
-          usableAsKey.mark(b.name.value, returnType.name);
+          usableAsKey.mark(mergeKeyResponseName(b), returnType.name);
           bridgeFragments.push(mergeKeyFieldForInjection(b, rootSelections));
         }
       }
@@ -1637,8 +1641,8 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
       const bridge = withDeps.filter(
         fn =>
           fn.name.value !== '__typename' &&
-          !usableAsKey.has(fn.name.value, concrete.name) &&
-          !missing.some(m => m.name.value === fn.name.value) &&
+          !usableAsKey.has(mergeKeyResponseName(fn), concrete.name) &&
+          !missing.some(m => mergeKeyResponseName(m) === mergeKeyResponseName(fn)) &&
           fieldAvailableOnSubschema(primary, concrete.name, fn.name.value),
       );
       // Only inject concrete fragments that the subgraph can spread under the
@@ -1704,15 +1708,19 @@ export function planRootField(fieldNode: FieldNode, planCtx: PlanCtx): PlanDraft
     const bridges = withDeps.filter(
       fn =>
         fn.name.value !== '__typename' &&
-        !followUpFieldNodes.some(m => m.name.value === fn.name.value) &&
+        !followUpFieldNodes.some(m => mergeKeyResponseName(m) === mergeKeyResponseName(fn)) &&
         fieldAvailableOnSubschema(primary, returnTypeName, fn.name.value),
     );
     if (bridges.length) {
-      rooted = injectSelectionsIntoRootFetches(rooted, bridges, {
-        stitchingInfo,
-        gatewaySchema: schema,
-        parentTypeName: returnTypeName,
-      });
+      rooted = injectSelectionsIntoRootFetches(
+        rooted,
+        bridges.map(fn => mergeKeyFieldForInjection(fn, rootSelections)),
+        {
+          stitchingInfo,
+          gatewaySchema: schema,
+          parentTypeName: returnTypeName,
+        },
+      );
     }
 
     let followUp = planMergedTypeFollowUps(

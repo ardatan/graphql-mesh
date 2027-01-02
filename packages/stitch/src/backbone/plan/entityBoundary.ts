@@ -12,6 +12,7 @@ import {
 } from 'graphql';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { sharesFragments } from '../referencedFragments.js';
+import { mergeKeyResponseName } from '../stitchKeyAlias.js';
 import { implementingTypeKeySelections } from './abstract/implementingTypeKeys.js';
 import { entityTypeIsSelfRecursive } from './optimize/batchShape.js';
 import { ownedFragmentSpread } from './ownedFragments.js';
@@ -26,7 +27,11 @@ import {
   mergeKeyFieldForInjection,
 } from './selection/mergeKeyInject.js';
 import { fragmentConditionCoversType } from './selection/responseKeys.js';
-import { isGate, selectionSetHasUnaliasedField } from './selection/selectionSetHas.js';
+import {
+  isGate,
+  selectionSetHasMergeKey,
+  selectionSetHasUnaliasedField,
+} from './selection/selectionSetHas.js';
 import { selectionSetOf, TYPENAME_FIELD } from './selection/setBasics.js';
 
 /**
@@ -77,7 +82,9 @@ export function mergeKeyFieldNodesForType(
   schema: GraphQLSchema,
   stitchingInfo: StitchingInfo,
 ): FieldNode[] {
-  const byName = new Map<string, FieldNode>();
+  // Same response name on different fields (`id` and `id: sku`) stays two keys.
+  // Each merge callback reads its own field, so collapsing them drops one key.
+  const byKey = new Map<string, FieldNode>();
   const addFrom = (name: string) => {
     const info = stitchingInfo.mergedTypes[name];
     if (!info) return;
@@ -86,11 +93,13 @@ export function mergeKeyFieldNodesForType(
         if (k.kind !== Kind.FIELD || k.name.value === '__typename') {
           continue;
         }
-        const existing = byName.get(k.name.value);
+        const responseName = mergeKeyResponseName(k);
+        const mapKey = `${k.name.value}\0${responseName}`;
+        const existing = byKey.get(mapKey);
         if (!existing) {
-          byName.set(k.name.value, k);
+          byKey.set(mapKey, k);
         } else if (k.selectionSet || existing.selectionSet) {
-          byName.set(k.name.value, mergeFieldNodes(existing, k));
+          byKey.set(mapKey, mergeFieldNodes(existing, k));
         }
       }
     }
@@ -102,7 +111,7 @@ export function mergeKeyFieldNodesForType(
       addFrom(pt.name);
     }
   }
-  return [...byName.values()];
+  return [...byKey.values()];
 }
 
 /**
@@ -144,9 +153,13 @@ export function shallowEntityBoundarySelections(
     if (!deps?.length) {
       return;
     }
-    const keptNames = new Set(
-      kept.filter((s): s is FieldNode => s.kind === Kind.FIELD).map(s => s.name.value),
-    );
+    const supplies = (dep: FieldNode) =>
+      kept.some(
+        s =>
+          s.kind === Kind.FIELD &&
+          s.name.value === dep.name.value &&
+          mergeKeyResponseName(s) === mergeKeyResponseName(dep),
+      );
     for (const dep of deps) {
       const added = injectedDeps.get(fieldNodeKey(dep));
       if (added && dep.selectionSet) {
@@ -156,16 +169,16 @@ export function shallowEntityBoundarySelections(
         injectedDeps.set(fieldNodeKey(dep), merged);
         continue;
       }
-      if (dep.name.value === '__typename' || keptNames.has(dep.name.value)) {
+      if (dep.name.value === '__typename' || (!dep.selectionSet && supplies(dep))) {
         continue;
       }
       if (!fieldAvailableOnSubschema(subschema, ownerTypeName, dep.name.value)) {
         continue;
       }
       // Keep composite key subtrees (e.g. warehouse { code }) when injecting deps.
-      kept.push(dep);
-      injectedDeps.set(fieldNodeKey(dep), dep);
-      keptNames.add(dep.name.value);
+      const injected = mergeKeyFieldForInjection(dep, selectionSetOf(kept), planCtx.fragments);
+      kept.push(injected);
+      injectedDeps.set(fieldNodeKey(dep), injected);
     }
   };
 
@@ -366,9 +379,9 @@ export function shallowEntityBoundarySelections(
       const inner = [...frag.selectionSet.selections];
       for (const keyNode of ptKeyNodes) {
         if (
-          !selectionSetHasUnaliasedField(
+          !selectionSetHasMergeKey(
             selectionSetOf(inner),
-            keyNode.name.value,
+            keyNode,
             pt.name,
             schema,
             planCtx.fragments,
@@ -407,9 +420,12 @@ export function shallowEntityBoundarySelections(
     const ss = () => selectionSetOf(kept);
     for (const keyNode of mergeKeyFieldNodesForType(typeName, schema, stitchingInfo)) {
       const key = keyNode.name.value;
-      if (selectionSetHasUnaliasedField(ss(), key, typeName, schema, planCtx.fragments)) {
+      if (selectionSetHasMergeKey(ss(), keyNode, typeName, schema, planCtx.fragments)) {
         const idx = kept.findIndex(
-          s => s.kind === Kind.FIELD && s.alias == null && s.name.value === key,
+          s =>
+            s.kind === Kind.FIELD &&
+            s.name.value === key &&
+            mergeKeyResponseName(s) === mergeKeyResponseName(keyNode),
         );
         if (idx >= 0 && keyNode.selectionSet && (kept[idx] as FieldNode).selectionSet == null) {
           kept[idx] = keyNode;
@@ -451,9 +467,9 @@ export function shallowEntityBoundarySelections(
           const inner = [...frag.selectionSet.selections];
           for (const keyNode of ptKeyNodes) {
             if (
-              !selectionSetHasUnaliasedField(
+              !selectionSetHasMergeKey(
                 selectionSetOf(inner),
-                keyNode.name.value,
+                keyNode,
                 pt.name,
                 schema,
                 planCtx.fragments,
@@ -521,7 +537,11 @@ function missingBelowFragments(
         continue;
       }
       if (sel.kind === Kind.FIELD) {
-        if (sel.alias == null && sel.name.value === keyNode.name.value && sel.selectionSet) {
+        if (
+          sel.name.value === keyNode.name.value &&
+          mergeKeyResponseName(sel) === mergeKeyResponseName(keyNode) &&
+          sel.selectionSet
+        ) {
           for (const child of sel.selectionSet.selections) {
             below.push(child);
           }
@@ -556,13 +576,7 @@ function missingBelowFragments(
         missing.push(rest);
       }
     } else if (
-      !selectionSetHasUnaliasedField(
-        selectionSetOf(below),
-        child.name.value,
-        belowType,
-        schema,
-        fragments,
-      )
+      !selectionSetHasMergeKey(selectionSetOf(below), child, belowType, schema, fragments)
     ) {
       missing.push(child);
     }
@@ -837,10 +851,13 @@ export function shallowMergedNestedSelections(
     const ss = () => selectionSetOf(next);
     for (const keyNode of mergeKeyNodes) {
       const key = keyNode.name.value;
-      if (selectionSetHasUnaliasedField(ss(), key, parentTypeName, schema, planCtx.fragments)) {
+      if (selectionSetHasMergeKey(ss(), keyNode, parentTypeName, schema, planCtx.fragments)) {
         // Upgrade a bare parent-level key to the composite selection when needed.
         const idx = next.findIndex(
-          s => s.kind === Kind.FIELD && s.alias == null && s.name.value === key,
+          s =>
+            s.kind === Kind.FIELD &&
+            s.name.value === key &&
+            mergeKeyResponseName(s) === mergeKeyResponseName(keyNode),
         );
         if (idx >= 0 && keyNode.selectionSet && (next[idx] as FieldNode).selectionSet == null) {
           next[idx] = keyNode;
@@ -889,9 +906,9 @@ export function shallowMergedNestedSelections(
         const inner = [...frag.selectionSet.selections];
         for (const keyNode of ptKeyNodes) {
           if (
-            !selectionSetHasUnaliasedField(
+            !selectionSetHasMergeKey(
               selectionSetOf(inner),
-              keyNode.name.value,
+              keyNode,
               pt.name,
               schema,
               planCtx.fragments,

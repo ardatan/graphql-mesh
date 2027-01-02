@@ -73,7 +73,7 @@ export function stampStitchKeysFromSelection(
       stampStitchKeysFromSelection(obj, node.children, schema);
       continue;
     }
-    if (node.inject && node.responseKey in obj) {
+    if (node.inject && !node.scoped && node.responseKey in obj) {
       keyMapOf(obj)[node.fieldName] = obj[node.responseKey];
     }
     if (node.children != null && obj[node.responseKey] != null) {

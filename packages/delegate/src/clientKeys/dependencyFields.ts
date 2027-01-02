@@ -11,14 +11,16 @@ import {
 } from 'graphql';
 import type { StitchingInfo } from '../types.js';
 
-/** Field name on a type -> every shape Stitching may select it in for its own use. */
+/** Response name on a type -> every shape Stitching may select under it for its own use. */
 export type DependencyFieldsByName = ReadonlyMap<string, readonly FieldNode[]>;
 
 export interface DependencyFieldIndex {
   /** True when a dependency is selected with arguments. */
   hasArguments: boolean;
-  /** Names of all dependencies, on any type. */
+  /** Response names of all dependencies, on any type. */
   names: ReadonlySet<string>;
+  /** Response names that a dependency gives to a field of another name (`mergeKey: id`). */
+  aliasedNames: ReadonlySet<string>;
   /**
    * Dependencies Stitching may add to an object of this type. For an interface or a
    * union, those of every possible type.
@@ -51,6 +53,7 @@ function buildDependencyFieldIndex(
 ): DependencyFieldIndex {
   const own = new Map<string, Map<string, FieldNode[]>>();
   const names = new Set<string>();
+  const aliasedNames = new Set<string>();
   let hasArguments = false;
 
   const addField = (typeName: string, node: FieldNode): void => {
@@ -58,15 +61,19 @@ function buildDependencyFieldIndex(
     if (name === '__typename') {
       return;
     }
-    names.add(name);
+    const responseName = node.alias?.value ?? name;
+    names.add(responseName);
+    if (responseName !== name) {
+      aliasedNames.add(responseName);
+    }
     let fields = own.get(typeName);
     if (fields == null) {
       fields = new Map();
       own.set(typeName, fields);
     }
-    const nodes = fields.get(name);
+    const nodes = fields.get(responseName);
     if (nodes == null) {
-      fields.set(name, [node]);
+      fields.set(responseName, [node]);
     } else if (!nodes.includes(node)) {
       nodes.push(node);
     }
@@ -125,8 +132,9 @@ function buildDependencyFieldIndex(
     }
     const merged = new Map<string, FieldNode[]>();
     const include = (from: DependencyFieldsByName | undefined, only?: Record<string, unknown>) => {
-      for (const [name, nodes] of from ?? []) {
-        if (only == null || name in only) {
+      for (const [name, all] of from ?? []) {
+        const nodes = only == null ? all : all.filter(node => node.name.value in only);
+        if (nodes.length) {
           merged.set(name, [...new Set([...(merged.get(name) ?? []), ...nodes])]);
         }
       }
@@ -149,7 +157,7 @@ function buildDependencyFieldIndex(
     return merged;
   };
 
-  return { hasArguments, names, forType };
+  return { hasArguments, names, aliasedNames, forType };
 }
 
 /**

@@ -110,15 +110,16 @@ export function mergeKeySelectionsForType(
         continue;
       }
       const name = sel.name.value;
+      const responseName = sel.alias?.value ?? name;
       if (
         name === '__typename' ||
-        alreadyCovered.has(name) ||
-        seen.has(name) ||
+        alreadyCovered.has(responseName) ||
+        seen.has(responseName) ||
         !fieldAvailableOnSubschema(owner, typeName, name)
       ) {
         continue;
       }
-      seen.add(name);
+      seen.add(responseName);
       keys.push(sel);
     }
   };

@@ -32,6 +32,7 @@ type FetchPlanMemo = {
   entityTypeKey?: string | null;
   selectionSetKey?: string;
   selectedFieldNames?: Set<string>;
+  mergeKeyResponseNames?: Set<string>;
   nestedPathMergeSafe?: boolean;
   /** Fetches with paths that this one waits for among `among`, found by an earlier stage. */
   producers?: { among: ReadonlySet<EntityFetch>; producers: ReadonlySet<EntityFetch> };
@@ -285,6 +286,18 @@ export function rememberProducers(
 
 export function rememberedProducers(planCtx: PlanCtx, fetch: EntityFetch) {
   return cachesOf(planCtx).fetchMemo.get(fetch)?.producers;
+}
+
+export function memoMergeKeyResponseNames(
+  planCtx: PlanCtx,
+  fetch: EntityFetch,
+  compute: () => Set<string>,
+): Set<string> {
+  const memo = fetchMemo(planCtx, fetch);
+  if (memo.mergeKeyResponseNames === undefined) {
+    memo.mergeKeyResponseNames = compute();
+  }
+  return memo.mergeKeyResponseNames;
 }
 
 export function memoFetchDependsOn(

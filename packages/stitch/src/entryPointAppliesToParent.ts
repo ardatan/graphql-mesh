@@ -38,7 +38,7 @@ function valueSatisfiesSelectionSet(value: any, selectionSet: SelectionSetNode):
       if (sel.name.value === '__typename') {
         continue;
       }
-      const child = value[sel.name.value];
+      const child = value[sel.alias?.value ?? sel.name.value];
       if (child === undefined) {
         return false;
       }

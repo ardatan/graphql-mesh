@@ -133,7 +133,14 @@ export function findClientKeyClashes(
       // selections share response names there.
       return responseKey === '__typename' || dependencies.names.has(responseKey);
     }
-    if (parentType == null || !(node.arguments?.length || dependencies.hasArguments)) {
+    if (
+      parentType == null ||
+      !(
+        node.arguments?.length ||
+        dependencies.hasArguments ||
+        dependencies.aliasedNames.has(responseKey)
+      )
+    ) {
       return false;
     }
     const signature = fieldSignature(node);

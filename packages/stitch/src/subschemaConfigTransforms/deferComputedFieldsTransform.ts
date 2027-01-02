@@ -20,7 +20,7 @@ import {
   type Transform,
 } from '@graphql-tools/delegate';
 import { collectFields, parseSelectionSet, type ExecutionRequest } from '@graphql-tools/utils';
-import { markPlannerStitchKeyInject } from '../backbone/stitchKeyAlias.js';
+import { markPlannerStitchKeyInject, mergeKeyResponseName } from '../backbone/stitchKeyAlias.js';
 
 function hasConditionalDirectives(field: FieldNode): boolean {
   return (
@@ -323,24 +323,25 @@ function stripComputedFields(
   );
 }
 
-/** Deep-merge `source` selection fields into `target` (by unaliased name). */
+/** Deep-merge `source` selection fields into `target` (by response name). */
 function mergeSelectionSets(target: SelectionSetNode, source: SelectionSetNode): SelectionSetNode {
   const next: SelectionNode[] = [...target.selections];
   const indexByKey = new Map<string, number>();
   for (let i = 0; i < next.length; i++) {
     const sel = next[i]!;
-    if (sel.kind === Kind.FIELD && sel.alias == null) {
-      indexByKey.set(sel.name.value, i);
+    if (sel.kind === Kind.FIELD) {
+      indexByKey.set(sel.alias?.value ?? sel.name.value, i);
     }
   }
   for (const sel of source.selections) {
-    if (sel.kind !== Kind.FIELD || sel.alias != null) {
+    if (sel.kind !== Kind.FIELD) {
       next.push(sel);
       continue;
     }
-    const existingIdx = indexByKey.get(sel.name.value);
+    const key = sel.alias?.value ?? sel.name.value;
+    const existingIdx = indexByKey.get(key);
     if (existingIdx == null) {
-      indexByKey.set(sel.name.value, next.length);
+      indexByKey.set(key, next.length);
       next.push(sel);
       continue;
     }
@@ -392,9 +393,9 @@ function filterComputedSelections(
   usedResponseNames: Set<string>,
 ): SelectionNode[] {
   let strippedComputed = false;
-  // Only unconditional, unaliased fields satisfy literal merge-key identity.
-  // Aliased or @skip/@include-guarded fields must not suppress key injection.
-  const presentUnconditionalUnaliased = new Map<string, number>();
+  // Only unconditional fields under the key's response name satisfy merge-key
+  // identity. Other aliases or @skip/@include-guarded fields must not suppress it.
+  const presentUnconditional = new Map<string, number>();
   const next: SelectionNode[] = [];
   for (const selection of selections) {
     if (selection.kind === Kind.FIELD) {
@@ -402,8 +403,8 @@ function filterComputedSelections(
         strippedComputed = true;
         continue;
       }
-      if (selection.alias == null && isUnconditionalSelection(selection)) {
-        presentUnconditionalUnaliased.set(selection.name.value, next.length);
+      if (isUnconditionalSelection(selection)) {
+        presentUnconditional.set(mergeKeyResponseName(selection), next.length);
       }
     }
     next.push(selection);
@@ -414,15 +415,15 @@ function filterComputedSelections(
   // The computed field stays on the schema so prepareGatewayDocument does not
   // inject key + __typename deps for it, restore identity fields here when a
   // computed leaf was the only pick.
-  if (!presentUnconditionalUnaliased.has('__typename')) {
+  if (!presentUnconditional.has('__typename')) {
     next.unshift({
       kind: Kind.FIELD,
       name: { kind: Kind.NAME, value: '__typename' },
     });
-    for (const [name, idx] of presentUnconditionalUnaliased) {
-      presentUnconditionalUnaliased.set(name, idx + 1);
+    for (const [name, idx] of presentUnconditional) {
+      presentUnconditional.set(name, idx + 1);
     }
-    presentUnconditionalUnaliased.set('__typename', 0);
+    presentUnconditional.set('__typename', 0);
     usedResponseNames.add('__typename');
   }
   if (keyFields) {
@@ -430,17 +431,26 @@ function filterComputedSelections(
       if (computed.has(keyField.name.value)) {
         continue;
       }
-      const existingIdx = presentUnconditionalUnaliased.get(keyField.name.value);
+      const keyName = mergeKeyResponseName(keyField);
+      const presentIdx = presentUnconditional.get(keyName);
+      const present = presentIdx == null ? undefined : next[presentIdx];
+      const existingIdx =
+        present?.kind === Kind.FIELD && present.name.value === keyField.name.value
+          ? presentIdx
+          : undefined;
       if (existingIdx == null) {
-        const responseName = allocateKeyResponseName(keyField.name.value, usedResponseNames);
+        const responseName = allocateKeyResponseName(keyName, usedResponseNames);
         const injected: FieldNode =
-          responseName === keyField.name.value
+          responseName === keyName
             ? keyField
-            : markPlannerStitchKeyInject({
-                ...keyField,
-                alias: { kind: Kind.NAME, value: responseName },
-              });
-        presentUnconditionalUnaliased.set(keyField.name.value, next.length);
+            : markPlannerStitchKeyInject(
+                {
+                  ...keyField,
+                  alias: { kind: Kind.NAME, value: responseName },
+                },
+                keyName,
+              );
+        presentUnconditional.set(keyName, next.length);
         next.push(injected);
         continue;
       }
@@ -495,21 +505,22 @@ function collectKeyFieldNodes(
 
 function mergeKeyFieldNodes(into: Map<string, FieldNode>, nodes: FieldNode[]) {
   for (const node of nodes) {
-    const existing = into.get(node.name.value);
+    const key = mergeKeyResponseName(node);
+    const existing = into.get(key);
     if (existing == null) {
-      into.set(node.name.value, node);
+      into.set(key, node);
       continue;
     }
     // Prefer the selection that carries nested children when both exist;
     // when both have children, merge so nested key fields from every entry
     // point are preserved (e.g. organization { id } ∪ organization { slug }).
     if (node.selectionSet != null && existing.selectionSet != null) {
-      into.set(node.name.value, {
+      into.set(key, {
         ...existing,
         selectionSet: mergeSelectionSets(existing.selectionSet, node.selectionSet),
       });
     } else if (node.selectionSet != null && existing.selectionSet == null) {
-      into.set(node.name.value, node);
+      into.set(key, node);
     }
   }
 }

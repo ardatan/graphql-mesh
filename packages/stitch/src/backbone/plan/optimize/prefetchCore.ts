@@ -13,10 +13,13 @@ import {
 import { collectExecutableNodes } from '../../planDependencies.js';
 import type { PathSegment, PlanDraftNode } from '../../types.js';
 import type { PlanCtx } from '../resolveTo/deps.js';
+import {
+  collectMergeKeyResponseNames,
+  collectTopLevelMergeKeyResponseNames,
+} from '../selection/mergeKeys.js';
 import { selectionIsLeafOnly } from './batchShape.js';
 import { collectRequiresDeps } from './dependsOnCore.js';
 import { keySelectionSetsForSubschema } from './dependsOnHelpers.js';
-import { collectSelectedFieldNames, collectTopLevelFieldNames } from './requires.js';
 
 function entityKeyFieldNames(
   node: Extract<PlanDraftNode, { kind: 'Fetch' }>,
@@ -30,7 +33,7 @@ function entityKeyFieldNames(
   for (const keySel of keySelectionSetsForSubschema(merged, node.subschema)) {
     for (const sel of keySel.selections) {
       if (sel.kind === Kind.FIELD && sel.name.value !== '__typename') {
-        names.add(sel.name.value);
+        names.add(sel.alias?.value ?? sel.name.value);
       }
     }
   }
@@ -47,7 +50,7 @@ function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): bool
     return false;
   }
   if (node.kind === 'Fetch') {
-    const selected = collectSelectedFieldNames(node.selectionSet);
+    const selected = collectMergeKeyResponseNames(node.selectionSet);
     for (const name of names) {
       if (selected.has(name)) {
         return true;
@@ -57,7 +60,7 @@ function nodeSelectsAny(node: PrefetchDepNode, names: ReadonlySet<string>): bool
   }
   if (node.kind === 'BatchFetch') {
     for (const alias of node.aliases) {
-      const selected = collectSelectedFieldNames(alias.selectionSet);
+      const selected = collectMergeKeyResponseNames(alias.selectionSet);
       for (const name of names) {
         if (selected.has(name)) {
           return true;
@@ -438,7 +441,7 @@ export function annotateEntityPrefetch(root: PlanDraftNode, planCtx: PlanCtx): P
     }
     const prefetchDeps: string[] = [];
     const keyFields = entityKeyFieldNames(node, planCtx);
-    const laterSelects = collectTopLevelFieldNames(node.selectionSet);
+    const laterSelects = collectTopLevelMergeKeyResponseNames(node.selectionSet);
     const missingKeys = new Set<string>();
     for (const key of keyFields) {
       if (!laterSelects.has(key)) {

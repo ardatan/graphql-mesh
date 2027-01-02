@@ -4,6 +4,10 @@ import {
   collectEntitiesAtPathWithPaths,
   collectEntitiesWithAncestorsAtPath,
 } from '../../../src/backbone/execute/entitiesAtPath.js';
+import {
+  mergeSelectionResponseNames,
+  mergeSelectionRootResponseNames,
+} from '../../../src/backbone/execute/entityReuse.js';
 import { compileFlattenCollector } from '../../../src/backbone/execute/flattenProgram.js';
 import { routerDeepMerge } from '../../../src/backbone/execute/leanSchedule.js';
 import {
@@ -12,6 +16,36 @@ import {
 } from '../../../src/backbone/execute/reuseSelection.js';
 import { copySharedEntityResult } from '../../../src/backbone/execute/sharedResults.js';
 import { compileReuseSelection } from '../../../src/backbone/plan/selection/reuse.js';
+
+describe('merge selection response names', () => {
+  it('reads an alias as the response name and skips argument names', () => {
+    expect(mergeSelectionResponseNames('{ id mergeKey: id }')).toEqual(['id', 'mergeKey']);
+    expect(mergeSelectionResponseNames('{ store: depot { ref: code } }')).toEqual(['store', 'ref']);
+    expect(mergeSelectionRootResponseNames('{ organization { name: id } }')).toEqual([
+      'organization',
+    ]);
+    expect(mergeSelectionRootResponseNames('{ id: sku organization { name: id } }')).toEqual([
+      'id',
+      'organization',
+    ]);
+    expect(mergeSelectionResponseNames('{ id(region: "eu") }')).toEqual(['id']);
+    expect(mergeSelectionResponseNames('{ __typename id }')).toEqual(['id']);
+    expect(mergeSelectionResponseNames('{ mergeKey\uFEFF: id }')).toEqual(['mergeKey']);
+    expect(mergeSelectionRootResponseNames('{ mergeKey\uFEFF: id }')).toEqual(['mergeKey']);
+    expect(
+      mergeSelectionResponseNames(String.raw`{ id(region: """before \""" after""") next }`),
+    ).toEqual(['id', 'next']);
+    expect(
+      mergeSelectionRootResponseNames(String.raw`{ id(region: """before \""" after""") next }`),
+    ).toEqual(['id', 'next']);
+  });
+
+  it('finishes a long run of opening parentheses', () => {
+    const started = Date.now();
+    expect(mergeSelectionResponseNames(`{ id${'('.repeat(20000)} }`)).toEqual(['id']);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
 
 describe('reuse copies own response keys', () => {
   it('copies a __proto__ field without changing the prototype', () => {

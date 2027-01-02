@@ -17,7 +17,7 @@ import { batchFieldPathsFromJsonSelection } from '@graphql-mesh/json-selection';
 import type { StitchingInfo, Subschema } from '@graphql-tools/delegate';
 import { parseSelectionSet } from '@graphql-tools/utils';
 import { isLocalField } from '../../localFields.js';
-import { markPlannerStitchKeyInject } from '../../stitchKeyAlias.js';
+import { markPlannerStitchKeyInject, mergeKeyResponseName } from '../../stitchKeyAlias.js';
 import { EMPTY_FRAGMENTS } from '../../types.js';
 import { fieldsConflict, hasArgumentsDeep } from '../selection/conflicts.js';
 import { fieldNodeKey } from '../selection/fieldNodeKey.js';
@@ -693,11 +693,11 @@ export function isolateResolveToDepAgainstSelection(
     ...refined,
     alias: { kind: Kind.NAME, value: alias },
   };
-  // Merge keys are read by field name, so without the mark a client alias on the
-  // natural key (`upc: tag`) would be sent as the entity key. An argued field is
-  // a variant of that field and must not stand in for it.
+  // Merge keys are read by their response name, so without the mark a client alias
+  // on the natural key (`upc: tag`) would be sent as the entity key. An argued
+  // field, also below, is a variant of that field and must not stand in for it.
   if (!hasArgumentsDeep(aliased)) {
-    aliased = markPlannerStitchKeyInject(aliased);
+    aliased = markPlannerStitchKeyInject(aliased, mergeKeyResponseName(dep));
   }
   if (mergedType) {
     const byType = overlayDepsForType(planCtx, typeName);
