@@ -1,5 +1,30 @@
 # @graphql-mesh/config
 
+## 0.112.7
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10367](https://github.com/ardatan/graphql-mesh/pull/10367) · [`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-yoga/plugin-persisted-operations@^4.2.1` ↗︎](https://www.npmjs.com/package/@graphql-yoga/plugin-persisted-operations/v/4.2.1) (from `^4.2.0`, in `dependencies`)
+- Updated dependency [`graphql-yoga@^6.2.1` ↗︎](https://www.npmjs.com/package/graphql-yoga/v/6.2.1) (from `^6.1.1`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10403](https://github.com/ardatan/graphql-mesh/pull/10403) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/load@^9.1.6` ↗︎](https://www.npmjs.com/package/@graphql-tools/load/v/9.1.6) (from `^9.1.5`, in `dependencies`)
+
+#### Updated dependencies
+
+[`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/merger-bare@0.109.5`
+- `@graphql-mesh/merger-stitching@0.109.5`
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.112.6
 
 ### Patch Changes

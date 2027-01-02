@@ -1,5 +1,32 @@
 # @graphql-tools/batch-delegate
 
+## 11.0.11
+
+### Patch Changes
+
+#### Fix subscriptions, `@defer` and `@stream` when a client alias has the name of a field Stitching needs
+
+[#10343](https://github.com/ardatan/graphql-mesh/pull/10343) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · Thanks [@ardatan](https://github.com/ardatan)
+
+For `subscription { partTouched { num: label name } }`, where `num` is the key of `Part` and another
+subgraph has `name`, Stitching asked for `label` and the key under the same name. A subgraph that
+validates requests rejected the subscription. With other subgraphs the label was sent as the key, so
+`name` was wrong or missing. The same happened with an alias named like a `@requires` input, a part
+of a composite or nested key, or `__typename`, and in operations with `@defer` or `@stream`.
+
+Stitching now requests such a client field under an internal alias that starts with `__stitch_alias_`. The
+response and its error paths keep the name the client used. Other operations send the same subgraph
+requests as before.
+
+The same alias still returns the client field when the whole selection under the field is deferred, as in
+`{ part { ... @defer { num: name cost } } }`.
+
+#### Updated dependencies
+
+[`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`514ee70`](https://github.com/ardatan/graphql-mesh/commit/514ee7054e348c99b3cc7bdf003d16daecbc4afc) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`9c8a0f0`](https://github.com/ardatan/graphql-mesh/commit/9c8a0f0392a16a0b58d5235eacdd8b8e455e7c3e) · [`4c30047`](https://github.com/ardatan/graphql-mesh/commit/4c3004712cdf35c7279b7b9d87222cb7c64cbdf2) · [`eeeb396`](https://github.com/ardatan/graphql-mesh/commit/eeeb39620f2418d9c4a8963f40a1afbb69493f35) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c)
+
+- `@graphql-tools/delegate@14.0.10`
+
 ## 11.0.10
 
 ### Patch Changes

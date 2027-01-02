@@ -1,6 +1,6 @@
 {
   "name": "@graphql-tools/stitching-directives",
-  "version": "5.0.10",
+  "version": "5.0.11",
   "type": "module",
   "description": "SDL directives for GraphQL schema stitching",
   "repository": {

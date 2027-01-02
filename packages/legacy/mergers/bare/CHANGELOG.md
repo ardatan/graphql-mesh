@@ -1,5 +1,22 @@
 # @graphql-mesh/merger-bare
 
+## 0.109.5
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10403](https://github.com/ardatan/graphql-mesh/pull/10403) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@graphql-tools/schema@^11.0.12` ↗︎](https://www.npmjs.com/package/@graphql-tools/schema/v/11.0.12) (from `^11.0.11`, in `dependencies`)
+
+#### Updated dependencies
+
+[`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/merger-stitching@0.109.5`
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.109.4
 
 ### Patch Changes

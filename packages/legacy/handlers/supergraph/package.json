@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/supergraph",
-  "version": "0.14.5",
+  "version": "0.14.6",
   "type": "module",
   "repository": {
     "type": "git",
@@ -42,8 +42,8 @@
     "@graphql-mesh/store": "^0.108.3",
     "@graphql-mesh/string-interpolation": "^0.6.5",
     "@graphql-mesh/types": "^0.108.3",
-    "@graphql-mesh/utils": "^0.108.7",
-    "@graphql-tools/federation": "^6.0.19",
+    "@graphql-mesh/utils": "^0.108.8",
+    "@graphql-tools/federation": "^6.0.20",
     "@graphql-tools/url-loader": "^10.2.1",
     "@graphql-tools/utils": "^13.2.4",
     "lodash.get": "^4.4.2",

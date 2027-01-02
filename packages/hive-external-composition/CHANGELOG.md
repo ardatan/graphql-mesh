@@ -1,5 +1,22 @@
 # @graphql-mesh/hive-external-composition
 
+## 0.1.7
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10367](https://github.com/ardatan/graphql-mesh/pull/10367) · [`cece4b2`](https://github.com/ardatan/graphql-mesh/commit/cece4b21241af5ec5983e4baf47eba05f384fba6) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@whatwg-node/server@^0.13.4` ↗︎](https://www.npmjs.com/package/@whatwg-node/server/v/0.13.4) (from `^0.13.3`, in `dependencies`)
+
+#### Updated dependencies
+
+[`ffa9607`](https://github.com/ardatan/graphql-mesh/commit/ffa9607b3eaab56b4980120b3d5c1392b0c8a418) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/fusion-composition@0.12.12`
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.1.6
 
 ### Patch Changes

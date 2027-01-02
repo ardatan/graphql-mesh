@@ -1,6 +1,6 @@
 {
   "name": "@omnigraph/soap",
-  "version": "0.111.2",
+  "version": "0.111.3",
   "type": "module",
   "repository": {
     "type": "git",
@@ -40,9 +40,9 @@
     "@graphql-mesh/cross-helpers": "^0.4.20",
     "@graphql-mesh/string-interpolation": "^0.6.5",
     "@graphql-mesh/transport-common": "^2.0.7",
-    "@graphql-mesh/transport-connect": "^0.14.3",
+    "@graphql-mesh/transport-connect": "^0.14.4",
     "@graphql-mesh/types": "^0.108.3",
-    "@graphql-mesh/utils": "^0.108.7",
+    "@graphql-mesh/utils": "^0.108.8",
     "@graphql-tools/utils": "^13.2.4",
     "@whatwg-node/fetch": "^0.12.1",
     "@whatwg-node/promise-helpers": "^2.0.2",

@@ -1,5 +1,23 @@
 # @graphql-mesh/transform-federation
 
+## 0.108.5
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10373](https://github.com/ardatan/graphql-mesh/pull/10373) · [`10026a0`](https://github.com/ardatan/graphql-mesh/commit/10026a004d89a58556a963fe374ecc8a327868dd) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@apollo/subgraph@^2.17.2` ↗︎](https://www.npmjs.com/package/@apollo/subgraph/v/2.17.2) (from `^2.17.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`514ee70`](https://github.com/ardatan/graphql-mesh/commit/514ee7054e348c99b3cc7bdf003d16daecbc4afc) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`9c8a0f0`](https://github.com/ardatan/graphql-mesh/commit/9c8a0f0392a16a0b58d5235eacdd8b8e455e7c3e) · [`4c30047`](https://github.com/ardatan/graphql-mesh/commit/4c3004712cdf35c7279b7b9d87222cb7c64cbdf2) · [`eeeb396`](https://github.com/ardatan/graphql-mesh/commit/eeeb39620f2418d9c4a8963f40a1afbb69493f35) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c)
+
+- `@graphql-mesh/utils@0.108.8`
+- `@graphql-tools/delegate@14.0.10`
+- `@graphql-tools/stitching-directives@5.0.11`
+
 ## 0.108.4
 
 ### Patch Changes

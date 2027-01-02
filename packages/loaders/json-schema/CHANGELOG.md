@@ -1,5 +1,31 @@
 # @omnigraph/json-schema
 
+## 0.114.5
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10372](https://github.com/ardatan/graphql-mesh/pull/10372) · [`c685a66`](https://github.com/ardatan/graphql-mesh/commit/c685a66ace1da1447bc8176a43868087ab593c19) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`to-json-schema@^0.2.7` ↗︎](https://www.npmjs.com/package/to-json-schema/v/0.2.7) (from `^0.2.5`, in `dependencies`)
+
+#### dependencies updates:
+
+[#10381](https://github.com/ardatan/graphql-mesh/pull/10381) · [`1f8d165`](https://github.com/ardatan/graphql-mesh/commit/1f8d165f715c609593d1a1cb23a2ab4ae92d4cba) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`ajv@^8.21.0` ↗︎](https://www.npmjs.com/package/ajv/v/8.21.0) (from `^8.20.0`, in `dependencies`)
+
+#### Updated dependencies
+
+[`ffa9607`](https://github.com/ardatan/graphql-mesh/commit/ffa9607b3eaab56b4980120b3d5c1392b0c8a418) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`5906ffc`](https://github.com/ardatan/graphql-mesh/commit/5906ffce52503ff0fd53b26a3b3d6d3d515c21a5) · [`10026a0`](https://github.com/ardatan/graphql-mesh/commit/10026a004d89a58556a963fe374ecc8a327868dd) · [`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3) · [`771be13`](https://github.com/ardatan/graphql-mesh/commit/771be13a5d3d447f99f4f5202a729cefa0a5b5da) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`514ee70`](https://github.com/ardatan/graphql-mesh/commit/514ee7054e348c99b3cc7bdf003d16daecbc4afc) · [`c685a66`](https://github.com/ardatan/graphql-mesh/commit/c685a66ace1da1447bc8176a43868087ab593c19) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c) · [`9c8a0f0`](https://github.com/ardatan/graphql-mesh/commit/9c8a0f0392a16a0b58d5235eacdd8b8e455e7c3e) · [`4c30047`](https://github.com/ardatan/graphql-mesh/commit/4c3004712cdf35c7279b7b9d87222cb7c64cbdf2) · [`eeeb396`](https://github.com/ardatan/graphql-mesh/commit/eeeb39620f2418d9c4a8963f40a1afbb69493f35) · [`addfd26`](https://github.com/ardatan/graphql-mesh/commit/addfd2613657d77b48782e74d39e156a6a7a0e9c)
+
+- `@graphql-mesh/fusion-composition@0.12.12`
+- `@graphql-mesh/transport-connect@0.14.4`
+- `@graphql-mesh/utils@0.108.8`
+- `@graphql-tools/delegate@14.0.10`
+- `json-machete@0.98.3`
+
 ## 0.114.4
 
 ### Patch Changes

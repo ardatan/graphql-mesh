@@ -1,6 +1,6 @@
 {
   "name": "@graphql-mesh/transport-protobuf",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "type": "module",
   "repository": {
     "type": "git",
@@ -43,7 +43,7 @@
     "@graphql-mesh/string-interpolation": "^0.6.5",
     "@graphql-mesh/transport-common": "^2.0.7",
     "@graphql-mesh/types": "^0.108.3",
-    "@graphql-mesh/utils": "^0.108.7",
+    "@graphql-mesh/utils": "^0.108.8",
     "@graphql-tools/executor-common": "^2.1.2",
     "@graphql-tools/utils": "^13.2.4",
     "@grpc/grpc-js": "^1.14.7",

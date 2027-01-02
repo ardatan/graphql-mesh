@@ -1,5 +1,15 @@
 # json-machete
 
+## 0.98.3
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10372](https://github.com/ardatan/graphql-mesh/pull/10372) · [`c685a66`](https://github.com/ardatan/graphql-mesh/commit/c685a66ace1da1447bc8176a43868087ab593c19) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`to-json-schema@^0.2.7` ↗︎](https://www.npmjs.com/package/to-json-schema/v/0.2.7) (from `^0.2.5`, in `dependencies`)
+
 ## 0.98.2
 
 ### Patch Changes

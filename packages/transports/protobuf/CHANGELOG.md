@@ -1,5 +1,21 @@
 # @graphql-mesh/transport-grpc
 
+## 0.8.5
+
+### Patch Changes
+
+#### dependencies updates:
+
+[#10373](https://github.com/ardatan/graphql-mesh/pull/10373) · [`10026a0`](https://github.com/ardatan/graphql-mesh/commit/10026a004d89a58556a963fe374ecc8a327868dd) · Thanks [@dependabot](https://github.com/apps/dependabot)
+
+- Updated dependency [`@apollo/subgraph@^2.17.2` ↗︎](https://www.npmjs.com/package/@apollo/subgraph/v/2.17.2) (from `^2.17.1`, in `dependencies`)
+
+#### Updated dependencies
+
+[`f1ab847`](https://github.com/ardatan/graphql-mesh/commit/f1ab847fba9ee9adccc65e10b3ebc46051400ef3)
+
+- `@graphql-mesh/utils@0.108.8`
+
 ## 0.8.4
 
 ### Patch Changes
