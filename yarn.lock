@@ -8884,7 +8884,7 @@ __metadata:
     change-case: "npm:^4.1.2"
     graphql: "npm:17.1.0"
     graphql-scalars: "npm:^2.0.1"
-    minimatch: "npm:^11.0.21"
+    minimatch: "npm:^11.0.28"
     pluralize: "npm:^8.0.0"
     snake-case: "npm:^3.0.0"
     tslib: "npm:^2.9.1"
@@ -9547,7 +9547,7 @@ __metadata:
     "@graphql-mesh/utils": "npm:^0.108.7"
     "@whatwg-node/fetch": "npm:^0.12.1"
     graphql: "npm:17.1.0"
-    minimatch: "npm:^11.0.21"
+    minimatch: "npm:^11.0.28"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9848,7 +9848,7 @@ __metadata:
     "@graphql-tools/wrap": "npm:^12.0.10"
     "@types/minimatch": "npm:6.0.0"
     graphql: "npm:17.1.0"
-    minimatch: "npm:^11.0.21"
+    minimatch: "npm:^11.0.28"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -9962,7 +9962,7 @@ __metadata:
     "@graphql-tools/wrap": "npm:^12.0.10"
     "@whatwg-node/disposablestack": "npm:^0.1.0"
     graphql: "npm:17.1.0"
-    minimatch: "npm:^11.0.21"
+    minimatch: "npm:^11.0.28"
     tslib: "npm:^2.9.1"
   peerDependencies:
     graphql: ^16.0.0 || ^17.0.0
@@ -12304,10 +12304,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@isaacs/nonrecursive-glob-match@npm:^1.1.8":
-  version: 1.1.9
-  resolution: "@isaacs/nonrecursive-glob-match@npm:1.1.9"
-  checksum: 10c0/4a1db545c06f23d07cfaf329c267cea1818f039096b869e5f85de978df7ebbc9eb59a268773586693f0b3c67330a3467e167277ccd7a178dabdcb3d4de5a54ba
+"@isaacs/nonrecursive-glob-match@npm:^1.1.13":
+  version: 1.1.13
+  resolution: "@isaacs/nonrecursive-glob-match@npm:1.1.13"
+  checksum: 10c0/624c1af528535551a41afb877e677a2068e492fb65ed1209479d03bca11141ab7dc7a19fd567d9dc25332cdc142a8ef80dca9dec61c5c6bf8565667c2e758227
   languageName: node
   linkType: hard
 
@@ -27168,7 +27168,7 @@ __metadata:
 
 "eslint-plugin-import@patch:eslint-plugin-import@npm%3A2.32.0#~/.yarn/patches/eslint-plugin-import-npm-2.32.0-a1643bce9b.patch":
   version: 2.32.0
-  resolution: "eslint-plugin-import@patch:eslint-plugin-import@npm%3A2.32.0#~/.yarn/patches/eslint-plugin-import-npm-2.32.0-a1643bce9b.patch::version=2.32.0&hash=853958"
+  resolution: "eslint-plugin-import@patch:eslint-plugin-import@npm%3A2.32.0#~/.yarn/patches/eslint-plugin-import-npm-2.32.0-a1643bce9b.patch::version=2.32.0&hash=519982"
   dependencies:
     "@rtsao/scc": "npm:^1.1.0"
     array-includes: "npm:^3.1.9"
@@ -27191,7 +27191,7 @@ __metadata:
     tsconfig-paths: "npm:^3.15.0"
   peerDependencies:
     eslint: ^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0 || ^8 || ^9
-  checksum: 10c0/916969ab37ca8f83f422b2453df47b212c79a47f74f1db9bb9b648364d93e6e1188faeb7e078705b7468cb59adfb44d99b8cc1e9b989668f83901af8224df25c
+  checksum: 10c0/4ae4e6d8db964106ab57d8bd8bf4583c8156188c151c0be2e8a8f2478c39650726523a2df21efaf80d6d13fb88eaf04f0bda6d144f374b2075aef05ca2f6fce4
   languageName: node
   linkType: hard
 
@@ -29574,7 +29574,7 @@ __metadata:
     jest: "npm:30.4.2"
     lint-staged: "npm:17.7.1"
     lru-cache: "npm:11.2.6"
-    minimatch: "npm:11.0.21"
+    minimatch: "npm:11.0.28"
     node-gyp: "npm:^13.2.0"
     prettier: "npm:3.10.3"
     threads: "npm:^1.7.0"
@@ -35622,13 +35622,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minimatch@npm:11.0.21":
-  version: 11.0.21
-  resolution: "minimatch@npm:11.0.21"
+"minimatch@npm:11.0.28":
+  version: 11.0.28
+  resolution: "minimatch@npm:11.0.28"
   dependencies:
-    "@isaacs/nonrecursive-glob-match": "npm:^1.1.8"
-    brace-expansion: "npm:^5.0.12"
-  checksum: 10c0/c4a486fc942231a6d7e5de37449db38bcbe850a4a9479ac73485095a303163b0f59494f008e17e8b46bfaa823279add13a430f0f8ad6492def3f8e7e4a48126e
+    "@isaacs/nonrecursive-glob-match": "npm:^1.1.13"
+    brace-expansion: "npm:^5.1.6"
+  checksum: 10c0/5b1e8c8c5452ad1f437a9140a45a91d57ad7252947aff1799ee99b9e998ff0da32c4547a9f1649233c0bc37333472f440f397a5dcb15bf14c3e0f46b01732f6b
   languageName: node
   linkType: hard
 

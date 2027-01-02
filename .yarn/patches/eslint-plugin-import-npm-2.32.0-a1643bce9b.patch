@@ -1,15 +1,12 @@
 diff --git a/lib/rules/no-extraneous-dependencies.js b/lib/rules/no-extraneous-dependencies.js
-index 0dcf9d0544610dcdfa04409d438e2f82b3b4b718..149af03ca896b1c667eac734609ed52d5255dc3a 100644
+index 0dcf9d0544610dcdfa04409d438e2f82b3b4b718..699590994d942665e02d0378136b3423633f5230 100644
 --- a/lib/rules/no-extraneous-dependencies.js
 +++ b/lib/rules/no-extraneous-dependencies.js
-@@ -252,8 +252,8 @@ function testConfig(config, filename) {
-     return config;
-   }
-   // Array of globs.
--  return config.some(function (c) {return (0, _minimatch2['default'])(filename, c) ||
--    (0, _minimatch2['default'])(filename, _path2['default'].join(process.cwd(), c));});
-+  return config.some(function (c) {return (0, _minimatch2['minimatch'])(filename, c) ||
-+    (0, _minimatch2['minimatch'])(filename, _path2['default'].join(process.cwd(), c));});
- 
- }
- 
+@@ -1,6 +1,6 @@
+ 'use strict';var _slicedToArray = function () {function sliceIterator(arr, i) {var _arr = [];var _n = true;var _d = false;var _e = undefined;try {for (var _i = arr[Symbol.iterator](), _s; !(_n = (_s = _i.next()).done); _n = true) {_arr.push(_s.value);if (i && _arr.length === i) break;}} catch (err) {_d = true;_e = err;} finally {try {if (!_n && _i["return"]) _i["return"]();} finally {if (_d) throw _e;}}return _arr;}return function (arr, i) {if (Array.isArray(arr)) {return arr;} else if (Symbol.iterator in Object(arr)) {return sliceIterator(arr, i);} else {throw new TypeError("Invalid attempt to destructure non-iterable instance");}};}();var _path = require('path');var _path2 = _interopRequireDefault(_path);
+ var _fs = require('fs');var _fs2 = _interopRequireDefault(_fs);
+-var _minimatch = require('minimatch');var _minimatch2 = _interopRequireDefault(_minimatch);
++var _minimatch = require('minimatch');var _minimatch2 = _interopRequireDefault(_minimatch && typeof _minimatch.minimatch === 'function' ? _minimatch.minimatch : _minimatch);
+ var _contextCompat = require('eslint-module-utils/contextCompat');
+ var _pkgUp = require('eslint-module-utils/pkgUp');var _pkgUp2 = _interopRequireDefault(_pkgUp);
+ var _resolve = require('eslint-module-utils/resolve');var _resolve2 = _interopRequireDefault(_resolve);
